@@ -795,6 +795,98 @@ impl App {
         }
     }
 
+    /// `App::lyricsSet`
+    pub fn lyrics_set(
+        &self,
+        lrc_text: String,
+        is_synced: bool,
+        source: &str,
+        track: Option<&str>,
+    ) -> Result<Outcome> {
+        let id = self.lyrics_track(track)?;
+        Ok(Outcome::confirm(
+            self.send(&Command::LyricsSet {
+                lrc_text,
+                is_synced,
+                source: source.to_string(),
+                track_id: Some(id),
+            })?,
+            Some(format!("Lyrics set for track {id}")),
+        ))
+    }
+
+    /// `App::lyricsGet`: the record plus the human line the handler builds from
+    /// its text. A result that is not a `Lyrics` carries no line, which leaves
+    /// the payload renderer to speak.
+    pub fn lyrics_get(&self, track: Option<&str>) -> Result<Outcome> {
+        let id = self.lyrics_track(track)?;
+        let payload = self.send(&Command::LyricsGet { track_id: Some(id) })?;
+        let line = match &payload.reply {
+            Reply::Lyrics(lyrics) => Some(if lyrics.lrc_text.is_empty() {
+                format!("No lyrics text for track {}", lyrics.track_id)
+            } else {
+                format!(
+                    "Lyrics for track {} ({}):\n{}",
+                    lyrics.track_id,
+                    if lyrics.is_synced { "synced" } else { "plain" },
+                    lyrics.lrc_text
+                )
+            }),
+            _ => None,
+        };
+        Ok(Outcome::confirm(payload, line))
+    }
+
+    pub fn lyrics_remove(&self, track: Option<&str>) -> Result<Outcome> {
+        let id = self.lyrics_track(track)?;
+        Ok(Outcome::confirm(
+            self.send(&Command::LyricsRemove { track_id: Some(id) })?,
+            Some(format!("Lyrics removed for track {id}")),
+        ))
+    }
+
+    /// The preamble the three lyrics handlers share: an id, a path, or whatever
+    /// the daemon is playing. It reads as its own copy of `resolve_track_id`
+    /// because it is: the wording differs (`track not found for 'x'`, not the
+    /// tags `... for path 'x'`), and an absent token costs a status round trip.
+    /// Id 0 means nothing is playing, which the handlers report rather than send.
+    fn lyrics_track(&self, track: Option<&str>) -> Result<i64> {
+        let Some(token) = track else {
+            let id = self
+                .send(&Command::StatusReq)?
+                .status()
+                .map(|status| status.track_id)
+                .ok_or_else(|| Error::new(StatusCode::State, "status unavailable"))?;
+            return if id == 0 {
+                Err(Error::new(StatusCode::NotFound, "no current track"))
+            } else {
+                Ok(id)
+            };
+        };
+        let id = if let Some(id) = crate::parse::parse_id(token) {
+            id
+        } else {
+            let payload = self.send(&Command::TagGet {
+                id: None,
+                path: Some(token.to_string()),
+                cover: false,
+            })?;
+            match &payload.reply {
+                Reply::SingleTrack { track, .. } => track.id,
+                _ => {
+                    return Err(Error::new(
+                        StatusCode::NotFound,
+                        format!("track not found for '{token}'"),
+                    ))
+                }
+            }
+        };
+        if id == 0 {
+            return Err(Error::new(StatusCode::NotFound, "no current track"));
+        }
+        Ok(id)
+    }
+
     pub fn history_list(&self, limit: i32) -> Result<Outcome> {
         self.confirm(&Command::HistoryList { limit: Some(limit) }, None)
     }

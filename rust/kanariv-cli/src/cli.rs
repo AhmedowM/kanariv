@@ -150,6 +150,11 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<BookmarkCommand>,
     },
+    /// Lyrics operations
+    Lyrics {
+        #[command(subcommand)]
+        command: Option<LyricsCommand>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -163,7 +168,7 @@ pub struct StatusArgs {
     #[arg(long)]
     pub follow: bool,
     /// Poll interval in ms
-    #[arg(long, default_value_t = 1000)]
+    #[arg(long, allow_negative_numbers = true, default_value_t = 1000)]
     pub interval: i64,
 }
 
@@ -651,6 +656,51 @@ pub enum BookmarkCommand {
     Goto {
         /// Bookmark id
         id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LyricsCommand {
+    /// Set lyrics for a track
+    Set {
+        /// Lyrics text (LRC format when synced)
+        text: Option<String>,
+        /// Text is time-coded LRC
+        #[arg(long)]
+        synced: bool,
+        /// Read lyrics from .lrc file
+        #[arg(long)]
+        file: Option<String>,
+        /// Provenance label (default: local)
+        #[arg(long, default_value = "local")]
+        source: String,
+        /// Track id or path (default: current track)
+        #[arg(long)]
+        track: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Get lyrics for a track
+    Get {
+        /// Track id or path (default: current track)
+        #[arg(long)]
+        track: Option<String>,
+        /// Write lyrics to .lrc file
+        #[arg(long)]
+        out: Option<String>,
+        /// Display live lyrics synced to playback
+        #[arg(long)]
+        live: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove lyrics for a track
+    Remove {
+        /// Track id or path (default: current track)
+        #[arg(long)]
+        track: Option<String>,
         #[arg(long)]
         json: bool,
     },

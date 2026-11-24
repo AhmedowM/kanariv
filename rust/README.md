@@ -59,7 +59,7 @@ Implemented (parity with the C++ shell's slice):
 | --- | --- |
 | Lifecycle | `start [--foreground]`, `shutdown` |
 | Transport | `play`, `pause`, `resume`, `restart`, `stop`, `next`, `prev`, `seek` |
-| Reporting | `status`, `info`, `volume`, `version` |
+| Reporting | `status`, `status --watch` / `--follow`, `info`, `volume`, `version` |
 | Queue | `queue list`, `queue queues`, `queue tracks`, `queue switch`, `queue create`, `queue delete`, `queue clear`, `queue shuffle`, `queue repeat` |
 | Config | `config get`, `config set`, `config list`, `config export`, `config import`, `config reset` |
 | Device | `device list`, `device set`, `device test` |
@@ -67,13 +67,25 @@ Implemented (parity with the C++ shell's slice):
 | Library | `library scan`, `library analyze`, `library search`, `library stats`, `library add`, `library remove`, `library list`, `library favorites`, `library maintenance` |
 | Tags | `tag edit`, `tag get` (record, single field, cover art to a file), `tag batch`, `track rate` |
 | History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
+| Lyrics | `lyrics set` (text or `--file`), `lyrics get` (record, `--out` to a file, `--live` streamed), `lyrics remove` |
 
-Not implemented yet (the C++ CLI still owns these): `lyrics`,
-`preview`, direct-path play, `status --watch`,
-`--daemon` hosting.
+Not implemented yet (the C++ CLI still owns these): `preview`,
+direct-path play, `--daemon` hosting.
 
-`status --watch` exits with a clear error instead of polling; a status-stream
-API is the planned successor.
+## Streams
+
+`status --watch` and `lyrics get --live` poll the daemon over one reused
+connection (`client::Session`), because a reconnect every 500 ms would churn a
+daemon thread per update. Both observe a Ctrl+C stop flag installed by `ctrlc`,
+which on Windows costs no crate the CLI does not already compile. The lyric
+stream ends on stop, on a track change, or ten seconds past the last timestamp;
+the status stream runs until stopped and retries an unreachable daemon with
+capped backoff, without the lyric loop's retry limit.
+
+The live parser is `detail::parseLrc` including its quirks: a bracket body needs
+the closing `]` at index 9 or later, so a bare `[mm:ss]` line is dropped and only
+`[mm:ss.xx]` or longer parses, and the fraction is padded left-to-right so
+`[01:02.5]` would mean 500 ms had the gate let it through.
 
 ## Build
 

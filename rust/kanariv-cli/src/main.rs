@@ -13,6 +13,7 @@ mod daemon;
 mod error;
 mod hash;
 mod ipc;
+mod live;
 mod outcome;
 mod output;
 mod parse;
@@ -21,6 +22,7 @@ mod version;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
@@ -29,7 +31,7 @@ use crate::app::App;
 use crate::batch::BatchReport;
 use crate::cli::{
     BookmarkCommand, Cli, Command, ConfigCommand, DeviceCommand, HistoryCommand, LibraryCommand,
-    PlaylistCommand, QueueCommand, StatusArgs, TagCommand, TrackCommand,
+    LyricsCommand, PlaylistCommand, QueueCommand, StatusArgs, TagCommand, TrackCommand,
 };
 use crate::error::{Error, Result};
 use crate::ipc::Reply;
@@ -188,6 +190,10 @@ fn dispatch(app: &App, command: Command) -> i32 {
             Some(command) => dispatch_bookmark(app, command),
             None => print_group_help("bookmark"),
         },
+        Command::Lyrics { command } => match command.as_ref() {
+            Some(command) => dispatch_lyrics(app, command),
+            None => print_group_help("lyrics"),
+        },
     }
 }
 
@@ -269,6 +275,10 @@ fn is_mutating(command: &Command) -> bool {
                     | BookmarkCommand::Goto { .. }
             )
         ),
+        Command::Lyrics { command } => matches!(
+            command,
+            Some(LyricsCommand::Set { .. } | LyricsCommand::Remove { .. })
+        ),
         _ => false,
     }
 }
@@ -286,10 +296,10 @@ fn status(app: &App, args: &StatusArgs) -> i32 {
             );
             return EXIT_USAGE;
         }
-        // The watch loop belongs to a status-stream API that this frontend
-        // phase does not have yet; fail loudly instead of polling silently.
-        eprintln!("status: --watch is not supported by the Rust CLI");
-        return 1;
+        let stop = live::StopFlag::install();
+        let mut session = client::Session::new(&app.config().socket_path);
+        let interval = Duration::from_millis(u64::try_from(args.interval).unwrap_or(u64::MAX));
+        return live::status_watch(&mut session, args.json, interval, use_color(), &stop);
     }
     render(app.status(), args.json)
 }
@@ -496,6 +506,105 @@ fn dispatch_track(app: &App, command: TrackCommand) -> i32 {
     match command {
         TrackCommand::Rate { id, rating, json } => render(app.track_rate(&id, rating), json),
     }
+}
+
+/// `detail::runLyrics`: `set` reads its text or file, `get` owns the live
+/// stream and the `--out` write, and both of those decide their own exit code
+/// instead of going through the shared outcome renderer.
+fn dispatch_lyrics(app: &App, command: &LyricsCommand) -> i32 {
+    match command {
+        LyricsCommand::Set {
+            text,
+            synced,
+            file,
+            source,
+            track,
+            json,
+        } => {
+            // A `--file` wins over the positional text and forces synced: an
+            // .lrc file is time-coded by definition.
+            if let Some(path) = file.as_deref().filter(|path| !path.is_empty()) {
+                let Ok(bytes) = std::fs::read(path) else {
+                    eprintln!("lyrics set: cannot open file '{path}'");
+                    return 1;
+                };
+                return render(
+                    app.lyrics_set(
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                        true,
+                        source,
+                        track_arg(track.as_deref()),
+                    ),
+                    *json,
+                );
+            }
+            let body = text.clone().unwrap_or_default();
+            if body.is_empty() {
+                eprintln!("lyrics set: provide TEXT or --file <path>");
+                return EXIT_USAGE;
+            }
+            render(
+                app.lyrics_set(body, *synced, source, track_arg(track.as_deref())),
+                *json,
+            )
+        }
+        LyricsCommand::Get {
+            track,
+            out,
+            live,
+            json,
+        } => {
+            let outcome = match app.lyrics_get(track_arg(track.as_deref())) {
+                Ok(outcome) => outcome,
+                Err(err) => return render_error(&err),
+            };
+            let lyrics = outcome
+                .payload
+                .as_ref()
+                .and_then(|payload| match &payload.reply {
+                    Reply::Lyrics(lyrics) => Some((payload, lyrics)),
+                    _ => None,
+                });
+            if *live {
+                let Some((_, lyrics)) = lyrics else {
+                    eprintln!("lyrics get --live: no lyrics data");
+                    return 1;
+                };
+                let stop = crate::live::StopFlag::install();
+                let mut session = client::Session::new(&app.config().socket_path);
+                return crate::live::lyrics_live(&mut session, lyrics, use_color(), &stop);
+            }
+            if let Some((payload, lyrics)) = lyrics {
+                if let Some(path) = out.as_deref().filter(|path| !path.is_empty()) {
+                    // The write wins over --json: the C++ returns before either
+                    // renderer runs, so `--out --json` prints this human line.
+                    let Ok(()) = std::fs::write(path, &lyrics.lrc_text) else {
+                        eprintln!("lyrics get: cannot write to file '{path}'");
+                        return 1;
+                    };
+                    println!("Wrote lyrics ({} bytes) to {}", lyrics.lrc_text.len(), path);
+                    return 0;
+                }
+                if *json {
+                    // `ipc::toJson(res).dump()`: compact, unlike the frontend JSON.
+                    println!(
+                        "{}",
+                        serde_json::to_string(&payload.json).unwrap_or_default()
+                    );
+                    return 0;
+                }
+            }
+            render_outcome(&outcome, *json)
+        }
+        LyricsCommand::Remove { track, json } => {
+            render(app.lyrics_remove(track_arg(track.as_deref())), *json)
+        }
+    }
+}
+
+/// An empty `--track` means "not given", which is how the C++ option defaults.
+fn track_arg(track: Option<&str>) -> Option<&str> {
+    track.filter(|token| !token.is_empty())
 }
 
 fn dispatch_history(app: &App, command: &HistoryCommand) -> i32 {

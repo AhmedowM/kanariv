@@ -230,6 +230,24 @@ fn render_devices(out: &mut String, devices: &[crate::ipc::DeviceInfo]) {
     }
 }
 
+/// `detail::statusLine`: the one-line form `status --watch` prefixes with a
+/// clock stamp. The multi-line `render_status` is what `status` prints.
+#[must_use]
+pub fn status_line(status: &Status) -> String {
+    let who = if !status.artist.is_empty() && !status.title.is_empty() {
+        format!("{} - {}", status.artist, status.title)
+    } else {
+        format!("{}{}", status.artist, status.title)
+    };
+    let sep = if who.is_empty() { "" } else { " " };
+    format!(
+        "{}{sep}{who} [{}/{}]",
+        status.state,
+        format_time(status.pos),
+        format_time(status.dur)
+    )
+}
+
 fn render_status(out: &mut String, status: &Status) {
     pushln(out, format!("State: {}", status.state));
     pushln(
