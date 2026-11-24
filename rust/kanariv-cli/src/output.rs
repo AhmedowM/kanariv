@@ -8,7 +8,10 @@
 
 use serde_json::Value;
 
-use crate::ipc::{LibraryStats, Payload, Playlist, QueueEntry, Reply, Status, TopEntity, Track};
+use crate::ipc::{
+    Bookmark, HistoryEntry, LibraryStats, Payload, Playlist, QueueEntry, Reply, Status, TopEntity,
+    Track,
+};
 
 #[must_use]
 pub fn format_time(seconds: f64) -> String {
@@ -121,6 +124,8 @@ pub fn render_payload_with(
             play_count,
             last_played,
         } => render_track_info(&mut out, track, *play_count, *last_played),
+        Reply::History(entries) => render_history(&mut out, entries),
+        Reply::Bookmarks(entries) => render_bookmarks(&mut out, entries),
         Reply::SingleTrack { track, .. } => render_track_detail(&mut out, track),
         Reply::ConfigValue(value) => {
             pushln(&mut out, format!("{} = {}", value.key, value.value));
@@ -765,6 +770,64 @@ fn render_maintenance(
     }
 }
 
+/// `ipc::History`: date, artist/title columns and the watched position.
+fn render_history(out: &mut String, entries: &[HistoryEntry]) {
+    pushln(out, format!("History ({} entries):", entries.len()));
+    pushln(
+        out,
+        format!(
+            "{}  {}  {} {} {} {}",
+            pad_left("#", 3),
+            pad_right("Date", 20),
+            pad_right("Artist", 40),
+            pad_right("Title", 40),
+            pad_left("Pos", 10),
+            pad_left("Dur", 8)
+        ),
+    );
+    for (index, entry) in entries.iter().enumerate() {
+        pushln(
+            out,
+            format!(
+                "{}  {}  {} {} {} {}",
+                pad_left(&index.to_string(), 3),
+                pad_right(&format_epoch_ms(entry.started_at), 20),
+                pad_right(&truncate_field(&entry.artist, 40), 40),
+                pad_right(&truncate_field(&entry.title, 40), 40),
+                pad_left(&format_time(entry.position_ms as f64 / 1000.0), 10),
+                pad_left(&format_time(entry.duration), 8)
+            ),
+        );
+    }
+}
+
+/// `ipc::Bookmarks`.
+fn render_bookmarks(out: &mut String, entries: &[Bookmark]) {
+    pushln(out, format!("Bookmarks ({}):", entries.len()));
+    pushln(
+        out,
+        format!(
+            "{}  {}  {}  {}",
+            pad_left("ID", 4),
+            pad_left("Track", 6),
+            pad_left("Pos", 10),
+            "Note"
+        ),
+    );
+    for entry in entries {
+        pushln(
+            out,
+            format!(
+                "{}  {}  {}  {}",
+                pad_left(&entry.id.to_string(), 4),
+                pad_left(&entry.track_id.to_string(), 6),
+                pad_left(&format_time(entry.position_ms as f64 / 1000.0), 10),
+                truncate_field(&entry.note, 40)
+            ),
+        );
+    }
+}
+
 fn render_volume(out: &mut String, vol: f32, muted: bool) {
     if muted {
         pushln(out, "Volume: muted");
@@ -840,41 +903,17 @@ fn render_track_detail(out: &mut String, track: &Track) {
     }
 }
 
-/// UTC rendering of epoch milliseconds (the C++ formatter uses localtime;
-/// timestamps are informational only).
+/// `strftime("%Y-%m-%d %H:%M")` of an epoch-milliseconds value in the machine's
+/// local zone, which is what `localtime_s`/`localtime_r` give the C++ formatter.
 fn format_epoch_ms(millis: i64) -> String {
-    let seconds = millis.div_euclid(1000);
-    let days = seconds.div_euclid(86_400);
-    let seconds_of_day = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        seconds_of_day / 3600,
-        (seconds_of_day % 3600) / 60
+    chrono::DateTime::from_timestamp_millis(millis).map_or_else(
+        || "---".to_string(),
+        |utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
     )
-}
-
-/// Howard Hinnant's `civil_from_days` (proleptic Gregorian).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let shifted = days + 719_468;
-    let era = if shifted >= 0 {
-        shifted
-    } else {
-        shifted - 146_096
-    } / 146_097;
-    let day_of_era = (shifted - era * 146_097) as u64;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era as i64 + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
-    let month = if month_prime < 10 {
-        month_prime + 3
-    } else {
-        month_prime - 9
-    } as u32;
-    (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
 #[cfg(test)]
@@ -910,9 +949,31 @@ mod tests {
     }
 
     #[test]
-    fn epoch_conversion() {
-        assert_eq!(format_epoch_ms(0), "1970-01-01 00:00");
-        assert_eq!(format_epoch_ms(1_700_000_000_000), "2023-11-14 22:13");
+    fn epoch_dates_render_in_the_cpp_strftime_shape() {
+        // The zone comes from the host, so the assertion pins the shape that
+        // `strftime("%Y-%m-%d %H:%M")` guarantees; the live parity harness
+        // compares the rendered bytes against the C++ CLI on the same machine.
+        for millis in [0_i64, 1_700_000_000_000, -1_000] {
+            let text = format_epoch_ms(millis);
+            let bytes = text.as_bytes();
+            assert_eq!(bytes.len(), 16, "{text}");
+            assert!(
+                bytes
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| if matches!(i, 4 | 7) {
+                        *b == b'-'
+                    } else if i == 10 {
+                        *b == b' '
+                    } else if i == 13 {
+                        *b == b':'
+                    } else {
+                        b.is_ascii_digit()
+                    }),
+                "{text}"
+            );
+        }
+        assert_eq!(format_epoch_ms(i64::MAX), "---");
     }
 
     #[test]
@@ -1007,6 +1068,81 @@ mod tests {
              Channels:     0\n  \
              Bitrate:      ---"
         );
+    }
+
+    #[test]
+    fn history_table_matches_the_cpp_widths() {
+        let entry = HistoryEntry {
+            id: 1,
+            track_id: 1,
+            started_at: 1_700_000_000_000,
+            completed_at: 1_700_000_060_000,
+            position_ms: 12_000,
+            completion_pct: 60.0,
+            queue_id: 1,
+            title: "Title".to_string(),
+            artist: "Artist".to_string(),
+            path: "D:/music/one.wav".to_string(),
+            duration: 20.0,
+        };
+        let text = render_payload(&payload(Reply::History(vec![entry])), 0, false);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "History (1 entries):");
+        assert_eq!(
+            lines[1],
+            format!(
+                "  #  {:<20}  {:<40} {:<40} {:>10} {:>8}",
+                "Date", "Artist", "Title", "Pos", "Dur"
+            )
+        );
+        // started_at renders through the same "%Y-%m-%d %H:%M" local text the C++
+        // strftime produces; the columns around it are pinned exactly here.
+        assert_eq!(
+            lines[2],
+            format!(
+                "  0  {:<20}  {:<40} {:<40} {:>10} {:>8}",
+                format_epoch_ms(1_700_000_000_000_i64),
+                "Artist",
+                "Title",
+                "00:12",
+                "00:20"
+            )
+        );
+    }
+
+    #[test]
+    fn bookmark_table_matches_the_cpp_widths() {
+        let bookmark = Bookmark {
+            id: 3,
+            track_id: 12,
+            position_ms: 90_000,
+            note: "A note longer than forty characters for truncation".to_string(),
+            created: 1,
+        };
+        let text = render_payload(&payload(Reply::Bookmarks(vec![bookmark])), 0, false);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Bookmarks (1):");
+        // The expectations restate the C++ format specs — `{:>4} {:>6} {:>10}`
+        // for the header, `{:4} {:>6} {:>10}` for rows, two spaces apart — so a
+        // width change on either side trips here.
+        assert_eq!(
+            lines[1],
+            format!("{:>4}  {:>6}  {:>10}  {}", "ID", "Track", "Pos", "Note")
+        );
+        assert_eq!(
+            lines[2],
+            format!(
+                "{:4}  {:>6}  {:>10}  {}",
+                3,
+                12,
+                "01:30",
+                truncate_field(&bookmark_note(), 40)
+            )
+        );
+    }
+
+    fn bookmark_note() -> String {
+        "A note longer than forty characters for truncation".to_string()
     }
 
     #[test]

@@ -795,6 +795,69 @@ impl App {
         }
     }
 
+    pub fn history_list(&self, limit: i32) -> Result<Outcome> {
+        self.confirm(&Command::HistoryList { limit: Some(limit) }, None)
+    }
+
+    pub fn history_clear(&self) -> Result<Outcome> {
+        self.confirm(&Command::HistoryClear, Some("History cleared".to_string()))
+    }
+
+    /// `App::bookmarkAdd`: an omitted time means the current position, which
+    /// costs a status round trip before the write.
+    pub fn bookmark_add(
+        &self,
+        position: Option<f64>,
+        note: &str,
+        track: Option<i64>,
+    ) -> Result<Outcome> {
+        let mut pos = match position {
+            Some(pos) => pos,
+            None => self
+                .send(&Command::StatusReq)?
+                .status()
+                .map(|status| status.pos)
+                .ok_or_else(|| Error::new(StatusCode::State, "status unavailable"))?,
+        };
+        if pos < 0.0 {
+            pos = 0.0;
+        }
+        let payload = self.send(&Command::BookmarkAdd {
+            position_ms: (pos * 1000.0).round() as i64,
+            note: note.to_string(),
+            track_id: track,
+        })?;
+        Ok(Outcome::ok(
+            Some(payload),
+            Some(format!("Bookmark added at {}", format_clock(pos))),
+        ))
+    }
+
+    pub fn bookmark_list(&self, track: Option<i64>) -> Result<Outcome> {
+        self.confirm(&Command::BookmarkList { track_id: track }, None)
+    }
+
+    pub fn bookmark_remove(&self, id: i64) -> Result<Outcome> {
+        self.confirm(
+            &Command::BookmarkRemove { id },
+            Some(format!("Bookmark {id} removed")),
+        )
+    }
+
+    /// `App::bookmarkGoto`: the daemon answers with the new status, which the
+    /// shell reports as a resume line rather than as a status table.
+    pub fn bookmark_goto(&self, id: i64) -> Result<Outcome> {
+        let payload = self.send(&Command::BookmarkGoto { id })?;
+        let line = payload.status().map(|status| {
+            format!(
+                "Resuming {} from {}",
+                track_who(status),
+                format_clock(status.pos)
+            )
+        });
+        Ok(Outcome::ok(Some(payload), line))
+    }
+
     pub fn playlist_list(&self) -> Result<Outcome> {
         self.confirm(&Command::PlaylistList, None)
     }

@@ -28,8 +28,8 @@ use clap::{CommandFactory, Parser};
 use crate::app::App;
 use crate::batch::BatchReport;
 use crate::cli::{
-    Cli, Command, ConfigCommand, DeviceCommand, LibraryCommand, PlaylistCommand, QueueCommand,
-    StatusArgs, TagCommand, TrackCommand,
+    BookmarkCommand, Cli, Command, ConfigCommand, DeviceCommand, HistoryCommand, LibraryCommand,
+    PlaylistCommand, QueueCommand, StatusArgs, TagCommand, TrackCommand,
 };
 use crate::error::{Error, Result};
 use crate::ipc::Reply;
@@ -180,6 +180,14 @@ fn dispatch(app: &App, command: Command) -> i32 {
             Some(command) => dispatch_track(app, command),
             None => print_group_help("track"),
         },
+        Command::History { command } => match command.as_ref() {
+            Some(command) => dispatch_history(app, command),
+            None => print_group_help("history"),
+        },
+        Command::Bookmark { command } => match command {
+            Some(command) => dispatch_bookmark(app, command),
+            None => print_group_help("bookmark"),
+        },
     }
 }
 
@@ -250,6 +258,17 @@ fn is_mutating(command: &Command) -> bool {
             Some(TagCommand::Edit { .. } | TagCommand::Batch { .. })
         ),
         Command::Track { command } => matches!(command, Some(TrackCommand::Rate { .. })),
+        Command::History { command } => {
+            matches!(command, Some(HistoryCommand::Clear { .. }))
+        }
+        Command::Bookmark { command } => matches!(
+            command,
+            Some(
+                BookmarkCommand::Add { .. }
+                    | BookmarkCommand::Remove { .. }
+                    | BookmarkCommand::Goto { .. }
+            )
+        ),
         _ => false,
     }
 }
@@ -476,6 +495,46 @@ fn dispatch_tag(app: &App, command: TagCommand) -> i32 {
 fn dispatch_track(app: &App, command: TrackCommand) -> i32 {
     match command {
         TrackCommand::Rate { id, rating, json } => render(app.track_rate(&id, rating), json),
+    }
+}
+
+fn dispatch_history(app: &App, command: &HistoryCommand) -> i32 {
+    match *command {
+        HistoryCommand::List { limit, json } => render(app.history_list(limit), json),
+        HistoryCommand::Clear { json } => render(app.history_clear(), json),
+    }
+}
+
+fn dispatch_bookmark(app: &App, command: BookmarkCommand) -> i32 {
+    match command {
+        BookmarkCommand::Add {
+            time,
+            note,
+            track,
+            json,
+        } => {
+            let position = match time.as_deref() {
+                None | Some("") => None,
+                Some(text) => match parse::parse_time(text) {
+                    Ok(seconds) => Some(seconds),
+                    Err(message) => {
+                        eprintln!(
+                            "bookmark add: '{text}': {message} (expected mm:ss, hh:mm:ss, or seconds)"
+                        );
+                        return EXIT_USAGE;
+                    }
+                },
+            };
+            render(
+                app.bookmark_add(position, &note, (track > 0).then_some(track)),
+                json,
+            )
+        }
+        BookmarkCommand::List { track, json } => {
+            render(app.bookmark_list((track > 0).then_some(track)), json)
+        }
+        BookmarkCommand::Remove { id, json } => render(app.bookmark_remove(id), json),
+        BookmarkCommand::Goto { id, json } => render(app.bookmark_goto(id), json),
     }
 }
 

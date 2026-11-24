@@ -140,6 +140,16 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<TrackCommand>,
     },
+    /// Playback history operations
+    History {
+        #[command(subcommand)]
+        command: Option<HistoryCommand>,
+    },
+    /// Bookmark operations
+    Bookmark {
+        #[command(subcommand)]
+        command: Option<BookmarkCommand>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -584,6 +594,63 @@ pub enum TrackCommand {
         /// Rating (0-5)
         #[arg(default_value_t = 0, value_parser = clap::value_parser!(i32).range(0..=5))]
         rating: i32,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCommand {
+    /// List playback history
+    List {
+        /// Limit entries
+        #[arg(long, default_value_t = 50)]
+        limit: i32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Clear playback history
+    Clear {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BookmarkCommand {
+    /// Add bookmark at a position
+    Add {
+        /// mm:ss or seconds (default: current position)
+        #[arg(allow_negative_numbers = true)]
+        time: Option<String>,
+        /// Bookmark note
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Track id (default: current track)
+        #[arg(long, default_value_t = 0)]
+        track: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List bookmarks
+    List {
+        /// Track id (default: current track)
+        #[arg(long, default_value_t = 0)]
+        track: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a bookmark
+    Remove {
+        /// Bookmark id
+        id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Play and seek to a bookmark
+    Goto {
+        /// Bookmark id
+        id: i64,
         #[arg(long)]
         json: bool,
     },

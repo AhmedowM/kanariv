@@ -66,9 +66,10 @@ Implemented (parity with the C++ shell's slice):
 | Playlist | `playlist list`, `playlist tracks`, `playlist create`, `playlist add`, `playlist load`, `playlist save`, `playlist delete`, `playlist rename`, `playlist export`, `playlist import` |
 | Library | `library scan`, `library analyze`, `library search`, `library stats`, `library add`, `library remove`, `library list`, `library favorites`, `library maintenance` |
 | Tags | `tag edit`, `tag get` (record, single field, cover art to a file), `tag batch`, `track rate` |
+| History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
 
-Not implemented yet (the C++ CLI still owns these): `history`,
-`lyrics`, `preview`, direct-path play, `status --watch`,
+Not implemented yet (the C++ CLI still owns these): `lyrics`,
+`preview`, direct-path play, `status --watch`,
 `--daemon` hosting.
 
 `status --watch` exits with a clear error instead of polling; a status-stream
@@ -225,11 +226,14 @@ the generic UTF-8 database path rendered as 16 hex digits
 ## Notes
 
 - Exit codes match the C++ shell: `106` invalid argument, `109` not found,
-  `105` daemon not running / bad state, `1` other runtime errors, and `1` for
-  argument-parse failures.
+  `105` daemon not running / bad state, `1` other runtime errors, and `2`
+  (`exitUsage`) for rejected parses and hand-written grammar checks.
 - Human output mirrors `cli/src/shell/output_formatter.cpp`; `--json` re-encodes
   the same IPC result payload.
-- `info` renders `last_played` in UTC; the C++ formatter uses local time.
+- Epoch dates (`history` rows, `info`'s `last_played`) render in the machine's
+  local zone through `chrono`, whose `"%Y-%m-%d %H:%M"` is the same pattern the
+  C++ formatter hands to `strftime`. It is a `kanariv-cli` dependency only, with
+  default features off, and adds just `num-traits` and `windows-link` to the tree.
 - `version` reports Rust build provenance in the C++ label layout; the values
   naturally differ (compiler/std/runtime).
 
