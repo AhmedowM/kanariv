@@ -13,7 +13,8 @@ use clap::{Args, Parser, Subcommand};
     bin_name = "kanariv",
     about = "kanariv - terminal player (Rust experimental CLI)",
     disable_version_flag = true,
-    subcommand_help_heading = "SUBCOMMANDS"
+    subcommand_help_heading = "SUBCOMMANDS",
+    trailing_var_arg = true
 )]
 pub struct Cli {
     /// Config file
@@ -28,6 +29,12 @@ pub struct Cli {
     /// Print the version and exit
     #[arg(long = "version", action = clap::ArgAction::SetTrue, global = true)]
     pub version: bool,
+    /// Keep the direct-play queue (default: temporary)
+    #[arg(long)]
+    pub save: bool,
+    /// Direct play: files, folders or globs. Takes no subcommand.
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -709,6 +716,21 @@ pub enum LyricsCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_paths_and_a_subcommand_are_separate_groups() {
+        // `trailing_var_arg` collects everything after the first bare token, so
+        // a subcommand has to come first; the shell then rejects the pairing.
+        let cli = Cli::try_parse_from(["kanariv", "--save", "a.wav", "b.wav"]).expect("parse");
+        assert!(cli.save);
+        assert_eq!(cli.paths, ["a.wav", "b.wav"]);
+        assert!(cli.command.is_none());
+
+        let cli = Cli::try_parse_from(["kanariv", "play"]).expect("parse");
+        assert!(!cli.save);
+        assert!(cli.paths.is_empty());
+        assert!(matches!(cli.command, Some(Command::Play { .. })));
+    }
 
     #[test]
     fn playlist_add_takes_repeatable_ids_and_paths() {

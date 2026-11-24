@@ -58,7 +58,7 @@ Implemented (parity with the C++ shell's slice):
 | Group | Commands |
 | --- | --- |
 | Lifecycle | `start [--foreground]`, `shutdown` |
-| Transport | `play`, `pause`, `resume`, `restart`, `stop`, `next`, `prev`, `seek` |
+| Transport | `play`, `pause`, `resume`, `restart`, `stop`, `next`, `prev`, `seek`, direct play (`kanariv PATH... [--save]`) |
 | Reporting | `status`, `status --watch` / `--follow`, `info`, `volume`, `version` |
 | Queue | `queue list`, `queue queues`, `queue tracks`, `queue switch`, `queue create`, `queue delete`, `queue clear`, `queue shuffle`, `queue repeat` |
 | Config | `config get`, `config set`, `config list`, `config export`, `config import`, `config reset` |
@@ -69,8 +69,11 @@ Implemented (parity with the C++ shell's slice):
 | History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
 | Lyrics | `lyrics set` (text or `--file`), `lyrics get` (record, `--out` to a file, `--live` streamed), `lyrics remove` |
 
-Not implemented yet (the C++ CLI still owns these): `preview`,
-direct-path play, `--daemon` hosting.
+Not implemented: `preview` and `--daemon` hosting. Neither is CLI work.
+`App::previewFile` opens a local `player::Player` and blocks on it
+(`src/app/preview.cpp`), so it belongs to the media phase; `--daemon` runs the
+Service in-process (`cli/src/shell/shell.cpp`), so it belongs to the daemon
+phase. Both keep working through the C++ binary until then.
 
 ## Streams
 
@@ -258,4 +261,7 @@ Known output differences (content-equivalent):
   part of the wire contract.
 - Malformed invocations: clap and CLI11 word their parse errors differently.
   The process status matches: rejected parses and hand-written grammar checks
-  exit 2 (`exitUsage`), help and version exit 0.
+  exit 2 (`exitUsage`), help and version exit 0. Direct play is the one place
+  the grammar is hand-written on both sides, and it agrees: `PATH...` and
+  `--save` take no subcommand, `--save` alone needs a `PATH`, a glob or folder
+  that matches nothing warns, and a path that does not exist fails the run.

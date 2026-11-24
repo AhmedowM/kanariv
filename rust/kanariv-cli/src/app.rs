@@ -77,6 +77,24 @@ impl App {
         ))
     }
 
+    /// `App::playFiles`: the queue the daemon just built answers as a status, and
+    /// says whether it survives the session.
+    pub fn play_files(&self, files: &[String], save: bool) -> Result<Outcome> {
+        let payload = self.send_play(&Command::PlayFiles {
+            paths: files.to_vec(),
+            save,
+        })?;
+        let line = payload.status().map(|status| {
+            let who = track_who(status);
+            if save {
+                format!("Playing {who}")
+            } else {
+                format!("Playing {who} (temporary queue)")
+            }
+        });
+        Ok(Outcome::confirm(payload, line))
+    }
+
     pub fn play(&self) -> Result<Outcome> {
         let (was_paused, was_stopped, prior_pos, prior_track) = match self.send(&Command::StatusReq)
         {

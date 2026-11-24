@@ -70,6 +70,8 @@ fn run() -> i32 {
         log_level,
         device,
         version: show_version,
+        save,
+        paths,
         command,
     } = cli;
 
@@ -78,15 +80,21 @@ fn run() -> i32 {
         return 0;
     }
 
-    let Some(command) = command else {
-        return print_root_help();
-    };
+    // `runDirectPlay` is first in the C++ dispatch order, so bare paths and
+    // `--save` outrank any subcommand rather than falling through to it.
+    let direct = !paths.is_empty() || save;
+    if direct && command.is_some() {
+        eprintln!("paths and --save take no subcommand");
+        return EXIT_USAGE;
+    }
 
     // `version` runs before config loading so it works from any directory.
-    let command = match command {
-        Command::Version { json } => return version::render(json),
-        other => other,
-    };
+    if let Some(Command::Version { json }) = command {
+        return version::render(json);
+    }
+    if command.is_none() && !direct {
+        return print_root_help();
+    }
 
     if let Some(level) = log_level.as_deref() {
         if !config::is_valid_log_level(level) {
@@ -103,10 +111,18 @@ fn run() -> i32 {
     // absent after loading (a corrupt file counts as present). Defaults are
     // persisted only by mutating commands, never by `status`/`config get`.
     let config_missing = !cfg.config_path.exists();
-    let persist_defaults = config_missing && is_mutating(&command);
+    let persist_defaults = config_missing
+        && match &command {
+            Some(command) => is_mutating(command),
+            // `isMutating` counts bare paths and `--save`.
+            None => direct,
+        };
 
     let app = App::new(cfg);
-    let code = dispatch(&app, command);
+    let code = match command {
+        Some(command) => dispatch(&app, command),
+        None => direct_play(&app, &paths, save),
+    };
 
     // PersistDefaultsGuard equivalent: runs after the command, and a write
     // failure only warns, exactly like the C++ guard's destructor.
@@ -281,6 +297,34 @@ fn is_mutating(command: &Command) -> bool {
         ),
         _ => false,
     }
+}
+
+/// `detail::runDirectPlay`: expand each token the way `library add` does, report
+/// what missed, and only then ask the daemon to play the list. A glob or folder
+/// that matches nothing is a warning; a path that does not exist fails the run.
+fn direct_play(app: &App, paths: &[String], save: bool) -> i32 {
+    if paths.is_empty() {
+        eprintln!("need a PATH (audio file, folder, or glob)");
+        return EXIT_USAGE;
+    }
+    let mut files = Vec::new();
+    let mut unmatched = Vec::new();
+    for token in paths {
+        crate::paths::expand_add_token(token, false, &mut files, &mut unmatched);
+    }
+    let mut hard_fail = false;
+    for token in &unmatched {
+        if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
+            eprintln!("No files matched: {token}");
+        } else {
+            eprintln!("no such file: {token}");
+            hard_fail = true;
+        }
+    }
+    if files.is_empty() {
+        return i32::from(hard_fail);
+    }
+    render(app.play_files(&files, save), false)
 }
 
 fn status(app: &App, args: &StatusArgs) -> i32 {
