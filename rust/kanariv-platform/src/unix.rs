@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -144,4 +145,52 @@ impl Drop for Listener {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
+}
+
+/// The daemon's single-instance lock: `open` plus `flock(LOCK_EX | LOCK_NB)`.
+///
+/// Held for the process lifetime like `IpcServer`'s file descriptor, so a crashed
+/// daemon releases it with the kernel instead of leaving a stale name that would
+/// block the next start.
+pub struct FileLock {
+    file: fs::File,
+}
+
+impl FileLock {
+    /// Takes the exclusive lock.
+    ///
+    /// # Errors
+    /// `WouldBlock` when another daemon holds it, otherwise the OS error from
+    /// `open`.
+    pub fn acquire(path: &Path) -> io::Result<Self> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        // SAFETY: the descriptor belongs to `file`, which outlives the call, and
+        // the nonblocking flag means `flock` returns rather than parks.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { file })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // Closing the descriptor releases the lock; the field exists only to keep
+        // it open for the daemon's lifetime, which is why the C++ removes the name
+        // before it lets the handle go.
+        let _ = &self.file;
+    }
+}
+
+/// `checkPidAlive`: signal 0 tests existence and permission without delivering.
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 sends nothing; the return value is the only effect read.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }

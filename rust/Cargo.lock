@@ -339,6 +339,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "kanariv-ipc",
+ "kanariv-service",
  "serde_json",
 ]
 
@@ -371,7 +372,18 @@ dependencies = [
 name = "kanariv-platform"
 version = "2.0.0"
 dependencies = [
+ "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "kanariv-service"
+version = "2.0.0"
+dependencies = [
+ "kanariv-db",
+ "kanariv-ipc",
+ "kanariv-platform",
+ "serde_json",
 ]
 
 [[package]]

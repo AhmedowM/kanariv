@@ -117,6 +117,13 @@ impl StopFlag {
         flag
     }
 
+    /// The flag itself, for a callee that polls it directly (the daemon's run
+    /// loop) rather than through the interruptible sleep below.
+    #[must_use]
+    pub fn shared(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
     /// `std::stop_token::stop_requested`
     #[must_use]
     pub fn requested(&self) -> bool {

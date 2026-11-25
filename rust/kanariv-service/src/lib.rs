@@ -1,0 +1,346 @@
+//! Daemon-side service state and command dispatch.
+//!
+//! The daemon is a library here and a mode of the `kanariv-rs` binary in
+//! production, which is how the C++ ships it too: `src/service` is its own
+//! component, and one executable hosts it (`kanariv --daemon`). Keeping the crate
+//! independent of path discovery means the CLI hands this code a resolved
+//! database, endpoint and configuration rather than both sides deriving them.
+//!
+//! Ported so far: the single-instance rules, the lifecycle file contract, the status
+//! snapshot with its change counter and `StatusWait`, the raw config store, and
+//! volume. Playback mutations, every database-backed read, and the device and media
+//! layers are still missing, and answer with the same `State` error the C++ uses for
+//! a storage-less service.
+//!
+//! Playback here is state-only: the playhead advances on a wall clock exactly as the
+//! C++ engine computes it, with no audio device. The realtime thread is the rewrite's
+//! remaining boundary and arrives with the media phase.
+
+#![forbid(unsafe_code)]
+
+pub mod config;
+pub mod dispatch;
+pub mod state;
+pub mod wire;
+
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use kanariv_ipc::{Connection, Server, StatusCode, WireError};
+use kanariv_platform::{pid_alive, Endpoint, FileLock};
+
+pub use dispatch::Daemon;
+pub use state::Playback;
+
+/// The poll interval of `Service::run`'s wait loop.
+const RUN_POLL: Duration = Duration::from_millis(50);
+
+/// Everything the daemon needs that the CLI has already resolved.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The library database, which is also what the endpoint name is keyed on.
+    pub db_path: PathBuf,
+    /// `\\.\pipe\kanariv-<endpoint>` on Windows, a socket path elsewhere.
+    pub socket_path: String,
+    pub pid_path: PathBuf,
+    pub lock_path: PathBuf,
+    pub config_path: PathBuf,
+    /// The same string `kanariv::version::version()` reports, because `status`
+    /// prints it and a transcript diff notices.
+    pub version: String,
+    /// The configured volume the transport starts at.
+    pub initial_volume: f32,
+}
+
+/// Starts the listener, serves until asked to stop, and tears the lifecycle files
+/// down in the C++'s order.
+///
+/// `stop` is the process signal flag the CLI installs; the `Shutdown` command sets
+/// the daemon's own request flag, and either one ends the run loop.
+///
+/// # Errors
+/// `AlreadyExists` when another daemon holds the endpoint, `State`/`Io` when the
+/// listener cannot start.
+pub fn run(options: Options, stop: &AtomicBool) -> Result<(), WireError> {
+    acquire_single_instance(&options)?;
+    let daemon = Arc::new(Daemon::new(options));
+    if let Some(parent) = daemon
+        .options()
+        .pid_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent).map_err(|err| io_wire("endpoint directory", err))?;
+    }
+
+    let server = Server::start(
+        &Endpoint::new(daemon.options().socket_path.as_str()),
+        Arc::clone(&daemon) as _,
+    )
+    .map_err(|err| io_wire("listen", err))?;
+    write_pid(&daemon.options().pid_path)?;
+
+    while !stop.load(Ordering::Acquire)
+        && !daemon.state().shutdown_requested.load(Ordering::Acquire)
+    {
+        std::thread::sleep(RUN_POLL);
+    }
+    // Everything a racing starter observes must already be released by the time this
+    // returns, which is why teardown runs here rather than in a destructor.
+    teardown(daemon.options(), daemon.state(), server);
+    Ok(())
+}
+
+/// `Service::create`'s three gates, in order: the lock is the real one, then a live
+/// pid, then a live endpoint.
+fn acquire_single_instance(options: &Options) -> Result<(), WireError> {
+    let taken = |reason: &str| {
+        WireError::new(
+            StatusCode::AlreadyExists,
+            format!("service already running ({reason})"),
+        )
+    };
+    let lock = FileLock::acquire(&options.lock_path).map_err(|_| taken("lock held"))?;
+    // The lock must outlive this function, and nothing else may hold it, so the
+    // only way to keep it is to leak it into the process lifetime.
+    std::mem::forget(lock);
+
+    if let Some(pid) = read_pid(&options.pid_path) {
+        if pid_alive(pid) {
+            return Err(taken("pid alive"));
+        }
+        let _ = fs::remove_file(&options.pid_path);
+    }
+
+    if Connection::connect(&options.socket_path).is_ok() {
+        let reason = if cfg!(windows) {
+            "pipe alive"
+        } else {
+            "socket alive"
+        };
+        return Err(taken(reason));
+    }
+    #[cfg(unix)]
+    if !options.socket_path.starts_with(r"\\") {
+        let _ = fs::remove_file(&options.socket_path);
+    }
+    Ok(())
+}
+
+fn write_pid(path: &Path) -> Result<(), WireError> {
+    let mut file = fs::File::create(path).map_err(|err| io_wire("cannot write pid file", err))?;
+    // Decimal pid and a newline, nothing else: the CLI parses it with `>> pid`.
+    file.write_all(format!("{}\n", std::process::id()).as_bytes())
+        .map_err(|err| io_wire("cannot write pid file", err))?;
+    Ok(())
+}
+
+/// `pidFileAlive`'s conservative read: an unreadable or malformed file is treated
+/// as a live pid rather than as stale.
+fn read_pid(path: &Path) -> Option<u32> {
+    match fs::read_to_string(path) {
+        Ok(text) => text.trim().parse::<u32>().ok(),
+        Err(err) if err.kind() == ErrorKind::NotFound => None,
+        Err(_) => Some(u32::MAX),
+    }
+}
+
+fn teardown(options: &Options, state: &state::State, mut server: Server) {
+    // First the flag, so any command already queued answers the shutdown state,
+    // then the joins, then the names.
+    state
+        .shutting_down
+        .store(true, std::sync::atomic::Ordering::Release);
+    server.shutdown();
+    let _ = fs::remove_file(&options.pid_path);
+    #[cfg(unix)]
+    if !options.socket_path.starts_with(r"\\") {
+        let _ = fs::remove_file(&options.socket_path);
+    }
+    // The C++ removes the lock name while still holding the handle. On Windows that
+    // remove fails and an empty `.lock` lingers, which is harmless: the handle is
+    // the lock, not the name.
+    let _ = fs::remove_file(&options.lock_path);
+}
+
+fn io_wire(what: &str, err: impl std::fmt::Display) -> WireError {
+    WireError::new(StatusCode::Io, format!("{what}: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kanariv_ipc::{parse_reply, Command, Dispatch, Reply, Service};
+
+    fn options(tag: &str) -> Options {
+        let root =
+            std::env::temp_dir().join(format!("kanariv-service-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+        Options {
+            db_path: root.join("library.db"),
+            socket_path: test_endpoint(tag),
+            pid_path: root.join("kanariv-test.pid"),
+            lock_path: root.join("kanariv-test.lock"),
+            config_path: root.join("config.json"),
+            version: "2.0.0".to_string(),
+            initial_volume: 1.0,
+        }
+    }
+
+    #[cfg(windows)]
+    fn test_endpoint(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\kanariv-service-test-{tag}-{}",
+            std::process::id()
+        )
+    }
+
+    #[cfg(unix)]
+    fn test_endpoint(tag: &str) -> String {
+        std::env::temp_dir()
+            .join(format!(
+                "kanariv-service-test-{tag}-{}.sock",
+                std::process::id()
+            ))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    trait QueueProbe {
+        fn dispatch_queue(&self) -> Dispatch;
+    }
+
+    impl QueueProbe for Daemon {
+        fn dispatch_queue(&self) -> Dispatch {
+            kanariv_ipc::Service::dispatch(
+                self,
+                &Command::QueueList {
+                    order: String::new(),
+                },
+            )
+        }
+    }
+
+    fn ask(path: &str, command: &Command) -> Reply {
+        let mut connection = Connection::connect(path).expect("connect");
+        let envelope = kanariv_ipc::encode_request(1, command).expect("encode");
+        connection
+            .send_bytes(
+                &kanariv_ipc::encode(&serde_json::to_vec(&envelope).expect("dump")).expect("frame"),
+            )
+            .expect("send");
+        let reply = connection.recv_bytes().expect("recv");
+        parse_reply(&reply).expect("reply").reply
+    }
+
+    /// A daemon that answers `status` the way a storage-less C++ one does, which is
+    /// the shape `kanariv start` waits for.
+    #[test]
+    fn a_started_daemon_answers_status_and_shuts_down_cleanly() {
+        let opts = options("status");
+        let socket = opts.socket_path.clone();
+        let pid_path = opts.pid_path.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let runner_stop = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || run(opts, &runner_stop));
+
+        let mut reachable = false;
+        for _ in 0..100 {
+            if Connection::connect(&socket).is_ok() {
+                reachable = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(reachable, "the listener must come up");
+
+        match ask(&socket, &Command::StatusReq) {
+            Reply::Status(status) => {
+                assert_eq!(status.state, kanariv_ipc::PlaybackState::Stopped);
+                assert_eq!(status.version, "2.0.0");
+                assert!(status.pos.abs() < f64::EPSILON);
+                assert!(status.title.is_empty());
+                assert_eq!(status.transition, "");
+            }
+            other => panic!("expected a status, got {other:?}"),
+        }
+
+        let pid_text = fs::read_to_string(&pid_path).expect("pid file");
+        assert_eq!(pid_text.trim(), std::process::id().to_string());
+
+        // The `Shutdown` command ends the run loop on its own, no signal needed.
+        ask(&socket, &Command::Shutdown);
+        handle.join().expect("run returns").expect("clean exit");
+        assert!(
+            Connection::connect(&socket).is_err(),
+            "the endpoint must be released"
+        );
+        assert!(!pid_path.exists(), "the pid file is removed on teardown");
+        assert!(!stop.load(Ordering::Acquire));
+    }
+
+    /// The storage-less gate: a command outside `commandRunsWithoutDatabase` gets the
+    /// C++'s own message, so a client's wording does not change with the transport.
+    #[test]
+    fn a_database_command_answers_the_storage_error() {
+        let opts = options("gate");
+        let socket = opts.socket_path.clone();
+        let daemon = Daemon::new(opts);
+        let err = daemon
+            .dispatch_queue()
+            .expect_err("queue list needs a database");
+        assert_eq!(err.code, StatusCode::State);
+        assert_eq!(
+            err.message,
+            "database unavailable: command requires a database"
+        );
+        let _ = socket;
+    }
+
+    #[test]
+    fn config_reads_and_writes_go_through_the_resolved_file() {
+        let opts = options("config");
+        let socket = opts.socket_path.clone();
+        fs::write(&opts.config_path, r#"{"theme":"dark","volume":0.8}"#).expect("seed");
+        let daemon = Daemon::new(opts);
+        let value = |key: &str| match daemon
+            .dispatch(&Command::ConfigGet {
+                key: key.to_string(),
+            })
+            .expect("config value")
+        {
+            serde_json::Value::Object(map) => map["value"].as_str().unwrap_or("?").to_string(),
+            other => other.to_string(),
+        };
+        assert_eq!(value("theme"), "dark");
+        assert_eq!(value("volume"), "0.8");
+
+        daemon
+            .dispatch(&Command::ConfigSet {
+                key: "theme".to_string(),
+                value: "light".to_string(),
+            })
+            .expect("set");
+        assert_eq!(value("theme"), "light");
+        let _ = socket;
+    }
+
+    /// A `StatusWait` that times out still answers with a successful snapshot, which
+    /// is what `status --watch` relies on.
+    #[test]
+    fn a_status_wait_timeout_is_a_plain_snapshot() {
+        let opts = options("wait");
+        let daemon = Daemon::new(opts);
+        let started = std::time::Instant::now();
+        let reply = daemon
+            .dispatch(&Command::StatusWait { timeout_ms: 150 })
+            .expect("wait answers");
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        assert_eq!(reply["type"], serde_json::json!("Status"));
+    }
+}

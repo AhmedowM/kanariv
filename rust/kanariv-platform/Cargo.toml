@@ -8,6 +8,9 @@ description = "OS-facing IPC listeners; the only crate in kanariv that calls pla
 
 [dependencies]
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # Feature set per symbol, not per module: `CreateNamedPipeW` is gated on
 # Win32_Storage_FileSystem because its mode parameter type lives there, and the
@@ -19,6 +22,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Pipes",
+    "Win32_System_Threading",
 ] }
 
 # Deliberately not `[lints] workspace = true`. Cargo refuses a package that

@@ -142,6 +142,14 @@ pub fn socket_path_for(db_path: &Path) -> String {
     }
 }
 
+/// `lockPathFor`: same endpoint id as the socket, `.lock` suffix. The lock is the
+/// open handle, not the name, so a crash releases it and the file may linger empty.
+#[must_use]
+pub fn lock_path_for(db_path: &Path) -> PathBuf {
+    let id = endpoint_id_for_db(&generic_string(db_path));
+    base_dir_for_socket().join(format!("kanariv-{id}.lock"))
+}
+
 #[must_use]
 pub fn pid_path_for(db_path: &Path) -> PathBuf {
     let id = endpoint_id_for_db(&generic_string(db_path));

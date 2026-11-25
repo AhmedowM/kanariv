@@ -112,6 +112,38 @@ pub fn shutdown(config: &Config) -> Outcome {
     Outcome::ok(None, Some("daemon stopped".to_string()))
 }
 
+/// `App::Impl::runForeground`: host the service in this process. Reached by
+/// `kanariv-rs --daemon --foreground`, which is also what `start` spawns.
+///
+/// The default `start` path still targets the C++ binary until dispatch covers
+/// the command set, so this is opt-in through `KANARIV_DAEMON_BIN`.
+pub fn host(config: &Config) -> i32 {
+    use crate::live::StopFlag;
+
+    let options = kanariv_service::Options {
+        db_path: config.db_path.clone(),
+        socket_path: config.socket_path.clone(),
+        pid_path: config::pid_path_for(&config.db_path),
+        lock_path: config::lock_path_for(&config.db_path),
+        config_path: config.config_path.clone(),
+        version: crate::version::FULL.to_string(),
+        initial_volume: 1.0,
+    };
+    println!(
+        "starting daemon foreground at {} db={}",
+        options.socket_path,
+        options.db_path.display()
+    );
+    let stop = StopFlag::install();
+    match kanariv_service::run(options, &stop.shared()) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("daemon error: {}", err.message);
+            1
+        }
+    }
+}
+
 fn run_foreground(config: &Config) -> Result<Outcome> {
     let binary = daemon_binary()?;
     let status = Command::new(&binary)

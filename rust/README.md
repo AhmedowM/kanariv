@@ -6,19 +6,22 @@ output, file tags and persistence. The C++ tree is the reference implementation
 every Rust layer is validated against, not a permanent partner.
 
 Work is sequenced from the edges inward so each step has a live oracle. Today
-that is three layers plus a pilot:
+that is four layers plus a pilot:
 
 1. `kanariv-ipc` — a reusable, FFI-free codec and transport for the existing
    IPC wire. It models all 69 commands and all 28 result kinds key-for-key
    against `src/ipc/command_json.cpp` / `src/ipc/result_json.cpp`, with a
-   hardened frame parser and mutation tests. The server side lands with the
-   daemon phase.
-2. `kanariv-cli` (binary `kanariv-rs`) — the Rust frontend, currently at CLI
-   parity with the C++ shell while it talks to the C++ daemon over that wire.
-3. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
+   hardened frame parser and mutation tests.
+2. `kanariv-platform` — the OS half of that transport: named pipes and Unix
+   sockets, file locks, pid liveness, deadline-aware transfers.
+3. `kanariv-cli` (binary `kanariv-rs`) — the Rust frontend at CLI parity with the
+   C++ shell, and the host of the Rust daemon (`--daemon --foreground`).
+4. `kanariv-service` — the daemon: the single-instance rule, the lifecycle files,
+   and the dispatch subset that answers without a database or an audio device.
+5. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
    (schema, FTS5 search, queue positioning, playlists, history, bookmarks,
    lyrics), promoted during the DB phase.
-4. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
+6. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
    standalone C++ parity executable. It measured cross-language cost and is a
    pilot, not the daemon's persistence path.
 
@@ -31,7 +34,7 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (ipc + platform + cli + db + db-ffi)
+  Cargo.toml          # workspace (ipc + platform + cli + service + db + db-ffi)
   kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
@@ -50,6 +53,12 @@ rust/
     src/store.rs      # CRUD, 3-stage search, queue gaps, history, playlists
     tests/schema_parity.rs  # compares SCHEMA against src/db/migration.cpp
     tests/store.rs          # behavior tests (17 total across both files)
+  kanariv-service/    # the daemon: lifecycle, state, storage-less dispatch
+    src/lib.rs        # run(): single-instance gate, pid/socket, teardown order
+    src/state.rs      # Playback behind one lock, status_seq and its condvar
+    src/dispatch.rs   # the C++ gate order, then the ported handlers
+    src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
+    src/wire.rs       # kanariv-db rows to the wire's records
   kanariv-db-ffi/     # read-only C ABI pilot (cdylib, not linked)
     include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
     src/lib.rs                # JSON-returning ABI + status mapping
@@ -257,6 +266,42 @@ holds workspace-wide; only the platform crate declares its own policy):
   keep-alive on one connection and the byte-exact envelope.
 - `start` spawns the C++ daemon: `KANARIV_DAEMON_BIN` when set, otherwise a
   `kanariv`/`kanariv.exe` sibling of the running executable.
+
+## The Rust daemon
+
+`kanariv-service` is the daemon half, hosted by `kanariv-rs --daemon
+--foreground` — a separate crate inside the same binary, which is how the C++
+ships it (`src/service` is a component, `kanariv` is the executable). The CLI
+resolves the paths and hands them in as `Options`, so nothing in the crate
+rediscovers a database or an endpoint.
+
+Ported and gated:
+
+- `Service::create`'s three gates in order — the flock/`CreateFile` lock, a live
+  pid file, a live endpoint — each with the C++'s own `AlreadyExists` wording,
+  and the teardown order that ends with the lock name removed while the handle
+  is still held (so Windows leaves an empty `.lock`, as the C++ does).
+- `dispatch`'s two gates in order: `shuttingDown_` answers `State "service is
+  shutting down"` before anything else, then `commandRunsWithoutDatabase`
+  decides whether a storage-less daemon answers at all.
+- The handlers that need no database: `Status`, `StatusWait` (parked on the
+  change counter, wake and timeout indistinguishable), `Shutdown`, `ConfigGet`,
+  `ConfigList`, `ConfigSet` with the raw store's JSON-or-string rule and the
+  `logLevel` canonicalization, and `VolumeSet` with the C++'s percent-on-the-wire
+  and restore-level bookkeeping. Reads never bump the sequence, which is what
+  keeps `status --watch` quiet.
+- The exit-time persist guard. `shell.cpp:164` builds it *before* the `--daemon`
+  return and `isMutating` counts `o.global.daemon`, so a host that started with
+  no config file writes the modeled snapshot on the way out — after teardown,
+  which drops raw keys another process added while it served. The harness
+  reproduces that, so the omission would be visible rather than theoretical.
+
+`build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
+the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
+transcript — status renders, `--json` payloads, config and volume replies, the
+config file while serving and after exit, the lifecycle file list — diffs empty.
+Playback, device and database-backed commands are not ported yet; the daemon
+answers `Unsupported` for those, and the gate leaves them out until C2b.
 
 The codec tests are the executable schema contract: golden JSON for every
 command, fixtures for every reply kind, and deterministic random/mutation

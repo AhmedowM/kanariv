@@ -70,6 +70,10 @@ fn run() -> i32 {
         log_level,
         device,
         version: show_version,
+        daemon,
+        // `--foreground` only means anything with `--daemon`, which never returns
+        // here; the C++ takes the same pair on its spawn line.
+        foreground: _,
         save,
         paths,
         command,
@@ -92,7 +96,9 @@ fn run() -> i32 {
     if let Some(Command::Version { json }) = command {
         return version::render(json);
     }
-    if command.is_none() && !direct {
+    // `--daemon` carries no subcommand, so it must be excused from the bare-invocation
+    // help rather than answered by it.
+    if command.is_none() && !direct && !daemon {
         return print_root_help();
     }
 
@@ -111,6 +117,16 @@ fn run() -> i32 {
     // absent after loading (a corrupt file counts as present). Defaults are
     // persisted only by mutating commands, never by `status`/`config get`.
     let config_missing = !cfg.config_path.exists();
+    // `shell.cpp:166` answers `--daemon` right after the config reload, before any
+    // command dispatch. The persist guard is built two lines earlier, at 164, and
+    // `isMutating` counts `o.global.daemon` itself -- so the host writes the modeled
+    // defaults on the way out, after the lifecycle teardown, which erases whatever
+    // the raw config store accumulated while it served.
+    if daemon {
+        let code = daemon::host(&cfg);
+        save_first_run_defaults(config_missing, &cfg);
+        return code;
+    }
     let persist_defaults = config_missing
         && match &command {
             Some(command) => is_mutating(command),

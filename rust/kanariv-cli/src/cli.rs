@@ -7,6 +7,10 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
+// The root options are the C++ `GlobalOptions` field for field, so the flags that
+// have no subcommand to hide in (`--version`, `--save`, `--daemon`, `--foreground`)
+// stay as the flat bools the parser was written against.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Parser)]
 #[command(
     name = "kanariv",
@@ -29,6 +33,13 @@ pub struct Cli {
     /// Print the version and exit
     #[arg(long = "version", action = clap::ArgAction::SetTrue, global = true)]
     pub version: bool,
+    /// Host the service in this process. The C++ daemon is this same shape: one
+    /// executable, `--daemon --foreground` is its daemon mode.
+    #[arg(long, hide = true, action = clap::ArgAction::SetTrue)]
+    pub daemon: bool,
+    /// Paired with `--daemon`; kept so the spawn line matches the C++ exactly.
+    #[arg(long, hide = true, action = clap::ArgAction::SetTrue)]
+    pub foreground: bool,
     /// Keep the direct-play queue (default: temporary)
     #[arg(long)]
     pub save: bool,

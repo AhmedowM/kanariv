@@ -21,6 +21,8 @@ mod unix;
 pub use unix::Listener;
 #[cfg(unix)]
 pub use unix::Stream;
+#[cfg(unix)]
+pub use unix::{pid_alive, FileLock};
 
 #[cfg(windows)]
 mod windows;
@@ -28,6 +30,8 @@ mod windows;
 pub use windows::Listener;
 #[cfg(windows)]
 pub use windows::Stream;
+#[cfg(windows)]
+pub use windows::{pid_alive, FileLock};
 
 /// A listening endpoint, named exactly as the daemon names it: a
 /// `\\.\pipe\...` path on Windows, a filesystem socket path elsewhere.

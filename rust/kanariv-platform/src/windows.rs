@@ -19,16 +19,20 @@ use crate::Endpoint;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-    ERROR_PIPE_NOT_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
-use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_ALWAYS, PIPE_ACCESS_DUPLEX, SYNCHRONIZE,
+};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
     SetNamedPipeHandleState, NAMED_PIPE_MODE, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
+use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
 
 /// `pipeSddl`: owner, built-in administrators and system get `GENERIC_ALL`; the
 /// implicit terminator denies everyone else.
@@ -369,6 +373,79 @@ fn create_instance(path: &str, security: &PipeSecurity) -> io::Result<HANDLE> {
 /// here are ASCII, so this matches the C++ byte-for-byte widening.
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// The daemon's single-instance lock: a file opened with no sharing at all, which
+/// is what `IpcServer` achieves with its Win32 handle.
+///
+/// The name is not the lock -- a second daemon fails to open it while the handle
+/// is alive -- and the C++ observes that removing the file while holding it leaves
+/// an empty name behind, which is harmless and mirrored by the daemon's teardown.
+pub struct FileLock {
+    handle: isize,
+}
+
+impl FileLock {
+    /// Takes the exclusive lock.
+    ///
+    /// # Errors
+    /// The OS error when another process holds the file; `std` cannot express
+    /// "no sharing" on `File`, hence the direct call.
+    pub fn acquire(path: &std::path::Path) -> io::Result<Self> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` outlives the call and is a valid null-UTF-16 path; the
+        // null security attributes mean "default", and share mode 0 is the whole
+        // point of the call.
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                std::ptr::null(),
+                OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            handle: handle as isize,
+        })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `CreateFileW` above and is closed once, by
+        // the `Drop` that owns it.
+        unsafe { CloseHandle(self.handle as HANDLE) };
+    }
+}
+
+/// `checkPidAlive`: a process the daemon cannot open, or one whose handle is
+/// already signalled, counts as gone -- the C++ treats an unopenable pid as stale
+/// and removes the pid file.
+#[must_use]
+pub fn pid_alive(pid: u32) -> bool {
+    // SAFETY: `OpenProcess` takes only a pid, and the handle is closed on every
+    // return path below.
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let state = WaitForSingleObject(handle, 0);
+        CloseHandle(handle);
+        state == WAIT_TIMEOUT
+    }
 }
 
 #[cfg(test)]
