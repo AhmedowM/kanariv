@@ -21,6 +21,7 @@ pub mod error;
 pub mod frame;
 pub mod model;
 pub mod reply;
+pub mod serialize;
 pub mod server;
 pub mod transport;
 
@@ -33,6 +34,7 @@ pub use model::{
     QueueEntry, RepeatMode, SourceRef, TagBatchEditEntryResult, TopEntity, Track,
 };
 pub use reply::{parse_reply, Payload, QueueAddItem, QueueRemoveItem, Reply, Status};
+pub use serialize::{result as serialize_result, status_json, track_json};
 pub use server::{Config as ServerConfig, Dispatch, Server, Service};
 pub use transport::Connection;
 

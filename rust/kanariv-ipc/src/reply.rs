@@ -31,6 +31,9 @@ pub struct Status {
     pub q_size: u64,
     pub q_idx: u64,
     pub version: String,
+    /// `"resumed"|"started"|"already_playing"`, empty when the daemon did not
+    /// transition anything; the wire omits the key entirely when empty.
+    pub transition: String,
 }
 
 impl Default for Status {
@@ -50,6 +53,7 @@ impl Default for Status {
             q_size: 0,
             q_idx: 0,
             version: String::new(),
+            transition: String::new(),
         }
     }
 }
@@ -112,6 +116,7 @@ impl Status {
         status.artist = string_field(j, "artist").unwrap_or_default();
         status.path = string_field(j, "path").unwrap_or_default();
         status.version = string_field(j, "version").unwrap_or_default();
+        status.transition = string_field(j, "transition").unwrap_or_default();
         Ok(status)
     }
 }

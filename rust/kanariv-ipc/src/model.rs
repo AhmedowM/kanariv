@@ -12,7 +12,14 @@ pub enum PlaybackState {
     Ready,
     Playing,
     Paused,
+    /// `PlaybackState::Error`, numeric value 4. The engine never parks it in a
+    /// `Status` today, but the wire vocabulary and `state_value` carry it.
+    Error,
     /// Numeric value outside the C++ enum range (renders as `"Unknown"`).
+    ///
+    /// `as_value` reports 5 for it, which is this enum's own spelling: the C++
+    /// emits whatever raw integer it parsed, and that number is not preserved
+    /// once the value has been classified as unknown.
     Unknown,
 }
 
@@ -24,7 +31,21 @@ impl PlaybackState {
             Self::Ready => "Ready",
             Self::Playing => "Playing",
             Self::Paused => "Paused",
+            Self::Error => "Error",
             Self::Unknown => "Unknown",
+        }
+    }
+
+    /// `std::to_underlying`, which the reply emits next to the name.
+    #[must_use]
+    pub fn as_value(self) -> i64 {
+        match self {
+            Self::Stopped => 0,
+            Self::Ready => 1,
+            Self::Playing => 2,
+            Self::Paused => 3,
+            Self::Error => 4,
+            Self::Unknown => 5,
         }
     }
 
@@ -35,6 +56,7 @@ impl PlaybackState {
             "Ready" => Some(Self::Ready),
             "Playing" => Some(Self::Playing),
             "Paused" => Some(Self::Paused),
+            "Error" => Some(Self::Error),
             _ => None,
         }
     }
@@ -46,6 +68,7 @@ impl PlaybackState {
             1 => Self::Ready,
             2 => Self::Playing,
             3 => Self::Paused,
+            4 => Self::Error,
             _ => Self::Unknown,
         }
     }
@@ -76,6 +99,17 @@ impl RepeatMode {
             Self::All => "All",
             Self::One => "One",
             Self::Unknown => "Unknown",
+        }
+    }
+
+    /// `std::to_underlying` for the `repeat_value` companion key.
+    #[must_use]
+    pub fn as_value(self) -> i64 {
+        match self {
+            Self::Off => 0,
+            Self::All => 1,
+            Self::One => 2,
+            Self::Unknown => 3,
         }
     }
 
@@ -138,6 +172,10 @@ pub struct Track {
     pub size: i64,
     pub mtime: i64,
     pub duration: f64,
+    /// `ReplayGain` in dB, as written by the `library analyze` pass
+    /// (`trackToJson`).
+    pub replay_gain_track: f64,
+    pub replay_gain_album: f64,
     pub sample_rate: u32,
     pub channels: u32,
     pub bitrate: i32,
@@ -169,6 +207,8 @@ impl Default for Track {
             size: 0,
             mtime: 0,
             duration: 0.0,
+            replay_gain_track: 0.0,
+            replay_gain_album: 0.0,
             sample_rate: 0,
             channels: 0,
             bitrate: 0,

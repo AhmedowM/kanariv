@@ -36,6 +36,7 @@ rust/
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
     src/reply.rs      # typed Reply/Payload parsing
+    src/serialize.rs  # the write half: every result kind in C++ key order
     src/model.rs      # Track, Playlist, Status records, wire enums
     src/server.rs     # accept loop, envelope, deadlines, client cap
     tests/            # golden schema, reply fixtures, mutation/fuzz, server
@@ -233,6 +234,19 @@ holds workspace-wide; only the platform crate declares its own policy):
   their raw JSON.
 - The CLI locates the socket/pid files exactly like `kanariv::config`,
   including the `kanariv-<endpoint>` name.
+- `serialize::result` is the write half of `src/ipc/result_json.cpp`: every
+  result kind, in the order the C++ inserts its keys, because `ordered_json` +
+  a compact `dump()` means a client transcript diff reads that order. It also
+  keeps the two rules the read half is tolerant about and the wire is not: a
+  `float` volume is widened to `double` (`0.8` leaves the daemon as
+  `0.800000011920929`), and companion strings are dropped when empty
+  (`transition`, `detail`, `cover_mime`, `cover_data`) while the strings the CLI
+  prints stay as `""`. `tests/serialize.rs` parses each C++-ordered sample and
+  asserts the re-emitted bytes match, so key drift fails a test rather than a
+  parity run.
+- `tests/live_wire.rs` (gitignored driver: `build/parity-serialize.sh`) repeats
+  that check against a running C++ daemon instead of a sample, and currently
+  rebuilds 23 of the 28 kinds exactly from the bytes the daemon wrote.
 - `server::Server` is `src/service/ipc_server.cpp`'s transport half with the
   daemon left out: a `Service` callback receives the typed `Command` and returns
   a result object. It mirrors the C++ contracts that the existing CLI depends on
