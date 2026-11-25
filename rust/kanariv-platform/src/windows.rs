@@ -1,0 +1,385 @@
+//! Windows named-pipe listener.
+//!
+//! Mirrors the `#ifdef _WIN32` branches of `IpcServer::Impl::start`, its accept
+//! loop and `IpcServer::shutdown`: duplex byte pipe, unlimited instances, 16 KiB
+//! buffers, and an owner-only DACL so another local user cannot reach the
+//! daemon's shutdown and queue control. Each accepted client consumes a pipe
+//! instance, so the replacement instance is created after the connected handle
+//! is taken and before the caller spawns its thread; if that create fails, the
+//! loop re-creates rather than staying deaf (the C++ calls this D-10).
+
+use std::fs::OpenOptions;
+use std::io::{self, Read, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::Endpoint;
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+    ERROR_PIPE_NOT_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
+    SetNamedPipeHandleState, NAMED_PIPE_MODE, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
+    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+
+/// `pipeSddl`: owner, built-in administrators and system get `GENERIC_ALL`; the
+/// implicit terminator denies everyone else.
+const PIPE_SDDL: &str = "D:(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)";
+/// `sddlRevision1`
+const SDDL_REVISION_1: u32 = 1;
+/// The C++ passes 16384 for both pipe buffers and 0 for the default time-out.
+const BUFFER_SIZE: u32 = 16384;
+/// The accept loop's retry pause for an unexpected `ConnectNamedPipe` failure.
+const LISTEN_RETRY: Duration = Duration::from_millis(50);
+/// `shutdown`'s wake budget: up to 40 attempts of 5 ms each.
+const WAKE_ATTEMPTS: usize = 40;
+const WAKE_PAUSE: Duration = Duration::from_millis(5);
+
+/// A security descriptor on the local heap, freed on drop.
+///
+/// `Send`/`Sync` are asserted rather than derived: a descriptor built by
+/// `ConvertStringSecurityDescriptorToSecurityDescriptorW` is read-only from then
+/// on, and `CreateNamedPipeW` only reads it. Windows documents sharing a
+/// security descriptor this way; nothing here mutates it after construction.
+struct PipeSecurity {
+    descriptor: Option<PSECURITY_DESCRIPTOR>,
+}
+
+unsafe impl Send for PipeSecurity {}
+unsafe impl Sync for PipeSecurity {}
+
+impl PipeSecurity {
+    /// Converts the SDDL once for the listener's lifetime. A failure yields
+    /// `None`, so the pipe is created with default attributes: like the C++, an
+    /// available daemon beats a secure-but-unstarted one, and it is documented.
+    fn new() -> Self {
+        let sddl = wide(PIPE_SDDL);
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || descriptor.is_null() {
+            return Self { descriptor: None };
+        }
+        Self {
+            descriptor: Some(descriptor),
+        }
+    }
+
+    /// `PipeDacl::attributes`: the `SECURITY_ATTRIBUTES` a create call wants. A
+    /// null descriptor inside the struct is what asks for the default DACL.
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.descriptor.unwrap_or(std::ptr::null_mut()),
+            bInheritHandle: 0,
+        }
+    }
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        if let Some(descriptor) = self.descriptor {
+            unsafe {
+                LocalFree(descriptor);
+            }
+        }
+    }
+}
+
+/// A listening named pipe.
+pub struct Listener {
+    path: String,
+    /// The current listening instance, `-1` when none is live. Same encoding as
+    /// the C++ `pipeHandle_`: the slot is exchanged, so exactly one thread ever
+    /// closes a given handle.
+    handle: AtomicIsize,
+    closed: AtomicBool,
+    security: Arc<PipeSecurity>,
+}
+
+/// One accepted client connection. The pipe handle is owned by the inner `File`,
+/// so closing the stream is what disconnects the client.
+pub struct Stream {
+    file: std::fs::File,
+    /// Set once the instance is in `PIPE_NOWAIT` mode, where a read has to be
+    /// peeked before it is issued.
+    polled: bool,
+}
+
+impl Listener {
+    /// Creates the first pipe instance.
+    ///
+    /// # Errors
+    /// `InvalidData` if the endpoint string is not valid UTF-16-encodable (it
+    /// always is) or, more likely, the OS error from `CreateNamedPipeW`: an
+    /// already-listening daemon owns the name, or the SDDL fallback was refused.
+    pub fn bind(endpoint: &Endpoint) -> io::Result<Self> {
+        let security = Arc::new(PipeSecurity::new());
+        let handle = create_instance(endpoint.path(), &security)?;
+        Ok(Self {
+            path: endpoint.path().to_string(),
+            handle: AtomicIsize::new(handle as isize),
+            closed: AtomicBool::new(false),
+            security,
+        })
+    }
+
+    /// The path this listener is bound to, for connecting a client.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Blocks until a client connects or `close` is called.
+    ///
+    /// # Errors
+    /// `Interrupted` when the listener has been closed. A defective pipe
+    /// instance is recycled internally instead of surfacing.
+    pub fn accept(&self) -> io::Result<Stream> {
+        loop {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(crate::interrupted_error());
+            }
+            let listening = self.handle.load(Ordering::Acquire);
+            if listening == -1 {
+                // Deaf listener: re-create and keep going instead of staying
+                // unavailable with no listener.
+                if let Ok(handle) = create_instance(&self.path, &self.security) {
+                    self.handle.store(handle as isize, Ordering::Release);
+                } else {
+                    std::thread::sleep(LISTEN_RETRY);
+                }
+                continue;
+            }
+            let connected = unsafe { ConnectNamedPipe(listening as HANDLE, std::ptr::null_mut()) };
+            // In blocking mode the call fails with ERROR_PIPE_CONNECTED when the
+            // client arrived between the handle swap and the call. That is a
+            // connection, not an error.
+            if connected == 0 {
+                let err = unsafe { GetLastError() };
+                match err {
+                    ERROR_PIPE_CONNECTED => {}
+                    // Broken or absent peers: drop the instance cleanly and
+                    // listen again on a fresh one.
+                    ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_PIPE_BUSY => {
+                        if self.closed.load(Ordering::Acquire) {
+                            return Err(crate::interrupted_error());
+                        }
+                        self.recycle(listening);
+                        continue;
+                    }
+                    other => {
+                        if self.closed.load(Ordering::Acquire) {
+                            return Err(crate::interrupted_error());
+                        }
+                        std::thread::sleep(LISTEN_RETRY);
+                        let _ = other;
+                        continue;
+                    }
+                }
+            }
+            // Take the connected instance out of the slot so a concurrent `close`
+            // cannot close a handle the new stream owns, then queue the
+            // replacement instance the next client needs.
+            self.handle.store(-1, Ordering::Release);
+            let stream = Stream {
+                // SAFETY: this handle came from `create_instance` and was owned
+                // only by the listener; the store above released it.
+                file: unsafe { std::fs::File::from_raw_handle(listening as *mut _) },
+                polled: false,
+            };
+            if let Ok(handle) = create_instance(&self.path, &self.security) {
+                self.handle.store(handle as isize, Ordering::Release);
+            }
+            // A connection that arrived because of `close` is the wake probe,
+            // not a client: drop it and report the interruption, as the C++
+            // accept loop does when it wakes on a stop request.
+            if self.closed.load(Ordering::Acquire) {
+                drop(stream);
+                return Err(crate::interrupted_error());
+            }
+            return Ok(stream);
+        }
+    }
+
+    /// Makes a blocked `accept` return. `ConnectNamedPipe` has no cancel, so the
+    /// waiting thread is woken by connecting to the pipe ourselves, exactly as
+    /// `IpcServer::shutdown` does: that is the race that used to hang shutdown.
+    pub fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        for _ in 0..WAKE_ATTEMPTS {
+            if self.handle.load(Ordering::Acquire) == -1 {
+                break;
+            }
+            match OpenOptions::new().read(true).write(true).open(&self.path) {
+                // The accept loop sees the connection, reads the wake attempt as
+                // a client, and then observes the flag. Either way it unblocks.
+                Ok(_wake) => break,
+                Err(_) => std::thread::sleep(WAKE_PAUSE),
+            }
+        }
+    }
+
+    /// Closes a defective instance and, if the listener is still open, replaces
+    /// it. The exchange guarantees only one thread closes the handle.
+    fn recycle(&self, stale: isize) {
+        if self
+            .handle
+            .compare_exchange(stale, -1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        unsafe {
+            DisconnectNamedPipe(stale as HANDLE);
+            CloseHandle(stale as HANDLE);
+        }
+        if !self.closed.load(Ordering::Acquire) {
+            if let Ok(handle) = create_instance(&self.path, &self.security) {
+                self.handle.store(handle as isize, Ordering::Release);
+            }
+        }
+    }
+}
+
+impl Stream {
+    /// Mirrors `detail::setNonBlocking`: byte read mode plus `PIPE_NOWAIT`, so a
+    /// stalled peer can never park a connection thread. The daemon drops the
+    /// connection when this fails, exactly as the C++ returns early.
+    ///
+    /// # Errors
+    /// The `SetNamedPipeHandleState` error from the OS.
+    pub fn set_nonblocking(&mut self) -> io::Result<()> {
+        let mode: NAMED_PIPE_MODE = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        // SAFETY: the handle is the connected pipe instance this `Stream` owns
+        // and stays alive for the call; `mode` outlives the call and the two
+        // null arguments are documented as "leave alone".
+        let ok = unsafe {
+            SetNamedPipeHandleState(
+                self.file.as_raw_handle() as HANDLE,
+                &mode,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.polled = true;
+        Ok(())
+    }
+
+    /// Whether a read would transfer at least one byte.
+    ///
+    /// `PeekNamedPipe` succeeds with nothing available on an empty-but-open pipe
+    /// and fails once the peer is gone, which is the distinction a NOWAIT
+    /// `ReadFile` cannot make: it answers both with a zero-length success.
+    fn poll_readable(&self) -> io::Result<bool> {
+        let mut available = 0u32;
+        // SAFETY: the handle is this `Stream`'s connected pipe, and the three
+        // null outputs are documented as "not requested".
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.file.as_raw_handle() as HANDLE,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed"));
+        }
+        Ok(available > 0)
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.polled && !self.poll_readable()? {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.file.read(buf)
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let handle = self.handle.swap(-1, Ordering::AcqRel);
+        if handle != -1 && handle != 0 {
+            unsafe {
+                CloseHandle(handle as HANDLE);
+            }
+        }
+    }
+}
+
+/// `CreateNamedPipeW` with the daemon's fixed arguments.
+fn create_instance(path: &str, security: &PipeSecurity) -> io::Result<HANDLE> {
+    let name = wide(path);
+    let mut attributes = security.attributes();
+    let handle = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            BUFFER_SIZE,
+            BUFFER_SIZE,
+            0,
+            std::ptr::addr_of_mut!(attributes),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::from_raw_os_error(
+            unsafe { GetLastError() } as i32
+        ));
+    }
+    Ok(handle)
+}
+
+/// UTF-16 with a trailing NUL, the spelling the Win32 pipe APIs want. Pipe names
+/// here are ASCII, so this matches the C++ byte-for-byte widening.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owner_only_sddl_converts() {
+        // A None here means every pipe silently falls back to default
+        // attributes, which is the availability-over-security path the C++
+        // documents. Fail loudly instead.
+        assert!(PipeSecurity::new().descriptor.is_some());
+    }
+}

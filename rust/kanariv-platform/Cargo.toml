@@ -1,0 +1,40 @@
+[package]
+name = "kanariv-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "OS-facing IPC listeners; the only crate in kanariv that calls platform APIs"
+
+[dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# Feature set per symbol, not per module: `CreateNamedPipeW` is gated on
+# Win32_Storage_FileSystem because its mode parameter type lives there, and the
+# error constants live in Win32_Foundation.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+] }
+
+# Deliberately not `[lints] workspace = true`. Cargo refuses a package that
+# overrides an inherited lint, and the workspace policy is
+# `unsafe_code = "forbid"`; opting out of inheritance keeps `forbid` in force for
+# every other crate -- an `unsafe` block elsewhere still fails the build -- while
+# this crate states its own policy out loud. A named-pipe server cannot be built
+# without CreateNamedPipeW and an SDDL-derived security descriptor, so the only
+# alternative is scattering unsafe through the daemon.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# HANDLE to isize and size_of to DWORD widths are the job of this crate.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"

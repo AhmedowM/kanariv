@@ -47,6 +47,29 @@ impl StatusCode {
         }
     }
 
+    /// `std::to_underlying(code)`: the numeric half of the reply's `error`
+    /// object, which travels next to the symbolic one.
+    #[must_use]
+    pub fn as_value(self) -> u8 {
+        match self {
+            Self::Ok => 0,
+            Self::InvalidArg => 1,
+            Self::NotFound => 2,
+            Self::Unsupported => 3,
+            Self::Io => 4,
+            Self::Device => 5,
+            Self::State => 6,
+            Self::NoMem => 7,
+            Self::Internal => 8,
+            Self::AlreadyExists => 9,
+            Self::Busy => 10,
+            Self::Corrupt => 11,
+            Self::NoSpace => 12,
+            Self::Timeout => 13,
+            Self::Unknown => 14,
+        }
+    }
+
     #[must_use]
     pub fn from_wire(name: &str) -> Self {
         match name {

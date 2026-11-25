@@ -21,16 +21,19 @@ pub mod error;
 pub mod frame;
 pub mod model;
 pub mod reply;
+pub mod server;
 pub mod transport;
 
 pub use command::{Command, TagBatchEditEntry};
 pub use error::{Result, StatusCode, WireError};
 pub use frame::{decode_from, encode, MAX_FRAME};
+pub use kanariv_platform::Endpoint;
 pub use model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, PlaybackState, Playlist,
     QueueEntry, RepeatMode, SourceRef, TagBatchEditEntryResult, TopEntity, Track,
 };
 pub use reply::{parse_reply, Payload, QueueAddItem, QueueRemoveItem, Reply, Status};
+pub use server::{Config as ServerConfig, Dispatch, Server, Service};
 pub use transport::Connection;
 
 /// Builds the `IpcRequest` JSON envelope `{"id": ..., "cmd": {...}}`.

@@ -31,13 +31,18 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (kanariv-ipc + kanariv-cli + kanariv-db)
-  kanariv-ipc/        # wire codec + transport (no CLI policy)
+  Cargo.toml          # workspace (ipc + platform + cli + db + db-ffi)
+  kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
-    src/command.rs    # typed Command, exact C++ JSON
+    src/command.rs    # typed Command, exact C++ JSON, both directions
     src/reply.rs      # typed Reply/Payload parsing
     src/model.rs      # Track, Playlist, Status records, wire enums
-    tests/            # golden schema, reply fixtures, mutation/fuzz
+    src/server.rs     # accept loop, envelope, deadlines, client cap
+    tests/            # golden schema, reply fixtures, mutation/fuzz, server
+  kanariv-platform/   # every platform unsafe call lives here
+    src/windows.rs    # named pipes: SDDL DACL, instance recycle, wake-on-close
+    src/unix.rs       # 0700 socket dir + socket, stale unlink, wake-on-close
+    src/lib.rs        # Endpoint, Listener, Stream, deadline-aware transfers
   kanariv-cli/        # CLI, config discovery, daemon lifecycle
   kanariv-db/         # experimental SQLite parity crate (not linked)
     src/schema.rs     # schema/pragmas/triggers, the C++ ladder's v10 end state
@@ -73,7 +78,9 @@ Not implemented: `preview` and `--daemon` hosting. Neither is CLI work.
 `App::previewFile` opens a local `player::Player` and blocks on it
 (`src/app/preview.cpp`), so it belongs to the media phase; `--daemon` runs the
 Service in-process (`cli/src/shell/shell.cpp`), so it belongs to the daemon
-phase. Both keep working through the C++ binary until then.
+phase. Both keep working through the C++ binary until then. What the daemon
+phase no longer needs is transport work: `kanariv-ipc::server` is the listening
+half, and only dispatch and service state are missing.
 
 ## Streams
 
@@ -211,7 +218,9 @@ expensive, risky steps this pilot is meant to inform.
 
 ## Talking to the daemon
 
-`kanariv-ipc` is a client-side codec only:
+`kanariv-ipc` speaks the wire in both directions. `kanariv-platform` owns the OS
+calls, so the crate above it stays free of `unsafe` (`unsafe_code = "forbid"`
+holds workspace-wide; only the platform crate declares its own policy):
 
 - It speaks the 4-byte big-endian length + JSON wire protocol
   (`rust/kanariv-ipc/src/frame.rs`), with the same 16 MiB frame cap enforced
@@ -224,6 +233,14 @@ expensive, risky steps this pilot is meant to inform.
   their raw JSON.
 - The CLI locates the socket/pid files exactly like `kanariv::config`,
   including the `kanariv-<endpoint>` name.
+- `server::Server` is `src/service/ipc_server.cpp`'s transport half with the
+  daemon left out: a `Service` callback receives the typed `Command` and returns
+  a result object. It mirrors the C++ contracts that the existing CLI depends on
+  — byte-mode pipes behind an owner/admin/system SDDL, 0700 Unix sockets, 32
+  concurrent clients then a `Busy` frame, a 16 MiB ceiling that closes without a
+  reply, a 5 s idle close, replies kept to 4 KiB writes, and `{"id","ok",…}`
+  dumped compact. `tests/server.rs` runs them over a real pipe, including
+  keep-alive on one connection and the byte-exact envelope.
 - `start` spawns the C++ daemon: `KANARIV_DAEMON_BIN` when set, otherwise a
   `kanariv`/`kanariv.exe` sibling of the running executable.
 

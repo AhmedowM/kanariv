@@ -362,8 +362,16 @@ dependencies = [
 name = "kanariv-ipc"
 version = "2.0.0"
 dependencies = [
+ "kanariv-platform",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "kanariv-platform"
+version = "2.0.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

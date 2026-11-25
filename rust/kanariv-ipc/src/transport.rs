@@ -4,6 +4,8 @@ use std::io::{self, Read, Write};
 
 #[cfg(unix)]
 mod imp {
+    use std::io;
+
     pub type Raw = std::os::unix::net::UnixStream;
 
     pub fn connect(path: &str) -> io::Result<Raw> {

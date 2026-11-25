@@ -58,7 +58,7 @@ impl fmt::Display for PlaybackState {
 }
 
 /// Queue advancement mode as it appears on the wire ("Off", "All", "One").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepeatMode {
     #[default]
     Off,

@@ -5,23 +5,23 @@
 //! `skip_serializing_if`, while the two commands that C++ omits when absent
 //! (`TagGet`, `TagBatchEditEntry`) skip `None` explicitly.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::RepeatMode;
 
 /// One `TagBatchEdit` assignment.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagBatchEditEntry {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub path: Option<String>,
     pub field: String,
     pub value: String,
 }
 
 /// A command sent to the daemon in the `cmd` field of an `IpcRequest`.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Command {
     Play,
