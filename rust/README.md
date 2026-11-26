@@ -308,6 +308,19 @@ Ported and gated:
   no config file writes the modeled snapshot on the way out — after teardown,
   which drops raw keys another process added while it served. The harness
   reproduces that, so the omission would be visible rather than theoretical.
+- The engine-state sidecar, `<db>.state.json` — the file the *running* C++ daemon also
+  reads and writes, so its bytes are part of the contract, not an implementation
+  detail. `kanariv-db::StateStore` reproduces `dump(2)` plus a newline, the widened
+  `f32`→`f64` volume (`0.4` prints as `0.4000000059604645`), the one-generation `.prev`
+  rotation and the atomic temp-and-rename, with `parseState`'s rule that a wrong version
+  or a mistyped `shuffle`/`shuffle_perm` makes the whole record unusable rather than
+  partly trusted. The daemon loads it when it attaches a library — which is the *only*
+  source of its volume, since `EngineConfig` has no volume field — normalizes it the way
+  `loadState` does (queue by name, permutation dropped when the queue changed size, the
+  cursor clamped against it, the track resolved by id hint then by path), and writes it at
+  `setVolume`'s once-a-second throttle and unconditionally on shutdown.
+  `build/parity-daemon.sh` compares the live record, the exited record and the rotated
+  generation.
 - One C++ bug the gate caught and fixed: `ipc::LibraryList` declared `sort`/`order`
   and `App::libraryList` filled them, but `command_json.cpp` wrote neither and read
   neither, so `library list --sort title` was answered with `ORDER BY id` for as long
@@ -318,11 +331,14 @@ Ported and gated:
 
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
-transcript — status renders, `--json` payloads, ~40 read commands, config and
-volume replies, the config file while serving and after exit, the lifecycle file
-list — diffs empty. Playback, device and the write commands are not ported yet;
-the daemon answers `Unsupported` for those, and the gate seeds both sides with
-the C++ daemon so the reads have a library to answer about.
+transcript — status renders, `--json` payloads, ~45 read commands, config and
+volume replies, the config file while serving and after exit, the engine record and
+its rotated generation, the lifecycle file list — diffs empty. Playback, device and the
+write commands are not ported yet; the daemon answers `Unsupported` for those, and the
+gate seeds both sides with the C++ daemon so the reads have a library to answer about.
+Note that the C++ `start` spawns *itself* (`GetModuleFileNameW`), so a harness must use
+each side's own `start`: `KANARIV_DAEMON_BIN` is a Rust-CLI hook, and pointing the C++
+CLI at it quietly leaves the C++ in charge.
 
 The codec tests are the executable schema contract: golden JSON for every
 command, fixtures for every reply kind, and deterministic random/mutation

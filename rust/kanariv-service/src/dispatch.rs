@@ -18,9 +18,10 @@
 //! storage-less branch stays reachable because the C++ one is: an embedded host can
 //! build a `Daemon` without one, and then the library commands answer `S4`.
 
+use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
 
-use kanariv_db::Store;
+use kanariv_db::{StateStore, Store};
 use kanariv_ipc::{Command, Dispatch, Status, StatusCode, WireError};
 
 use crate::config;
@@ -46,21 +47,42 @@ pub struct Daemon {
     /// because `rusqlite::Connection` is not `Sync`, which is also the C++
     /// `dbMutex_` in all but name.
     store: Mutex<Option<Store>>,
+    /// `<db path>.state.json`: the engine record the C++ daemon also reads and writes.
+    sidecar: StateStore,
+    /// `lastVolSaveMs_`, so a volume drag persists at most once a second.
+    last_volume_save: AtomicU64,
 }
 
 impl Daemon {
     #[must_use]
     pub fn new(options: Options, store: Option<Store>) -> Self {
-        let playback = Playback {
-            volume: options.initial_volume,
-            pre_mute_volume: options.initial_volume.max(0.0),
-            ..Playback::default()
-        };
+        let sidecar = StateStore::for_db(&options.db_path);
+        // `EngineConfig` carries no volume, so a fresh daemon starts at the default
+        // record's 1.0 and `attachStorage`'s load is the only thing that changes it: a
+        // daemon restarted after `kanariv volume 40` comes back at 40%.
+        let mut playback = Playback::default();
+        if let Some(store) = store.as_ref() {
+            crate::engine_state::apply_loaded(&sidecar.load(), store, &mut playback);
+        }
         Self {
             options,
             state: State::new(playback),
             store: Mutex::new(store),
+            sidecar,
+            last_volume_save: AtomicU64::new(0),
         }
+    }
+
+    /// `saveStateBestEffort`: the sidecar write nothing else depends on. A failure is
+    /// swallowed here exactly as the C++ swallows it behind a log line.
+    pub(crate) fn persist_engine_state(&self, position_ms: i64) {
+        let playback = self.state.snapshot();
+        let guard = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = crate::engine_state::snapshot(&playback, guard.as_ref(), position_ms);
+        let _ = self.sidecar.save(&state);
     }
 
     #[must_use]
@@ -164,7 +186,7 @@ impl Daemon {
     }
 
     #[must_use]
-    fn has_store(&self) -> bool {
+    pub(crate) fn has_store(&self) -> bool {
         self.store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -319,6 +341,20 @@ impl Daemon {
         if has_target {
             self.state.note_changed();
         }
+        // `setVolume`'s M-3 throttle: a drag emits dozens of sets a second and each one
+        // would rewrite the sidecar, so at most one per interval claims the window. The
+        // volume is already current in memory, so a skipped save is simply picked up by
+        // the next one -- and by the shutdown save, which always writes.
+        if has_target
+            && self.has_store()
+            && crate::engine_state::claim_volume_save(
+                &self.last_volume_save,
+                crate::engine_state::now_ms(),
+            )
+        {
+            let frozen = self.state.snapshot();
+            self.persist_engine_state(crate::engine_state::frozen_position_ms(&frozen));
+        }
         let snapshot = self.state.snapshot();
         reply(&kanariv_ipc::Reply::VolumeInfo {
             vol: snapshot.volume,
@@ -391,25 +427,110 @@ mod tests {
 
     /// Each test gets its own root: the runners share a process, and a root two tests
     /// clear at once races on Windows (`create_dir_all` returning `AlreadyExists`).
-    fn daemon() -> Daemon {
+    fn temp_root(tag: &str) -> std::path::PathBuf {
         static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("kanariv-dispatch-{}-{serial}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "kanariv-dispatch-{tag}-{}-{serial}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("root");
-        Daemon::new(
-            Options {
-                db_path: root.join("library.db"),
-                socket_path: String::new(),
-                pid_path: root.join("kanariv.pid"),
-                lock_path: root.join("kanariv.lock"),
-                config_path: root.join("config.json"),
-                version: "2.0.0".to_string(),
-                initial_volume: 1.0,
-            },
-            None,
-        )
+        root
+    }
+
+    fn options_at(root: &std::path::Path) -> Options {
+        Options {
+            db_path: root.join("library.db"),
+            socket_path: String::new(),
+            pid_path: root.join("kanariv.pid"),
+            lock_path: root.join("kanariv.lock"),
+            config_path: root.join("config.json"),
+            version: "2.0.0".to_string(),
+        }
+    }
+
+    fn daemon() -> Daemon {
+        Daemon::new(options_at(&temp_root("state")), None)
+    }
+
+    /// A daemon with a library attached, which is the only mode that persists the
+    /// engine record. Returns its root so a test can read the sidecar back or restart
+    /// the daemon on it.
+    fn stored_daemon(tag: &str) -> (std::path::PathBuf, Daemon) {
+        let root = temp_root(tag);
+        let daemon = Daemon::new(
+            options_at(&root),
+            Some(Store::open_in_memory().expect("store")),
+        );
+        (root, daemon)
+    }
+
+    fn sidecar(root: &std::path::Path) -> std::path::PathBuf {
+        // Spelled out rather than asked of the store, so a suffix rule that drifts from
+        // the C++ (`dbPath + ".state.json"`) fails here instead of matching itself.
+        root.join("library.db.state.json")
+    }
+
+    #[test]
+    fn a_volume_change_persists_the_engine_record() {
+        let (root, daemon) = stored_daemon("sidecar");
+        volume_of(&daemon, Some(40.0), None, None);
+        let text = fs::read_to_string(sidecar(&root)).expect("the sidecar is written");
+        assert!(
+            text.starts_with("{\n  \"version\": 1,\n  \"queue_name\": \"default\","),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"volume\": 0.4000000059604645,")
+                && text.contains("\"pre_mute_volume\": 0.4000000059604645,"),
+            "an f32 volume widens exactly as the C++ writes it: {text}"
+        );
+        assert!(text.contains("\"shuffle_perm\": [],"), "{text}");
+        assert!(text.ends_with("  \"position_ms\": 0\n}\n"), "{text}");
+    }
+
+    #[test]
+    fn a_volume_drag_persists_at_most_once_a_second() {
+        let (root, daemon) = stored_daemon("throttle");
+        volume_of(&daemon, Some(40.0), None, None);
+        let first = fs::read_to_string(sidecar(&root)).expect("first save");
+        volume_of(&daemon, Some(60.0), None, None);
+        assert_eq!(
+            fs::read_to_string(sidecar(&root)).expect("second save"),
+            first,
+            "inside the window the file is left alone"
+        );
+        let (vol, _, _) = volume_of(&daemon, None, None, None);
+        assert!(near(vol, 0.6), "only the write is throttled, not the state");
+    }
+
+    #[test]
+    fn a_restarted_daemon_reads_its_volume_from_the_record() {
+        let (root, first) = stored_daemon("restart");
+        volume_of(&first, Some(40.0), None, None);
+        drop(first);
+        let second = Daemon::new(
+            options_at(&root),
+            Some(Store::open_in_memory().expect("store")),
+        );
+        let (vol, muted, _) = volume_of(&second, None, None, None);
+        assert!(
+            near(vol, 0.4),
+            "the record outranks the configured initial volume"
+        );
+        assert!(!muted);
+    }
+
+    #[test]
+    fn a_storage_less_daemon_persists_nothing() {
+        let root = temp_root("nostore");
+        let daemon = Daemon::new(options_at(&root), None);
+        volume_of(&daemon, Some(40.0), None, None);
+        assert!(
+            !sidecar(&root).exists(),
+            "loadState needs a database, so the C++ writes no record without one"
+        );
     }
 
     fn volume_of(

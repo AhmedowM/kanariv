@@ -14,6 +14,10 @@ pub enum DbError {
     NotFound(String),
     #[error("already exists: {0}")]
     AlreadyExists(String),
+    /// The state sidecar's own failures: `ioError` in `src/db/state_store.cpp`, which
+    /// the C++ reports as `StatusCode::Io` rather than as a database error.
+    #[error("{0}")]
+    Io(String),
     #[error("database error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
@@ -27,6 +31,11 @@ impl DbError {
     #[must_use]
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::NotFound(message.into())
+    }
+
+    #[must_use]
+    pub fn io(message: impl Into<String>) -> Self {
+        Self::Io(message.into())
     }
 }
 

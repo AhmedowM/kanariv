@@ -18,7 +18,6 @@ fn options(root: &str) -> Options {
         lock_path: root.join("kanariv.lock"),
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
-        initial_volume: 1.0,
     }
 }
 
@@ -459,14 +458,17 @@ fn status_carries_the_loaded_track_and_the_active_queue() {
         let id = store.find_by_path(path).unwrap().id;
         store.enqueue(qid, id, -1).expect("enqueue");
     }
-    let daemon = Daemon::new(
-        {
-            let mut opts = options("status-store");
-            opts.initial_volume = 0.5;
-            opts
-        },
-        Some(store),
-    );
+    // The engine's level has no other source: `EngineConfig` carries no volume, so the
+    // record the daemon loads on attach is what a client sees.
+    let opts = options("status-store");
+    kanariv_db::StateStore::for_db(&opts.db_path)
+        .save(&kanariv_db::EngineState {
+            volume: 0.5,
+            pre_mute_volume: 0.5,
+            ..kanariv_db::EngineState::default()
+        })
+        .expect("seed the engine record");
+    let daemon = Daemon::new(opts, Some(store));
     {
         let mut playback = daemon
             .state()
@@ -487,7 +489,7 @@ fn status_carries_the_loaded_track_and_the_active_queue() {
     assert_eq!(status.track_id, second);
     assert!(
         (f64::from(status.vol) - 0.5).abs() < f64::EPSILON,
-        "the volume the transport started at"
+        "the volume the record carried"
     );
 }
 

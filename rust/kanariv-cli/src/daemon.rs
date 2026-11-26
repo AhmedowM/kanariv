@@ -140,7 +140,6 @@ pub fn host(config: &Config) -> Outcome {
         lock_path: config::lock_path_for_socket(&config.socket_path),
         config_path: config.config_path.clone(),
         version: crate::version::FULL.to_string(),
-        initial_volume: 1.0,
     };
     // Announce before the run blocks, so the line is visible while it started.
     println!(

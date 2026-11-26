@@ -50,6 +50,7 @@ fn db_error(err: DbError) -> WireError {
         DbError::InvalidArg(message) => WireError::new(StatusCode::InvalidArg, message),
         DbError::NotFound(message) => WireError::new(StatusCode::NotFound, message),
         DbError::AlreadyExists(message) => WireError::new(StatusCode::AlreadyExists, message),
+        DbError::Io(message) => WireError::new(StatusCode::Io, message),
         // A sqlite failure surfaces under `Internal` with the driver's text, as the
         // C++ persistence layer does with `sqlite3_errmsg`.
         DbError::Sqlite(inner) => WireError::new(StatusCode::Internal, inner.to_string()),

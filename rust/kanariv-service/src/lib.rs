@@ -22,6 +22,7 @@
 
 pub mod config;
 pub mod dispatch;
+mod engine_state;
 mod reads;
 pub mod state;
 pub mod wire;
@@ -56,8 +57,6 @@ pub struct Options {
     /// The same string `kanariv::version::version()` reports, because `status`
     /// prints it and a transcript diff notices.
     pub version: String,
-    /// The configured volume the transport starts at.
-    pub initial_volume: f32,
 }
 
 /// Starts the listener, serves until asked to stop, and tears the lifecycle files
@@ -100,7 +99,7 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     }
     // Everything a racing starter observes must already be released by the time this
     // returns, which is why teardown runs here rather than in a destructor.
-    teardown(daemon.options(), daemon.state(), server);
+    teardown(daemon.options(), daemon.state(), server, &daemon);
     Ok(())
 }
 
@@ -158,13 +157,20 @@ fn read_pid(path: &Path) -> Option<u32> {
     }
 }
 
-fn teardown(options: &Options, state: &state::State, mut server: Server) {
+fn teardown(options: &Options, state: &state::State, mut server: Server, daemon: &Daemon) {
     // First the flag, so any command already queued answers the shutdown state,
     // then the joins, then the names.
     state
         .shutting_down
         .store(true, std::sync::atomic::Ordering::Release);
     server.shutdown();
+    // `Engine::Impl::shutdown` freezes the clock and persists the sidecar before the
+    // decoder goes, and only when a database is attached. The position survives because
+    // the next session resumes from it.
+    if daemon.has_store() {
+        let live_ms = engine_state::live_position_ms(&state.snapshot());
+        daemon.persist_engine_state(live_ms);
+    }
     let _ = fs::remove_file(&options.pid_path);
     #[cfg(unix)]
     if !options.socket_path.starts_with(r"\\") {
@@ -197,7 +203,6 @@ mod tests {
             lock_path: root.join("kanariv-test.lock"),
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
-            initial_volume: 1.0,
         }
     }
 
@@ -351,5 +356,61 @@ mod tests {
             .expect("wait answers");
         assert!(started.elapsed() >= Duration::from_millis(120));
         assert_eq!(reply["type"], serde_json::json!("Status"));
+    }
+
+    /// The C++ persists on shutdown whatever the volume throttle skipped, which is what
+    /// keeps a skipped mid-drag write from becoming a lost setting.
+    #[test]
+    fn a_shutdown_persists_the_record_the_throttle_left_behind() {
+        let opts = options("sidecar");
+        let socket = opts.socket_path.clone();
+        let root = opts.db_path.parent().expect("root").to_path_buf();
+        let sidecar = root.join("library.db.state.json");
+        let previous = root.join("library.db.state.json.prev");
+        let _ = fs::remove_file(&sidecar);
+        let _ = fs::remove_file(&previous);
+        let stop = Arc::new(AtomicBool::new(false));
+        let runner_stop = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            run(
+                opts,
+                Some(kanariv_db::Store::open_in_memory().expect("store")),
+                &runner_stop,
+            )
+        });
+
+        let mut reachable = false;
+        for _ in 0..100 {
+            if Connection::connect(&socket).is_ok() {
+                reachable = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(reachable, "the listener must come up");
+
+        for level in [40.0, 70.0] {
+            ask(
+                &socket,
+                &Command::VolumeSet {
+                    level: Some(level),
+                    mute: None,
+                    delta_pct: None,
+                },
+            );
+        }
+        ask(&socket, &Command::Shutdown);
+        handle.join().expect("run returns").expect("clean exit");
+
+        let text = fs::read_to_string(&sidecar).expect("the shutdown save lands");
+        assert!(
+            text.contains("\"volume\": 0.699999988079071,"),
+            "the record holds the last set, not the one that wrote: {text}"
+        );
+        let rolled = fs::read_to_string(&previous).expect("the shutdown save rotated");
+        assert!(
+            rolled.contains("\"volume\": 0.4000000059604645,"),
+            "the throttled window's write is the previous generation: {rolled}"
+        );
     }
 }

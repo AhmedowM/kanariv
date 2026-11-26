@@ -29,7 +29,9 @@ fn status_for(error: &DbError) -> i32 {
     match error {
         DbError::InvalidArg(_) => STATUS_INVALID_ARG,
         DbError::NotFound(_) => STATUS_NOT_FOUND,
-        DbError::AlreadyExists(_) | DbError::Sqlite(_) => STATUS_INTERNAL,
+        // The sidecar's own I/O failures are internal to the daemon, and this ABI has
+        // no `Io` status to report.
+        DbError::AlreadyExists(_) | DbError::Sqlite(_) | DbError::Io(_) => STATUS_INTERNAL,
     }
 }
 

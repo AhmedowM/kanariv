@@ -37,6 +37,15 @@ pub struct Playback {
     pub pre_mute_volume: f32,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// `queue_.cursor`: the next position index in the active queue. Part of the
+    /// persisted engine state, so it lives here rather than in the queue commands.
+    pub cursor: i64,
+    /// `queue_.perm`: the shuffle permutation over queue *positions*, which is what
+    /// `queue list --order playback` reorders by and what the sidecar stores.
+    pub shuffle_perm: Vec<i64>,
+    /// `state_.currentPath`: the sidecar's track identity, which survives a library
+    /// rebuild that changes the row id.
+    pub current_path: String,
 }
 
 impl Default for Playback {
@@ -49,9 +58,14 @@ impl Default for Playback {
             track_id: 0,
             queue_id: 1,
             volume: 1.0,
-            pre_mute_volume: 1.0,
+            // The C++ engine's restore level starts at half scale: with no sidecar the
+            // engine loads a default `EngineState`, whose `pre_mute_volume` is 0.5.
+            pre_mute_volume: 0.5,
             shuffle: false,
             repeat: RepeatMode::Off,
+            cursor: 0,
+            shuffle_perm: Vec::new(),
+            current_path: String::new(),
         }
     }
 }

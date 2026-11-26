@@ -349,6 +349,7 @@ name = "kanariv-db"
 version = "2.0.0"
 dependencies = [
  "rusqlite",
+ "serde_json",
  "thiserror",
 ]
 
