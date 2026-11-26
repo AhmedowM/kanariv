@@ -381,7 +381,11 @@ fn bookmarks_and_lyrics_round_trip() {
     store.bookmark_add(id, 1_000, "intro").unwrap();
     let marks = store.list_bookmarks(id).unwrap();
     assert_eq!(marks.len(), 2);
-    assert_eq!(marks[0].position_ms, 1_000);
+    assert_eq!(
+        marks[0].note, "chorus",
+        "`ORDER BY created, id`, so same-second bookmarks come back in insertion order"
+    );
+    assert_eq!(marks[0].position_ms, 2_000);
     store.bookmark_remove(marks[0].id).unwrap();
     assert_eq!(store.list_bookmarks(id).unwrap().len(), 1);
 

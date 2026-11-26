@@ -25,10 +25,12 @@
 pub mod config;
 pub mod dispatch;
 mod engine_state;
+mod playlists;
 mod queues;
 mod reads;
 pub mod state;
 pub mod wire;
+mod writes;
 
 use std::fs;
 use std::io::{ErrorKind, Write};

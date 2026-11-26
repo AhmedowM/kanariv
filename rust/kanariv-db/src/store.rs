@@ -2,8 +2,14 @@
 //!
 //! This is the behavioural half of the experiment: it mirrors the C++ database
 //! for tracks, FTS-backed search, queues, playlists, history, bookmarks,
-//! lyrics, libraries and statistics. Engine-state persistence is intentionally
-//! out of scope here; see `rust/README.md` for the phase boundary.
+//! lyrics, libraries and statistics. The engine-state record is `state_store`,
+//! beside it, because that file belongs to the engine rather than to the schema.
+//!
+//! Error *texts* are part of the mirror. The C++ persistence layer answers `NotFound` with no
+//! message for a missing row and `InvalidArg` with no message for a rejected argument, and the
+//! daemon passes those straight to the wire, so this crate leaves them empty too. The three
+//! argument guards that do speak -- `rating must be 0..5`, `queue index below zero`, `queue
+//! move: index out of range` -- are the C++'s own texts.
 
 use std::fmt;
 use std::path::Path;
@@ -147,7 +153,7 @@ impl Store {
     /// Updates all mutable columns of an existing track.
     pub fn update_track(&self, t: &TrackRow) -> Result<()> {
         if t.id == 0 {
-            return Err(DbError::invalid_arg("id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let source = t.source.normalized(&t.path);
         let changed = self.conn.execute(
@@ -220,7 +226,7 @@ impl Store {
     /// Finds a track by durable source identity.
     pub fn find_by_source(&self, source: &SourceRef) -> Result<TrackRow> {
         if source.key.is_empty() {
-            return Err(DbError::invalid_arg("empty source key"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         self.one_track(
             &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE source_kind=? AND source_key=?"),
@@ -232,7 +238,7 @@ impl Store {
     /// Deletes a track row (cascades to queue, playlist, history and lyrics).
     pub fn delete_track(&self, id: i64) -> Result<()> {
         if id == 0 {
-            return Err(DbError::invalid_arg("id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let changed = self.conn.execute("DELETE FROM tracks WHERE id=?", [id])?;
         if changed == 0 {
@@ -244,7 +250,7 @@ impl Store {
     /// Sets the user rating (0..=5).
     pub fn set_rating(&self, id: i64, rating: i32) -> Result<()> {
         if id == 0 {
-            return Err(DbError::invalid_arg("id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         if !(0..=5).contains(&rating) {
             return Err(DbError::invalid_arg("rating must be 0..5"));
@@ -261,7 +267,7 @@ impl Store {
     /// Sets the dirty flag used by re-scan policies.
     pub fn set_dirty(&self, id: i64, dirty: bool) -> Result<()> {
         if id == 0 {
-            return Err(DbError::invalid_arg("id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let changed = self.conn.execute(
             "UPDATE tracks SET dirty=? WHERE id=?",
@@ -482,7 +488,7 @@ impl Store {
     /// Creates a queue container and returns its id.
     pub fn create_queue(&self, name: &str, library_id: i64) -> Result<i64> {
         if name.is_empty() {
-            return Err(DbError::invalid_arg("queue name"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         self.conn.execute(
             "INSERT INTO queues (name, repeat_mode, library_id) VALUES (?,0,?)",
@@ -695,22 +701,13 @@ impl Store {
         playlist_type: i32,
         smart_query: &str,
     ) -> Result<i64> {
-        if name.is_empty() {
-            return Err(DbError::invalid_arg("playlist name"));
-        }
-        let now = now_millis();
-        self.conn.execute(
-            "INSERT INTO playlists (name, type, smart_query, created, modified) \
-             VALUES (?,?,?,?,?)",
-            params![name, playlist_type, smart_query, now, now],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        create_playlist_in(&self.conn, name, playlist_type, smart_query)
     }
 
     /// Loads a playlist by id.
     pub fn get_playlist(&self, pid: i64) -> Result<Playlist> {
         if pid == 0 {
-            return Err(DbError::invalid_arg("playlist id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         self.conn
             .query_row(
@@ -735,30 +732,8 @@ impl Store {
 
     /// Appends a track, or inserts it at a zero-based index when `index >= 0`.
     pub fn playlist_add_track(&self, pid: i64, track_id: i64, index: i64) -> Result<()> {
-        if pid == 0 || track_id == 0 {
-            return Err(DbError::invalid_arg("playlist or track id 0"));
-        }
         let tx = self.conn.unchecked_transaction()?;
-        let position = if index < 0 {
-            let next: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(position), -1)+1 FROM playlist_items WHERE playlist_id=?",
-                [pid],
-                |row| row.get(0),
-            )?;
-            next.max(0)
-        } else {
-            tx.execute(
-                "UPDATE playlist_items SET position=position+1 \
-                 WHERE playlist_id=? AND position>=?",
-                params![pid, index],
-            )?;
-            index
-        };
-        tx.execute(
-            "INSERT INTO playlist_items (playlist_id, track_id, position, added) \
-             VALUES (?,?,?,?)",
-            params![pid, track_id, position, now_millis()],
-        )?;
+        playlist_add_track_in(&tx, pid, track_id, index)?;
         tx.commit()?;
         Ok(())
     }
@@ -766,8 +741,14 @@ impl Store {
     /// Lists the tracks of a manual playlist in position order.
     pub fn playlist_tracks(&self, pid: i64) -> Result<Vec<TrackRow>> {
         if pid == 0 {
-            return Err(DbError::invalid_arg("playlist id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
+        // The playlist row is resolved before the join, as `playlistGetTracks` does, so an
+        // unknown id is `NotFound` rather than an empty list. Smart-playlist evaluation -- a
+        // non-zero type with a query, which `parseSmartQuery` turns into a track query -- is not
+        // ported; no command on this host can create one, so only a hand-written row reaches
+        // this difference.
+        self.get_playlist(pid)?;
         let sql = format!(
             "SELECT {TRACK_FIELDS} FROM tracks JOIN playlist_items pi ON pi.track_id=tracks.id \
              WHERE pi.playlist_id=? ORDER BY pi.position"
@@ -780,7 +761,7 @@ impl Store {
     /// Moves a playlist item between zero-based positions.
     pub fn playlist_reorder(&self, pid: i64, from: i64, to: i64) -> Result<()> {
         if pid == 0 {
-            return Err(DbError::invalid_arg("playlist id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         if from == to {
             return Ok(());
@@ -815,10 +796,25 @@ impl Store {
         Ok(())
     }
 
+    /// `Database::createPlaylistFromTracks`: the container and its rows in one transaction, so
+    /// an import that fails halfway leaves no empty playlist behind.
+    pub fn create_playlist_from_tracks(&self, name: &str, track_ids: &[i64]) -> Result<i64> {
+        if name.is_empty() {
+            return Err(DbError::invalid_arg(String::new()));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let pid = create_playlist_in(&tx, name, 0, "")?;
+        for &track_id in track_ids {
+            playlist_add_track_in(&tx, pid, track_id, -1)?;
+        }
+        tx.commit()?;
+        Ok(pid)
+    }
+
     /// Renames a playlist.
     pub fn rename_playlist(&self, pid: i64, new_name: &str) -> Result<()> {
         if pid == 0 || new_name.is_empty() {
-            return Err(DbError::invalid_arg("playlist id or name"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let changed = self.conn.execute(
             "UPDATE playlists SET name=?, modified=? WHERE id=?",
@@ -833,7 +829,7 @@ impl Store {
     /// Deletes a playlist and its items.
     pub fn delete_playlist(&self, pid: i64) -> Result<()> {
         if pid == 0 {
-            return Err(DbError::invalid_arg("playlist id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let changed = self
             .conn
@@ -955,7 +951,7 @@ impl Store {
     /// Adds a bookmark at a position in milliseconds.
     pub fn bookmark_add(&self, track_id: i64, position_ms: i64, note: &str) -> Result<()> {
         if track_id == 0 || position_ms < 0 {
-            return Err(DbError::invalid_arg("bookmark track or position"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         self.conn.execute(
             "INSERT INTO bookmarks (track_id, position_ms, note, created) VALUES (?,?,?,?)",
@@ -967,11 +963,11 @@ impl Store {
     /// Lists bookmarks for a track ordered by position.
     pub fn list_bookmarks(&self, track_id: i64) -> Result<Vec<Bookmark>> {
         if track_id == 0 {
-            return Err(DbError::invalid_arg("track id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let mut stmt = self.conn.prepare(
             "SELECT id, track_id, position_ms, note, created FROM bookmarks \
-             WHERE track_id=? ORDER BY position_ms",
+             WHERE track_id=? ORDER BY created, id",
         )?;
         let rows = stmt.query_map([track_id], |row| {
             Ok(Bookmark {
@@ -1007,7 +1003,7 @@ impl Store {
         source: &str,
     ) -> Result<()> {
         if track_id == 0 {
-            return Err(DbError::invalid_arg("track id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM lyrics WHERE track_id=?", [track_id])?;
@@ -1029,7 +1025,7 @@ impl Store {
     /// Loads lyrics for a track.
     pub fn lyrics_get(&self, track_id: i64) -> Result<Lyrics> {
         if track_id == 0 {
-            return Err(DbError::invalid_arg("track id 0"));
+            return Err(DbError::invalid_arg(String::new()));
         }
         self.conn
             .query_row(
@@ -1048,7 +1044,8 @@ impl Store {
                 },
             )
             .optional()?
-            .ok_or_else(|| DbError::not_found("lyrics"))
+            // The one NotFound text the C++ db layer carries.
+            .ok_or_else(|| DbError::not_found("no lyrics for track"))
     }
 
     /// Removes lyrics for a track.
@@ -1057,7 +1054,7 @@ impl Store {
             .conn
             .execute("DELETE FROM lyrics WHERE track_id=?", [track_id])?;
         if changed == 0 {
-            return Err(DbError::not_found("lyrics"));
+            return Err(DbError::not_found("no lyrics for track"));
         }
         Ok(())
     }
@@ -1358,6 +1355,51 @@ fn playlist_from_row(row: &Row<'_>) -> rusqlite::Result<Playlist> {
     })
 }
 
+/// `createPlaylistLocked`, against any connection or transaction.
+fn create_playlist_in(
+    conn: &Connection,
+    name: &str,
+    playlist_type: i32,
+    smart_query: &str,
+) -> Result<i64> {
+    if name.is_empty() {
+        return Err(DbError::invalid_arg(String::new()));
+    }
+    let now = now_millis();
+    conn.execute(
+        "INSERT INTO playlists (name, type, smart_query, created, modified) VALUES (?,?,?,?,?)",
+        params![name, playlist_type, smart_query, now, now],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// `playlistAddTrackLocked`: append when `index < 0`, otherwise shift the tail and insert.
+fn playlist_add_track_in(conn: &Connection, pid: i64, track_id: i64, index: i64) -> Result<()> {
+    if pid == 0 || track_id == 0 {
+        return Err(DbError::invalid_arg(String::new()));
+    }
+    let position = if index < 0 {
+        let next: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(position), -1)+1 FROM playlist_items WHERE playlist_id=?",
+            [pid],
+            |row| row.get(0),
+        )?;
+        next.max(0)
+    } else {
+        conn.execute(
+            "UPDATE playlist_items SET position=position+1 \
+             WHERE playlist_id=? AND position>=?",
+            params![pid, index],
+        )?;
+        index
+    };
+    conn.execute(
+        "INSERT INTO playlist_items (playlist_id, track_id, position, added) VALUES (?,?,?,?)",
+        params![pid, track_id, position, now_millis()],
+    )?;
+    Ok(())
+}
+
 fn position_at_index(conn: &Connection, qid: i64, index: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
@@ -1395,7 +1437,7 @@ fn renormalize_queue(conn: &Connection, qid: i64) -> Result<()> {
 
 fn enqueue_in(conn: &Connection, qid: i64, track_id: i64, index: i64) -> Result<()> {
     if track_id == 0 {
-        return Err(DbError::invalid_arg("track id 0"));
+        return Err(DbError::invalid_arg(String::new()));
     }
     let position = if index < 0 {
         let max: i64 = conn.query_row(

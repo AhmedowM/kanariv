@@ -129,6 +129,13 @@ impl Daemon {
 
     /// `buildStatus`, with the transition word the producing command attaches.
     pub(crate) fn status(&self, transition: &str) -> Dispatch {
+        let status = self.status_record(transition);
+        reply(&kanariv_ipc::Reply::Status(status))
+    }
+
+    /// `detail::buildStatus` as the record, for a reply that embeds it rather than answering as
+    /// `Status` (`PlaylistLoaded`).
+    pub(crate) fn status_record(&self, transition: &str) -> Status {
         let playback = self.state.snapshot();
         let mut status = Status {
             state: playback.state,
@@ -154,7 +161,7 @@ impl Daemon {
                 crate::reads::fill_status(store, &playback, &mut status);
             }
         }
-        reply(&kanariv_ipc::Reply::Status(status))
+        status
     }
 }
 
@@ -212,6 +219,10 @@ impl Daemon {
 }
 
 impl Daemon {
+    // The routing catch-all below is deliberate: `StatusWait` is served before this match, so
+    // every wire command has a home, and a command added later must surface as a fall-through
+    // rather than borrow one of the `Unsupported` messages.
+    #[allow(clippy::match_wildcard_for_single_variants)]
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
@@ -223,44 +234,12 @@ impl Daemon {
                     .store(true, std::sync::atomic::Ordering::Release);
                 reply(&kanariv_ipc::Reply::Empty)
             }
-            Command::ConfigGet { key } => {
-                let value = config::get(&self.options.config_path, key)?;
-                reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
-                    key: key.clone(),
-                    value,
-                }))
-            }
-            Command::ConfigList => {
-                let values = config::list(&self.options.config_path)?
-                    .into_iter()
-                    .map(|(key, value)| kanariv_ipc::ConfigValue { key, value })
-                    .collect();
-                reply(&kanariv_ipc::Reply::ConfigValues(values))
-            }
-            Command::ConfigSet { key, value } => {
-                // `logLevel` is canonicalized on write and echoed back, so a client
-                // can tell a change from a no-op. The live logger applies it to its
-                // own level too, which the Rust logger does not have yet.
-                let is_level = key == "logLevel" || key == "log_level";
-                let stored = if is_level {
-                    let Some(level) = config::log_level_value(value) else {
-                        return Err(WireError::new(
-                            StatusCode::InvalidArg,
-                            format!(
-                                "invalid logLevel '{value}' (expected trace|debug|info|warn|error or 0-4)"
-                            ),
-                        ));
-                    };
-                    level.to_string()
-                } else {
-                    value.clone()
-                };
-                config::set(&self.options.config_path, key, &stored)?;
-                reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
-                    key: key.clone(),
-                    value: stored,
-                }))
-            }
+            Command::ConfigGet { .. }
+            | Command::ConfigList
+            | Command::ConfigSet { .. }
+            | Command::ConfigReset { .. }
+            | Command::ConfigExport { .. }
+            | Command::ConfigImport { .. } => self.config(command),
             Command::VolumeSet {
                 level,
                 mute,
@@ -289,6 +268,22 @@ impl Daemon {
             | Command::LyricsGet { .. }
             | Command::TagGet { .. }
             | Command::Info => crate::reads::dispatch(self, command),
+            Command::HistoryClear
+            | Command::BookmarkAdd { .. }
+            | Command::BookmarkRemove { .. }
+            | Command::LyricsSet { .. }
+            | Command::LyricsRemove { .. }
+            | Command::TrackRate { .. }
+            | Command::LibraryRemove { .. }
+            | Command::Preview { .. } => crate::writes::dispatch(self, command),
+            Command::PlaylistCreate { .. }
+            | Command::PlaylistAdd { .. }
+            | Command::PlaylistDelete { .. }
+            | Command::PlaylistRename { .. }
+            | Command::PlaylistSave { .. }
+            | Command::PlaylistExport { .. }
+            | Command::PlaylistImport { .. }
+            | Command::PlaylistLoad { .. } => crate::playlists::dispatch(self, command),
             // In `commandRunsWithoutDatabase` but still engine-dependent.
             Command::Play
             | Command::Pause
@@ -305,9 +300,79 @@ impl Daemon {
                 StatusCode::Unsupported,
                 "not ported yet: this daemon answers without the engine",
             )),
+            // Named rather than left to the fall-through, so a client can tell "this daemon does
+            // not do that yet" from a routing bug, and so `library add` -- which the C++ CLI sends
+            // on behalf of `playlist add <path>` -- says which phase owns it.
+            Command::LibraryScan { .. }
+            | Command::LibraryAnalyze { .. }
+            | Command::LibraryAdd { .. }
+            | Command::LibraryMaintenance { .. }
+            | Command::PlayFiles { .. } => Err(WireError::new(
+                StatusCode::Unsupported,
+                "not ported yet: this command needs the media layer",
+            )),
+            Command::TagEdit { .. } | Command::TagBatchEdit { .. } => Err(WireError::new(
+                StatusCode::Unsupported,
+                "not ported yet: this command needs the tag writer",
+            )),
+            Command::BookmarkGoto { .. } => Err(WireError::new(
+                StatusCode::Unsupported,
+                "not ported yet: bookmark goto needs the engine",
+            )),
+            // The catch-all stays even though every current variant is routed above: a command
+            // added to the wire must show up as a fall-through rather than silently borrow one of
+            // the `Unsupported` messages.
             other => Err(WireError::new(
                 StatusCode::Internal,
                 format!("dispatch fell through: {other:?}"),
+            )),
+        }
+    }
+
+    /// `dispatch_config.cpp`. `logLevel` is canonicalized on write and echoed back, so a client
+    /// can tell a change from a no-op; the live logger applies it to its own level too, which the
+    /// Rust logger does not have yet. Reset, export and import are raw-store work that
+    /// `crate::config` can already do but these handlers do not yet wrap.
+    fn config(&self, command: &Command) -> Dispatch {
+        match command {
+            Command::ConfigGet { key } => {
+                let value = config::get(&self.options.config_path, key)?;
+                reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
+                    key: key.clone(),
+                    value,
+                }))
+            }
+            Command::ConfigList => {
+                let values = config::list(&self.options.config_path)?
+                    .into_iter()
+                    .map(|(key, value)| kanariv_ipc::ConfigValue { key, value })
+                    .collect();
+                reply(&kanariv_ipc::Reply::ConfigValues(values))
+            }
+            Command::ConfigSet { key, value } => {
+                let is_level = key == "logLevel" || key == "log_level";
+                let stored = if is_level {
+                    let Some(level) = config::log_level_value(value) else {
+                        return Err(WireError::new(
+                            StatusCode::InvalidArg,
+                            format!(
+                                "invalid logLevel '{value}' (expected trace|debug|info|warn|error or 0-4)"
+                            ),
+                        ));
+                    };
+                    level.to_string()
+                } else {
+                    value.clone()
+                };
+                config::set(&self.options.config_path, key, &stored)?;
+                reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
+                    key: key.clone(),
+                    value: stored,
+                }))
+            }
+            other => Err(WireError::new(
+                StatusCode::Unsupported,
+                format!("not ported yet: {other:?}"),
             )),
         }
     }

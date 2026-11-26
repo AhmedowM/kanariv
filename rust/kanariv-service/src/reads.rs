@@ -28,16 +28,8 @@ pub(crate) fn missing(err: DbError) -> WireError {
     }
 }
 
-/// The same, with the one message the C++ db layer does carry.
-fn missing_with(err: DbError, message: &str) -> WireError {
-    match err {
-        DbError::NotFound(_) => WireError::new(StatusCode::NotFound, message.to_string()),
-        other => db_error(other),
-    }
-}
-
 /// `getTrack` has no message of its own, so `TagGet` and `Info` supply one.
-fn track_missing(err: DbError, id: i64) -> WireError {
+pub(crate) fn track_missing(err: DbError, id: i64) -> WireError {
     match err {
         DbError::NotFound(_) => {
             WireError::new(StatusCode::NotFound, format!("track not found: {id}"))
@@ -60,7 +52,7 @@ pub(crate) fn db_error(err: DbError) -> WireError {
 
 /// `cmd.track_id.value_or(engine_->currentTrackId())`, with the C++'s answer when
 /// neither names a track.
-fn current_track(playback: &Playback, requested: Option<i64>) -> Result<i64, WireError> {
+pub(crate) fn current_track(playback: &Playback, requested: Option<i64>) -> Result<i64, WireError> {
     let id = requested.unwrap_or(playback.track_id);
     if id == 0 {
         return Err(WireError::new(StatusCode::NotFound, "no current track"));
@@ -298,9 +290,7 @@ pub(crate) fn lyrics_get(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     let track = current_track(&playback, track_id)?;
     let guard = daemon.store()?;
     let store = guard.as_ref().expect("store() rejects an absent database");
-    let row = store
-        .lyrics_get(track)
-        .map_err(|err| missing_with(err, "no lyrics for track"))?;
+    let row = store.lyrics_get(track).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Lyrics(wire::lyrics(&row)))
 }
 

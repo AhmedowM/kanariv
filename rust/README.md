@@ -64,6 +64,8 @@ rust/
     src/dispatch.rs   # the C++ gate order, then the ported handlers
     src/reads.rs      # the storage-backed reads
     src/queues.rs     # the queue mutations, and the engine's queue state with them
+    src/writes.rs     # history, bookmarks, lyrics, rating, library remove, preview
+    src/playlists.rs  # the playlist family, including the M3U/PLS/JSON import readers
     src/engine_state.rs # loadState/saveStateLocked for the sidecar
     src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
     src/wire.rs       # kanariv-db rows to the wire's records
@@ -93,13 +95,14 @@ Implemented (parity with the C++ shell's slice):
 | History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
 | Lyrics | `lyrics set` (text or `--file`), `lyrics get` (record, `--out` to a file, `--live` streamed), `lyrics remove` |
 
-Not implemented: `preview` and `--daemon` hosting. Neither is CLI work.
-`App::previewFile` opens a local `player::Player` and blocks on it
-(`src/app/preview.cpp`), so it belongs to the media phase; `--daemon` runs the
-Service in-process (`cli/src/shell/shell.cpp`), so it belongs to the daemon
-phase. Both keep working through the C++ binary until then. What the daemon
-phase no longer needs is transport work: `kanariv-ipc::server` is the listening
-half, and only dispatch and service state are missing.
+`--daemon --foreground` hosting is implemented: `kanariv-rs` spawns itself the way
+`shell.cpp` does and runs the Service in-process. What is not is `preview`'s local
+player — `App::previewFile` opens a `player::Player` and blocks on it
+(`src/app/preview.cpp`), so the media phase owns it; the daemon's half, a bare
+acknowledgement, already answers. The command keeps working through the C++ binary until then.
+What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
+half; what the daemon still lacks is the engine side (the playback commands, devices,
+`bookmark goto`), the media commands, the tag writer, and `config reset|export|import`.
 
 ## Streams
 
@@ -348,6 +351,22 @@ Ported and gated:
   arrive with the media phase. The `queue clear` stop is unreachable for the same reason: with
   `Play` unported the transport is always stopped, which is also why the harness's stop branch
   cannot diverge.
+- The engine-free writes. `src/writes.rs` is `HistoryClear`, `BookmarkAdd`/`Remove`,
+  `LyricsSet`/`Remove`, `TrackRate`, `LibraryRemove` and `Preview` — the last because the daemon's
+  half of `preview` really is an acknowledgement, the local player running in the CLI process.
+  `src/playlists.rs` is the playlist family: `Create`/`Add`/`Delete`/`Rename`/`Save`/`Export`/
+  `Import`/`Load` without `--play`, including the M3U/PLS/JSON readers that turn a file into track
+  ids and the `matched|skipped|duplicates` report. Three contracts came out of the live gate
+  rather than out of the source: bookmarks list as `ORDER BY created, id` and not by position;
+  `playlistGetTracks` resolves the playlist row *before* the join, so an unknown id is `NotFound`
+  rather than the empty list that `export` would write as a zero-track file; and the C++ db layer
+  carries a `NotFound` message in exactly one place — `no lyrics for track` — which is why those
+  texts live in `kanariv-db` while the handlers blank everything else.
+  The unported commands answer `Unsupported` naming the phase that owns them — media layer for
+  `library scan|add|analyze|maintenance`, tag writer for `tag edit|batch`, engine for `bookmark
+  goto` and the playback set — so `dispatch fell through:` means only a routing bug. That matters
+  for `playlist add <path>`: the C++ CLI sends a `LibraryAdd` for an unseen path first, so the
+  path form belongs to the media phase while the `--id` form is already served.
 - One C++ bug the gate caught and fixed: `ipc::LibraryList` declared `sort`/`order`
   and `App::libraryList` filled them, but `command_json.cpp` wrote neither and read
   neither, so `library list --sort title` was answered with `ORDER BY id` for as long
@@ -358,7 +377,8 @@ Ported and gated:
 
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
-transcript — status renders, `--json` payloads, ~45 read commands, ~45 queue mutations,
+transcript — status renders, `--json` payloads, ~45 read commands, ~45 queue mutations, ~60 write
+commands and the three playlist export files they leave behind,
 config and volume replies, the config file while serving and after exit, the engine record and
 its rotated generation, the lifecycle file list — diffs empty. Playback and device commands are
 not ported; the daemon answers `Unsupported` for those. The gate still seeds both sides with the

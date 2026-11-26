@@ -519,7 +519,7 @@ fn set_repeat(daemon: &Daemon, store: &Store, mode: RepeatMode) -> Result<(), Wi
 /// `Engine::Impl::noteEnqueued`: entries added to a shuffled queue extend its permutation in
 /// the order they landed, so they are reachable. A queue with no permutation (shuffle off) needs
 /// nothing.
-fn note_enqueued(daemon: &Daemon, store: &Store, qid: i64, count: usize) {
+pub(crate) fn note_enqueued(daemon: &Daemon, store: &Store, qid: i64, count: usize) {
     if count == 0 {
         return;
     }
@@ -617,7 +617,7 @@ fn queued_ids(store: &Store, qid: i64) -> Vec<i64> {
 }
 
 /// `detail::enqueueInChunks`.
-fn enqueue_in_chunks(store: &Store, qid: i64, ids: &[i64]) -> Result<(), DbError> {
+pub(crate) fn enqueue_in_chunks(store: &Store, qid: i64, ids: &[i64]) -> Result<(), DbError> {
     let mut offset = 0;
     while offset < ids.len() {
         let end = usize::min(offset + QUEUE_BATCH_CHUNK, ids.len());
