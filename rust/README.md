@@ -308,12 +308,13 @@ Ported and gated:
   no config file writes the modeled snapshot on the way out — after teardown,
   which drops raw keys another process added while it served. The harness
   reproduces that, so the omission would be visible rather than theoretical.
-- One C++ quirk the gate caught: `ipc::LibraryList` declares `sort`/`order` and
-  `App::libraryList` fills them, but `command_json.cpp` neither writes nor reads
-  either key — so `library list --sort title` has never reached the daemon, which
-  always answers `ORDER BY id`. `kanariv-ipc` accepts the request without them
-  (`the_cpp_library_list_request_parses`) and the daemon ignores them, because
-  that is what the daemon a client talks to today does.
+- One C++ bug the gate caught and fixed: `ipc::LibraryList` declared `sort`/`order`
+  and `App::libraryList` filled them, but `command_json.cpp` wrote neither and read
+  neither, so `library list --sort title` was answered with `ORDER BY id` for as long
+  as the flag has existed. `b5e89c7` puts both keys on the wire with a tolerant read,
+  and `e20b906` threads them into the store's sort whitelist. `kanariv-ipc` still
+  parses a payload without either key (`a_library_list_request_without_the_sort_keys_parses`),
+  because a client built before the fix sends exactly that.
 
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
