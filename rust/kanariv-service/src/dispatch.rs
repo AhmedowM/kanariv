@@ -4,15 +4,23 @@
 //! 1. `shuttingDown_` first -- every command then answers `State` with
 //!    "service is shutting down", including one that arrived before the shutdown
 //!    but was not dispatched yet.
-//! 2. `commandRunsWithoutDatabase` -- anything outside that list answers `State`
-//!    with "database unavailable: command requires a database".
-//! 3. the handler itself.
+//! 2. `StatusWait` parks outside the dispatch lock, then snapshots under it.
+//! 3. `dispatchMtx_` (S2) serializes every handler: one writer into the engine and
+//!    the database at a time, which is what makes the status sequence a single
+//!    ordered stream for waiters.
+//! 4. `!storage_.complete() && !commandRunsWithoutDatabase(cmd)` -- with no
+//!    database attached, anything outside that list answers `State` with
+//!    "database unavailable: command requires a database".
+//! 5. the handler itself.
 //!
-//! This daemon has no database attached yet, so rule 2 is what a client hears for
-//! every queue, library, playlist, tag, history, bookmark and lyrics command. That
-//! is the same reply the C++ gives in its storage-less mode (`S4`), which keeps the
-//! transcript honest while the read commands are still being ported.
+//! The daemon runs with a store whenever the CLI opened one, which is the normal
+//! path (`host.cpp` treats a failed database open as a start failure). The
+//! storage-less branch stays reachable because the C++ one is: an embedded host can
+//! build a `Daemon` without one, and then the library commands answer `S4`.
 
+use std::sync::{Mutex, MutexGuard};
+
+use kanariv_db::Store;
 use kanariv_ipc::{Command, Dispatch, Status, StatusCode, WireError};
 
 use crate::config;
@@ -21,23 +29,28 @@ use crate::Options;
 
 /// A typed result to the reply's `result` object. Every kind this daemon answers
 /// is fully modelled, so a `None` here is a codec bug rather than bad input.
-fn reply(value: &kanariv_ipc::Reply) -> Dispatch {
+pub(crate) fn reply(value: &kanariv_ipc::Reply) -> Dispatch {
     serialize_reply(value)
         .ok_or_else(|| WireError::new(StatusCode::Internal, "result did not serialize"))
 }
 
 use kanariv_ipc::serialize::result as serialize_reply;
 
-/// The daemon: resolved paths plus the transport state every reply is built from.
+/// The daemon: resolved paths, the transport state every reply is built from, and
+/// the library it reads.
 #[derive(Debug)]
 pub struct Daemon {
     options: Options,
     state: State,
+    /// `storage_`: `None` is the C++'s incomplete-storage mode. Behind a lock
+    /// because `rusqlite::Connection` is not `Sync`, which is also the C++
+    /// `dbMutex_` in all but name.
+    store: Mutex<Option<Store>>,
 }
 
 impl Daemon {
     #[must_use]
-    pub fn new(options: Options) -> Self {
+    pub fn new(options: Options, store: Option<Store>) -> Self {
         let playback = Playback {
             volume: options.initial_volume,
             pre_mute_volume: options.initial_volume.max(0.0),
@@ -46,6 +59,7 @@ impl Daemon {
         Self {
             options,
             state: State::new(playback),
+            store: Mutex::new(store),
         }
     }
 
@@ -59,10 +73,25 @@ impl Daemon {
         &self.options
     }
 
+    /// The attached store, or the C++'s storage-less `S4` answer.
+    pub(crate) fn store(&self) -> Result<MutexGuard<'_, Option<Store>>, WireError> {
+        let guard = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            return Err(WireError::new(
+                StatusCode::State,
+                "database unavailable: command requires a database",
+            ));
+        }
+        Ok(guard)
+    }
+
     /// `buildStatus`, with the transition word the producing command attaches.
     fn status(&self, transition: &str) -> Dispatch {
         let playback = self.state.snapshot();
-        let status = Status {
+        let mut status = Status {
             state: playback.state,
             pos: playback.position(),
             dur: playback.duration,
@@ -71,16 +100,21 @@ impl Daemon {
             shuffle: playback.shuffle,
             repeat: playback.repeat,
             track_id: playback.track_id,
-            // `storage.tracks->getTrack()` only runs when a track is loaded, and a
-            // daemon with no database has none.
+            // Every field below is storage-derived, and a storage-less service
+            // (`S4`) still reports usable playback state.
             title: String::new(),
             artist: String::new(),
             path: String::new(),
-            q_size: playback.queue_size,
-            q_idx: playback.queue_index,
+            q_size: 0,
+            q_idx: 0,
             version: self.options.version.clone(),
             transition: transition.to_string(),
         };
+        if let Ok(guard) = self.store.lock() {
+            if let Some(store) = guard.as_ref() {
+                crate::reads::fill_status(store, &playback, &mut status);
+            }
+        }
         reply(&kanariv_ipc::Reply::Status(status))
     }
 }
@@ -97,7 +131,19 @@ impl kanariv_ipc::Service for Daemon {
                 "service is shutting down",
             ));
         }
-        if !runs_without_database(command) {
+        // StatusWait is the one command that parks: `waitForStatusChange` runs
+        // outside `dispatchMtx_` so a long poll cannot serialize every other client
+        // behind it, and the snapshot is then taken under the lock (S2, S5).
+        if let Command::StatusWait { timeout_ms } = command {
+            let budget = std::time::Duration::from_millis(u64::try_from(*timeout_ms).unwrap_or(0));
+            // A wake and an expiry answer identically; the C++ does not tell the
+            // client which one happened.
+            let _ = self.state.wait_for_change(budget);
+            let _serial = self.serialized();
+            return self.status("");
+        }
+        let _serial = self.serialized();
+        if !self.has_store() && !runs_without_database(command) {
             return Err(WireError::new(
                 StatusCode::State,
                 "database unavailable: command requires a database",
@@ -108,20 +154,28 @@ impl kanariv_ipc::Service for Daemon {
 }
 
 impl Daemon {
+    /// Takes `dispatchMtx_`: one handler at a time, which is what makes the status
+    /// sequence a single ordered stream for `StatusWait`.
+    fn serialized(&self) -> MutexGuard<'_, ()> {
+        self.state
+            .dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[must_use]
+    fn has_store(&self) -> bool {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+}
+
+impl Daemon {
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
-            Command::StatusWait { timeout_ms } => {
-                // The C++ parks outside the dispatch lock, so a slow poller never
-                // blocks another client, then answers with the plain snapshot. A
-                // wake and a timeout are deliberately indistinguishable.
-                let budget =
-                    std::time::Duration::from_millis(u64::try_from(*timeout_ms).unwrap_or(0));
-                // A wake and an expiry answer identically; the C++ does not tell the
-                // client which one happened.
-                let _ = self.state.wait_for_change(budget);
-                self.status("")
-            }
             Command::Shutdown => {
                 // Teardown happens in the run loop, which observes this flag; the
                 // reply itself is a plain acknowledgement.
@@ -173,6 +227,18 @@ impl Daemon {
                 mute,
                 delta_pct,
             } => self.volume(*level, *mute, *delta_pct),
+            Command::QueueList { .. }
+            | Command::QueueQueues
+            | Command::LibraryList { .. }
+            | Command::LibrarySearch { .. }
+            | Command::LibraryStats { .. }
+            | Command::PlaylistList
+            | Command::PlaylistTracks { .. }
+            | Command::HistoryList { .. }
+            | Command::BookmarkList { .. }
+            | Command::LyricsGet { .. }
+            | Command::TagGet { .. }
+            | Command::Info => crate::reads::dispatch(self, command),
             // In `commandRunsWithoutDatabase` but still engine-dependent.
             Command::Play
             | Command::Pause
@@ -183,7 +249,6 @@ impl Daemon {
             | Command::Prev
             | Command::Seek { .. }
             | Command::SeekBy { .. }
-            | Command::Info
             | Command::DeviceList
             | Command::DeviceSet { .. }
             | Command::DeviceTest { .. } => Err(WireError::new(
@@ -303,7 +368,6 @@ pub fn runs_without_database(command: &Command) -> bool {
             | Command::DeviceList
             | Command::DeviceSet { .. }
             | Command::DeviceTest { .. }
-            | Command::Info
     )
 }
 
@@ -325,19 +389,27 @@ mod tests {
         (f64::from(vol) - f64::from(want)).abs() < 1e-6
     }
 
+    /// Each test gets its own root: the runners share a process, and a root two tests
+    /// clear at once races on Windows (`create_dir_all` returning `AlreadyExists`).
     fn daemon() -> Daemon {
-        let root = std::env::temp_dir().join(format!("kanariv-dispatch-{}", std::process::id()));
+        static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("kanariv-dispatch-{}-{serial}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("root");
-        Daemon::new(Options {
-            db_path: root.join("library.db"),
-            socket_path: String::new(),
-            pid_path: root.join("kanariv.pid"),
-            lock_path: root.join("kanariv.lock"),
-            config_path: root.join("config.json"),
-            version: "2.0.0".to_string(),
-            initial_volume: 1.0,
-        })
+        Daemon::new(
+            Options {
+                db_path: root.join("library.db"),
+                socket_path: String::new(),
+                pid_path: root.join("kanariv.pid"),
+                lock_path: root.join("kanariv.lock"),
+                config_path: root.join("config.json"),
+                version: "2.0.0".to_string(),
+                initial_volume: 1.0,
+            },
+            None,
+        )
     }
 
     fn volume_of(

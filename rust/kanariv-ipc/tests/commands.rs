@@ -524,3 +524,36 @@ fn request_envelope_wraps_command_with_id() {
     let request = encode_request(7, &Command::StatusReq).expect("encode");
     assert_eq!(request, json!({"id": 7, "cmd": {"type": "StatusReq"}}));
 }
+
+/// The bytes a C++ client actually puts on the wire, captured from a live
+/// `kanariv.exe library list`. `toJson` writes `query`/`limit`/`offset`/`artist`/
+/// `album`/`genre`/`rating` and nothing else: no `sort`, no `order`.
+#[test]
+fn the_cpp_library_list_request_parses() {
+    let bytes = br#"{"id":7,"cmd":{"type":"LibraryList","query":null,"limit":50,"offset":0,"artist":null,"album":null,"genre":null,"rating":null}}"#;
+    let (id, command) = kanariv_ipc::server::parse_request(bytes).expect("parses");
+    assert_eq!(id, 7);
+    match command {
+        Command::LibraryList {
+            query,
+            limit,
+            offset,
+            sort,
+            order,
+            artist,
+            album,
+            genre,
+            rating,
+        } => {
+            assert!(query.is_none() && artist.is_none() && album.is_none() && genre.is_none());
+            assert!(rating.is_none());
+            assert_eq!((limit, offset), (50, 0));
+            assert_eq!(
+                (sort.as_str(), order.as_str()),
+                ("", ""),
+                "absent means default"
+            );
+        }
+        other => panic!("expected a library list, got {other:?}"),
+    }
+}

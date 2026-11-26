@@ -5,6 +5,7 @@
 //! lyrics, libraries and statistics. Engine-state persistence is intentionally
 //! out of scope here; see `rust/README.md` for the phase boundary.
 
+use std::fmt;
 use std::path::Path;
 
 use rusqlite::types::ValueRef;
@@ -12,13 +13,48 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::{DbError, Result};
 use crate::model::{
-    Bookmark, HistoryEntry, Library, Lyrics, PlaybackStats, Playlist, Queue, QueueItem, SourceRef,
-    TrackRow,
+    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
+    QueueItem, SourceRef, TopRow, TrackRow,
 };
 use crate::schema::{INSERT_TRACK, SCHEMA, UPDATE_TRACK};
 
 /// Gap between queue positions, matching `positionGap` in `src/db/queue.cpp`.
 const POSITION_GAP: i64 = 1_000_000_000;
+
+/// `TrackQuery`'s sort whitelist (`src/db/track_repo.cpp`): the text columns sort
+/// case-insensitively, and anything outside this table falls back to `id`.
+const SORT_COLUMNS: &[(&str, &str)] = &[
+    ("id", "id"),
+    ("title", "title COLLATE NOCASE"),
+    ("artist", "artist COLLATE NOCASE"),
+    ("album", "album COLLATE NOCASE"),
+    ("album_artist", "album_artist COLLATE NOCASE"),
+    ("genre", "genre COLLATE NOCASE"),
+    ("year", "year"),
+    ("track_num", "track_num"),
+    ("disc_num", "disc_num"),
+    ("duration", "duration"),
+    ("rating", "rating"),
+    ("play_count", "play_count"),
+    ("date_added", "date_added"),
+];
+
+/// The `library list` filter set, limited to what the `LibraryList` command carries.
+///
+/// `sort` and `order` are plain strings because the C++ compares them against the
+/// whitelist and against `"desc"` respectively; anything else means ascending.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TrackFilter<'a> {
+    pub search: Option<&'a str>,
+    pub artist: Option<&'a str>,
+    pub album: Option<&'a str>,
+    pub genre: Option<&'a str>,
+    pub rating: Option<i32>,
+    pub limit: i32,
+    pub offset: i32,
+    pub sort: &'a str,
+    pub order: &'a str,
+}
 
 /// Canonical track column order (`internal::selectTracksCols`).
 const TRACK_FIELDS: &str = "id, fingerprint, path, size, mtime, duration, \
@@ -30,6 +66,14 @@ const TRACK_FIELDS: &str = "id, fingerprint, path, size, mtime, duration, \
 /// SQLite store.
 pub struct Store {
     conn: Connection,
+}
+
+/// `rusqlite::Connection` deliberately has no `Debug`, and a handle says nothing
+/// worth printing, so the daemon's `Debug` derives get this one line.
+impl fmt::Debug for Store {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Store")
+    }
 }
 
 impl Store {
@@ -249,6 +293,82 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// `Database::listTracks(TrackQuery)`, restricted to the filters the wire's
+    /// `LibraryList` carries. The SQL is assembled in the C++'s order because that
+    /// order decides which plan SQLite picks, and the tie-free default ordering
+    /// (`ORDER BY id`) is what a client's listing looks like.
+    ///
+    /// # Errors
+    /// The SQLite error from the prepared statement.
+    pub fn query_tracks(&self, q: &TrackFilter<'_>) -> Result<Vec<TrackRow>> {
+        let mut sql = format!("SELECT {TRACK_FIELDS} FROM tracks WHERE 1=1");
+        if q.artist.is_some() {
+            sql.push_str(" AND artist=?");
+        }
+        if q.album.is_some() {
+            sql.push_str(" AND album=?");
+        }
+        if q.genre.is_some() {
+            sql.push_str(" AND genre=?");
+        }
+        if q.rating.is_some() {
+            sql.push_str(" AND rating=?");
+        }
+        if q.search.is_some() {
+            sql.push_str(
+                " AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE ? \
+                 ESCAPE '\\' OR genre LIKE ? ESCAPE '\\')",
+            );
+        }
+        // An unknown or empty sort column keeps the C++'s `ORDER BY id` with no
+        // direction suffix at all.
+        match SORT_COLUMNS.iter().find(|(name, _)| *name == q.sort) {
+            Some((_, column)) => {
+                sql.push_str(" ORDER BY ");
+                sql.push_str(column);
+                sql.push_str(if q.order == "desc" { " DESC" } else { " ASC" });
+            }
+            None => sql.push_str(" ORDER BY id"),
+        }
+        let has_limit = q.limit > 0;
+        let has_offset = q.offset > 0;
+        if has_limit {
+            sql.push_str(" LIMIT ?");
+            if has_offset {
+                sql.push_str(" OFFSET ?");
+            }
+        } else if has_offset {
+            sql.push_str(" LIMIT -1 OFFSET ?");
+        }
+
+        let pattern = q.search.map(|term| format!("%{}%", escape_like(term)));
+        let rating = q.rating;
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut bound: Vec<&dyn rusqlite::ToSql> = Vec::new();
+        for value in [&q.artist, &q.album, &q.genre].into_iter().flatten() {
+            bound.push(value);
+        }
+        if let Some(value) = &rating {
+            bound.push(value);
+        }
+        if let Some(text) = &pattern {
+            // The four LIKEs in one OR clause all bind the same pattern.
+            for _ in 0..4 {
+                bound.push(text);
+            }
+        }
+        if has_limit {
+            bound.push(&q.limit);
+            if has_offset {
+                bound.push(&q.offset);
+            }
+        } else if has_offset {
+            bound.push(&q.offset);
+        }
+        let rows = stmt.query_map(rusqlite::params_from_iter(bound), track_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     fn one_track<P: rusqlite::Params>(&self, sql: &str, params: P) -> Result<Option<TrackRow>> {
         Ok(self
             .conn
@@ -418,6 +538,21 @@ impl Store {
              WHERE queue_id=? ORDER BY position",
         )?;
         let rows = stmt.query_map([qid], queue_item_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// `queueTracksLocked`: the queue's tracks in position order, with duplicates
+    /// kept. The CTE joins on the canonical column list, so `position` stays
+    /// unambiguous.
+    pub fn queue_tracks(&self, qid: i64) -> Result<Vec<TrackRow>> {
+        let qid = normalize_queue_id(qid);
+        let sql = format!(
+            "WITH ordered AS (SELECT track_id, position FROM queue WHERE queue_id=? \
+             ORDER BY position) SELECT {TRACK_FIELDS} FROM tracks \
+             JOIN ordered ON tracks.id = ordered.track_id ORDER BY ordered.position"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([qid], track_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -903,9 +1038,150 @@ impl Store {
             },
         })
     }
+    /// `Database::libraryStats`: the five counts plus the top-N groups that were
+    /// asked for. A group is engaged only when requested, and `top_tracks` is
+    /// engaged even for a zero request, exactly as the C++ branches differ.
+    pub fn library_report(
+        &self,
+        top_tracks: Option<i32>,
+        top_albums: Option<i32>,
+        top_genres: Option<i32>,
+        top_artists: Option<i32>,
+    ) -> Result<LibraryReport> {
+        let count = |sql: &str| -> Result<u64> {
+            Ok(
+                u64::try_from(self.conn.query_row(sql, [], |row| row.get::<_, i64>(0))?)
+                    .unwrap_or(0),
+            )
+        };
+        let sum_seconds = |sql: &str| -> Result<i64> {
+            let seconds: f64 = self.conn.query_row(sql, [], |row| row.get(0))?;
+            Ok((seconds * 1000.0) as i64)
+        };
+        let mut report = LibraryReport {
+            tracks: count("SELECT COUNT(*) FROM tracks")?,
+            queues: count("SELECT COUNT(*) FROM queue")?,
+            playlists: count("SELECT COUNT(*) FROM playlists")?,
+            total_duration_ms: sum_seconds("SELECT COALESCE(SUM(duration),0) FROM tracks")?,
+            total_play_time_ms: sum_seconds(
+                "SELECT COALESCE(SUM(play_count * duration),0) FROM tracks",
+            )?,
+            ..LibraryReport::default()
+        };
+
+        if let Some(limit) = top_tracks {
+            let mut rows = Vec::new();
+            if limit > 0 {
+                let sql = format!(
+                    "SELECT {TRACK_FIELDS} FROM tracks WHERE play_count > 0 \
+                     ORDER BY play_count DESC LIMIT {limit}"
+                );
+                let mut stmt = self.conn.prepare(&sql)?;
+                rows = stmt
+                    .query_map([], track_from_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+            }
+            report.top_tracks = Some(rows);
+        }
+        report.top_albums = self.top_by_group("album", top_albums)?;
+        report.top_genres = self.top_by_group("genre", top_genres)?;
+        report.top_artists = self.top_artists(top_artists)?;
+        Ok(report)
+    }
+
+    /// Top albums and genres share one shape: group, count the rows, sum the plays.
+    fn top_by_group(&self, column: &str, limit: Option<i32>) -> Result<Option<Vec<TopRow>>> {
+        let Some(limit) = limit.filter(|n| *n > 0) else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "SELECT {column}, COUNT(*), COALESCE(SUM(play_count),0) FROM tracks \
+             WHERE {column} IS NOT NULL AND {column} != '' GROUP BY {column} \
+             ORDER BY SUM(play_count) DESC, {column} ASC LIMIT {limit}"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([], top_row_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(rows))
+    }
+
+    /// Top artists, which the C++ computes in memory because one track's artist
+    /// string can name several artists. The delimiter scan and the one-character
+    /// advance (`start = next + 1`) are the C++'s own, and they are why a
+    /// `"A feat. B"` credit splits into `"A"` and `"feat. B"` rather than two names:
+    /// the advance is right for `";"` and harmless for `", "` because the trim
+    /// removes the leftover space, but it leaves the rest of a longer delimiter.
+    /// Reproducing that is the point -- a "fixed" splitter would disagree with the
+    /// daemon the CLI has always talked to.
+    fn top_artists(&self, limit: Option<i32>) -> Result<Option<Vec<TopRow>>> {
+        const DELIMITERS: [&str; 6] = [";", ", ", " feat. ", " ft. ", " featuring ", " & "];
+        let Some(limit) = limit.filter(|n| *n > 0) else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT artist, play_count FROM tracks WHERE artist IS NOT NULL AND artist != '' \
+             AND play_count > 0",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        let mut tally: std::collections::BTreeMap<String, (u64, i64)> =
+            std::collections::BTreeMap::new();
+        for (artist, plays) in rows {
+            let mut start = 0usize;
+            while start < artist.len() {
+                let next = DELIMITERS
+                    .into_iter()
+                    .filter_map(|delim| artist[start..].find(delim).map(|at| at + start))
+                    .min()
+                    .unwrap_or(artist.len());
+                let part = artist[start..next].trim_matches([' ', '\t']);
+                if !part.is_empty() {
+                    let entry = tally.entry(part.to_string()).or_insert((0, 0));
+                    entry.0 += 1;
+                    entry.1 += plays;
+                }
+                if next == artist.len() {
+                    break;
+                }
+                start = next + 1;
+            }
+        }
+
+        // The C++ comparator is plays DESC then name ASC, which is what makes its
+        // `std::sort` deterministic; the same tie-break is required here.
+        let mut sorted: Vec<TopRow> = tally
+            .into_iter()
+            .map(|(name, (track_count, total_plays))| TopRow {
+                name,
+                track_count,
+                total_plays,
+            })
+            .collect();
+        sorted.sort_by(|a, b| {
+            b.total_plays
+                .cmp(&a.total_plays)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        sorted.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(Some(sorted))
+    }
 }
 
 // ------------------------------------------------------------- helpers
+
+/// `top_*` row: name, how many tracks carry it, and their summed plays.
+fn top_row_from_row(row: &Row<'_>) -> rusqlite::Result<TopRow> {
+    Ok(TopRow {
+        name: text_at(row, 0)?,
+        track_count: u64::try_from(int_at(row, 1)?).unwrap_or(0),
+        total_plays: int_at(row, 2)?,
+    })
+}
 
 /// Wall-clock time as Unix milliseconds, matching `utils::unixMillis`; every
 /// timestamp column in the schema holds this unit.

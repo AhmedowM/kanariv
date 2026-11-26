@@ -158,14 +158,27 @@ pub enum Command {
         query: String,
     },
     LibraryList {
+        // `optionalString`/`optionalNumber` treat an absent key as no filter, so
+        // both spellings must parse.
+        #[serde(default)]
         query: Option<String>,
         limit: i32,
         offset: i32,
+        /// Declared by `ipc::LibraryList` and set by `App::libraryList`, but
+        /// `toJson` never writes it and `fromJson` never reads it, so the daemon
+        /// always answers id order. `default` because a C++ client omits the key
+        /// entirely; the Rust daemon ignores the value to behave like the C++ one.
+        #[serde(default)]
         sort: String,
+        #[serde(default)]
         order: String,
+        #[serde(default)]
         artist: Option<String>,
+        #[serde(default)]
         album: Option<String>,
+        #[serde(default)]
         genre: Option<String>,
+        #[serde(default)]
         rating: Option<i32>,
     },
     LibraryMaintenance {

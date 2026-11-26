@@ -142,18 +142,26 @@ pub fn socket_path_for(db_path: &Path) -> String {
     }
 }
 
-/// `lockPathFor`: same endpoint id as the socket, `.lock` suffix. The lock is the
-/// open handle, not the name, so a crash releases it and the file may linger empty.
+/// `service::detail::socketScopedPath`: the daemon's pid/lock names are keyed by the
+/// resolved socket path, so a second daemon on the same database cannot fight the first
+/// over the names. Only the directory comes from the database-derived base dir.
+///
+/// The names are never the plain database digest, even when no socket was configured:
+/// `Config` fills `socket_path` from the database before a host is created, so the
+/// socket-scoped branch is the one every real daemon takes.
 #[must_use]
-pub fn lock_path_for(db_path: &Path) -> PathBuf {
-    let id = endpoint_id_for_db(&generic_string(db_path));
-    base_dir_for_socket().join(format!("kanariv-{id}.lock"))
+pub fn lock_path_for_socket(socket_path: &str) -> PathBuf {
+    socket_scoped_path(socket_path, ".lock")
 }
 
 #[must_use]
-pub fn pid_path_for(db_path: &Path) -> PathBuf {
-    let id = endpoint_id_for_db(&generic_string(db_path));
-    base_dir_for_socket().join(format!("kanariv-{id}.pid"))
+pub fn pid_path_for_socket(socket_path: &str) -> PathBuf {
+    socket_scoped_path(socket_path, ".pid")
+}
+
+fn socket_scoped_path(socket_path: &str, suffix: &str) -> PathBuf {
+    let id = endpoint_id_for_db(&generic_string(Path::new(socket_path)));
+    base_dir_for_socket().join(format!("kanariv-{id}{suffix}"))
 }
 
 /// Loads config, returning platform defaults when the file is absent.
@@ -443,6 +451,25 @@ mod tests {
     fn generic_string_uses_forward_slashes() {
         let path = PathBuf::from("a").join("b").join("library.db");
         assert_eq!(generic_string(&path), "a/b/library.db");
+    }
+
+    /// Captured from a live C++ daemon on a fresh profile: the database derived the
+    /// pipe `\\.\pipe\kanariv-d9f23c4280c1c0e1`, and the daemon's pid/lock files were
+    /// named after that socket string (`00868e14...`), never after the database path.
+    #[test]
+    #[cfg(windows)]
+    fn the_endpoint_digest_of_a_socket_is_taken_from_its_generic_spelling() {
+        let socket = r"\\.\pipe\kanariv-d9f23c4280c1c0e1";
+        assert_eq!(
+            endpoint_id_for_db(&generic_string(Path::new(socket))),
+            "00868e1413960bd2"
+        );
+        assert_eq!(
+            lock_path_for_socket(socket)
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str),
+            Some("kanariv-00868e1413960bd2.lock")
+        );
     }
 
     #[test]

@@ -21,8 +21,8 @@ mod store;
 
 pub use error::{DbError, Result};
 pub use model::{
-    Bookmark, HistoryEntry, Library, Lyrics, PlaybackStats, Playlist, Queue, QueueItem, SourceKind,
-    SourceRef, TrackRow,
+    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
+    QueueItem, SourceKind, SourceRef, TopRow, TrackRow,
 };
 pub use schema::SCHEMA;
-pub use store::Store;
+pub use store::{Store, TrackFilter};

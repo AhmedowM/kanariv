@@ -7,9 +7,6 @@
 //! fingerprint, source kind as text, per-field strings). Every function here is
 //! where one of those representations is turned into the other, so a parity
 //! difference shows up in one file rather than spread across dispatch.
-//!
-//! Nothing calls it yet: this slice answers without a database, so these become the
-//! read handlers' vocabulary the moment a store is attached.
 
 use kanariv_db as db;
 use kanariv_ipc::model as wire;
@@ -88,6 +85,18 @@ pub fn track(row: &db::TrackRow) -> wire::Track {
 #[must_use]
 pub fn tracks(rows: &[db::TrackRow]) -> Vec<wire::Track> {
     rows.iter().map(track).collect()
+}
+
+/// `ipc::toJson(const LibraryStats&)`'s `top_*` rows.
+#[must_use]
+pub fn tops(rows: &[db::TopRow]) -> Vec<wire::TopEntity> {
+    rows.iter()
+        .map(|row| wire::TopEntity {
+            name: row.name.clone(),
+            track_count: row.track_count,
+            total_plays: row.total_plays,
+        })
+        .collect()
 }
 
 /// `ipc::toJson(const Queues&)`'s entry: the row plus the two facts the daemon

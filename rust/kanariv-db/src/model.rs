@@ -185,6 +185,33 @@ pub struct Lyrics {
     pub fetched_at: i64,
 }
 
+/// One row of a top-N listening report (`types::TopEntity`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TopRow {
+    pub name: String,
+    pub track_count: u64,
+    pub total_plays: i64,
+}
+
+/// `Database::libraryStats`'s report.
+///
+/// The `Option`s are the contract, not convenience: the C++ engages a group only
+/// when the caller asked for it, and it engages `top_tracks` even for a zero count,
+/// so an asked-for-but-empty group serializes as `[]` while an unasked one is
+/// omitted.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LibraryReport {
+    pub tracks: u64,
+    pub queues: u64,
+    pub playlists: u64,
+    pub total_duration_ms: i64,
+    pub total_play_time_ms: i64,
+    pub top_tracks: Option<Vec<TrackRow>>,
+    pub top_albums: Option<Vec<TopRow>>,
+    pub top_genres: Option<Vec<TopRow>>,
+    pub top_artists: Option<Vec<TopRow>>,
+}
+
 /// Aggregate database statistics, mirroring `types::PlaybackStats`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlaybackStats {

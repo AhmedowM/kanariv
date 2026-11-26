@@ -280,7 +280,12 @@ Ported and gated:
 - `Service::create`'s three gates in order — the flock/`CreateFile` lock, a live
   pid file, a live endpoint — each with the C++'s own `AlreadyExists` wording,
   and the teardown order that ends with the lock name removed while the handle
-  is still held (so Windows leaves an empty `.lock`, as the C++ does).
+  is still held (so Windows leaves an empty `.lock`, as the C++ does). The
+  pid/lock *names* are keyed by the resolved socket path
+  (`service::detail::socketScopedPath`), not by the database: `Config` always
+  fills `socketPath`, so a live C++ daemon on `…/library.db` writes
+  `kanariv-00868e1413960bd2.lock` for the pipe `…d9f23c4280c1c0e1`, and a
+  second daemon on the same database with a different socket gets its own names.
 - `dispatch`'s two gates in order: `shuttingDown_` answers `State "service is
   shutting down"` before anything else, then `commandRunsWithoutDatabase`
   decides whether a storage-less daemon answers at all.
@@ -290,18 +295,33 @@ Ported and gated:
   `logLevel` canonicalization, and `VolumeSet` with the C++'s percent-on-the-wire
   and restore-level bookkeeping. Reads never bump the sequence, which is what
   keeps `status --watch` quiet.
+- The storage-backed reads, against the `kanariv-db` store the host opened:
+  `QueueList`/`QueueQueues`, `LibraryList`/`LibrarySearch`/`LibraryStats`,
+  `PlaylistList`/`PlaylistTracks`, `HistoryList`, `BookmarkList`, `LyricsGet`,
+  `TagGet`, `Info`, and the database half of `Status` (`q_size`/`q_idx`/title).
+  The error texts are the db layer's, including the ones it leaves empty, and
+  `library stats` reproduces both the serialization asymmetry (a `top_tracks`
+  of `0` still answers `[]`) and the artist splitter's one-character advance.
+  `TagGet cover` stays `Unsupported` until the tags phase.
 - The exit-time persist guard. `shell.cpp:164` builds it *before* the `--daemon`
   return and `isMutating` counts `o.global.daemon`, so a host that started with
   no config file writes the modeled snapshot on the way out — after teardown,
   which drops raw keys another process added while it served. The harness
   reproduces that, so the omission would be visible rather than theoretical.
+- One C++ quirk the gate caught: `ipc::LibraryList` declares `sort`/`order` and
+  `App::libraryList` fills them, but `command_json.cpp` neither writes nor reads
+  either key — so `library list --sort title` has never reached the daemon, which
+  always answers `ORDER BY id`. `kanariv-ipc` accepts the request without them
+  (`the_cpp_library_list_request_parses`) and the daemon ignores them, because
+  that is what the daemon a client talks to today does.
 
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
-transcript — status renders, `--json` payloads, config and volume replies, the
-config file while serving and after exit, the lifecycle file list — diffs empty.
-Playback, device and database-backed commands are not ported yet; the daemon
-answers `Unsupported` for those, and the gate leaves them out until C2b.
+transcript — status renders, `--json` payloads, ~40 read commands, config and
+volume replies, the config file while serving and after exit, the lifecycle file
+list — diffs empty. Playback, device and the write commands are not ported yet;
+the daemon answers `Unsupported` for those, and the gate seeds both sides with
+the C++ daemon so the reads have a library to answer about.
 
 The codec tests are the executable schema contract: golden JSON for every
 command, fixtures for every reply kind, and deterministic random/mutation

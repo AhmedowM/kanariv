@@ -123,9 +123,9 @@ fn run() -> i32 {
     // defaults on the way out, after the lifecycle teardown, which erases whatever
     // the raw config store accumulated while it served.
     if daemon {
-        let code = daemon::host(&cfg);
+        let outcome = daemon::host(&cfg);
         save_first_run_defaults(config_missing, &cfg);
-        return code;
+        return render_outcome(&outcome, false);
     }
     let persist_defaults = config_missing
         && match &command {

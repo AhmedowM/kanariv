@@ -7,10 +7,12 @@
 //! database, endpoint and configuration rather than both sides deriving them.
 //!
 //! Ported so far: the single-instance rules, the lifecycle file contract, the status
-//! snapshot with its change counter and `StatusWait`, the raw config store, and
-//! volume. Playback mutations, every database-backed read, and the device and media
-//! layers are still missing, and answer with the same `State` error the C++ uses for
-//! a storage-less service.
+//! snapshot with its change counter and `StatusWait`, the raw config store, volume,
+//! and the database-backed reads -- queue, library list/search/stats with the top-N
+//! reports, playlists, history, bookmarks, lyrics, `tag get` and `info`. Playback
+//! mutations and the device layer are still missing: with a database attached they
+//! answer `Unsupported`, and without one every library command answers the same
+//! `State` error the C++ uses for a storage-less service.
 //!
 //! Playback here is state-only: the playhead advances on a wall clock exactly as the
 //! C++ engine computes it, with no audio device. The realtime thread is the rewrite's
@@ -20,6 +22,7 @@
 
 pub mod config;
 pub mod dispatch;
+mod reads;
 pub mod state;
 pub mod wire;
 
@@ -30,6 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use kanariv_db::Store;
 use kanariv_ipc::{Connection, Server, StatusCode, WireError};
 use kanariv_platform::{pid_alive, Endpoint, FileLock};
 
@@ -59,15 +63,20 @@ pub struct Options {
 /// Starts the listener, serves until asked to stop, and tears the lifecycle files
 /// down in the C++'s order.
 ///
+/// `store` is the attached library; `None` is the C++'s storage-less mode, which
+/// answers `S4` for everything outside `commandRunsWithoutDatabase`. The CLI host
+/// opens one and hands it in, because `host.cpp` treats a database it cannot open as
+/// a start failure rather than a degraded daemon.
+///
 /// `stop` is the process signal flag the CLI installs; the `Shutdown` command sets
 /// the daemon's own request flag, and either one ends the run loop.
 ///
 /// # Errors
 /// `AlreadyExists` when another daemon holds the endpoint, `State`/`Io` when the
 /// listener cannot start.
-pub fn run(options: Options, stop: &AtomicBool) -> Result<(), WireError> {
+pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<(), WireError> {
     acquire_single_instance(&options)?;
-    let daemon = Arc::new(Daemon::new(options));
+    let daemon = Arc::new(Daemon::new(options, store));
     if let Some(parent) = daemon
         .options()
         .pid_path
@@ -247,7 +256,7 @@ mod tests {
         let pid_path = opts.pid_path.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let runner_stop = Arc::clone(&stop);
-        let handle = std::thread::spawn(move || run(opts, &runner_stop));
+        let handle = std::thread::spawn(move || run(opts, None, &runner_stop));
 
         let mut reachable = false;
         for _ in 0..100 {
@@ -290,7 +299,7 @@ mod tests {
     fn a_database_command_answers_the_storage_error() {
         let opts = options("gate");
         let socket = opts.socket_path.clone();
-        let daemon = Daemon::new(opts);
+        let daemon = Daemon::new(opts, None);
         let err = daemon
             .dispatch_queue()
             .expect_err("queue list needs a database");
@@ -307,7 +316,7 @@ mod tests {
         let opts = options("config");
         let socket = opts.socket_path.clone();
         fs::write(&opts.config_path, r#"{"theme":"dark","volume":0.8}"#).expect("seed");
-        let daemon = Daemon::new(opts);
+        let daemon = Daemon::new(opts, None);
         let value = |key: &str| match daemon
             .dispatch(&Command::ConfigGet {
                 key: key.to_string(),
@@ -335,7 +344,7 @@ mod tests {
     #[test]
     fn a_status_wait_timeout_is_a_plain_snapshot() {
         let opts = options("wait");
-        let daemon = Daemon::new(opts);
+        let daemon = Daemon::new(opts, None);
         let started = std::time::Instant::now();
         let reply = daemon
             .dispatch(&Command::StatusWait { timeout_ms: 150 })

@@ -37,9 +37,6 @@ pub struct Playback {
     pub pre_mute_volume: f32,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    /// The active queue's item count and the current track's index in it.
-    pub queue_size: u64,
-    pub queue_index: u64,
 }
 
 impl Default for Playback {
@@ -55,8 +52,6 @@ impl Default for Playback {
             pre_mute_volume: 1.0,
             shuffle: false,
             repeat: RepeatMode::Off,
-            queue_size: 0,
-            queue_index: 0,
         }
     }
 }
@@ -93,6 +88,9 @@ impl Playback {
 #[derive(Debug, Default)]
 pub struct State {
     pub playback: Mutex<Playback>,
+    /// `dispatchMtx_` (S2): one handler at a time, so the status sequence is a
+    /// single ordered stream and no reply sees a half-applied mutation.
+    pub dispatch: Mutex<()>,
     pub changed: Condvar,
     pub sequence: AtomicU64,
     pub shutting_down: AtomicBool,
@@ -104,6 +102,7 @@ impl State {
     pub fn new(playback: Playback) -> Self {
         Self {
             playback: Mutex::new(playback),
+            dispatch: Mutex::new(()),
             changed: Condvar::new(),
             sequence: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),

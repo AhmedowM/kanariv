@@ -338,6 +338,7 @@ dependencies = [
  "chrono",
  "clap",
  "ctrlc",
+ "kanariv-db",
  "kanariv-ipc",
  "kanariv-service",
  "serde_json",
