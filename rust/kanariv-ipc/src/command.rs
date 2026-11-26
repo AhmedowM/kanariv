@@ -164,10 +164,9 @@ pub enum Command {
         query: Option<String>,
         limit: i32,
         offset: i32,
-        /// Declared by `ipc::LibraryList` and set by `App::libraryList`, but
-        /// `toJson` never writes it and `fromJson` never reads it, so the daemon
-        /// always answers id order. `default` because a C++ client omits the key
-        /// entirely; the Rust daemon ignores the value to behave like the C++ one.
+        /// `toJson` writes both, always, and `fromJson` reads them tolerantly: a
+        /// payload from before the keys existed parses with both empty, which is the
+        /// default ordering (`ORDER BY id`).
         #[serde(default)]
         sort: String,
         #[serde(default)]

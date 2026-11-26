@@ -145,17 +145,24 @@ fn library_list_sorts_pages_and_filters() {
             .collect::<Vec<_>>(),
         vec!["C:/a.flac", "C:/b.flac", "C:/c.flac"]
     );
-    // The wire is the reason `sort`/`order` change nothing: `ipc::toJson` never writes
-    // either key, so a C++ client's `--sort title --order desc` reaches the daemon as a
-    // plain list and comes back in id order. `library list`'s ordering itself is the
-    // store's business and covered in `kanariv-db`'s own read tests.
+    // Titles are "T Ann", "T Ben", "T Ann", so `title DESC` puts Ben first and the two
+    // Ann rows tie behind him -- the COLLATE NOCASE ordering the store implements.
     assert_eq!(
         list("title", "desc", 2, 0)
             .iter()
             .map(|t| t.path.as_str())
             .collect::<Vec<_>>(),
-        vec!["C:/a.flac", "C:/b.flac"],
-        "the sort the daemon never sees"
+        vec!["C:/b.flac", "C:/a.flac"],
+        "a tie keeps the id order SQLite gives it"
+    );
+    // An unknown field is not an error: the C++ falls back to the plain `ORDER BY id`
+    // with no direction suffix at all.
+    assert_eq!(
+        list("nonsense", "desc", 50, 0)
+            .iter()
+            .map(|t| t.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["C:/a.flac", "C:/b.flac", "C:/c.flac"]
     );
     assert_eq!(list("", "", 2, 2).len(), 1);
 

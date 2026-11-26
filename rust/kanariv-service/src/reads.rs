@@ -138,20 +138,19 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &kanariv_ipc::Command) -> Dispa
     match command {
         C::QueueList { order } => queue_list(daemon, order),
         C::QueueQueues => queue_queues(daemon),
-        // `sort`/`order` are skipped on purpose: `ipc::LibraryList` declares them and
-        // `App::libraryList` fills them, but `toJson` never writes either key, so the C++
-        // daemon has never seen a sort request and always answers `ORDER BY id`. The
-        // store does support the sort whitelist (`TrackFilter`, which `library favorites`
-        // needs), so this is the wire's gap rather than the port's.
+        // `sort`/`order` reach the wire only from 2026-11-26, when `command_json.cpp`
+        // started writing them; a payload from an older client parses with both empty,
+        // which is the C++'s default ordering (`ORDER BY id`).
         C::LibraryList {
             query,
             limit,
             offset,
+            sort,
+            order,
             artist,
             album,
             genre,
             rating,
-            ..
         } => library_list(
             daemon,
             &TrackFilter {
@@ -162,8 +161,8 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &kanariv_ipc::Command) -> Dispa
                 rating: *rating,
                 limit: *limit,
                 offset: *offset,
-                sort: "",
-                order: "",
+                sort,
+                order,
             },
         ),
         C::LibrarySearch { query, limit } => library_search(daemon, query, *limit),
