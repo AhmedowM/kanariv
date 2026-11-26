@@ -10,7 +10,8 @@
 //!   store carries messages for its own callers, so [`missing`] drops them and
 //!   [`track_missing`] substitutes the text the handler itself adds.
 //! - A read never bumps the status sequence: `noteStateChanged` belongs to the
-//!   mutating handlers, which is the invariant `status --watch` relies on (S5).
+//!   mutating handlers, which is the invariant `status --watch` relies on (S5). The queue
+//!   mutations, and the engine's queue state they drive, live in `crate::queues`.
 
 use kanariv_db::{DbError, LibraryReport, TopRow, TrackFilter, TrackRow};
 use kanariv_ipc::{Dispatch, Status, StatusCode, WireError};
@@ -20,7 +21,7 @@ use crate::state::Playback;
 use crate::wire;
 
 /// `makeError(NotFound)` with no message.
-fn missing(err: DbError) -> WireError {
+pub(crate) fn missing(err: DbError) -> WireError {
     match err {
         DbError::NotFound(_) => WireError::new(StatusCode::NotFound, String::new()),
         other => db_error(other),
@@ -45,7 +46,7 @@ fn track_missing(err: DbError, id: i64) -> WireError {
     }
 }
 
-fn db_error(err: DbError) -> WireError {
+pub(crate) fn db_error(err: DbError) -> WireError {
     match err {
         DbError::InvalidArg(message) => WireError::new(StatusCode::InvalidArg, message),
         DbError::NotFound(message) => WireError::new(StatusCode::NotFound, message),
@@ -91,9 +92,9 @@ pub(crate) fn fill_status(store: &kanariv_db::Store, playback: &Playback, status
 
 /// `QueueList`: the active queue's tracks, in `added` order on request.
 ///
-/// The C++'s playback branch reorders by the engine's shuffle permutation. This
-/// daemon has no permutation until `QueueShuffle` lands, and an empty permutation
-/// leaves the fetched order untouched, so both answer the same thing today.
+/// The playback branch reorders by the engine's shuffle permutation, which `QueueShuffle`
+/// owns and `QueueAdd`/`QueueMove` keep translated; a queue that was edited underneath it
+/// contributes its valid entries first and the rest in listing order.
 pub(crate) fn queue_list(daemon: &Daemon, order: &str) -> Dispatch {
     if order != "playback" && order != "added" && !order.is_empty() {
         return Err(WireError::new(
@@ -107,7 +108,12 @@ pub(crate) fn queue_list(daemon: &Daemon, order: &str) -> Dispatch {
     // Validation first: a queue that does not exist is the error the client hears.
     store.get_queue(playback.queue_id).map_err(missing)?;
     let rows = store.queue_tracks(playback.queue_id).map_err(db_error)?;
-    reply(&kanariv_ipc::Reply::QueueTracks(wire::tracks(&rows)))
+    let ordered = if order == "added" {
+        rows
+    } else {
+        crate::queues::playback_order(&playback, &rows)
+    };
+    reply(&kanariv_ipc::Reply::QueueTracks(wire::tracks(&ordered)))
 }
 
 /// `QueueQueues`: every queue with its count, active flag and temp flag.

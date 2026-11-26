@@ -195,6 +195,94 @@ fn queue_uses_position_gaps_and_midpoint_insertion() {
 }
 
 #[test]
+fn queue_indexes_address_entries_not_position_values() {
+    let store = Store::open_in_memory().unwrap();
+    let a = insert(&store, "C:/a.mp3", "A");
+    let b = insert(&store, "C:/b.mp3", "B");
+    let c = insert(&store, "C:/c.mp3", "C");
+    let qid = store.create_queue("mix", 1).unwrap();
+    store.enqueue_batch(qid, &[a, b, c]).unwrap();
+
+    // Index 1 is the middle entry even though its position value is a billion.
+    store.remove_at_index(qid, 1).unwrap();
+    assert_eq!(
+        store
+            .list_queue_items(qid)
+            .unwrap()
+            .iter()
+            .map(|item| item.track_id)
+            .collect::<Vec<_>>(),
+        vec![a, c]
+    );
+
+    assert!(matches!(
+        store.remove_at_index(qid, 9),
+        Err(DbError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.remove_at_index(qid, -1),
+        Err(DbError::InvalidArg(_))
+    ));
+    // A removed entry leaves its gap behind: ordering is by position value, and the
+    // C++ deliberately does not renumber.
+    assert_eq!(
+        store
+            .list_queue_items(qid)
+            .unwrap()
+            .iter()
+            .map(|item| item.position)
+            .collect::<Vec<_>>(),
+        vec![0, 2_000_000_000]
+    );
+}
+
+#[test]
+fn queue_move_reorders_without_losing_the_gaps() {
+    let store = Store::open_in_memory().unwrap();
+    let ids: Vec<i64> = ["C:/a.mp3", "C:/b.mp3", "C:/c.mp3", "C:/d.mp3"]
+        .iter()
+        .map(|path| insert(&store, path, path))
+        .collect();
+    let qid = store.create_queue("mix", 1).unwrap();
+    store.enqueue_batch(qid, &ids).unwrap();
+
+    store.queue_move(qid, 0, 2).unwrap();
+    let order = |store: &Store| -> Vec<i64> {
+        store
+            .queue_tracks(qid)
+            .unwrap()
+            .iter()
+            .map(|row| row.id)
+            .collect()
+    };
+    assert_eq!(order(&store), vec![ids[1], ids[2], ids[0], ids[3]]);
+
+    // Moving onto its own slot is a no-op that must not rewrite the table, and the
+    // sparse numbering survives the two-pass write.
+    store.queue_move(qid, 1, 1).unwrap();
+    assert_eq!(order(&store), vec![ids[1], ids[2], ids[0], ids[3]]);
+    let positions: Vec<i64> = store
+        .list_queue_items(qid)
+        .unwrap()
+        .iter()
+        .map(|item| item.position)
+        .collect();
+    assert_eq!(
+        positions,
+        vec![0, 1_000_000_000, 2_000_000_000, 3_000_000_000]
+    );
+
+    store.queue_move(qid, 3, 0).unwrap();
+    assert_eq!(order(&store), vec![ids[3], ids[1], ids[2], ids[0]]);
+
+    assert!(matches!(
+        store.queue_move(qid, 0, 4),
+        Err(DbError::InvalidArg(_))
+    ));
+    assert_eq!(order(&store), vec![ids[3], ids[1], ids[2], ids[0]]);
+}
+
+#[test]
 fn queue_batch_rolls_back_on_failure() {
     let store = Store::open_in_memory().unwrap();
     let a = insert(&store, "C:/a.mp3", "A");

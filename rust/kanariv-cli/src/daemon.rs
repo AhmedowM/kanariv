@@ -140,6 +140,13 @@ pub fn host(config: &Config) -> Outcome {
         lock_path: config::lock_path_for_socket(&config.socket_path),
         config_path: config.config_path.clone(),
         version: crate::version::FULL.to_string(),
+        // `config_.base.repeatDefault`: parsed once at start, so a later `config set`
+        // changes the file but not the daemon's new queues.
+        repeat_default: match config.repeat_default.as_str() {
+            "all" => kanariv_ipc::model::RepeatMode::All,
+            "one" => kanariv_ipc::model::RepeatMode::One,
+            _ => kanariv_ipc::model::RepeatMode::Off,
+        },
     };
     // Announce before the run blocks, so the line is visible while it started.
     println!(

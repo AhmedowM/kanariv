@@ -8,11 +8,13 @@
 //!
 //! Ported so far: the single-instance rules, the lifecycle file contract, the status
 //! snapshot with its change counter and `StatusWait`, the raw config store, volume,
-//! and the database-backed reads -- queue, library list/search/stats with the top-N
-//! reports, playlists, history, bookmarks, lyrics, `tag get` and `info`. Playback
-//! mutations and the device layer are still missing: with a database attached they
-//! answer `Unsupported`, and without one every library command answers the same
-//! `State` error the C++ uses for a storage-less service.
+//! the database-backed reads -- queue, library list/search/stats with the top-N
+//! reports, playlists, history, bookmarks, lyrics, `tag get` and `info` -- the
+//! engine-state sidecar, and the queue mutations with the engine's queue state they
+//! drive. Playback, devices and the library/tag/playlist write commands are still
+//! missing: with a database attached they answer `Unsupported`, and without one every
+//! command outside `commandRunsWithoutDatabase` answers the same `State` error the C++
+//! uses for a storage-less service.
 //!
 //! Playback here is state-only: the playhead advances on a wall clock exactly as the
 //! C++ engine computes it, with no audio device. The realtime thread is the rewrite's
@@ -23,6 +25,7 @@
 pub mod config;
 pub mod dispatch;
 mod engine_state;
+mod queues;
 mod reads;
 pub mod state;
 pub mod wire;
@@ -57,6 +60,10 @@ pub struct Options {
     /// The same string `kanariv::version::version()` reports, because `status`
     /// prints it and a transcript diff notices.
     pub version: String,
+    /// `config_.base.repeatDefault`, which `QueueCreate` gives every new queue. The C++
+    /// composes it once at service start and a live `config set` does not change it, so the
+    /// CLI resolves it from the config file and hands it in here.
+    pub repeat_default: kanariv_ipc::model::RepeatMode,
 }
 
 /// Starts the listener, serves until asked to stop, and tears the lifecycle files
@@ -203,6 +210,7 @@ mod tests {
             lock_path: root.join("kanariv-test.lock"),
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
+            repeat_default: kanariv_ipc::model::RepeatMode::Off,
         }
     }
 

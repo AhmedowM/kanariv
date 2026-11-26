@@ -30,7 +30,10 @@ set(KANARIV_RUST_WORKSPACE_FILES
 if(KANARIV_ENABLE_RUST_CLI)
   file(GLOB_RECURSE KANARIV_RUST_CLI_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs")
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-media/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-service/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-db/src/*.rs")
 
   set(KANARIV_RUST_BIN
     "${KANARIV_RUST_TARGET_DIR}/release/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
@@ -45,6 +48,9 @@ if(KANARIV_ENABLE_RUST_CLI)
       "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/Cargo.toml"
       "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/build.rs"
       "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-media/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-service/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-db/Cargo.toml"
       ${KANARIV_RUST_CLI_SOURCES}
     COMMENT "Building experimental Rust CLI (kanariv-rs)"
     VERBATIM

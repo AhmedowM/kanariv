@@ -18,10 +18,14 @@ that is four layers plus a pilot:
    C++ shell, and the host of the Rust daemon (`--daemon --foreground`).
 4. `kanariv-service` — the daemon: the single-instance rule, the lifecycle files,
    and the dispatch subset that answers without a database or an audio device.
-5. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
+5. `kanariv-media` — the `src/media` side that is not the audio thread yet: today
+   the audio-extension set both binaries must agree on, which decides what a scan
+   collects and whether a `queue add` argument is a file. Decode, ring and output
+   arrive here with the media phase.
+6. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
    (schema, FTS5 search, queue positioning, playlists, history, bookmarks,
    lyrics), promoted during the DB phase.
-6. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
+7. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
    standalone C++ parity executable. It measured cross-language cost and is a
    pilot, not the daemon's persistence path.
 
@@ -34,7 +38,7 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (ipc + platform + cli + service + db + db-ffi)
+  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + db-ffi)
   kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
@@ -51,14 +55,19 @@ rust/
   kanariv-db/         # experimental SQLite parity crate (not linked)
     src/schema.rs     # schema/pragmas/triggers, the C++ ladder's v10 end state
     src/store.rs      # CRUD, 3-stage search, queue gaps, history, playlists
+    src/state_store.rs # the engine-state sidecar, byte for byte
     tests/schema_parity.rs  # compares SCHEMA against src/db/migration.cpp
     tests/store.rs          # behavior tests (17 total across both files)
-  kanariv-service/    # the daemon: lifecycle, state, storage-less dispatch
+  kanariv-service/    # the daemon: lifecycle, state, dispatch
     src/lib.rs        # run(): single-instance gate, pid/socket, teardown order
     src/state.rs      # Playback behind one lock, status_seq and its condvar
     src/dispatch.rs   # the C++ gate order, then the ported handlers
+    src/reads.rs      # the storage-backed reads
+    src/queues.rs     # the queue mutations, and the engine's queue state with them
+    src/engine_state.rs # loadState/saveStateLocked for the sidecar
     src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
     src/wire.rs       # kanariv-db rows to the wire's records
+  kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
   kanariv-db-ffi/     # read-only C ABI pilot (cdylib, not linked)
     include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
     src/lib.rs                # JSON-returning ABI + status mapping
@@ -321,6 +330,24 @@ Ported and gated:
   `setVolume`'s once-a-second throttle and unconditionally on shutdown.
   `build/parity-daemon.sh` compares the live record, the exited record and the rotated
   generation.
+- The queue mutations, which brought the engine's queue half with them: `QueueCreate`,
+  `QueueDelete`, `QueueSwitch`, `QueueAdd`, `QueueAddBatch`, `QueueRemove`,
+  `QueueRemoveBatch`, `QueueMove`, `QueueClear`, `QueueShuffle`, `QueueRepeat`. A queue is not
+  just rows in a table — the daemon also holds which queue is active, where its cursor sits,
+  which permutation shuffle plays it in, and its repeat mode — so `src/queues.rs` is
+  `dispatch_queue.cpp` and `engine_queue.cpp` together: `#pos:`/`#id:` selectors (a bare number
+  is rejected, not guessed), the `added|duplicate|failed` report both add forms share, the K5
+  re-read after a chunked enqueue fails partway, the permutation that a move translates and an
+  add extends, and the record write each of those owns. A permutation reference that no longer
+  matches the queue stays in memory on purpose — valid entries first, then whatever is left in
+  listing order — because C++ does not renumber on remove or clear either.
+  `Engine::Impl::switchQueue`'s and `setShuffle`'s rollback survives: the change is applied,
+  persisted, and put back if the persist fails, so memory never runs ahead of the record.
+  Two things are deliberately *not* here: `PlayFiles`, and `queue add` of a file the library
+  has never seen — `ensureLibraryTrack` fingerprints, decodes and tags it first, so those
+  arrive with the media phase. The `queue clear` stop is unreachable for the same reason: with
+  `Play` unported the transport is always stopped, which is also why the harness's stop branch
+  cannot diverge.
 - One C++ bug the gate caught and fixed: `ipc::LibraryList` declared `sort`/`order`
   and `App::libraryList` filled them, but `command_json.cpp` wrote neither and read
   neither, so `library list --sort title` was answered with `ORDER BY id` for as long
@@ -331,11 +358,14 @@ Ported and gated:
 
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
-transcript — status renders, `--json` payloads, ~45 read commands, config and
-volume replies, the config file while serving and after exit, the engine record and
-its rotated generation, the lifecycle file list — diffs empty. Playback, device and the
-write commands are not ported yet; the daemon answers `Unsupported` for those, and the
-gate seeds both sides with the C++ daemon so the reads have a library to answer about.
+transcript — status renders, `--json` payloads, ~45 read commands, ~45 queue mutations,
+config and volume replies, the config file while serving and after exit, the engine record and
+its rotated generation, the lifecycle file list — diffs empty. Playback and device commands are
+not ported; the daemon answers `Unsupported` for those. The gate still seeds both sides with the
+C++ daemon, because creating a library row needs a fingerprint, a decoded duration and tags.
+The queue block keeps its shuffle cases on a one-row queue: the C++ builds its permutation from
+`std::random_device`, so `[0]` is the only permutation two binaries can agree on byte for byte,
+and multi-row permutation behaviour is pinned by Rust unit tests instead.
 Note that the C++ `start` spawns *itself* (`GetModuleFileNameW`), so a harness must use
 each side's own `start`: `KANARIV_DAEMON_BIN` is a Rust-CLI hook, and pointing the C++
 CLI at it quietly leaves the C++ in charge.

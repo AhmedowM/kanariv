@@ -340,6 +340,7 @@ dependencies = [
  "ctrlc",
  "kanariv-db",
  "kanariv-ipc",
+ "kanariv-media",
  "kanariv-service",
  "serde_json",
 ]
@@ -371,6 +372,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanariv-media"
+version = "2.0.0"
+
+[[package]]
 name = "kanariv-platform"
 version = "2.0.0"
 dependencies = [
@@ -384,6 +389,7 @@ version = "2.0.0"
 dependencies = [
  "kanariv-db",
  "kanariv-ipc",
+ "kanariv-media",
  "kanariv-platform",
  "serde_json",
 ]

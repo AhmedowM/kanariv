@@ -609,6 +609,22 @@ impl Store {
         Ok(())
     }
 
+    /// `Database::queueRemove`: removes the item at a zero-based index in playback order.
+    ///
+    /// The index is resolved to a position value first, because queue positions are sparse
+    /// (`POSITION_GAP`) and the caller counts entries, not values. An index past the end is
+    /// `NotFound`, as in C++, where `positionAtIndex` reports -1 and the delete never runs.
+    pub fn remove_at_index(&self, qid: i64, index: i64) -> Result<()> {
+        let qid = normalize_queue_id(qid);
+        if index < 0 {
+            return Err(DbError::invalid_arg("queue index below zero"));
+        }
+        let Some(position) = position_at_index(&self.conn, qid, index)? else {
+            return Err(DbError::not_found(format!("queue index {index}")));
+        };
+        self.remove_at_position(qid, position)
+    }
+
     /// Removes the item at an exact position value.
     pub fn remove_at_position(&self, qid: i64, position: i64) -> Result<()> {
         let qid = normalize_queue_id(qid);
@@ -619,6 +635,37 @@ impl Store {
         if changed == 0 {
             return Err(DbError::not_found(format!("queue position {position}")));
         }
+        Ok(())
+    }
+
+    /// `Database::queueMove`: moves the item at index `from` to index `to`.
+    ///
+    /// Positions are sparse, so the reorder is written in two passes: the new order is first
+    /// parked above the highest position in the queue and then renumbered from zero, because a
+    /// single pass would write a value another row still holds. Out-of-range indexes are the
+    /// C++'s `InvalidArg`; `from == to` succeeds without touching the table.
+    pub fn queue_move(&self, qid: i64, from: usize, to: usize) -> Result<()> {
+        let qid = normalize_queue_id(qid);
+        let tx = self.conn.unchecked_transaction()?;
+        let mut ids = queue_row_ids(&tx, qid)?;
+        if from >= ids.len() || to >= ids.len() {
+            return Err(DbError::invalid_arg("queue move: index out of range"));
+        }
+        if from == to {
+            return Ok(());
+        }
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        let max_position: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(position), 0) FROM queue WHERE queue_id=?",
+            [qid],
+            |row| row.get(0),
+        )?;
+        let temp_base =
+            max_position.max(0) + (i64::try_from(ids.len()).unwrap_or(i64::MAX) + 1) * POSITION_GAP;
+        assign_queue_positions(&tx, &ids, temp_base)?;
+        assign_queue_positions(&tx, &ids, 0)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1321,20 +1368,29 @@ fn position_at_index(conn: &Connection, qid: i64, index: i64) -> Result<Option<i
         .optional()?)
 }
 
-fn renormalize_queue(conn: &Connection, qid: i64) -> Result<()> {
+fn queue_row_ids(conn: &Connection, qid: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare("SELECT id FROM queue WHERE queue_id=? ORDER BY position")?;
     let ids = stmt
         .query_map([qid], |row| row.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
+    Ok(ids)
+}
+
+/// `assignQueuePositions`: rewrites the listed row ids with `base + i * POSITION_GAP`.
+fn assign_queue_positions(conn: &Connection, ids: &[i64], base: i64) -> Result<()> {
+    let mut stmt = conn.prepare("UPDATE queue SET position=? WHERE id=?")?;
     for (index, id) in ids.iter().enumerate() {
-        let new_position = (index as i64) * POSITION_GAP;
-        conn.execute(
-            "UPDATE queue SET position=? WHERE id=?",
-            params![new_position, id],
-        )?;
+        stmt.execute(params![
+            base + i64::try_from(index).unwrap_or(i64::MAX) * POSITION_GAP,
+            id
+        ])?;
     }
     Ok(())
+}
+
+fn renormalize_queue(conn: &Connection, qid: i64) -> Result<()> {
+    let ids = queue_row_ids(conn, qid)?;
+    assign_queue_positions(conn, &ids, 0)
 }
 
 fn enqueue_in(conn: &Connection, qid: i64, track_id: i64, index: i64) -> Result<()> {

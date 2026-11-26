@@ -5,21 +5,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::config::generic_string;
 
-const AUDIO_EXTENSIONS: [&str; 15] = [
-    ".mp3", ".flac", ".ogg", ".opus", ".oga", ".wav", ".m4a", ".mp4", ".wma", ".asf", ".aiff",
-    ".aif", ".ape", ".mpc", ".wv",
-];
-
-/// `kanariv::media::hasAudioExt` (decode + tag-write extension set).
-#[must_use]
-pub fn has_audio_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            let dotted = format!(".{}", ext.to_lowercase());
-            AUDIO_EXTENSIONS.contains(&dotted.as_str())
-        })
-}
+/// `kanariv::media::hasAudioExt` (decode + tag-write extension set), which the daemon
+/// resolves the same way for `queue add`, so the set lives in `kanariv-media`.
+pub use kanariv_media::has_audio_extension;
 
 /// `kanariv::app::hasGlobChars`.
 #[must_use]
@@ -227,12 +215,6 @@ mod tests {
         assert!(!wildcard_match("*.mp3", "sample.wav"));
         assert!(wildcard_match("*", "anything"));
         assert!(!wildcard_match("a*", "ba"));
-    }
-
-    #[test]
-    fn audio_extensions_are_case_insensitive() {
-        assert!(has_audio_extension(Path::new("x.FLAC")));
-        assert!(!has_audio_extension(Path::new("x.m3u")));
     }
 
     #[test]

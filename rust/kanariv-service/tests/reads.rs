@@ -18,6 +18,7 @@ fn options(root: &str) -> Options {
         lock_path: root.join("kanariv.lock"),
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
+        repeat_default: kanariv_ipc::model::RepeatMode::Off,
     }
 }
 

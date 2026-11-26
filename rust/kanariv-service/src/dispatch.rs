@@ -85,6 +85,23 @@ impl Daemon {
         let _ = self.sidecar.save(&state);
     }
 
+    /// `saveStateLocked`: the same write, for a handler that treats a failure as its own error
+    /// and rolls its in-memory change back. `store` and `playback` are the caller's already
+    /// resolved ones -- these handlers validate a queue and mutate the transport before they
+    /// persist, and re-locking either here would deadlock against them.
+    ///
+    /// # Errors
+    /// `Io` when the record cannot be written, with the db layer's message.
+    pub(crate) fn save_engine_state(
+        &self,
+        store: &Store,
+        playback: &Playback,
+        position_ms: i64,
+    ) -> std::result::Result<(), WireError> {
+        let state = crate::engine_state::snapshot(playback, Some(store), position_ms);
+        self.sidecar.save(&state).map_err(crate::reads::db_error)
+    }
+
     #[must_use]
     pub fn state(&self) -> &State {
         &self.state
@@ -111,7 +128,7 @@ impl Daemon {
     }
 
     /// `buildStatus`, with the transition word the producing command attaches.
-    fn status(&self, transition: &str) -> Dispatch {
+    pub(crate) fn status(&self, transition: &str) -> Dispatch {
         let playback = self.state.snapshot();
         let mut status = Status {
             state: playback.state,
@@ -249,6 +266,17 @@ impl Daemon {
                 mute,
                 delta_pct,
             } => self.volume(*level, *mute, *delta_pct),
+            Command::QueueCreate { .. }
+            | Command::QueueDelete { .. }
+            | Command::QueueSwitch { .. }
+            | Command::QueueAdd { .. }
+            | Command::QueueAddBatch { .. }
+            | Command::QueueRemove { .. }
+            | Command::QueueRemoveBatch { .. }
+            | Command::QueueMove { .. }
+            | Command::QueueClear
+            | Command::QueueShuffle { .. }
+            | Command::QueueRepeat { .. } => crate::queues::dispatch(self, command),
             Command::QueueList { .. }
             | Command::QueueQueues
             | Command::LibraryList { .. }
@@ -447,6 +475,7 @@ mod tests {
             lock_path: root.join("kanariv.lock"),
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
+            repeat_default: kanariv_ipc::model::RepeatMode::Off,
         }
     }
 
