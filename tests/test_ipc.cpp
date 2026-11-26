@@ -303,6 +303,48 @@ TEST_CASE("library stats command roundtrip", "[ipc]") {
     CHECK(*legacyCmd->top_tracks == 3);
 }
 
+TEST_CASE("library list sort and order cross the wire", "[ipc]") {
+    // `sort`/`order` are declared by the command and applied by the handler, and were
+    // missing from both halves of the serializer, so a `library list --sort` request
+    // silently answered in id order.
+    auto sorted = toJson(Command{LibraryList{.sort = "title", .order = "desc"}});
+    CHECK(sorted["sort"].snapshot().get<std::string>() == "title");
+    CHECK(sorted["order"].snapshot().get<std::string>() == "desc");
+    auto back = commandFromJson(sorted);
+    REQUIRE(back.has_value());
+    auto* cmd = std::get_if<LibraryList>(&*back);
+    REQUIRE(cmd != nullptr);
+    CHECK(cmd->sort == "title");
+    CHECK(cmd->order == "desc");
+
+    // A default request writes both as empty rather than dropping them.
+    auto plain = toJson(Command{LibraryList{}});
+    CHECK(plain["sort"].snapshot().get<std::string>().empty());
+    CHECK(plain["order"].snapshot().get<std::string>().empty());
+
+    // A payload from before the keys existed still parses, with the default ordering.
+    Json legacy;
+    legacy["type"] = "LibraryList";
+    legacy["query"] = nullptr;
+    legacy["limit"] = 50;
+    legacy["offset"] = 0;
+    legacy["artist"] = nullptr;
+    legacy["album"] = nullptr;
+    legacy["genre"] = nullptr;
+    legacy["rating"] = nullptr;
+    auto legacyBack = commandFromJson(legacy);
+    REQUIRE(legacyBack.has_value());
+    auto* legacyCmd = std::get_if<LibraryList>(&*legacyBack);
+    REQUIRE(legacyCmd != nullptr);
+    CHECK(legacyCmd->sort.empty());
+    CHECK(legacyCmd->order.empty());
+
+    // A present field of the wrong type is refused, never defaulted.
+    Json wrong = legacy;
+    wrong["sort"] = 7;
+    CHECK_FALSE(commandFromJson(wrong).has_value());
+}
+
 namespace {
 
 template <class T>

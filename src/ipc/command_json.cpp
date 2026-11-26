@@ -330,6 +330,8 @@ Json toJson(const Command& cmd) {
                     j["query"] = nullptr;
                 j["limit"] = v.limit;
                 j["offset"] = v.offset;
+                j["sort"] = v.sort;
+                j["order"] = v.order;
                 if (v.artist.has_value())
                     j["artist"] = *v.artist;
                 else
@@ -723,6 +725,10 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::requiredNumber(j, "limit", v.limit); !r)
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredNumber(j, "offset", v.offset); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "sort", v.sort); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "order", v.order); !r)
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::optionalString(j, "artist", v.artist); !r)
                 return std::unexpected{std::move(r.error())};

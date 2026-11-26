@@ -162,7 +162,8 @@ struct LibraryRemove final {
  * @brief List library tracks with optional filtering and pagination.
  * @ingroup kanariv_ipc
  *
- * @json_example {"type": "LibraryList", "query": "rock", "limit": 20, "offset": 0, "artist":
+ * @json_example {"type": "LibraryList", "query": "rock", "limit": 20, "offset": 0, "sort":
+ * "title", "order": "desc", "artist":
  * "Beatles", "album": "Abbey Road", "genre": "Rock"}
  *
  * @param query Optional search query.

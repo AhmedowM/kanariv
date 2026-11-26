@@ -82,6 +82,27 @@ inline kanariv::utils::Expected<void> requiredString(const Json& j, std::string_
     return {};
 }
 
+/**
+ * @brief Reads an optional string into a plain field; absent or `null` keeps the
+ * field's default.
+ * @ingroup kanariv_ipc
+ * @details For a key the serializer writes today but a peer built before it existed
+ * does not send: an older payload still parses, while a present field of the wrong
+ * type stays the `InvalidArg` the strictness policy requires.
+ */
+inline kanariv::utils::Expected<void> optionalString(const Json& j, std::string_view key,
+                                                     std::string& out) {
+    if (!j.contains(key))
+        return {};
+    const Json v = j[key];
+    if (v.isNull())
+        return {};
+    if (!v.isString())
+        return std::unexpected{typeMismatchError(key, "a string or null")};
+    out = v.get<std::string>();
+    return {};
+}
+
 /** @brief Reads an optional string field; absent or `null` keeps `out` unset. */
 inline kanariv::utils::Expected<void> optionalString(const Json& j, std::string_view key,
                                                      std::optional<std::string>& out) {
