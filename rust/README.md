@@ -28,9 +28,13 @@ that is four layers plus a pilot:
 7. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
    standalone C++ parity executable. It measured cross-language cost and is a
    pilot, not the daemon's persistence path.
+8. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
+   through. A spike so far: the handshake is proven (values, codes and thread
+   identity cross both ways, and a call reaches `kanariv::utils` in the built C++
+   tree), and no `EngineControl` exists yet, so nothing else depends on it.
 
-Nothing here links C++ or uses FFI yet, and nothing runs on a decode or audio
-thread: the isolation rule is that Rust enters the media path last, with a
+Nothing except that spike links C++ or uses FFI, and nothing runs on a decode or
+audio thread: the isolation rule is that Rust enters the media path last, with a
 benchmark and a latency spike behind it. Until then the C++ `kanariv` binary is
 the one built by default, and every Rust target is opt-in.
 
@@ -38,7 +42,7 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + db-ffi)
+  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + db-ffi + core-bridge)
   kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
@@ -74,6 +78,12 @@ rust/
     include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
     src/lib.rs                # JSON-returning ABI + status mapping
     parity.cpp                # C++ harness: same DB through both layers
+  kanariv-core-bridge/ # cxx control plane over the C++ core (spike, nothing links it)
+    src/bridge.rs             # the #[cxx::bridge]: HostStatus, Outcome, CoreHost
+    src/lib.rs                # safe wrapper: Code, PlaybackState, CoreHost
+    include/kanariv/core/host.hpp # the C++ facade, realtime-thread-guarded
+    cpp/host.cpp              # its implementation, compiled by build.rs
+    tests/handshake.rs        # what the Windows handshake must prove
   CMakeLists.txt      # optional KANARIV_ENABLE_RUST_CLI / _RUST_DB / _RUST_DB_FFI
 ```
 
@@ -127,6 +137,12 @@ cargo test --workspace
 cargo fmt --all --check
 cargo clippy -p kanariv-cli -p kanariv-ipc -p kanariv-db -p kanariv-db-ffi --all-targets -- -D warnings
 ```
+
+`kanariv-core-bridge` is the exception to those four lines: its build script
+compiles C++ and links a built C++ component, so a configured tree has to exist
+first (`cmake --build build/dev --target utils_shared -j 2`). It takes that tree
+from `KANARIV_CPP_BUILD_DIR` (default `build/dev`) and its compiler from the same
+tree's `CMakeCache.txt`, so the C++ build stays the source of truth.
 
 Via CMake (off by default; the C++ build is untouched when disabled):
 
