@@ -143,6 +143,98 @@ fn seed_one_track(path: &std::path::Path) {
     drop(store);
 }
 
+/// The three queue-state entries the daemon calls after it edits rows through storage:
+/// `shufflePermFor` is what its playback listing orders by, and the two note calls are the
+/// only thing that keeps that permutation the same length as the queue. A void call has no
+/// reply to assert on, so the permutation itself is the assertion.
+#[test]
+fn the_engine_permutation_follows_the_queue() {
+    let path = scratch_db("perm");
+    let _ = std::fs::remove_file(&path);
+    add_tracks(&path, 0, 3);
+
+    let mut host = CoreHost::create();
+    host.attach(path.to_str().expect("utf-8 temp path"), true)
+        .expect("attach the seeded database");
+    assert!(
+        host.shuffle_perm(1).is_empty(),
+        "with shuffle off no permutation applies"
+    );
+
+    host.set_shuffle(true).expect("set_shuffle");
+    let perm = host.shuffle_perm(1);
+    assert_eq!(perm.len(), 3, "one entry per queued row");
+    assert_eq!(covered(&perm), vec![0, 1, 2], "a permutation, not a sample");
+    assert!(
+        host.status().expect("status").shuffle,
+        "the mode is the engine's own, not a mirror of the caller's"
+    );
+
+    // Rows appended behind the engine's back, which is what the daemon's `queue add` does
+    // to a queue it owns through storage; the note is what grows the permutation to match.
+    add_tracks(&path, 3, 2);
+    host.note_enqueued(1, 2);
+    let perm = host.shuffle_perm(1);
+    assert_eq!(perm.len(), 5, "the append reached the engine");
+    assert_eq!(covered(&perm), vec![0, 1, 2, 3, 4]);
+
+    host.note_queue_moved(1, 0, 4);
+    let perm = host.shuffle_perm(1);
+    assert_eq!(perm.len(), 5, "a move remaps, it never grows");
+    assert_eq!(
+        covered(&perm),
+        vec![0, 1, 2, 3, 4],
+        "and stays a permutation"
+    );
+
+    host.set_shuffle(false).expect("set_shuffle off");
+    assert!(
+        host.shuffle_perm(1).is_empty(),
+        "shuffle off stops the permutation applying, which is how the daemon knows to list
+         tracks in insertion order"
+    );
+    host.shutdown();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Sorted, deduplicated copy: what matters about a permutation here is its coverage, not
+/// the order `std::random_device` gave it.
+fn covered(perm: &[i64]) -> Vec<i64> {
+    let mut out = perm.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Queues `count` tracks starting at `first`, on a second connection to the same file, and
+/// closes it again. The engine reads the queue through its own storage port, so this is the
+/// shape of a daemon-side mutation.
+fn add_tracks(path: &std::path::Path, first: u32, count: u32) {
+    use kanariv_db::{Store, TrackRow};
+
+    let store = Store::open(path).expect("open the store");
+    for index in first..first + count {
+        let file = format!("C:/kanariv-bridge-{index}.wav");
+        let mut fingerprint = [0_u8; 32];
+        for (slot, byte) in fingerprint.iter_mut().zip(file.bytes()) {
+            *slot = byte;
+        }
+        let id = store
+            .insert_track(&TrackRow {
+                path: file,
+                title: format!("Bridge seed {index}"),
+                artist: "kanariv".to_string(),
+                album: "spike".to_string(),
+                duration: 10.0,
+                fingerprint,
+                ..TrackRow::default()
+            })
+            .expect("seed track");
+        store.enqueue(1, id, -1).expect("queue the seed");
+    }
+    drop(store);
+}
+
 #[test]
 fn a_realtime_thread_is_refused_at_the_boundary() {
     // The facade decides, not the caller: registration happens on the offending

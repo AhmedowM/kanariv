@@ -34,10 +34,11 @@ that is four layers plus a pilot:
    queue that `kanariv-db` wrote, and reads the position clock back across the
    boundary — the whole §15.1 shape, proven by eight tests.
    `kanariv-service` consumes it behind `--features core`: the nine transport
-   commands, `bookmark goto` and volume then answer from the engine instead of the
-   daemon's mirror, which is what the same shape looks like from a client. It stays
-   opt-in because the feature needs the release-CRT tree below, and every other
-   gate runs without one.
+   commands, `bookmark goto`, volume and the queue settings (`shuffle`, `repeat`,
+   `switch`, and the permutation the playback listing orders by) then answer from the
+   engine instead of the daemon's mirror, which is what the same shape looks like from a
+   client. It stays opt-in because the feature needs the release-CRT tree below, and
+   every other gate runs without one.
 
 Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
 or audio thread: the isolation rule is that Rust enters the media path last, with a

@@ -92,16 +92,21 @@ fn write_silent_wav(path: &Path, seconds: f64) {
     }
 }
 
-/// A daemon over a library of three silent tracks, queued in order in queue 1, plus a
-/// second connection to the same file for seeding and assertions.
+/// A daemon over a library of three silent tracks, queued in order in queue 1.
 fn world(tag: &str, core: CoreMode) -> (PathBuf, Daemon, Vec<i64>) {
+    world_n(tag, core, 3)
+}
+
+/// The same with `count` tracks. The listing test wants six so that an identity
+/// permutation is a coincidence rather than the likely answer.
+fn world_n(tag: &str, core: CoreMode, count: u32) -> (PathBuf, Daemon, Vec<i64>) {
     let root = root_for(tag);
     let _ = fs::create_dir_all(&root);
     let db = root.join("library.db");
     let ids = {
         let store = Store::open(&db).expect("store");
         let mut ids = Vec::new();
-        for index in 0..3 {
+        for index in 0..count {
             let file = root.join(format!("track{index}.wav"));
             write_silent_wav(&file, TRACK_SECONDS);
             let path = file.to_string_lossy().replace('\\', "/");
@@ -501,6 +506,136 @@ fn the_engine_owns_the_record_the_daemon_restarts_from() {
         near(record["volume"].as_f64().expect("a volume"), 0.4),
         "the shutdown write came from the engine: {text}"
     );
+}
+
+/// `handle(QueueShuffle)` and `handle(QueueRepeat)` are engine calls in the C++ service, so
+/// a core-backed daemon hands them over rather than only mirroring them. The witness is a
+/// later transport command: `play` adopts the engine's settings, so a mode the engine never
+/// heard about reads back as the engine's value, not as the mirror's.
+#[test]
+fn the_engine_owns_the_queue_settings() {
+    let (_root, daemon, _ids) = world("settings", CoreMode::Simulated);
+    ask(&daemon, &Command::QueueShuffle { on: Some(true) });
+    ask(
+        &daemon,
+        &Command::QueueRepeat {
+            mode: Some(RepeatMode::One),
+        },
+    );
+    let started = play(&daemon);
+    assert!(started.shuffle, "setShuffle reached the engine");
+    assert_eq!(
+        started.repeat,
+        RepeatMode::One,
+        "setRepeat reached the engine"
+    );
+
+    // `next` is the user's skip, so it advances even with repeat-one loaded -- the engine's
+    // one keeps a track at its natural end, not under a client that asked for the next one.
+    // The mode is therefore asserted on the reply the engine answered, not through it.
+    let first = started.track_id;
+    let Reply::Status(nexted) = ask(&daemon, &Command::Next) else {
+        panic!("next answers with a status");
+    };
+    assert_ne!(nexted.track_id, first, "an explicit next advances");
+    assert!(nexted.shuffle);
+    assert_eq!(nexted.repeat, RepeatMode::One);
+    ask(
+        &daemon,
+        &Command::QueueRepeat {
+            mode: Some(RepeatMode::Off),
+        },
+    );
+    let Reply::Status(off) = ask(&daemon, &Command::Pause) else {
+        panic!("pause answers with a status");
+    };
+    assert_eq!(
+        off.repeat,
+        RepeatMode::Off,
+        "clearing the mode reaches the engine too"
+    );
+    assert!(off.shuffle, "and leaves the other one alone");
+}
+
+/// `handle(QueueSwitch)`: the active queue is engine state, and it is what the next `play`
+/// reads -- a switch that only moved the mirror would still play queue one.
+#[test]
+fn switching_a_queue_switches_what_plays() {
+    let (root, daemon, ids) = world("switch", CoreMode::Simulated);
+    let (other, solo) = {
+        let store = Store::open(root.join("library.db")).expect("probe");
+        let file = root.join("track9.wav");
+        write_silent_wav(&file, TRACK_SECONDS);
+        let path = file.to_string_lossy().replace('\\', "/");
+        let mut fingerprint = [0_u8; 32];
+        for (index, byte) in path.bytes().enumerate() {
+            fingerprint[index % 32] ^= byte;
+        }
+        let track = store
+            .insert_track(&TrackRow {
+                path,
+                title: "Alone".to_string(),
+                duration: TRACK_SECONDS,
+                fingerprint,
+                ..TrackRow::default()
+            })
+            .expect("solo track");
+        let qid = store.create_queue("other", 1).expect("queue");
+        store.enqueue(qid, track, -1).expect("enqueue");
+        (qid, track)
+    };
+    assert!(
+        !ids.contains(&solo),
+        "the other queue holds a track of its own"
+    );
+    ask(&daemon, &Command::QueueSwitch { qid: other });
+    let started = play(&daemon);
+    assert_eq!(
+        started.track_id, solo,
+        "the engine switched its active queue, so `play` starts that one"
+    );
+}
+
+/// The listing a client reads has to be the order the engine will play, which in core mode
+/// means it comes from `shufflePermFor` rather than the mirror's own permutation. A
+/// six-row queue makes an identity permutation a one-in-720 coincidence, so the assertion
+/// below is a real one: with shuffle on, the listing is reordered, and every row still
+/// appears exactly once.
+#[test]
+fn the_playback_listing_follows_the_engine() {
+    let (_root, daemon, ids) = world_n("listing", CoreMode::Simulated, 6);
+    let plain = listed(&daemon, &ids);
+    assert_eq!(
+        plain, ids,
+        "with shuffle off the listing is insertion order"
+    );
+
+    ask(&daemon, &Command::QueueShuffle { on: Some(true) });
+    let shuffled = listed(&daemon, &ids);
+    assert_eq!(
+        {
+            let mut sorted = shuffled.clone();
+            sorted.sort_unstable();
+            sorted
+        },
+        ids,
+        "a shuffle reorders, it never drops or duplicates"
+    );
+    assert_ne!(shuffled, ids, "the engine built a permutation");
+}
+
+/// `queue list --order playback` as a list of track ids.
+fn listed(daemon: &Daemon, ids: &[i64]) -> Vec<i64> {
+    let Reply::QueueTracks(rows) = ask(
+        daemon,
+        &Command::QueueList {
+            order: "playback".to_string(),
+        },
+    ) else {
+        panic!("queue list answers with tracks");
+    };
+    assert_eq!(rows.len(), ids.len(), "every queued row is listed");
+    rows.iter().map(|row| row.id).collect()
 }
 
 #[cfg(windows)]

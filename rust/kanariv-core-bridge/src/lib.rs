@@ -154,6 +154,10 @@ pub struct Status {
     pub track_id: i64,
     /// Queue the core is reading; 0 when nothing is attached.
     pub queue_id: i64,
+    /// Whether the core is playing its queue in shuffled order.
+    pub shuffle: bool,
+    /// The core's repeat mode, as `kanariv::types::RepeatMode`'s wire number.
+    pub repeat: i32,
     /// Hashed id of the audio callback thread; 0 until the core reports it.
     pub audio_thread_id: u64,
 }
@@ -232,6 +236,8 @@ impl CoreHost {
             volume: raw.volume,
             track_id: raw.current_track_id,
             queue_id: raw.queue_id,
+            shuffle: raw.shuffle,
+            repeat: raw.repeat,
             audio_thread_id: raw.audio_thread_id,
         })
     }
@@ -328,6 +334,77 @@ impl CoreHost {
     /// Any code the core reports; see [`CoreHost::play`].
     pub fn set_volume(&mut self, gain: f32) -> Verdict {
         let outcome = self.inner.pin_mut().set_volume(gain);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Extends the core's shuffle permutation after `count` rows were appended to a queue.
+    ///
+    /// Best-effort like the C++ service's own call: with no engine attached there is
+    /// nothing to extend, and that is not an error the daemon can act on.
+    pub fn note_enqueued(&mut self, queue_id: i64, count: usize) {
+        self.inner.pin_mut().note_enqueued(queue_id, count);
+    }
+
+    /// Remaps that permutation after the item at `from` moved to `to`.
+    pub fn note_queue_moved(&mut self, queue_id: i64, from: usize, to: usize) {
+        self.inner.pin_mut().note_queue_moved(queue_id, from, to);
+    }
+
+    /// The core's permutation for a queue -- empty when shuffle does not apply to it,
+    /// which is also what an unattached core reports.
+    #[must_use]
+    pub fn shuffle_perm(&mut self, queue_id: i64) -> Vec<i64> {
+        self.inner.pin_mut().shuffle_perm(queue_id)
+    }
+
+    /// Sets the unmute restore level, so the record the core persists carries it.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn set_pre_mute_volume(&mut self, gain: f32) -> Verdict {
+        let outcome = self.inner.pin_mut().set_pre_mute_volume(gain);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Turns the core's shuffle mode on or off.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn set_shuffle(&mut self, on: bool) -> Verdict {
+        let outcome = self.inner.pin_mut().set_shuffle(on);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Flips the shuffle mode, which is `queue shuffle` with no argument.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn toggle_shuffle(&mut self) -> Verdict {
+        let outcome = self.inner.pin_mut().toggle_shuffle();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Sets the repeat mode from its wire number, refusing one the core has no case for.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArg`] for a number outside `Off|All|One`, otherwise any code the
+    /// core reports; see [`CoreHost::play`].
+    pub fn set_repeat(&mut self, mode: i32) -> Verdict {
+        let outcome = self.inner.pin_mut().set_repeat(mode);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Makes another queue the active one.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn switch_queue(&mut self, queue_id: i64) -> Verdict {
+        let outcome = self.inner.pin_mut().switch_queue(queue_id);
         check(outcome.code, &outcome.message)
     }
 

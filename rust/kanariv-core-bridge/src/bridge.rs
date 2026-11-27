@@ -36,6 +36,10 @@ pub(crate) mod ffi {
         current_track_id: i64,
         /// Queue the engine is reading, 0 when nothing is attached.
         queue_id: i64,
+        /// Whether the engine is playing its queue in shuffled order.
+        shuffle: bool,
+        /// Wire `kanariv::types::RepeatMode` number.
+        repeat: i32,
         /// Hashed id of the audio callback thread, 0 until the core reports it.
         audio_thread_id: u64,
     }
@@ -87,6 +91,30 @@ pub(crate) mod ffi {
 
         /// Sets the master volume.
         fn set_volume(self: Pin<&mut CoreHost>, gain: f32) -> Outcome;
+
+        /// Extends the engine's shuffle permutation after an append (`EngineAccess::noteEnqueued`).
+        fn note_enqueued(self: Pin<&mut CoreHost>, queue_id: i64, count: usize);
+
+        /// Remaps it after one queue position moved (`EngineAccess::noteQueueMoved`).
+        fn note_queue_moved(self: Pin<&mut CoreHost>, queue_id: i64, from: usize, to: usize);
+
+        /// The engine's permutation for a queue, empty when shuffle does not apply.
+        fn shuffle_perm(self: Pin<&mut CoreHost>, queue_id: i64) -> Vec<i64>;
+
+        /// Sets the unmute restore level the engine persists (`EngineAccess::setPreMuteVolume`).
+        fn set_pre_mute_volume(self: Pin<&mut CoreHost>, gain: f32) -> Outcome;
+
+        /// Turns the engine's shuffle mode on or off (`Engine::setShuffle`).
+        fn set_shuffle(self: Pin<&mut CoreHost>, on: bool) -> Outcome;
+
+        /// Flips it (`Engine::toggleShuffle`), which is `queue shuffle` with no argument.
+        fn toggle_shuffle(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Sets the repeat mode (`Engine::setRepeat`), as its wire number.
+        fn set_repeat(self: Pin<&mut CoreHost>, mode: i32) -> Outcome;
+
+        /// Makes another queue the active one (`Engine::switchQueue`).
+        fn switch_queue(self: Pin<&mut CoreHost>, queue_id: i64) -> Outcome;
 
         /// Names the calling thread through `kanariv::utils`.
         fn name_control_thread(self: Pin<&mut CoreHost>, name: &str) -> Outcome;

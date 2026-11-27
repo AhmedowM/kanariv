@@ -125,6 +125,10 @@ fn queue_switch(daemon: &Daemon, requested: i64) -> Dispatch {
             ),
             other => db_error(other),
         })?;
+        // The switch is the engine's (`Engine::switchQueue`), and it is what resets the
+        // cursor and the permutation the listing orders by. A refusal from it leaves the
+        // mirror where it was, as it leaves the C++ service's own state.
+        daemon.engine_switch_queue(qid)?;
 
         let mut changed = true;
         let previous = {
@@ -415,6 +419,14 @@ fn queue_shuffle(daemon: &Daemon, on: Option<bool>) -> Dispatch {
     // holding `queueMutex_`: reading the mode before the acquisition let two toggles observe
     // the same value and both write it.
     let want = on.unwrap_or_else(|| !daemon.state().snapshot().shuffle);
+    // `handle(QueueShuffle)` is an engine call: `setShuffle` with an argument,
+    // `toggleShuffle` without one. The mirror update below is what a core-less daemon
+    // answers from, and in either build it is what keeps the record it owns in step.
+    if on.is_some() {
+        daemon.engine_set_shuffle(want)?;
+    } else {
+        daemon.engine_toggle_shuffle()?;
+    }
     {
         let guard = daemon.store()?;
         let store = guard.as_ref().expect("store() rejects an absent database");
@@ -479,6 +491,8 @@ fn set_shuffle(daemon: &Daemon, store: &Store, want: bool) -> Result<(), WireErr
 /// the status, which must not wake `status --watch` (S5).
 fn queue_repeat(daemon: &Daemon, mode: Option<RepeatMode>) -> Dispatch {
     if let Some(mode) = mode {
+        // Same shape as shuffle: the C++ hands the mode to the engine, which persists it.
+        daemon.engine_set_repeat(mode)?;
         {
             let guard = daemon.store()?;
             let store = guard.as_ref().expect("store() rejects an absent database");
@@ -523,6 +537,9 @@ pub(crate) fn note_enqueued(daemon: &Daemon, store: &Store, qid: i64, count: usi
     if count == 0 {
         return;
     }
+    // `dispatch_queue.cpp`'s sync point: the engine's permutation is what a core-backed
+    // daemon plays, so the append reaches it whether or not the mirror is shuffling.
+    daemon.note_engine_enqueued(qid, count);
     let total = {
         let playback = daemon.state().snapshot();
         if playback.queue_id != qid || !playback.shuffle || playback.shuffle_perm.is_empty() {
@@ -557,6 +574,7 @@ fn note_queue_moved(daemon: &Daemon, store: &Store, qid: i64, from: usize, to: u
     if from == to {
         return;
     }
+    daemon.note_engine_queue_moved(qid, from, to);
     let from = i64::try_from(from).unwrap_or(i64::MAX);
     let to = i64::try_from(to).unwrap_or(i64::MAX);
     let mut playback = daemon

@@ -28,7 +28,7 @@ use kanariv_ipc::{Command, Dispatch, Status, StatusCode, WireError};
 use crate::config;
 use crate::state::{Playback, State, RESUME_EPSILON};
 use crate::Options;
-use kanariv_ipc::model::PlaybackState;
+use kanariv_ipc::model::{PlaybackState, RepeatMode};
 
 /// A typed result to the reply's `result` object. Every kind this daemon answers
 /// is fully modelled, so a `None` here is a codec bug rather than bad input.
@@ -80,8 +80,9 @@ impl Daemon {
     }
 
     /// Adopts what the engine reports, so a reply built from the mirror is the
-    /// engine's answer rather than the daemon's guess. The mirror keeps the fields the
-    /// daemon drives itself: cursor, permutation, repeat, shuffle, persisted path.
+    /// engine's answer rather than the daemon's guess. The mirror keeps what the daemon
+    /// drives and the engine has no accessor for: the queue cursor, its own copy of the
+    /// shuffle permutation, and the persisted path.
     ///
     /// Without a core this is the whole playback story, and `Playback::position` is the
     /// clock the daemon runs.
@@ -101,6 +102,11 @@ impl Daemon {
         playback.volume = snapshot.volume;
         playback.offset = snapshot.position;
         playback.running_since = running.then(Instant::now);
+        // `buildStatus` reports the engine's shuffle and repeat too, and its active queue is
+        // what the next `play` reads, so those come from the engine as well.
+        playback.queue_id = snapshot.queue_id;
+        playback.shuffle = snapshot.shuffle;
+        playback.repeat = snapshot.repeat;
     }
 
     /// `dispatch_playback.cpp`'s shape: the engine answered, so adopt its state, bump
@@ -230,6 +236,51 @@ impl Daemon {
     /// write that persists the engine record, because the engine owns that file.
     pub(crate) fn shutdown_core(&self) {
         self.core.shutdown();
+    }
+
+    /// The permutation `queue list --order playback` orders by. With a core it is the
+    /// engine's -- `EngineAccess::shufflePermFor`, which is what the C++ service orders by
+    /// and what will actually play -- and an empty one from the engine means shuffle does
+    /// not apply, exactly as `shufflePermFor` spells it. Without a core the mirror's own
+    /// permutation decides, which is what it did before the bridge.
+    pub(crate) fn playback_perm(&self, playback: &Playback) -> Option<Vec<i64>> {
+        self.core.shuffle_perm(playback.queue_id)
+    }
+
+    /// `EngineAccess::noteEnqueued` / `noteQueueMoved`, for the handlers that edit the
+    /// queue through storage: the engine's permutation addresses queue positions, so an
+    /// append or a move is engine state and not only a row change.
+    pub(crate) fn note_engine_enqueued(&self, queue_id: i64, count: usize) {
+        self.core.note_enqueued(queue_id, count);
+    }
+
+    pub(crate) fn note_engine_queue_moved(&self, queue_id: i64, from: usize, to: usize) {
+        self.core.note_queue_moved(queue_id, from, to);
+    }
+
+    /// Pushes one of the engine-owned queue settings and adopts the answer. Without a core
+    /// there is nothing to push, and the mirror update the caller makes next is the whole
+    /// change; with one, a refusal leaves both sides untouched.
+    pub(crate) fn engine_set_shuffle(&self, on: bool) -> Result<(), WireError> {
+        self.pushed(self.core.set_shuffle(on))
+    }
+
+    pub(crate) fn engine_toggle_shuffle(&self) -> Result<(), WireError> {
+        self.pushed(self.core.toggle_shuffle())
+    }
+
+    pub(crate) fn engine_set_repeat(&self, mode: RepeatMode) -> Result<(), WireError> {
+        self.pushed(self.core.set_repeat(mode))
+    }
+
+    pub(crate) fn engine_switch_queue(&self, queue_id: i64) -> Result<(), WireError> {
+        self.pushed(self.core.switch_queue(queue_id))
+    }
+
+    fn pushed(&self, answer: Option<crate::core::Call>) -> Result<(), WireError> {
+        applied(answer)?;
+        self.sync_playback();
+        Ok(())
     }
 
     /// `saveStateBestEffort`: the sidecar write nothing else depends on. A failure is
@@ -677,6 +728,12 @@ impl Daemon {
             // With a core the engine holds the real level, and `sync_playback` would
             // put the old one straight back into the next reply.
             applied(self.core.set_volume(target))?;
+            // The restore level travels with it. It is engine state in the C++
+            // (`EngineAccess::setPreMuteVolume`), and in core mode the engine is the one
+            // that writes the record a restart reads -- a level only the mirror knew
+            // would be lost at the next start.
+            let level = self.state.snapshot().pre_mute_volume;
+            applied(self.core.set_pre_mute_volume(level))?;
             self.sync_playback();
             self.state.note_changed();
         }

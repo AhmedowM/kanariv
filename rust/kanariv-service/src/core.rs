@@ -12,7 +12,10 @@
 //! the rest before any reply reads them. This module is the only place in the crate
 //! that names a bridge type.
 
-use kanariv_ipc::{model::PlaybackState, WireError};
+use kanariv_ipc::{
+    model::{PlaybackState, RepeatMode},
+    WireError,
+};
 
 use crate::Options;
 
@@ -24,6 +27,11 @@ pub(crate) struct Snapshot {
     pub duration: f64,
     pub volume: f32,
     pub track_id: i64,
+    /// What the engine is reading and how it orders it. The queue commands drive these
+    /// through the engine in core mode, so the mirror adopts rather than decides.
+    pub queue_id: i64,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
 }
 
 /// One transport call's shape: the engine's verdict, or `None` for no engine.
@@ -79,6 +87,9 @@ impl Core {
             duration: status.duration_ms as f64 / 1000.0,
             volume: status.volume,
             track_id: status.track_id,
+            queue_id: status.queue_id,
+            shuffle: status.shuffle,
+            repeat: RepeatMode::from_value(i64::from(status.repeat)),
         })
     }
 
@@ -119,6 +130,65 @@ impl Core {
 
     pub(crate) fn set_volume(&self, gain: f32) -> Option<Call> {
         self.transport(move |host| host.set_volume(gain))
+    }
+
+    /// `EngineAccess::noteEnqueued`: the daemon appended rows, so the engine's
+    /// permutation grows. Best-effort, as it is in the C++ service.
+    pub(crate) fn note_enqueued(&self, queue_id: i64, count: usize) {
+        self.synced(|host| host.note_enqueued(queue_id, count));
+    }
+
+    /// `EngineAccess::noteQueueMoved`: one position moved, so the permutation remaps.
+    pub(crate) fn note_queue_moved(&self, queue_id: i64, from: usize, to: usize) {
+        self.synced(|host| host.note_queue_moved(queue_id, from, to));
+    }
+
+    /// `EngineAccess::shufflePermFor`, which is what the C++ service orders
+    /// `queue list --order playback` by. `None` is no core: the mirror's own permutation
+    /// then decides, which is what it did before the bridge.
+    pub(crate) fn shuffle_perm(&self, queue_id: i64) -> Option<Vec<i64>> {
+        self.synced(|host| host.shuffle_perm(queue_id))
+    }
+
+    /// The unmute restore level, so the record the engine persists carries the daemon's.
+    pub(crate) fn set_pre_mute_volume(&self, gain: f32) -> Option<Call> {
+        self.transport(move |host| host.set_pre_mute_volume(gain))
+    }
+
+    /// `Engine::setShuffle` / `toggleShuffle` / `setRepeat` / `switchQueue`. The C++
+    /// service delegates all four instead of mirroring them: the mode is engine state, and
+    /// each one persists the engine record, so a daemon that only moved its mirror would
+    /// disagree with what plays next.
+    pub(crate) fn set_shuffle(&self, on: bool) -> Option<Call> {
+        self.transport(move |host| host.set_shuffle(on))
+    }
+
+    pub(crate) fn toggle_shuffle(&self) -> Option<Call> {
+        self.transport(kanariv_core_bridge::CoreHost::toggle_shuffle)
+    }
+
+    pub(crate) fn set_repeat(&self, mode: RepeatMode) -> Option<Call> {
+        #[allow(clippy::cast_possible_truncation)] // a mode number, never past 3
+        let wire = mode.as_value() as i32;
+        self.transport(move |host| host.set_repeat(wire))
+    }
+
+    pub(crate) fn switch_queue(&self, queue_id: i64) -> Option<Call> {
+        self.transport(move |host| host.switch_queue(queue_id))
+    }
+
+    /// Runs a call against an attached core that reports nothing back. A daemon whose
+    /// attach failed has no permutation to keep in step, and its transport calls already
+    /// say why.
+    fn synced<F, R>(&self, call: F) -> Option<R>
+    where
+        F: FnOnce(&mut kanariv_core_bridge::CoreHost) -> R,
+    {
+        let mut guard = self.lock_mut();
+        match &mut *guard {
+            Holder::Absent | Holder::Failed(_) => None,
+            Holder::Live(host) => Some(call(host)),
+        }
     }
 
     /// `Engine::shutdown` through the facade: freeze the clock, persist the engine
@@ -227,6 +297,34 @@ impl Core {
     }
 
     pub(crate) fn set_volume(&self, _gain: f32) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn note_enqueued(&self, _queue_id: i64, _count: usize) {}
+
+    pub(crate) fn note_queue_moved(&self, _queue_id: i64, _from: usize, _to: usize) {}
+
+    pub(crate) fn shuffle_perm(&self, _queue_id: i64) -> Option<Vec<i64>> {
+        None
+    }
+
+    pub(crate) fn set_pre_mute_volume(&self, _gain: f32) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn set_shuffle(&self, _on: bool) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn toggle_shuffle(&self) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn set_repeat(&self, _mode: RepeatMode) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn switch_queue(&self, _queue_id: i64) -> Option<Call> {
         None
     }
 

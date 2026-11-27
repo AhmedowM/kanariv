@@ -9,6 +9,8 @@
 
 #include <kanariv/utils/thread.hpp>
 
+#include <engine/engine_access.hpp> // the service's own door onto Engine::Impl
+
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -158,6 +160,8 @@ HostStatus CoreHost::status() const {
     out.volume = engine_->volume();
     out.current_track_id = engine_->currentTrackId();
     out.queue_id = engine_->activeQueueId();
+    out.shuffle = engine_->shuffle();
+    out.repeat = std::to_underlying(engine_->repeat());
     out.audio_thread_id = 0; // No engine accessor reports it yet; §15.1's spike.
     return out;
 }
@@ -259,6 +263,97 @@ Outcome CoreHost::set_volume(float gain) {
         return make(k_code_state, *missing);
     }
     return from(engine_->setVolume(gain));
+}
+
+void CoreHost::note_enqueued(std::int64_t queue_id, std::size_t count) {
+    std::scoped_lock guard{mutex_};
+    if (violation("note_enqueued") || require_engine()) {
+        return;
+    }
+    kanariv::engine::detail::EngineAccess::noteEnqueued(*engine_, queue_id, count);
+}
+
+void CoreHost::note_queue_moved(std::int64_t queue_id, std::size_t from, std::size_t to) {
+    std::scoped_lock guard{mutex_};
+    if (violation("note_queue_moved") || require_engine()) {
+        return;
+    }
+    kanariv::engine::detail::EngineAccess::noteQueueMoved(*engine_, queue_id, from, to);
+}
+
+rust::Vec<std::int64_t> CoreHost::shuffle_perm(std::int64_t queue_id) {
+    std::scoped_lock guard{mutex_};
+    rust::Vec<std::int64_t> out;
+    if (violation("shuffle_perm") || require_engine()) {
+        return out;
+    }
+    const auto perm = kanariv::engine::detail::EngineAccess::shufflePermFor(*engine_, queue_id);
+    out.reserve(perm.size());
+    for (const auto position : perm) {
+        out.push_back(position);
+    }
+    return out;
+}
+
+Outcome CoreHost::set_pre_mute_volume(float gain) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("set_pre_mute_volume")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(kanariv::engine::detail::EngineAccess::setPreMuteVolume(*engine_, gain));
+}
+
+Outcome CoreHost::set_shuffle(bool on) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("set_shuffle")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->setShuffle(on));
+}
+
+Outcome CoreHost::toggle_shuffle() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("toggle_shuffle")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->toggleShuffle());
+}
+
+Outcome CoreHost::set_repeat(std::int32_t mode) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("set_repeat")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    // `types::RepeatMode` is Off/All/One; anything else is a caller that mapped the
+    // wire's `Unknown` straight through, and casting it would hand the engine a value
+    // its own switch has no case for.
+    if (mode < 0 || mode > 2) {
+        return make(k_code_invalid, std::format("set_repeat: unknown mode {}", mode));
+    }
+    return from(engine_->setRepeat(static_cast<kanariv::types::RepeatMode>(mode)));
+}
+
+Outcome CoreHost::switch_queue(std::int64_t queue_id) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("switch_queue")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->switchQueue(queue_id));
 }
 
 Outcome CoreHost::name_control_thread(rust::Str name) {

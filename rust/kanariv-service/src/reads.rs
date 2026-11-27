@@ -103,6 +103,14 @@ pub(crate) fn queue_list(daemon: &Daemon, order: &str) -> Dispatch {
     let ordered = if order == "added" {
         rows
     } else {
+        // With a core attached the engine's permutation is the order that will actually
+        // play, and an empty one is `shufflePermFor`'s way of saying shuffle does not
+        // apply here -- so it replaces the mirror's rather than merging with it.
+        let mut playback = playback;
+        if let Some(perm) = daemon.playback_perm(&playback) {
+            playback.shuffle |= !perm.is_empty();
+            playback.shuffle_perm = perm;
+        }
         crate::queues::playback_order(&playback, &rows)
     };
     reply(&kanariv_ipc::Reply::QueueTracks(wire::tracks(&ordered)))

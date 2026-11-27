@@ -21,6 +21,7 @@
 #include <kanariv/db/database.hpp>
 #include <kanariv/engine/engine.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -82,6 +83,38 @@ public:
     [[nodiscard]] Outcome prev();
     [[nodiscard]] Outcome seek(double seconds);
     [[nodiscard]] Outcome set_volume(float gain);
+
+    /**
+     * @brief Extends the engine's shuffle permutation after the daemon appended rows.
+     * @details `EngineAccess::noteEnqueued`. The permutation holds queue positions, so
+     * an append is engine state and not only a storage edit; the C++ service makes the
+     * same call from every enqueue path.
+     */
+    void note_enqueued(std::int64_t queue_id, std::size_t count);
+
+    /** @brief Remaps that permutation after one queue position moved (`noteQueueMoved`). */
+    void note_queue_moved(std::int64_t queue_id, std::size_t from, std::size_t to);
+
+    /**
+     * @brief The engine's permutation for a queue, empty when shuffle does not apply.
+     * @details `EngineAccess::shufflePermFor`, which is what `queue list --order
+     * playback` orders by in the C++ service.
+     */
+    [[nodiscard]] rust::Vec<std::int64_t> shuffle_perm(std::int64_t queue_id);
+
+    /** @brief The unmute restore level, which the engine persists with the rest. */
+    [[nodiscard]] Outcome set_pre_mute_volume(float gain);
+
+    /**
+     * @brief The engine's queue settings, which the service delegates rather than mirrors.
+     * @details `Engine::setShuffle` / `toggleShuffle` / `setRepeat` / `switchQueue`: the
+     * mode is engine state and each of them persists the engine record on its own, so a
+     * daemon that only changed its own copy would disagree with what plays next.
+     */
+    [[nodiscard]] Outcome set_shuffle(bool on);
+    [[nodiscard]] Outcome toggle_shuffle();
+    [[nodiscard]] Outcome set_repeat(std::int32_t mode);
+    [[nodiscard]] Outcome switch_queue(std::int64_t queue_id);
 
     /**
      * @brief Names the calling thread through kanariv::utils.
