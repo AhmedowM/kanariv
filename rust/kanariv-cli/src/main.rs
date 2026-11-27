@@ -508,13 +508,9 @@ fn dispatch_library(app: &App, command: LibraryCommand) -> i32 {
         LibraryCommand::Maintenance {
             action,
             library,
+            dry_run,
             json,
-            ..
-        } => {
-            // `--dry-run` is inert upstream: the option starts as `true` and the
-            // flag can only set it, so even `prune` reaches the daemon as a dry run.
-            render(app.library_maintenance(&action, true, library), json)
-        }
+        } => render(app.library_maintenance(&action, dry_run, library), json),
     }
 }
 
