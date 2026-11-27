@@ -329,21 +329,20 @@ impl Daemon {
         }
     }
 
-    /// `dispatch_config.cpp`. `logLevel` is canonicalized on write and echoed back, so a client
-    /// can tell a change from a no-op; the live logger applies it to its own level too, which the
-    /// Rust logger does not have yet. Reset, export and import are raw-store work that
-    /// `crate::config` can already do but these handlers do not yet wrap.
+    /// `dispatch_config.cpp` in full. `logLevel` is canonicalized on write and echoed back, so a
+    /// client can tell a change from a no-op; the live logger applies it to its own level too,
+    /// which the Rust logger does not have yet.
     fn config(&self, command: &Command) -> Dispatch {
         match command {
             Command::ConfigGet { key } => {
-                let value = config::get(&self.options.config_path, key)?;
+                let value = config::get(&self.config_target(), key)?;
                 reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
                     key: key.clone(),
                     value,
                 }))
             }
             Command::ConfigList => {
-                let values = config::list(&self.options.config_path)?
+                let values = config::list(&self.config_target())?
                     .into_iter()
                     .map(|(key, value)| kanariv_ipc::ConfigValue { key, value })
                     .collect();
@@ -364,17 +363,88 @@ impl Daemon {
                 } else {
                     value.clone()
                 };
-                config::set(&self.options.config_path, key, &stored)?;
+                config::set(&self.config_target(), key, &stored)?;
                 reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
                     key: key.clone(),
                     value: stored,
                 }))
+            }
+            Command::ConfigReset { key } => {
+                let path = self.config_target();
+                match key.as_deref() {
+                    // The handler rejects an empty key before the store sees it, so `config reset
+                    // --key ""` never touches the file. `config::delete` checks it too, because
+                    // `configDeleteRaw` does.
+                    Some("") => Err(WireError::new(StatusCode::InvalidArg, "empty key")),
+                    Some(key) => {
+                        config::delete(&path, key)?;
+                        reply(&kanariv_ipc::Reply::Empty)
+                    }
+                    // No key at all is the whole file: removed, not emptied, so the next read
+                    // falls back to the compiled defaults the way an absent file does.
+                    None => {
+                        config::reset_all(&path)?;
+                        reply(&kanariv_ipc::Reply::Empty)
+                    }
+                }
+            }
+            Command::ConfigExport { path } => {
+                let src = self.config_target();
+                if !src.try_exists().unwrap_or(false) {
+                    return Err(WireError::new(StatusCode::NotFound, "config not found"));
+                }
+                std::fs::copy(&src, path)
+                    .map_err(|err| WireError::new(StatusCode::Io, err.to_string()))?;
+                reply(&kanariv_ipc::Reply::Empty)
+            }
+            Command::ConfigImport { path } => {
+                let dst = self.config_target();
+                let src = std::path::Path::new(path);
+                if !src.try_exists().unwrap_or(false) {
+                    return Err(WireError::new(
+                        StatusCode::NotFound,
+                        "import path not found",
+                    ));
+                }
+                let bytes = std::fs::read(src)
+                    .map_err(|_| WireError::new(StatusCode::Io, "import file unreadable"))?;
+                // Invalid UTF-8 is a corrupt import, not a lossy one: the C++ hands the raw bytes
+                // to the parser, which rejects them.
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| WireError::new(StatusCode::Corrupt, "import is not valid JSON"))?;
+                validate_import(&text)?;
+                if let Some(parent) = dst.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                std::fs::copy(src, &dst)
+                    .map_err(|err| WireError::new(StatusCode::Io, err.to_string()))?;
+                reply(&kanariv_ipc::Reply::Empty)
             }
             other => Err(WireError::new(
                 StatusCode::Unsupported,
                 format!("not ported yet: {other:?}"),
             )),
         }
+    }
+
+    /// `service_paths.cpp`'s `resolveConfigPath`, which every config handler calls before it
+    /// touches a file: an unset path lands next to the database, and a database with no directory
+    /// of its own falls back to the temp directory.
+    fn config_target(&self) -> std::path::PathBuf {
+        if !self.options.config_path.as_os_str().is_empty() {
+            return self.options.config_path.clone();
+        }
+        if !self.options.db_path.as_os_str().is_empty() {
+            if let Some(parent) = self
+                .options
+                .db_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                return parent.join("config.json");
+            }
+        }
+        std::env::temp_dir().join("kanariv").join("config.json")
     }
 
     /// `dispatch_playback.cpp`'s volume handler. `level` arrives as a percent on the
@@ -467,6 +537,52 @@ impl Daemon {
         playback.pre_mute_volume = target;
         target
     }
+}
+
+/// `dispatch_config.cpp`'s import gate, which runs on the file's *contents* before the live
+/// config is touched: syntax, object shape, then the type of each key the loader reads. Unknown
+/// keys pass, which is what lets a newer build's config import here, and a `logLevel` name is
+/// tolerated because `loadConfig` canonicalizes it -- garbage is not.
+fn validate_import(text: &str) -> Result<(), WireError> {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Err(WireError::new(
+            StatusCode::Corrupt,
+            "import is not valid JSON",
+        ));
+    };
+    let Some(object) = parsed.as_object() else {
+        return Err(WireError::new(
+            StatusCode::InvalidArg,
+            "import must be a JSON object",
+        ));
+    };
+    for key in ["dbPath", "device", "deviceName", "socketPath", "db_path"] {
+        if matches!(object.get(key), Some(value) if !value.is_string()) {
+            return Err(WireError::new(
+                StatusCode::InvalidArg,
+                format!("import key '{key}' must be a string"),
+            ));
+        }
+    }
+    for key in ["logLevel", "log_level"] {
+        let Some(value) = object.get(key) else {
+            continue;
+        };
+        if value.is_null() || value.is_number() {
+            continue;
+        }
+        if value
+            .as_str()
+            .is_some_and(|name| config::log_level_value(name).is_some())
+        {
+            continue;
+        }
+        return Err(WireError::new(
+            StatusCode::InvalidArg,
+            format!("import key '{key}' must be a number or level name"),
+        ));
+    }
+    Ok(())
 }
 
 /// `commandRunsWithoutDatabase`, spelled out so a Rust-only match arm cannot
@@ -767,6 +883,182 @@ mod tests {
                 .sequence
                 .load(std::sync::atomic::Ordering::Acquire),
             0
+        );
+    }
+
+    /// `ConfigReset` has three shapes: one key out of the file, the file gone, and an empty key
+    /// rejected before either.
+    #[test]
+    fn reset_takes_one_key_the_whole_file_or_nothing_at_all() {
+        let root = temp_root("config-reset");
+        let daemon = Daemon::new(options_at(&root), None);
+        fs::write(
+            root.join("config.json"),
+            "{\n  \"theme\": \"dark\",\n  \"volume\": 0.8,\n  \"device\": \"speakers\"\n}",
+        )
+        .expect("seed");
+
+        daemon
+            .dispatch(&Command::ConfigReset {
+                key: Some("volume".to_string()),
+            })
+            .expect("reset one");
+        // The C++'s `erase` plus `dump(2)`: the survivors keep their order, and there is no
+        // trailing newline.
+        assert_eq!(
+            fs::read_to_string(root.join("config.json")).expect("read"),
+            "{\n  \"theme\": \"dark\",\n  \"device\": \"speakers\"\n}"
+        );
+
+        let err = daemon
+            .dispatch(&Command::ConfigReset {
+                key: Some("volume".to_string()),
+            })
+            .expect_err("gone already");
+        assert_eq!(err.code, StatusCode::NotFound);
+        assert_eq!(err.message, "key not found: volume");
+
+        let err = daemon
+            .dispatch(&Command::ConfigReset {
+                key: Some(String::new()),
+            })
+            .expect_err("empty key");
+        assert_eq!(err.code, StatusCode::InvalidArg);
+        assert_eq!(err.message, "empty key");
+        assert!(
+            root.join("config.json").exists(),
+            "rejected before the file"
+        );
+
+        daemon
+            .dispatch(&Command::ConfigReset { key: None })
+            .expect("reset all");
+        assert!(
+            !root.join("config.json").exists(),
+            "removed, not emptied: an empty file is a corrupt read, a missing one is defaults"
+        );
+        daemon
+            .dispatch(&Command::ConfigReset { key: None })
+            .expect("resetting nothing succeeds");
+    }
+
+    /// `ConfigExport` and `ConfigImport` are file moves around the same resolved path, and the
+    /// import gate runs on the contents before the live config is touched.
+    #[test]
+    fn export_and_import_round_trip_and_import_validates_before_it_copies() {
+        let root = temp_root("config-transfer");
+        let daemon = Daemon::new(options_at(&root), None);
+        fs::write(root.join("config.json"), "{\n  \"theme\": \"dark\"\n}").expect("seed");
+
+        let err = daemon
+            .dispatch(&Command::ConfigExport {
+                path: String::new(),
+            })
+            .expect_err("nowhere to write");
+        assert_eq!(err.code, StatusCode::Io);
+
+        let exported = root.join("out.json");
+        daemon
+            .dispatch(&Command::ConfigExport {
+                path: exported.to_string_lossy().into_owned(),
+            })
+            .expect("export");
+        assert_eq!(
+            fs::read_to_string(&exported).expect("exported"),
+            "{\n  \"theme\": \"dark\"\n}"
+        );
+
+        for (body, message) in [
+            ("{not json", "import is not valid JSON"),
+            ("[1,2]", "import must be a JSON object"),
+            (r#"{"dbPath": 5}"#, "import key 'dbPath' must be a string"),
+            (
+                r#"{"socketPath": null}"#,
+                "import key 'socketPath' must be a string",
+            ),
+            (
+                r#"{"logLevel": true}"#,
+                "import key 'logLevel' must be a number or level name",
+            ),
+            (
+                r#"{"log_level": "loud"}"#,
+                "import key 'log_level' must be a number or level name",
+            ),
+        ] {
+            let bad = root.join("bad.json");
+            fs::write(&bad, body).expect("bad import");
+            let err = daemon
+                .dispatch(&Command::ConfigImport {
+                    path: bad.to_string_lossy().into_owned(),
+                })
+                .expect_err(body);
+            assert_eq!(err.message, message, "{body}");
+            assert_eq!(
+                fs::read_to_string(root.join("config.json")).expect("untouched"),
+                "{\n  \"theme\": \"dark\"\n}",
+                "a rejected import leaves the live config alone"
+            );
+        }
+
+        // A number, a null or a level name all pass, and an unknown key is ignored.
+        let good = root.join("good.json");
+        fs::write(
+            &good,
+            r#"{"logLevel":"warn","dbPath":"library.db","theme":"light","newer":"ignored"}"#,
+        )
+        .expect("good import");
+        daemon
+            .dispatch(&Command::ConfigImport {
+                path: good.to_string_lossy().into_owned(),
+            })
+            .expect("import");
+        let imported = daemon
+            .dispatch(&Command::ConfigGet {
+                key: "theme".to_string(),
+            })
+            .expect("get");
+        assert!(
+            matches!(decode(&imported), Reply::ConfigValue(kanariv_ipc::ConfigValue {
+                ref key,
+                ref value,
+            }) if key == "theme" && value == "light"),
+            "the live config is the imported file, and the unknown key rode along"
+        );
+        let path_value = daemon
+            .dispatch(&Command::ConfigGet {
+                key: "dbPath".to_string(),
+            })
+            .expect("number");
+        assert!(matches!(
+            decode(&path_value),
+            Reply::ConfigValue(kanariv_ipc::ConfigValue { ref value, .. })
+                if value == "library.db"
+        ));
+    }
+
+    /// `resolveConfigPath`: an unset config path follows the database, and a database with no
+    /// directory of its own falls back to the temp directory.
+    #[test]
+    fn an_unset_config_path_resolves_the_way_the_service_does() {
+        let root = temp_root("config-resolve");
+        let mut options = options_at(&root);
+        options.config_path = std::path::PathBuf::new();
+        options.db_path = root.join("library.db");
+        let daemon = Daemon::new(options, None);
+        assert_eq!(
+            daemon.config_target(),
+            root.join("config.json"),
+            "next to the database"
+        );
+
+        let mut options = options_at(&root);
+        options.config_path = std::path::PathBuf::new();
+        options.db_path = std::path::PathBuf::from("library.db");
+        let daemon = Daemon::new(options, None);
+        assert_eq!(
+            daemon.config_target(),
+            std::env::temp_dir().join("kanariv").join("config.json"),
+            "a bare file name has no parent to sit beside"
         );
     }
 }

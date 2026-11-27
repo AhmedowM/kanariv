@@ -87,7 +87,59 @@ pub fn set(path: &Path, key: &str, value: &str) -> Result<(), WireError> {
         serde_json::from_str::<Value>(value).unwrap_or_else(|_| Value::String(value.to_string()))
     };
     root.insert(key.to_string(), stored);
+    write(path, &Value::Object(root))
+}
 
+/// `configDeleteRaw`: drop one key and rewrite the file, so the remaining keys keep the order
+/// they had.
+///
+/// # Errors
+/// `InvalidArg` for an empty key, `NotFound` for a missing file or key, `Corrupt` for a file that
+/// is not a JSON object, `Io` for a read or write failure.
+pub fn delete(path: &Path, key: &str) -> Result<(), WireError> {
+    if key.is_empty() {
+        return Err(WireError::new(StatusCode::InvalidArg, "empty key"));
+    }
+    let content = read(path)?;
+    if content.is_empty() {
+        return Err(missing_key(key));
+    }
+    let Some(Value::Object(object)) = parse_object(&content)? else {
+        return Err(missing_key(key));
+    };
+    if !object.contains_key(key) {
+        return Err(missing_key(key));
+    }
+    // nlohmann's `erase` leaves the other keys where they were, so rebuild without it rather
+    // than reach for `Map::remove`.
+    let kept = object
+        .iter()
+        .filter(|(held, _)| held.as_str() != key)
+        .map(|(held, value)| (held.clone(), value.clone()))
+        .collect::<serde_json::Map<String, Value>>();
+    write(path, &Value::Object(kept))
+}
+
+/// `configResetAllRaw`: the file is removed rather than emptied, and its absence is success --
+/// the next read falls back to the compiled defaults, which an empty file would not.
+///
+/// # Errors
+/// `Io` when an existing file cannot be removed.
+pub fn reset_all(path: &Path) -> Result<(), WireError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(WireError::new(StatusCode::Io, err.to_string())),
+    }
+}
+
+fn missing_key(key: &str) -> WireError {
+    WireError::new(StatusCode::NotFound, format!("key not found: {key}"))
+}
+
+/// `configSetRaw`'s and `configDeleteRaw`'s shared write: parent directories first, then the
+/// dump.
+fn write(path: &Path, root: &Value) -> Result<(), WireError> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -97,11 +149,9 @@ pub fn set(path: &Path, key: &str, value: &str) -> Result<(), WireError> {
     let mut file = fs::File::create(path)
         .map_err(|err| WireError::new(StatusCode::Io, format!("cannot write config: {err}")))?;
     // `dump(2)`, and no trailing newline: the C++ streams the dump and stops.
-    let rendered =
-        serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".to_string());
+    let rendered = serde_json::to_string_pretty(root).unwrap_or_else(|_| "{}".to_string());
     file.write_all(rendered.as_bytes())
-        .map_err(|err| WireError::new(StatusCode::Io, format!("cannot write config: {err}")))?;
-    Ok(())
+        .map_err(|err| WireError::new(StatusCode::Io, format!("cannot write config: {err}")))
 }
 
 fn read(path: &Path) -> Result<String, WireError> {

@@ -102,7 +102,7 @@ player — `App::previewFile` opens a `player::Player` and blocks on it
 acknowledgement, already answers. The command keeps working through the C++ binary until then.
 What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
 half; what the daemon still lacks is the engine side (the playback commands, devices,
-`bookmark goto`), the media commands, the tag writer, and `config reset|export|import`.
+`bookmark goto`), the media commands and the tag writer.
 
 ## Streams
 
@@ -367,6 +367,17 @@ Ported and gated:
   goto` and the playback set — so `dispatch fell through:` means only a routing bug. That matters
   for `playlist add <path>`: the C++ CLI sends a `LibraryAdd` for an unseen path first, so the
   path form belongs to the media phase while the `--id` form is already served.
+- The config family, completing `dispatch_config.cpp`: `ConfigReset` for one key, for nothing
+  (`""` is an argument error, checked twice), or for the whole file -- where the C++ *deletes* it,
+  because a missing config is the compiled defaults and an empty one is a corrupt read.
+  `ConfigExport`/`ConfigImport` are file copies around `resolveConfigPath`, which every config
+  handler calls at entry and which the Rust handlers had been skipping. Import validates the
+  contents before the live file is touched and only the keys the loader reads: five must be
+  strings, two may be a number, a null or a parseable level name, and unknown keys are copied
+  through untouched so a newer build's config still imports. The gate dumps a nested config file
+  for the first time, which is what pins `dump(2)`'s indentation, array form and -- because
+  `kanariv::utils::Json` is `ordered_json` and the workspace builds serde_json with
+  `preserve_order` -- its key order.
 - One C++ bug the gate caught and fixed: `ipc::LibraryList` declared `sort`/`order`
   and `App::libraryList` filled them, but `command_json.cpp` wrote neither and read
   neither, so `library list --sort title` was answered with `ORDER BY id` for as long
