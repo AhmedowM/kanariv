@@ -3,7 +3,7 @@
 /**
  * @file host.hpp
  * @brief C++ half of the control plane between the Rust daemon and the C++
- *        audio core (`.dev/rust.md` §15.1, Phase C8 spike).
+ *        audio core (`.dev/rust.md` §15.1).
  * @details The bridge is the only cross-language surface in the product: Rust
  * owns everything up to this class and the C++ core owns everything behind it.
  * §15.1's thread contract is enforced here rather than trusted — every entry
@@ -17,6 +17,9 @@
  */
 
 #include <rust/cxx.h> // cxx's own header; the generated one comes from the .cpp
+
+#include <kanariv/db/database.hpp>
+#include <kanariv/engine/engine.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -43,7 +46,7 @@ struct HostStatus;
 
 class CoreHost;
 
-/** @brief Builds a host on the calling thread, which becomes the control thread. */
+/** @brief Builds an empty host; the calling thread becomes the control thread. */
 [[nodiscard]] std::unique_ptr<CoreHost> create_host();
 
 /**
@@ -55,21 +58,33 @@ public:
     CoreHost& operator=(const CoreHost&) = delete;
     ~CoreHost() = default;
 
+    /**
+     * @brief Opens the database and attaches an engine to it.
+     * @param db_path The daemon's SQLite file, which the Rust store also writes.
+     * @param simulated Timer-only playback, for hosts with no audio device.
+     */
+    [[nodiscard]] Outcome attach(rust::Str db_path, bool simulated);
+
+    /** @brief Tears the engine down; the host stays usable and can re-attach. */
+    void shutdown();
+
     /** @brief Snapshot of the core, in the shape the daemon polls. */
     [[nodiscard]] HostStatus status() const;
 
-    /**
-     * @brief Starts playback of a path.
-     * @details Milestone 3 attaches the real engine; until then it answers the
-     * wire `Unsupported` code so the daemon's reply stays honest.
-     */
-    [[nodiscard]] Outcome play(rust::Str path);
+    [[nodiscard]] Outcome play(std::int64_t queue_id);
+    [[nodiscard]] Outcome pause();
+    [[nodiscard]] Outcome resume();
+    [[nodiscard]] Outcome stop();
+    [[nodiscard]] Outcome next();
+    [[nodiscard]] Outcome prev();
+    [[nodiscard]] Outcome seek(double seconds);
+    [[nodiscard]] Outcome set_volume(float gain);
 
     /**
      * @brief Names the calling thread through kanariv::utils.
      * @details The link proof for the spike: the symbol is exported from the
-     * CMake-built kanariv::utils module, so reaching it exercises the import,
-     * the CRT pairing and the exported C++ ABI.
+     * CMake-built kanariv::utils archive, so reaching it exercises the static
+     * link, the CRT pairing and the exported C++ ABI.
      */
     [[nodiscard]] Outcome name_control_thread(rust::Str name);
 
@@ -88,6 +103,11 @@ private:
     /// Returns the refusal message when the caller is a realtime thread.
     [[nodiscard]] std::optional<std::string> violation(const char* entry) const;
 
+    /// The engine, or the reason every control call is refused.
+    [[nodiscard]] std::optional<std::string> require_engine() const;
+
+    std::shared_ptr<kanariv::db::Database> database_;
+    std::unique_ptr<kanariv::engine::Engine> engine_;
     mutable std::mutex mutex_;
     std::vector<std::uint64_t> realtime_;
 };

@@ -18,7 +18,7 @@ pub(crate) mod ffi {
         message: String,
     }
 
-    /// Everything the daemon polls out of the core on each tick.
+    /// What the daemon reads out of the core on each poll.
     struct HostStatus {
         /// Wire `kanariv::types::StatusCode` number; 0 means the core answered.
         code: i32,
@@ -32,9 +32,11 @@ pub(crate) mod ffi {
         duration_ms: i64,
         /// Master volume, 0.0 to 1.0.
         volume: f32,
-        /// Path of the current track, empty when stopped.
-        track: String,
-        /// Hashed id of the audio callback thread, 0 until the engine attaches.
+        /// Track the engine is rendering, 0 when stopped.
+        current_track_id: i64,
+        /// Queue the engine is reading, 0 when nothing is attached.
+        queue_id: i64,
+        /// Hashed id of the audio callback thread, 0 until the core reports it.
         audio_thread_id: u64,
     }
 
@@ -50,11 +52,38 @@ pub(crate) mod ffi {
         /// Builds a host; the calling thread becomes the control thread.
         fn create_host() -> UniquePtr<CoreHost>;
 
+        /// Opens the daemon's database and attaches an engine to it.
+        fn attach(self: Pin<&mut CoreHost>, db_path: &str, simulated: bool) -> Outcome;
+
+        /// Stops the engine's threads and persists its state.
+        fn shutdown(self: Pin<&mut CoreHost>);
+
         /// Polls the core. Never blocks on a realtime lock.
         fn status(self: &CoreHost) -> HostStatus;
 
-        /// Queues a path for playback.
-        fn play(self: Pin<&mut CoreHost>, path: &str) -> Outcome;
+        /// Starts the active queue from its cursor.
+        fn play(self: Pin<&mut CoreHost>, queue_id: i64) -> Outcome;
+
+        /// Suspends output, keeping the position.
+        fn pause(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Resumes a paused track.
+        fn resume(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Stops output and resets the position.
+        fn stop(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Advances to the next queue item.
+        fn next(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Returns to the previous queue item.
+        fn prev(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Seeks within the current track, in seconds.
+        fn seek(self: Pin<&mut CoreHost>, seconds: f64) -> Outcome;
+
+        /// Sets the master volume.
+        fn set_volume(self: Pin<&mut CoreHost>, gain: f32) -> Outcome;
 
         /// Names the calling thread through `kanariv::utils`.
         fn name_control_thread(self: Pin<&mut CoreHost>, name: &str) -> Outcome;

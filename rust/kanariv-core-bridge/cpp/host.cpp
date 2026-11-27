@@ -1,6 +1,6 @@
 /**
  * @file host.cpp
- * @brief Implementation of the spike control plane facade.
+ * @brief Implementation of the control plane facade.
  */
 
 #include "kanariv/core/host.hpp"
@@ -25,26 +25,11 @@ namespace {
 // StatusCode").
 constexpr std::int32_t k_code_ok = 0;
 constexpr std::int32_t k_code_invalid = 1;
-constexpr std::int32_t k_code_unsupported = 3;
 constexpr std::int32_t k_code_state = 6;
+constexpr std::int32_t k_code_already = 9;
 
 [[nodiscard]] std::uint64_t hash_thread_id(std::thread::id id) {
     return static_cast<std::uint64_t>(std::hash<std::thread::id>{}(id));
-}
-
-[[nodiscard]] Outcome success() {
-    auto out = Outcome{};
-    out.code = k_code_ok;
-    return out;
-}
-
-/// §15.1: nothing may unwind into the glue, so a refusal is a value. Text is
-/// made lossy because Windows paths carry bytes that are not valid UTF-8.
-[[nodiscard]] Outcome failure(std::int32_t code, const std::string& message) {
-    auto out = Outcome{};
-    out.code = code;
-    out.message = rust::String::lossy(message);
-    return out;
 }
 
 /// A `rust::Str` as a view. The implicit `operator std::string_view` is only
@@ -52,6 +37,26 @@ constexpr std::int32_t k_code_state = 6;
 /// are read directly.
 [[nodiscard]] std::string_view as_view(rust::Str text) {
     return std::string_view(text.data(), text.size());
+}
+
+/// §15.1: nothing may unwind into the glue, so a refusal is a value. Text is
+/// made lossy because Windows paths carry bytes that are not valid UTF-8.
+[[nodiscard]] Outcome make(std::int32_t code, const std::string& message) {
+    auto out = Outcome{};
+    out.code = code;
+    out.message = rust::String::lossy(message);
+    return out;
+}
+
+[[nodiscard]] Outcome success() {
+    return make(k_code_ok, {});
+}
+
+/// Adopts the engine's own verdict, so a refused `play` reports the code the
+/// C++ daemon would have reported rather than a bridge-specific one.
+template <typename T>
+[[nodiscard]] Outcome from(const kanariv::utils::Expected<T>& result) {
+    return result ? success() : make(std::to_underlying(result.error().code), result.error().message);
 }
 
 } // namespace
@@ -66,10 +71,16 @@ std::unique_ptr<CoreHost> create_host() {
 
 std::optional<std::string> CoreHost::violation(const char* entry) const {
     const auto caller = thread_id();
-    std::scoped_lock guard{mutex_};
     const auto forbidden = std::ranges::find(realtime_, caller) != realtime_.end();
     if (forbidden) {
         return std::format("{}: realtime threads must not enter the bridge", entry);
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> CoreHost::require_engine() const {
+    if (!engine_) {
+        return std::string{"the C++ engine is not attached to the bridge yet"};
     }
     return std::nullopt;
 }
@@ -80,46 +91,176 @@ void CoreHost::forbid_current_thread() {
     realtime_.push_back(caller);
 }
 
+Outcome CoreHost::attach(rust::Str db_path, bool simulated) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("attach")) {
+        return make(k_code_state, *blocked);
+    }
+    const auto path = as_view(db_path);
+    if (path.empty()) {
+        return make(k_code_invalid, "attach: a database path is required");
+    }
+    if (engine_) {
+        return make(k_code_already, "attach: the core is already attached");
+    }
+
+    auto opened = kanariv::db::Database::open(path);
+    if (!opened) {
+        return make(std::to_underlying(opened.error().code), opened.error().message);
+    }
+    database_ = std::shared_ptr<kanariv::db::Database>(std::move(opened.value()));
+
+    kanariv::types::EngineConfig config{};
+    config.allowSimulatedPlayback = simulated;
+    auto created = kanariv::engine::Engine::create(config);
+    if (!created) {
+        database_.reset();
+        return make(std::to_underlying(created.error().code), created.error().message);
+    }
+    engine_ = std::move(created.value());
+
+    if (const auto attached = engine_->attachStorage(kanariv::db::makeStorage(database_)); !attached) {
+        engine_.reset();
+        database_.reset();
+        return make(std::to_underlying(attached.error().code), attached.error().message);
+    }
+    return success();
+}
+
+void CoreHost::shutdown() {
+    std::scoped_lock guard{mutex_};
+    if (engine_) {
+        engine_->shutdown();
+        engine_.reset();
+    }
+    database_.reset();
+}
+
 HostStatus CoreHost::status() const {
+    std::scoped_lock guard{mutex_};
     auto out = HostStatus{};
+    out.code = k_code_ok;
+    out.volume = 1.0F;
     if (const auto blocked = violation("status")) {
         out.code = k_code_state;
         out.message = rust::String::lossy(*blocked);
         return out;
     }
+    if (!engine_) {
+        // An unattached core is a stopped one: the daemon answers its own
+        // sidecar state until the engine is wired in.
+        return out;
+    }
 
-    // Milestone 3 replaces these with the engine's own values; the field set,
-    // the code channel and the thread check are what ships.
-    out.code = k_code_ok;
-    out.state = 0; // kanariv::types::PlaybackState::Stopped
-    out.position_ms = 0;
-    out.duration_ms = 0;
-    out.volume = 1.0F;
-    out.audio_thread_id = 0;
+    out.state = std::to_underlying(engine_->state());
+    out.position_ms = static_cast<std::int64_t>(engine_->position() * 1000.0);
+    out.duration_ms = static_cast<std::int64_t>(engine_->duration() * 1000.0);
+    out.volume = engine_->volume();
+    out.current_track_id = engine_->currentTrackId();
+    out.queue_id = engine_->activeQueueId();
+    out.audio_thread_id = 0; // No engine accessor reports it yet; §15.1's spike.
     return out;
 }
 
-Outcome CoreHost::play(rust::Str path) {
+Outcome CoreHost::play(std::int64_t queue_id) {
+    std::scoped_lock guard{mutex_};
     if (const auto blocked = violation("play")) {
-        return failure(k_code_state, *blocked);
+        return make(k_code_state, *blocked);
     }
-    if (as_view(path).empty()) {
-        return failure(k_code_invalid, "play: an empty path cannot be queued");
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
     }
-    // No engine is attached, so the daemon must keep answering Unsupported.
-    return failure(k_code_unsupported, "the C++ engine is not attached to the bridge yet");
+    return from(engine_->play(queue_id));
+}
+
+Outcome CoreHost::pause() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("pause")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->pause());
+}
+
+Outcome CoreHost::resume() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("resume")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->resume());
+}
+
+Outcome CoreHost::stop() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("stop")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->stop());
+}
+
+Outcome CoreHost::next() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("next")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->next());
+}
+
+Outcome CoreHost::prev() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("prev")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->prev());
+}
+
+Outcome CoreHost::seek(double seconds) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("seek")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->seek(seconds));
+}
+
+Outcome CoreHost::set_volume(float gain) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("set_volume")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->setVolume(gain));
 }
 
 Outcome CoreHost::name_control_thread(rust::Str name) {
+    std::scoped_lock guard{mutex_};
     if (const auto blocked = violation("name_control_thread")) {
-        return failure(k_code_state, *blocked);
+        return make(k_code_state, *blocked);
     }
 
-    // The link proof: setThreadName is exported from the CMake-built utils
-    // module, so reaching it exercises the import, the CRT pairing and the ABI.
+    // The link proof: setThreadName is defined in kanariv::utils, so reaching it
+    // exercises the static archive, the CRT pairing and the ABI.
     const auto result = kanariv::utils::setThreadName(as_view(name));
     if (!result) {
-        return failure(k_code_state, std::format("setThreadName: {}", result.error().message));
+        return make(k_code_state, std::format("setThreadName: {}", result.error().message));
     }
     return success();
 }

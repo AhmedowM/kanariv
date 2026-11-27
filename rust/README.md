@@ -29,12 +29,14 @@ that is four layers plus a pilot:
    standalone C++ parity executable. It measured cross-language cost and is a
    pilot, not the daemon's persistence path.
 8. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
-   through. A spike so far: the handshake is proven (values, codes and thread
-   identity cross both ways, and a call reaches `kanariv::utils` in the built C++
-   tree), and no `EngineControl` exists yet, so nothing else depends on it.
+   through. A Rust binary opens the daemon's database through
+   `kanariv::db::Database`, attaches a real `kanariv::engine::Engine`, plays the
+   queue that `kanariv-db` wrote, and reads the position clock back across the
+   boundary — the whole §15.1 shape, proven by eight tests. Nothing consumes it
+   yet, so the daemon's playback commands still answer `Unsupported`.
 
-Nothing except that spike links C++ or uses FFI, and nothing runs on a decode or
-audio thread: the isolation rule is that Rust enters the media path last, with a
+Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
+or audio thread: the isolation rule is that Rust enters the media path last, with a
 benchmark and a latency spike behind it. Until then the C++ `kanariv` binary is
 the one built by default, and every Rust target is opt-in.
 
@@ -78,7 +80,7 @@ rust/
     include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
     src/lib.rs                # JSON-returning ABI + status mapping
     parity.cpp                # C++ harness: same DB through both layers
-  kanariv-core-bridge/ # cxx control plane over the C++ core (spike, nothing links it)
+  kanariv-core-bridge/ # cxx control plane over the C++ core (facade + glue, static)
     src/bridge.rs             # the #[cxx::bridge]: HostStatus, Outcome, CoreHost
     src/lib.rs                # safe wrapper: Code, PlaybackState, CoreHost
     include/kanariv/core/host.hpp # the C++ facade, realtime-thread-guarded
@@ -139,10 +141,20 @@ cargo clippy -p kanariv-cli -p kanariv-ipc -p kanariv-db -p kanariv-db-ffi --all
 ```
 
 `kanariv-core-bridge` is the exception to those four lines: its build script
-compiles C++ and links a built C++ component, so a configured tree has to exist
-first (`cmake --build build/dev --target utils_shared -j 2`). It takes that tree
-from `KANARIV_CPP_BUILD_DIR` (default `build/dev`) and its compiler from the same
-tree's `CMakeCache.txt`, so the C++ build stays the source of truth.
+compiles C++ and links the C++ core statically, so it needs a **release-CRT** tree
+— a Debug one fails `link.exe` with LNK2038 on `_ITERATOR_DEBUG_LEVEL`. That is the
+same tree §15.5 asks Phase D to add for benchmarks, and it is cheap: about 54
+targets and 50 MB.
+
+```sh
+python scripts/configure.py release --toolchain clang \
+  --define KANARIV_BUILD_STATIC=ON
+cargo test -p kanariv-core-bridge
+```
+
+The tree comes from `KANARIV_CPP_BUILD_DIR`, else the release candidates under
+`build/`, and the bridge takes its compiler from that tree so the C++ build stays
+the source of truth.
 
 Via CMake (off by default; the C++ build is untouched when disabled):
 

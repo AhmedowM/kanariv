@@ -1,4 +1,4 @@
-//! Safe Rust surface over the C++ audio core (plan §15.1, Phase C8 spike).
+//! Safe Rust surface over the C++ audio core (plan §15.1).
 //!
 //! The C++ core keeps its realtime audio thread; this crate is the control
 //! plane the Rust daemon drives it from. Three rules from §15.1 shape the API:
@@ -12,12 +12,10 @@
 //!   the opaque C++ type is not, which matches the design — the daemon's single
 //!   control thread owns it.
 //!
-//! ## Spike status
-//!
-//! Milestones 1 and 2 are here: the toolchain handshake (cxx codegen, clang++
-//! against the MSVC ABI, rustc linking the C++ objects) and a call into
-//! `utils_static.lib`. Milestone 3 replaces the stubbed [`CoreHost::play`] and
-//! the synthetic [`CoreHost::status`] with `kanariv::engine::Engine`.
+//! [`CoreHost::attach`] is what turns the core on: it opens the daemon's SQLite
+//! file through `kanariv::db::Database`, creates an engine, and hands it the
+//! storage ports. Until then every control call reports [`Code::State`] with
+//! the milestone named, so the daemon's `Unsupported` answers stay honest.
 
 mod bridge;
 
@@ -148,9 +146,11 @@ pub struct Status {
     pub duration_ms: u64,
     /// Master volume.
     pub volume: f32,
-    /// Path of the current track, empty when stopped.
-    pub track: String,
-    /// Hashed id of the audio callback thread, 0 until the engine attaches.
+    /// Track the core is rendering; 0 when stopped.
+    pub track_id: i64,
+    /// Queue the core is reading; 0 when nothing is attached.
+    pub queue_id: i64,
+    /// Hashed id of the audio callback thread; 0 until the core reports it.
     pub audio_thread_id: u64,
 }
 
@@ -169,6 +169,27 @@ impl CoreHost {
         Self {
             inner: ffi::create_host(),
         }
+    }
+
+    /// Opens `db_path` and attaches an engine that reads the same queue the
+    /// daemon serves.
+    ///
+    /// `simulated` selects the engine's timer-only playback, which is how a
+    /// host without an audio device — CI included — still exercises the whole
+    /// control path.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArg`] for an empty path, [`Code::AlreadyExists`] when a
+    /// core is already attached, and whatever the database or engine reports.
+    pub fn attach(&mut self, db_path: &str, simulated: bool) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().attach(db_path, simulated);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Stops the engine's threads, leaving the host able to re-attach.
+    pub fn shutdown(&mut self) {
+        self.inner.pin_mut().shutdown();
     }
 
     /// Polls the core.
@@ -194,19 +215,94 @@ impl CoreHost {
             position_ms: u64::try_from(raw.position_ms).unwrap_or(0),
             duration_ms: u64::try_from(raw.duration_ms).unwrap_or(0),
             volume: raw.volume,
-            track: raw.track.clone(),
+            track_id: raw.current_track_id,
+            queue_id: raw.queue_id,
             audio_thread_id: raw.audio_thread_id,
         })
     }
 
-    /// Queues a path for playback.
+    /// Starts the queue, resuming a persisted position when the core is
+    /// configured to.
     ///
     /// # Errors
     ///
-    /// Any code the core reports; while the engine is unattached this is
-    /// always [`Code::Unsupported`].
-    pub fn play(&mut self, path: &str) -> Result<(), BridgeError> {
-        let outcome = self.inner.pin_mut().play(path);
+    /// [`Code::State`] while no engine is attached, then the engine's own:
+    /// `NotFound` for an empty queue, `Device` for a missing output, `Busy` for
+    /// a contended queue lock.
+    pub fn play(&mut self, queue_id: i64) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().play(queue_id);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Suspends output, keeping the position.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn pause(&mut self) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().pause();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Resumes a paused track.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn resume(&mut self) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().resume();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Stops output and resets the position.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn stop(&mut self) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().stop();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Advances to the next queue item (`kanariv::engine::Engine::next`).
+    ///
+    /// Named away from `Iterator::next`, which this is not.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn next_track(&mut self) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().next();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Returns to the previous queue item (`kanariv::engine::Engine::prev`).
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn prev_track(&mut self) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().prev();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Seeks within the current track, in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn seek(&mut self, seconds: f64) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().seek(seconds);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Sets the master volume, 0.0 to 1.0.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn set_volume(&mut self, gain: f32) -> Result<(), BridgeError> {
+        let outcome = self.inner.pin_mut().set_volume(gain);
         check(outcome.code, &outcome.message)
     }
 

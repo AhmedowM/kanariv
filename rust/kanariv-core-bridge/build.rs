@@ -1,22 +1,20 @@
 //! Builds the C++ half of the bridge — the cxx-generated glue plus the host
-//! facade — and connects it to what the `CMake` tree already produces.
+//! facade — as a static archive over the `CMake` tree's component archives.
 //!
 //! Two facts from the spike drive this script (§15.1 predicted neither):
 //!
-//! * **The CRT has to match Rust's.** `cc` gives clang++ a static release CRT
-//!   unless `_MT`/`_DLL` say otherwise, and rustc links the dynamic release CRT.
-//!   The `build/dev` archives are built against the *debug* CRT, so linking them
-//!   into a Rust binary trips LNK2038 on `_ITERATOR_DEBUG_LEVEL` and
-//!   `RuntimeLibrary`. The C++ components are consumed through their DLLs
-//!   instead, which keeps their CRT behind a module boundary.
+//! * **The CRT has to match Rust's.** A Debug C++ tree is built against the
+//!   debug CRT with `_ITERATOR_DEBUG_LEVEL=2`, so its archives cannot be linked
+//!   into a Rust binary at all — LNK2038, then unresolved `_calloc_dbg`. This
+//!   bridge therefore consumes a release-CRT tree, which is also what §15.5
+//!   asks Phase D to add: `python scripts/configure.py release --toolchain clang
+//!   --define KANARIV_BUILD_STATIC=ON` is 54 targets and about 50 MB.
 //! * **The C++ tree stays the source of truth.** The build directory comes from
-//!   `KANARIV_CPP_BUILD_DIR` (default `build/dev`), and so does the compiler.
-//!
-//! A test executable needs `utils.dll` at load time, which this script copies
-//! next to it; running from a shell with that directory on `PATH` works too.
+//!   `KANARIV_CPP_BUILD_DIR` (default: the release tree, else `build/dev`), and
+//!   so does the compiler.
 //!
 //! ```sh
-//! KANARIV_CPP_BUILD_DIR=D:/Projects/kanariv/build/dev cargo test -p kanariv-core-bridge
+//! KANARIV_CPP_BUILD_DIR=D:/Projects/kanariv/build/release-clang-ninja-x64 cargo test -p kanariv-core-bridge
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -29,8 +27,21 @@ const WATCHED: &[&str] = &[
     "build.rs",
 ];
 
-/// C++ components the facade calls into, named as their `CMake` targets are.
-const CPP_LIBRARIES: &[&str] = &["utils"];
+/// `CMake` component archives the facade links, in dependency order.
+const CPP_LIBRARIES: &[&str] = &["engine", "db", "media", "player", "dsp", "utils"];
+
+/// Vendored archives, which `CMake` names without the `_static` suffix.
+const VENDOR_LIBRARIES: &[&str] = &["blake3", "kissfft", "sqlite3"];
+
+/// `FFmpeg` libraries the decoder path needs, as the MSVC import libs name them.
+const FFMPEG_LIBRARIES: &[&str] = &["avformat", "avcodec", "avutil", "swresample"];
+
+/// Release-CRT trees, most specific first, then the Debug one it must not be.
+const TREE_CANDIDATES: &[&str] = &[
+    "build/release-clang-ninja-x64",
+    "build/release-lto-clang-ninja-x64",
+    "build/release",
+];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     for path in WATCHED {
@@ -41,11 +52,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let repo = clean(&manifest.join("..").join("..").canonicalize()?);
-    let build_dir = clean(
-        &std::env::var("KANARIV_CPP_BUILD_DIR")
-            .map_or_else(|_| repo.join("build").join("dev"), PathBuf::from),
-    );
+    let build_dir = select_tree(&repo)?;
     for library in CPP_LIBRARIES {
+        require(
+            &build_dir.join(format!("{library}_static.lib")),
+            &format!("{library}_static"),
+            &build_dir,
+        )?;
+    }
+    for library in VENDOR_LIBRARIES {
         require(
             &build_dir.join(format!("{library}.lib")),
             library,
@@ -78,10 +93,98 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("cargo:rustc-link-search=native={}", build_dir.display());
     for library in CPP_LIBRARIES {
+        println!("cargo:rustc-link-lib=static={library}_static");
+    }
+    for library in VENDOR_LIBRARIES {
+        println!("cargo:rustc-link-lib=static={library}");
+    }
+    // The decoder path binds to FFmpeg where the tree found it. `CMake` may have
+    // picked the GNU-shaped import libs, so the MSVC ones are requested by the
+    // directory it recorded plus their plain names.
+    for dir in ffmpeg_dirs(&build_dir) {
+        println!("cargo:rustc-link-search=native={dir}");
+    }
+    for library in FFMPEG_LIBRARIES {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
-    stage_libraries(&build_dir);
+    for library in ["kernel32", "user32", "advapi32", "ole32", "winmm"] {
+        println!("cargo:rustc-link-lib=dylib={library}");
+    }
     Ok(())
+}
+
+/// The directories holding the `FFmpeg` imports the tree links against.
+fn ffmpeg_dirs(build_dir: &Path) -> Vec<String> {
+    let Ok(cache) = std::fs::read_to_string(build_dir.join("CMakeCache.txt")) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    for line in cache
+        .lines()
+        .filter(|line| line.starts_with("FFmpeg_") && line.contains("_LIBRARY:FILEPATH="))
+    {
+        let Some(path) = line.split('=').nth(1) else {
+            continue;
+        };
+        let Some(parent) = Path::new(path).parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        let text = clean(&parent).display().to_string();
+        if !dirs.contains(&text) {
+            dirs.push(text);
+        }
+    }
+    dirs
+}
+
+/// Chooses the C++ tree to link, and refuses a Debug one.
+///
+/// The refusal is the point: the bridge links the core statically, so the
+/// archive's CRT has to be the one rustc links, and that is only true of a
+/// release-CRT tree.
+fn select_tree(repo: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let requested = std::env::var("KANARIV_CPP_BUILD_DIR")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let candidates = requested
+        .as_deref()
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(TREE_CANDIDATES.iter().map(|dir| repo.join(dir)));
+    let mut debug: Option<PathBuf> = None;
+    for dir in candidates {
+        let cache = dir.join("CMakeCache.txt");
+        if !cache.exists() {
+            continue;
+        }
+        if build_type(&cache).is_some_and(|kind| kind != "Debug") {
+            return Ok(clean(&dir));
+        }
+        debug.get_or_insert(dir.clone());
+    }
+    Err(Box::from(match debug {
+        Some(dir) => format!(
+            "{} is a Debug tree; its CRT cannot link into a Rust binary (LNK2038 on \
+             _ITERATOR_DEBUG_LEVEL). Configure a release tree:\n  \
+             python scripts/configure.py release --toolchain clang \
+             --define KANARIV_BUILD_STATIC=ON",
+            dir.display()
+        ),
+        None => "no release-CRT C++ build tree found; configure one:\n  \
+                python scripts/configure.py release --toolchain clang \
+                --define KANARIV_BUILD_STATIC=ON"
+            .to_string(),
+    }))
+}
+
+/// The `CMAKE_BUILD_TYPE` recorded in a `CMake` cache.
+fn build_type(cache: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(cache).ok()?;
+    Some(
+        text.lines()
+            .find_map(|line| line.strip_prefix("CMAKE_BUILD_TYPE:STRING="))?
+            .to_string(),
+    )
 }
 
 /// Drops the `\\?\` prefix that `canonicalize` adds on Windows: clang does not
@@ -98,52 +201,70 @@ fn require(path: &Path, library: &str, build_dir: &Path) -> Result<(), Box<dyn s
     }
     Err(Box::from(format!(
         "{library} is not built in {}; configure and build it first, for example:\n  \
-         cmake --build {} --target {library}_shared -j 2",
+         cmake --build {} --target {library}_static -j 2",
         path.display(),
         build_dir.display()
     )))
 }
 
-/// Copies the C++ component DLLs next to the executables cargo links, so
-/// `cargo test` starts without editing `PATH`.
-fn stage_libraries(build_dir: &Path) {
-    // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out.
-    let Some(deps) = std::env::var_os("OUT_DIR")
-        .map(PathBuf::from)
-        .and_then(|out| out.parent()?.parent()?.parent().map(|dir| dir.join("deps")))
-    else {
-        return;
-    };
-    if std::fs::create_dir_all(&deps).is_err() {
-        return;
-    }
-    for library in CPP_LIBRARIES {
-        let source = build_dir.join(format!("{library}.dll"));
-        let destination = deps.join(format!("{library}.dll"));
-        if source.exists() && std::fs::copy(&source, &destination).is_err() {
-            println!("cargo:warning=could not stage {}", source.display());
-        }
-    }
-}
-
 /// Picks the compiler for the bridge: `$CXX` wins, then whatever the `CMake`
 /// tree was configured with, then `cc`'s own default.
 ///
-/// Matching `CMake` matters on Windows. Left alone, `cc` selects `cl.exe` while
-/// the archives came from clang, and the two disagree about the active standard
-/// when a header is compiled outside the tree that owns it.
+/// Matching `CMake` matters on Windows. Left alone, `cc` selects `cl.exe`, and
+/// this tree's headers do not survive `cl -std:c++23`: it rejects nested
+/// namespace definitions because MSVC has no C++23 mode yet.
 fn cxx_compiler(build_dir: &Path) -> Option<String> {
     if let Some(cxx) = std::env::var("CXX").ok().filter(|value| !value.is_empty()) {
         return Some(cxx);
     }
+    if let Some(found) = compiler_from_cache(build_dir) {
+        return Some(found);
+    }
+    if let Some(found) = compiler_from_record(build_dir) {
+        return Some(found);
+    }
+    println!("cargo:warning=no C++ compiler from the build tree; falling back to cc's default");
+    None
+}
+
+/// The compiler as the tree's own `CMakeCache.txt` records it.
+fn compiler_from_cache(build_dir: &Path) -> Option<String> {
     let cache = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
     for key in ["CMAKE_CXX_COMPILER", "_kanariv_win_clangxx"] {
         let prefix = format!("{key}:FILEPATH=");
-        let Some(entry) = cache.lines().find_map(|line| line.strip_prefix(&prefix)) else {
+        let found = cache
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .filter(|entry| Path::new(entry).exists())
+            .map(str::to_owned);
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// The compiler as `CMake` wrote it into its per-version compiler record, which
+/// is where a toolchain-file configure leaves it.
+fn compiler_from_record(build_dir: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(build_dir.join("CMakeFiles")).ok()?;
+    for entry in entries.flatten() {
+        let record = entry.path().join("CMakeCXXCompiler.cmake");
+        let Ok(text) = std::fs::read_to_string(&record) else {
             continue;
         };
-        if Path::new(entry).exists() {
-            return Some(entry.to_string());
+        let Some(line) = text
+            .lines()
+            .find(|line| line.starts_with("set(CMAKE_CXX_COMPILER "))
+        else {
+            continue;
+        };
+        let path = line
+            .trim_start_matches("set(CMAKE_CXX_COMPILER ")
+            .trim_end_matches(')');
+        let path = path.trim_matches(|c| c == '"' || c == ' ');
+        if Path::new(path).exists() {
+            return Some(path.replace('\\', "/"));
         }
     }
     None

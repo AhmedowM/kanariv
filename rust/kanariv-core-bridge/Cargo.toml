@@ -14,6 +14,11 @@ cxx = "=1.0.205"
 [build-dependencies]
 cxx-build = "=1.0.205"
 
+[dev-dependencies]
+# The seeded-queue test writes the database with the Rust store, so the engine
+# can be proven to read the same file the daemon serves.
+kanariv-db = { path = "../kanariv-db" }
+
 [lints]
 # Cargo refuses to inherit [workspace.lints] and override one key, so this crate
 # restates the workspace set. The only difference is unsafe_code: the workspace
