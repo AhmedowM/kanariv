@@ -1002,3 +1002,113 @@ fn an_unported_command_says_which_phase_owns_it() {
         );
     }
 }
+
+/// The maintenance pass through the daemon: the report counts, a dry run changes nothing, and a
+/// real prune deletes rows and only rows.
+#[test]
+fn maintenance_reports_missing_rows_and_prunes_only_what_stays_gone() {
+    let (root, daemon, store) = world("maintenance");
+    let here = root.join("here.wav");
+    fs::write(&here, "x").expect("file");
+    let shared = "C:/kanariv-daemon-shared.wav".to_string();
+    let paths = [
+        here.to_string_lossy().into_owned(),
+        "C:/kanariv-daemon-gone.wav".to_string(),
+        shared.clone(),
+        shared,
+    ];
+    for (index, path) in paths.iter().enumerate() {
+        let mut fingerprint = [0_u8; 32];
+        for (slot, byte) in fingerprint.iter_mut().zip(path.bytes()) {
+            *slot = byte;
+        }
+        // `tracks.fingerprint` is unique, so two rows on one path differ in the last byte.
+        fingerprint[31] = u8::try_from(index).unwrap_or(u8::MAX);
+        store
+            .insert_track(&TrackRow {
+                path: path.clone(),
+                title: format!("m{index}"),
+                fingerprint,
+                ..TrackRow::default()
+            })
+            .expect("row");
+    }
+
+    let report = |action: &str, dry_run: bool| {
+        let reply = ask(
+            &daemon,
+            &Command::LibraryMaintenance {
+                action: action.to_string(),
+                dry_run,
+                library_id: 1,
+            },
+        );
+        match reply {
+            Reply::LibraryMaintenanceReport {
+                tracks_checked,
+                missing_tracks,
+                duplicate_groups,
+                duplicate_tracks,
+            } => (
+                tracks_checked,
+                missing_tracks.iter().map(|row| row.id).collect::<Vec<_>>(),
+                duplicate_groups,
+                duplicate_tracks,
+            ),
+            other => panic!("report, got {other:?}"),
+        }
+    };
+    let want = (4_u64, vec![2_i64, 3, 4], 1_u64, 1_u64);
+    assert_eq!(report("report", false), want, "the files that are gone");
+    assert_eq!(report("prune", true), want, "and a preview says the same");
+    assert_eq!(
+        store.list_tracks(None).expect("rows").len(),
+        4,
+        "having changed nothing"
+    );
+
+    ok(
+        &daemon,
+        &Command::LibraryMaintenance {
+            action: "prune".to_string(),
+            dry_run: false,
+            library_id: 1,
+        },
+    );
+    assert_eq!(
+        store
+            .list_tracks(None)
+            .expect("rows")
+            .iter()
+            .map(|row| row.path.clone())
+            .collect::<Vec<_>>(),
+        vec![here.to_string_lossy().into_owned()],
+        "the surviving row is the one with a file"
+    );
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryMaintenance {
+            action: "clean".to_string(),
+            dry_run: false,
+            library_id: 1,
+        },
+    );
+    assert_eq!(code, StatusCode::InvalidArg);
+    assert_eq!(
+        message,
+        "library maintenance: unknown action 'clean' (expected 'report' or 'prune')"
+    );
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryMaintenance {
+            action: "report".to_string(),
+            dry_run: false,
+            library_id: 9,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert_eq!(message, "library not found");
+    let _ = fs::remove_file(&here);
+}

@@ -201,7 +201,7 @@ fn queue_tracks_follow_position_and_keep_duplicates() {
 }
 
 #[test]
-fn library_report_counts_and_engages_only_what_was_asked() {
+fn library_stats_counts_and_engages_only_what_was_asked() {
     let store = Store::open_in_memory().unwrap();
     let a = store
         .insert_track(&credited("C:/a.mp3", "One", "Alpha", "rock"))
@@ -209,7 +209,7 @@ fn library_report_counts_and_engages_only_what_was_asked() {
     store.mark_played(a, 1, 2, 10_000, 100.0, 0).unwrap();
     store.mark_played(a, 3, 4, 10_000, 100.0, 0).unwrap();
 
-    let plain = store.library_report(None, None, None, None).unwrap();
+    let plain = store.library_stats(None, None, None, None).unwrap();
     assert_eq!(plain.tracks, 1);
     assert_eq!(plain.queues, 0);
     assert_eq!(plain.playlists, 0);
@@ -222,13 +222,13 @@ fn library_report_counts_and_engages_only_what_was_asked() {
 
     // `top_tracks` is engaged even for a zero request; the group queries are not.
     let zeroed = store
-        .library_report(Some(0), Some(0), Some(0), Some(0))
+        .library_stats(Some(0), Some(0), Some(0), Some(0))
         .unwrap();
     assert_eq!(zeroed.top_tracks.map(|rows| rows.len()), Some(0));
     assert!(zeroed.top_albums.is_none() && zeroed.top_genres.is_none());
 
     let full = store
-        .library_report(Some(5), Some(5), Some(5), Some(5))
+        .library_stats(Some(5), Some(5), Some(5), Some(5))
         .unwrap();
     assert_eq!(full.top_tracks.map(|rows| rows.len()), Some(1));
     assert_eq!(
@@ -266,7 +266,7 @@ fn top_artists_splits_delimiters_the_way_the_daemon_does() {
     seed("C:/d.mp3", "Ann & Ann", 1);
     seed("C:/e.mp3", "Zoe", 4);
 
-    let report = store.library_report(None, None, None, Some(10)).unwrap();
+    let report = store.library_stats(None, None, None, Some(10)).unwrap();
     let rows: Vec<(String, u64, i64)> = report
         .top_artists
         .expect("asked for")
@@ -304,7 +304,7 @@ fn top_artists_and_groups_respect_their_limits() {
     }
 
     let report = store
-        .library_report(Some(1), Some(1), Some(2), Some(1))
+        .library_stats(Some(1), Some(1), Some(2), Some(1))
         .unwrap();
     assert_eq!(report.top_tracks.map(|rows| rows.len()), Some(1));
     assert_eq!(report.top_albums.map(|rows| rows.len()), Some(1));

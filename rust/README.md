@@ -102,7 +102,7 @@ player — `App::previewFile` opens a `player::Player` and blocks on it
 acknowledgement, already answers. The command keeps working through the C++ binary until then.
 What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
 half; what the daemon still lacks is the engine side (the playback commands, devices,
-`bookmark goto`), the media commands and the tag writer.
+`bookmark goto`), the media commands (`scan`, `analyze`, `add`) and the tag writer.
 
 ## Streams
 
@@ -367,6 +367,17 @@ Ported and gated:
   goto` and the playback set — so `dispatch fell through:` means only a routing bug. That matters
   for `playlist add <path>`: the C++ CLI sends a `LibraryAdd` for an unseen path first, so the
   path form belongs to the media phase while the `--id` form is already served.
+- Library maintenance: `src/writes.rs`'s handler plus `kanariv-db`'s `maintenance` module,
+  which is `src/db/maintenance.cpp` -- the pass that classifies every row's path, counts the
+  paths more than one row shares, and prunes the rows whose files are gone. It needs no
+  decoder, so it ported before scan. Three of the C++'s distinctions are the point of the
+  module: a path is only *missing* when the filesystem says so cleanly (a path the OS will not
+  name is `Unknown`, and an `Unknown` row is never deleted); duplicates are grouped by path
+  rather than fingerprint and are report-only, because choosing a canonical row would need
+  queue, history, bookmark and metadata policies; and a prune re-checks each path the instant
+  before it deletes the row, then answers `Empty` -- the count it removed never reaches the
+  client. `Store::library_report` in the C++ is this maintenance pass, so the stats method is
+  now `library_stats`, matching `Database::libraryStats`.
 - The config family, completing `dispatch_config.cpp`: `ConfigReset` for one key, for nothing
   (`""` is an argument error, checked twice), or for the whole file -- where the C++ *deletes* it,
   because a missing config is the compiled defaults and an empty one is a corrupt read.
@@ -389,7 +400,8 @@ Ported and gated:
 `build/parity-daemon.sh` is the interop gate: one side launches the C++ daemon,
 the other the Rust one, and the *same* C++ `kanariv.exe` CLI drives both. Its
 transcript — status renders, `--json` payloads, ~45 read commands, ~45 queue mutations, ~60 write
-commands and the three playlist export files they leave behind,
+commands with the three playlist export files they leave behind, ~30 config commands with the file
+they export, and a maintenance pass whose prune deletes rows and leaves the audio files behind,
 config and volume replies, the config file while serving and after exit, the engine record and
 its rotated generation, the lifecycle file list — diffs empty. Playback and device commands are
 not ported; the daemon answers `Unsupported` for those. The gate still seeds both sides with the

@@ -34,6 +34,11 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
         Command::LyricsRemove { track_id } => lyrics_remove(daemon, *track_id),
         Command::TrackRate { track_id, rating } => track_rate(daemon, *track_id, *rating),
         Command::LibraryRemove { query } => library_remove(daemon, query),
+        Command::LibraryMaintenance {
+            action,
+            dry_run,
+            library_id,
+        } => library_maintenance(daemon, action, *dry_run, *library_id),
         Command::Preview { .. } => {
             // The daemon's half of `preview` really is an acknowledgement: the local player
             // runs in the CLI process, so nothing here decodes the file.
@@ -109,6 +114,46 @@ fn lyrics_remove(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     let store = guard.as_ref().expect("store() rejects an absent database");
     store.lyrics_remove(track).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Empty)
+}
+
+/// `LibraryMaintenance`: `report` answers the pass, `prune` runs it and -- unless `--dry-run` --
+/// deletes the rows whose files are gone, answering the report when it previews and `Empty` when
+/// it acts. Files on disk are never touched, and duplicate groups are report-only: choosing a
+/// canonical row would need queue, history, bookmark and metadata policies the command has not.
+fn library_maintenance(daemon: &Daemon, action: &str, dry_run: bool, library_id: i64) -> Dispatch {
+    if action != "report" && action != "prune" {
+        return Err(WireError::new(
+            StatusCode::InvalidArg,
+            format!(
+                "library maintenance: unknown action '{action}' (expected 'report' or 'prune')"
+            ),
+        ));
+    }
+    let guard = daemon.store()?;
+    let store = guard.as_ref().expect("store() rejects an absent database");
+    // Both errors the pass raises carry their own text in the C++ -- "invalid library id" and
+    // "library not found" -- so they forward whole rather than through `missing`.
+    if action == "report" {
+        return report(&store.library_report(library_id).map_err(db_error)?);
+    }
+    let applied = store
+        .apply_maintenance(library_id, dry_run)
+        .map_err(db_error)?;
+    if dry_run {
+        return report(&applied);
+    }
+    reply(&kanariv_ipc::Reply::Empty)
+}
+
+/// The wire's report: the two counts the C++ reduces on this side, and the missing rows in the
+/// order the pass found them.
+fn report(report: &kanariv_db::MaintenanceReport) -> Dispatch {
+    reply(&kanariv_ipc::Reply::LibraryMaintenanceReport {
+        tracks_checked: report.tracks_checked,
+        missing_tracks: crate::wire::tracks(&report.missing_tracks),
+        duplicate_groups: report.duplicate_groups,
+        duplicate_tracks: report.duplicate_tracks,
+    })
 }
 
 /// `TrackRate`: the range check is the handler's, the row check is the db layer's, and the

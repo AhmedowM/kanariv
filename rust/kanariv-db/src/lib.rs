@@ -16,12 +16,14 @@
 #![allow(clippy::missing_errors_doc, clippy::must_use_candidate)]
 
 mod error;
+mod maintenance;
 mod model;
 mod schema;
 mod state_store;
 mod store;
 
 pub use error::{DbError, Result};
+pub use maintenance::{classify_path, MaintenanceReport, PathState};
 pub use model::{
     Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
     QueueItem, SourceKind, SourceRef, TopRow, TrackRow,

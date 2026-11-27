@@ -275,6 +275,7 @@ impl Daemon {
             | Command::LyricsRemove { .. }
             | Command::TrackRate { .. }
             | Command::LibraryRemove { .. }
+            | Command::LibraryMaintenance { .. }
             | Command::Preview { .. } => crate::writes::dispatch(self, command),
             Command::PlaylistCreate { .. }
             | Command::PlaylistAdd { .. }
@@ -306,7 +307,6 @@ impl Daemon {
             Command::LibraryScan { .. }
             | Command::LibraryAnalyze { .. }
             | Command::LibraryAdd { .. }
-            | Command::LibraryMaintenance { .. }
             | Command::PlayFiles { .. } => Err(WireError::new(
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the media layer",

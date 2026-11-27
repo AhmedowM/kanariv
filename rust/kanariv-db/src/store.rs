@@ -1085,7 +1085,7 @@ impl Store {
     /// `Database::libraryStats`: the five counts plus the top-N groups that were
     /// asked for. A group is engaged only when requested, and `top_tracks` is
     /// engaged even for a zero request, exactly as the C++ branches differ.
-    pub fn library_report(
+    pub fn library_stats(
         &self,
         top_tracks: Option<i32>,
         top_albums: Option<i32>,

@@ -214,7 +214,7 @@ pub(crate) fn library_stats(
     let guard = daemon.store()?;
     let store = guard.as_ref().expect("store() rejects an absent database");
     let report = store
-        .library_report(top_tracks, top_albums, top_genres, top_artists)
+        .library_stats(top_tracks, top_albums, top_genres, top_artists)
         .map_err(db_error)?;
     reply(&kanariv_ipc::Reply::LibraryStats(into_stats(&report)))
 }
