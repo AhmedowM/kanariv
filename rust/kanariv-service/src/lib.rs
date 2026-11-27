@@ -10,19 +10,24 @@
 //! snapshot with its change counter and `StatusWait`, the raw config store, volume,
 //! the database-backed reads -- queue, library list/search/stats with the top-N
 //! reports, playlists, history, bookmarks, lyrics, `tag get` and `info` -- the
-//! engine-state sidecar, and the queue mutations with the engine's queue state they
-//! drive. Playback, devices and the library/tag/playlist write commands are still
-//! missing: with a database attached they answer `Unsupported`, and without one every
-//! command outside `commandRunsWithoutDatabase` answers the same `State` error the C++
-//! uses for a storage-less service.
+//! engine-state sidecar, the queue mutations with the engine's queue state they
+//! drive, and, under `feature = "core"`, the transport commands answered by a real
+//! `kanariv::engine::Engine` attached through `kanariv-core-bridge`. Devices, the
+//! library scan/analyze, the tag writer and the media commands are still missing:
+//! with a database attached they answer `Unsupported`, and without one every command
+//! outside `commandRunsWithoutDatabase` answers the same `State` error the C++ uses
+//! for a storage-less service.
 //!
-//! Playback here is state-only: the playhead advances on a wall clock exactly as the
-//! C++ engine computes it, with no audio device. The realtime thread is the rewrite's
-//! remaining boundary and arrives with the media phase.
+//! Without an attached core, playback is state-only: the playhead advances on a wall
+//! clock exactly as the C++ engine computes it (`Engine::position` is time-based),
+//! with no audio device behind it. With one -- `CoreMode::Live`, or `Simulated` for a
+//! host with no device -- the engine owns state, position, duration, track, volume
+//! and the sidecar, and the mirror only carries what the daemon's own commands drive.
 
 #![forbid(unsafe_code)]
 
 pub mod config;
+mod core;
 pub mod dispatch;
 mod engine_state;
 mod playlists;
@@ -66,6 +71,25 @@ pub struct Options {
     /// composes it once at service start and a live `config set` does not change it, so the
     /// CLI resolves it from the config file and hands it in here.
     pub repeat_default: kanariv_ipc::model::RepeatMode,
+    /// Whether the transport commands reach a real engine. See [`CoreMode`].
+    pub core: CoreMode,
+}
+
+/// Where playback comes from.
+///
+/// `Off` is the default and the shape every existing test runs on: the daemon's
+/// `Playback` mirror answers, so no C++ tree is needed to build or test the crate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CoreMode {
+    /// No core attached; the transport commands keep answering `Unsupported`.
+    #[default]
+    Off,
+    /// The engine plays through an audio device.
+    Live,
+    /// The engine's `allowSimulatedPlayback`: a wall-clock position and a silent
+    /// backend, which is how a device-less host -- CI included -- still exercises
+    /// the whole transport path.
+    Simulated,
 }
 
 /// Starts the listener, serves until asked to stop, and tears the lifecycle files
@@ -173,6 +197,9 @@ fn teardown(options: &Options, state: &state::State, mut server: Server, daemon:
         .shutting_down
         .store(true, std::sync::atomic::Ordering::Release);
     server.shutdown();
+    // With a core attached this is the write that persists the engine record; the
+    // daemon's own save below is gated on the same question.
+    daemon.shutdown_core();
     // `Engine::Impl::shutdown` freezes the clock and persists the sidecar before the
     // decoder goes, and only when a database is attached. The position survives because
     // the next session resumes from it.
@@ -213,6 +240,7 @@ mod tests {
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
+            core: CoreMode::Off,
         }
     }
 

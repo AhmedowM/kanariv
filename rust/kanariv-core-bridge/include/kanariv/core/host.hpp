@@ -72,6 +72,9 @@ public:
     [[nodiscard]] HostStatus status() const;
 
     [[nodiscard]] Outcome play(std::int64_t queue_id);
+
+    /** @brief Plays one track by id, the `bookmark goto` entry point. */
+    [[nodiscard]] Outcome play_track(std::int64_t track_id);
     [[nodiscard]] Outcome pause();
     [[nodiscard]] Outcome resume();
     [[nodiscard]] Outcome stop();

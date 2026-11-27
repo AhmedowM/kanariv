@@ -981,6 +981,28 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// One bookmark by id. `Database::bookmarkGet`: a zero id is `InvalidArg` and a
+    /// missing row is `NotFound`, both with the empty message that layer carries.
+    pub fn bookmark_get(&self, id: i64) -> Result<Bookmark> {
+        if id == 0 {
+            return Err(DbError::invalid_arg(String::new()));
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, track_id, position_ms, note, created FROM bookmarks WHERE id=?")?;
+        let mut rows = stmt.query_map([id], |row| {
+            Ok(Bookmark {
+                id: int_at(row, 0)?,
+                track_id: int_at(row, 1)?,
+                position_ms: int_at(row, 2)?,
+                note: text_at(row, 3)?,
+                created: int_at(row, 4)?,
+            })
+        })?;
+        let found = rows.next().transpose()?;
+        found.ok_or_else(|| DbError::not_found(String::new()))
+    }
+
     /// Removes a bookmark by id.
     pub fn bookmark_remove(&self, id: i64) -> Result<()> {
         let changed = self

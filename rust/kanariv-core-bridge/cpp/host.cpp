@@ -173,6 +173,17 @@ Outcome CoreHost::play(std::int64_t queue_id) {
     return from(engine_->play(queue_id));
 }
 
+Outcome CoreHost::play_track(std::int64_t track_id) {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("play_track")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->playTrack(track_id));
+}
+
 Outcome CoreHost::pause() {
     std::scoped_lock guard{mutex_};
     if (const auto blocked = violation("pause")) {

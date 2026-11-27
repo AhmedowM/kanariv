@@ -20,5 +20,11 @@ kanariv-media = { path = "../kanariv-media" }
 kanariv-service = { path = "../kanariv-service" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 
+[features]
+# The daemon hosts a real C++ engine for the transport commands. Off by default so
+# `cargo test --workspace` does not need a release-CRT build tree; `KANARIV_RUST_CORE`
+# then selects live or simulated playback for a parity run.
+core = ["kanariv-service/core"]
+
 [lints]
 workspace = true

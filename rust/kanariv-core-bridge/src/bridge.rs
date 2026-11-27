@@ -64,6 +64,9 @@ pub(crate) mod ffi {
         /// Starts the active queue from its cursor.
         fn play(self: Pin<&mut CoreHost>, queue_id: i64) -> Outcome;
 
+        /// Plays one track by id (`kanariv::engine::Engine::playTrack`).
+        fn play_track(self: Pin<&mut CoreHost>, track_id: i64) -> Outcome;
+
         /// Suspends output, keeping the position.
         fn pause(self: Pin<&mut CoreHost>) -> Outcome;
 

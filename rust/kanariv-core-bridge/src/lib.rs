@@ -108,6 +108,10 @@ impl fmt::Display for BridgeError {
 
 impl std::error::Error for BridgeError {}
 
+/// A control call that carries no value: the core's verdict and nothing else, which is
+/// the shape every transport entry has — `Engine::pause` and friends return `Expected<void>`.
+pub type Verdict = Result<(), BridgeError>;
+
 /// Playback state of the core, mirroring `kanariv::types::PlaybackState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -162,6 +166,17 @@ pub struct CoreHost {
     inner: UniquePtr<ffi::CoreHost>,
 }
 
+// The handle may move between the daemon's dispatch threads, which is what lets a
+// `Mutex<CoreHost>` live inside a daemon served from a connection pool. It is
+// sound because every facade entry takes the facade's own lock, and because
+// `Mutex` still gives one caller at a time. The property that matters to §15.1 is
+// not `Send` but the one the facade enforces: no realtime thread may enter.
+//
+// Not `Sync`, on purpose — sharing `&CoreHost` across threads would allow two
+// callers inside one engine transition.
+#[allow(unsafe_code)] // The one hand-written unsafe in this crate; see above.
+unsafe impl Send for CoreHost {}
+
 impl CoreHost {
     /// Builds the host; the calling thread becomes the control thread.
     #[must_use]
@@ -182,7 +197,7 @@ impl CoreHost {
     ///
     /// [`Code::InvalidArg`] for an empty path, [`Code::AlreadyExists`] when a
     /// core is already attached, and whatever the database or engine reports.
-    pub fn attach(&mut self, db_path: &str, simulated: bool) -> Result<(), BridgeError> {
+    pub fn attach(&mut self, db_path: &str, simulated: bool) -> Verdict {
         let outcome = self.inner.pin_mut().attach(db_path, simulated);
         check(outcome.code, &outcome.message)
     }
@@ -229,8 +244,18 @@ impl CoreHost {
     /// [`Code::State`] while no engine is attached, then the engine's own:
     /// `NotFound` for an empty queue, `Device` for a missing output, `Busy` for
     /// a contended queue lock.
-    pub fn play(&mut self, queue_id: i64) -> Result<(), BridgeError> {
+    pub fn play(&mut self, queue_id: i64) -> Verdict {
         let outcome = self.inner.pin_mut().play(queue_id);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Plays one track by id, which is what `bookmark goto` resolves to.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn play_track(&mut self, track_id: i64) -> Verdict {
+        let outcome = self.inner.pin_mut().play_track(track_id);
         check(outcome.code, &outcome.message)
     }
 
@@ -239,7 +264,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn pause(&mut self) -> Result<(), BridgeError> {
+    pub fn pause(&mut self) -> Verdict {
         let outcome = self.inner.pin_mut().pause();
         check(outcome.code, &outcome.message)
     }
@@ -249,7 +274,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn resume(&mut self) -> Result<(), BridgeError> {
+    pub fn resume(&mut self) -> Verdict {
         let outcome = self.inner.pin_mut().resume();
         check(outcome.code, &outcome.message)
     }
@@ -259,7 +284,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn stop(&mut self) -> Result<(), BridgeError> {
+    pub fn stop(&mut self) -> Verdict {
         let outcome = self.inner.pin_mut().stop();
         check(outcome.code, &outcome.message)
     }
@@ -271,7 +296,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn next_track(&mut self) -> Result<(), BridgeError> {
+    pub fn next_track(&mut self) -> Verdict {
         let outcome = self.inner.pin_mut().next();
         check(outcome.code, &outcome.message)
     }
@@ -281,7 +306,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn prev_track(&mut self) -> Result<(), BridgeError> {
+    pub fn prev_track(&mut self) -> Verdict {
         let outcome = self.inner.pin_mut().prev();
         check(outcome.code, &outcome.message)
     }
@@ -291,7 +316,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn seek(&mut self, seconds: f64) -> Result<(), BridgeError> {
+    pub fn seek(&mut self, seconds: f64) -> Verdict {
         let outcome = self.inner.pin_mut().seek(seconds);
         check(outcome.code, &outcome.message)
     }
@@ -301,7 +326,7 @@ impl CoreHost {
     /// # Errors
     ///
     /// Any code the core reports; see [`CoreHost::play`].
-    pub fn set_volume(&mut self, gain: f32) -> Result<(), BridgeError> {
+    pub fn set_volume(&mut self, gain: f32) -> Verdict {
         let outcome = self.inner.pin_mut().set_volume(gain);
         check(outcome.code, &outcome.message)
     }
@@ -312,7 +337,7 @@ impl CoreHost {
     ///
     /// [`BridgeError`] when the platform refuses the name, or with
     /// [`Code::State`] when the call comes from a realtime thread.
-    pub fn name_control_thread(&mut self, name: &str) -> Result<(), BridgeError> {
+    pub fn name_control_thread(&mut self, name: &str) -> Verdict {
         let outcome = self.inner.pin_mut().name_control_thread(name);
         check(outcome.code, &outcome.message)
     }
@@ -323,7 +348,7 @@ impl CoreHost {
     }
 }
 
-fn check(code: i32, message: &str) -> Result<(), BridgeError> {
+fn check(code: i32, message: &str) -> Verdict {
     if code == 0 {
         return Ok(());
     }

@@ -1,0 +1,532 @@
+//! The daemon with a real C++ engine attached through `kanariv-core-bridge`.
+//!
+//! Built only with `--features core` (see `Cargo.toml`): the bridge links a release-CRT
+//! C++ tree, so every other gate keeps running against the state-only mirror. What these
+//! tests are for is the ownership rule the bridge introduces -- the engine decides state,
+//! position, duration, track and volume, and the daemon's replies report its answer rather
+//! than its own clock -- so each one asserts on a `status` field the mirror cannot fake.
+//!
+//! Playback runs in the engine's `allowSimulatedPlayback` mode: a wall-clock position and a
+//! silent backend, which is how a device-less host exercises the whole transport path. The
+//! tracks are real silent WAV files, because the engine's duration and seek come from the
+//! decoder rather than from the library row.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use kanariv_db::{Store, TrackRow};
+use kanariv_ipc::model::RepeatMode;
+use kanariv_ipc::{Command, Connection, Payload, PlaybackState, Reply, Service, StatusCode};
+use kanariv_service::{CoreMode, Daemon, Options};
+
+/// A third of a second of silence at 8 kHz mono: enough length for a seek to land inside
+/// the track and a clamp to bite.
+const TRACK_SECONDS: f64 = 3.0;
+
+/// Position and duration cross a millisecond boundary, and a simulated clock keeps running
+/// while the reply is built, so a tenth of a second is the tightest honest comparison.
+fn near(actual: f64, want: f64) -> bool {
+    (actual - want).abs() < 0.1
+}
+
+fn root_for(tag: &str) -> PathBuf {
+    static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "kanariv-core-{tag}-{}-{serial}",
+        std::process::id()
+    ))
+}
+
+fn options(root: &Path, core: CoreMode) -> Options {
+    let _ = fs::create_dir_all(root);
+    Options {
+        db_path: root.join("library.db"),
+        socket_path: String::new(),
+        pid_path: root.join("kanariv.pid"),
+        lock_path: root.join("kanariv.lock"),
+        config_path: root.join("config.json"),
+        version: "2.0.0".to_string(),
+        repeat_default: RepeatMode::Off,
+        core,
+    }
+}
+
+/// `writeSilentWav` from `tests/test_engine_gapless.cpp`: a real PCM16 file the decoder
+/// opens, so the engine's duration is its own measurement and not the row's claim.
+fn write_silent_wav(path: &Path, seconds: f64) {
+    let rate: u32 = 8000;
+    let frames = (f64::from(rate) * seconds) as u32;
+    let data = frames * 2;
+    let mut file = fs::File::create(path).expect("wav");
+    let put16 = |file: &mut fs::File, value: u16| {
+        file.write_all(&(value.to_le_bytes())).expect("wav");
+    };
+    let put32 = |file: &mut fs::File, value: u32| {
+        file.write_all(&value.to_le_bytes()).expect("wav");
+    };
+    file.write_all(b"RIFF").expect("wav");
+    put32(&mut file, 36 + data);
+    file.write_all(b"WAVE").expect("wav");
+    file.write_all(b"fmt ").expect("wav");
+    put32(&mut file, 16);
+    put16(&mut file, 1); // PCM
+    put16(&mut file, 1); // mono
+    put32(&mut file, rate);
+    put32(&mut file, rate * 2); // byte rate
+    put16(&mut file, 2); // block align
+    put16(&mut file, 16); // bits
+    file.write_all(b"data").expect("wav");
+    put32(&mut file, data);
+    // Zero samples: silence, and a writer that cannot be mistaken for a codec.
+    let mut remaining = data;
+    let chunk = [0_u8; 4096];
+    while remaining > 0 {
+        let take = usize::try_from(remaining.min(chunk.len() as u32)).expect("chunk");
+        file.write_all(&chunk[..take]).expect("wav");
+        remaining -= take as u32;
+    }
+}
+
+/// A daemon over a library of three silent tracks, queued in order in queue 1, plus a
+/// second connection to the same file for seeding and assertions.
+fn world(tag: &str, core: CoreMode) -> (PathBuf, Daemon, Vec<i64>) {
+    let root = root_for(tag);
+    let _ = fs::create_dir_all(&root);
+    let db = root.join("library.db");
+    let ids = {
+        let store = Store::open(&db).expect("store");
+        let mut ids = Vec::new();
+        for index in 0..3 {
+            let file = root.join(format!("track{index}.wav"));
+            write_silent_wav(&file, TRACK_SECONDS);
+            let path = file.to_string_lossy().replace('\\', "/");
+            let mut fingerprint = [0_u8; 32];
+            // Folded, not truncated: a temp root is longer than the key, so the first
+            // 32 bytes of every path here are identical.
+            for (index, byte) in path.bytes().enumerate() {
+                fingerprint[index % 32] ^= byte;
+            }
+            let id = store
+                .insert_track(&TrackRow {
+                    path,
+                    title: format!("Track {index}"),
+                    artist: "Ann".to_string(),
+                    album: "Album".to_string(),
+                    duration: TRACK_SECONDS,
+                    fingerprint,
+                    ..TrackRow::default()
+                })
+                .expect("seed track");
+            store.enqueue(1, id, -1).expect("enqueue");
+            ids.push(id);
+        }
+        ids
+    };
+    let daemon = Daemon::new(
+        options(&root, core),
+        Some(Store::open(&db).expect("daemon store")),
+    );
+    (root, daemon, ids)
+}
+
+fn ask(daemon: &Daemon, command: &Command) -> Reply {
+    let value = daemon.dispatch(command).expect("reply");
+    Payload::from_json(&value).expect("payload").reply
+}
+
+fn fail(daemon: &Daemon, command: &Command) -> (StatusCode, String) {
+    let err = daemon.dispatch(command).expect_err("error");
+    (err.code, err.message)
+}
+
+fn status(daemon: &Daemon) -> kanariv_ipc::Status {
+    let Reply::Status(status) = ask(daemon, &Command::StatusReq) else {
+        panic!("status reply");
+    };
+    status
+}
+
+/// The `transition` word is part of the reply contract, so the helpers read it back rather
+/// than trusting the handler's call site.
+fn play(daemon: &Daemon) -> kanariv_ipc::Status {
+    let Reply::Status(status) = ask(daemon, &Command::Play) else {
+        panic!("play answers with a status");
+    };
+    status
+}
+
+/// The default mode, in a binary that *can* attach an engine: nothing about the mirror's
+/// old answers changes, and the transport stays with the phase that owns it.
+#[test]
+fn a_core_capable_daemon_still_runs_without_a_core() {
+    let (_root, daemon, _ids) = world("off", CoreMode::Off);
+    let (code, message) = fail(&daemon, &Command::Play);
+    assert_eq!(code, StatusCode::Unsupported);
+    assert!(
+        message.contains("without the engine"),
+        "the off mode keeps the pre-bridge wording: {message}"
+    );
+    assert_eq!(status(&daemon).state, PlaybackState::Stopped);
+    // Devices never had a transport answer, with a core or without one.
+    let (code, message) = fail(&daemon, &Command::DeviceList);
+    assert_eq!(code, StatusCode::Unsupported);
+    assert!(message.contains("media layer"), "{message}");
+}
+
+/// The headline of milestone 4: the queue the Rust store wrote plays through the C++
+/// engine, and the daemon reports the engine's state, track and duration.
+#[test]
+fn an_attached_engine_answers_play_and_stop() {
+    let (_root, daemon, ids) = world("play", CoreMode::Simulated);
+    let started = play(&daemon);
+    assert_eq!(started.state, PlaybackState::Playing, "play starts");
+    assert_eq!(started.transition, "started");
+    assert!(
+        ids.contains(&started.track_id),
+        "the engine picked a track from the queue the Rust store wrote: {}",
+        started.track_id
+    );
+    assert!(
+        near(started.dur, TRACK_SECONDS),
+        "the duration comes from the decoder: {}",
+        started.dur
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        status(&daemon).pos > 0.0,
+        "the engine's clock, not the daemon's, is what a client reads"
+    );
+
+    let Reply::Status(stopped) = ask(&daemon, &Command::Stop) else {
+        panic!("stop answers with a status");
+    };
+    assert_eq!(stopped.state, PlaybackState::Stopped);
+    assert!(
+        stopped.pos < 0.05,
+        "stop rewinds the clock: {}",
+        stopped.pos
+    );
+    // `buildStatus` publishes `engine.currentTrackId()` with no stop-time clear, so the
+    // stopped session still names the track it just released -- which is what makes the
+    // next `play` a resume of that track rather than a fresh start.
+    assert_eq!(stopped.track_id, started.track_id);
+
+    // A mutating command bumps the status sequence, which is what a parked `StatusWait`
+    // waits for (S5); a read does not.
+    let before = daemon.state().sequence.load(Ordering::Acquire);
+    ask(&daemon, &Command::StatusReq);
+    assert_eq!(
+        daemon.state().sequence.load(Ordering::Acquire),
+        before,
+        "a pure read must not wake the watch"
+    );
+}
+
+/// `handle(Resume)`'s forgiving form, resolved by the engine's own state: pause resumes,
+/// and a resume while already playing is a success the reply labels.
+#[test]
+fn pause_and_resume_follow_the_engine() {
+    let (_root, daemon, _ids) = world("pause", CoreMode::Simulated);
+    play(&daemon);
+    let Reply::Status(paused) = ask(&daemon, &Command::Pause) else {
+        panic!("pause answers with a status");
+    };
+    assert_eq!(paused.state, PlaybackState::Paused);
+    let held = paused.pos;
+
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        near(status(&daemon).pos, held),
+        "a paused engine does not advance the playhead a client reads"
+    );
+
+    let Reply::Status(resumed) = ask(&daemon, &Command::Resume) else {
+        panic!("resume answers with a status");
+    };
+    assert_eq!(resumed.state, PlaybackState::Playing);
+    assert_eq!(resumed.transition, "resumed");
+
+    let Reply::Status(again) = ask(&daemon, &Command::Resume) else {
+        panic!("resume answers with a status");
+    };
+    assert_eq!(again.transition, "already_playing");
+    assert_eq!(again.state, PlaybackState::Playing);
+}
+
+/// Seek, its relative form, and the two invalid arguments, all of which the C++ answers
+/// before the engine ever sees them.
+#[test]
+fn the_engine_clamps_what_the_daemon_reports() {
+    let (_root, daemon, _ids) = world("seek", CoreMode::Simulated);
+    play(&daemon);
+
+    let Reply::Status(seeked) = ask(&daemon, &Command::Seek { seconds: 1.0 }) else {
+        panic!("seek answers with a status");
+    };
+    assert!(near(seeked.pos, 1.0), "seek lands: {}", seeked.pos);
+
+    // Back further than the head: the C++ resolves the base and clamps under the dispatch
+    // lock, so the reply is 0 rather than a negative position.
+    let Reply::Status(clamped) = ask(&daemon, &Command::SeekBy { delta: -60.0 }) else {
+        panic!("seek --by answers with a status");
+    };
+    assert!(
+        clamped.pos < 0.1,
+        "a relative seek cannot pass the head: {}",
+        clamped.pos
+    );
+
+    // A relative seek is not a claim about direction: only a delta that is not a number is
+    // an argument error, and a negative one is the whole point of the form -- resolve
+    // against the live position, then clamp at the head.
+    let Reply::Status(back) = ask(&daemon, &Command::Seek { seconds: 2.0 }) else {
+        panic!("seek answers with a status");
+    };
+    assert!(near(back.pos, 2.0), "seek lands: {}", back.pos);
+    let Reply::Status(back) = ask(&daemon, &Command::SeekBy { delta: -1.0 }) else {
+        panic!("a negative delta is a seek, not an error");
+    };
+    assert!(near(back.pos, 1.0), "relative seek: {}", back.pos);
+
+    for (command, message) in [
+        (Command::Seek { seconds: -1.0 }, "seek: invalid seconds"),
+        (Command::Seek { seconds: f64::NAN }, "seek: invalid seconds"),
+        (Command::SeekBy { delta: f64::NAN }, "seek: invalid delta"),
+    ] {
+        let (code, text) = fail(&daemon, &command);
+        assert_eq!(code, StatusCode::InvalidArg, "{command:?}");
+        assert_eq!(text, message, "{command:?}");
+    }
+}
+
+/// The engine walks the queue the daemon owns, so `next` and `prev` change the track the
+/// client reads without the daemon touching its mirror.
+#[test]
+fn next_and_prev_walk_the_rust_queue() {
+    let (_root, daemon, ids) = world("walk", CoreMode::Simulated);
+    let first = play(&daemon).track_id;
+    let Reply::Status(nexted) = ask(&daemon, &Command::Next) else {
+        panic!("next answers with a status");
+    };
+    assert_eq!(nexted.state, PlaybackState::Playing);
+    assert_ne!(nexted.track_id, first, "next advances");
+    let Reply::Status(preved) = ask(&daemon, &Command::Prev) else {
+        panic!("prev answers with a status");
+    };
+    assert!(
+        ids.contains(&preved.track_id),
+        "prev returns to a queued track: {}",
+        preved.track_id
+    );
+}
+
+/// `handle(Restart)`: the head of the current track while loaded, and the active queue when
+/// stopped -- which is the one case the C++ treats as a start rather than a seek.
+#[test]
+fn restart_returns_to_the_head_or_starts_the_queue() {
+    let (_root, daemon, ids) = world("restart", CoreMode::Simulated);
+    play(&daemon);
+    ask(&daemon, &Command::Seek { seconds: 2.0 });
+    let Reply::Status(restarted) = ask(&daemon, &Command::Restart) else {
+        panic!("restart answers with a status");
+    };
+    assert_eq!(restarted.state, PlaybackState::Playing);
+    assert!(restarted.pos < 0.3, "restart begins at the head");
+    assert!(ids.contains(&restarted.track_id));
+
+    ask(&daemon, &Command::Stop);
+    let Reply::Status(again) = ask(&daemon, &Command::Restart) else {
+        panic!("restart answers with a status");
+    };
+    assert_eq!(
+        again.state,
+        PlaybackState::Playing,
+        "stopped restart starts"
+    );
+    assert!(again.track_id > 0);
+}
+
+/// `handle(BookmarkGoto)`: the storage half resolves the bookmark in Rust, the engine half
+/// plays that track and moves to the saved position.
+#[test]
+fn a_bookmark_goto_lands_where_the_engine_put_it() {
+    let (_root, daemon, ids) = world("bookmark", CoreMode::Simulated);
+    let target = ids[2];
+    let bookmark = {
+        let store = Store::open(daemon.options().db_path.clone()).expect("probe");
+        store
+            .bookmark_add(target, 1500, "middle")
+            .expect("bookmark");
+        store.list_bookmarks(target).expect("list")[0].id
+    };
+    let Reply::Status(gone) = ask(&daemon, &Command::BookmarkGoto { id: bookmark }) else {
+        panic!("bookmark goto answers with a status");
+    };
+    assert_eq!(gone.state, PlaybackState::Playing);
+    assert_eq!(gone.track_id, target, "goto loads the bookmarked track");
+    assert!(near(gone.pos, 1.5), "and moves to the mark: {}", gone.pos);
+
+    let (code, message) = fail(&daemon, &Command::BookmarkGoto { id: 9999 });
+    assert_eq!(code, StatusCode::NotFound);
+    assert!(
+        !message.contains("without the engine"),
+        "a missing bookmark is the storage's answer, not the missing-core one: {message}"
+    );
+}
+
+/// With an engine attached the level is the engine's, and the reply and the following
+/// `status` agree because the daemon adopts rather than guesses.
+#[test]
+fn a_volume_change_lands_on_the_engine() {
+    let (_root, daemon, _ids) = world("volume", CoreMode::Simulated);
+    let Reply::VolumeInfo { vol, muted } = ask(
+        &daemon,
+        &Command::VolumeSet {
+            level: Some(40.0),
+            mute: None,
+            delta_pct: None,
+        },
+    ) else {
+        panic!("volume answers with its own record");
+    };
+    assert!(!muted);
+    assert!(near(f64::from(vol), 0.4), "engine level: {vol}");
+    assert!(
+        near(f64::from(status(&daemon).vol), 0.4),
+        "the mirror reports the engine's level"
+    );
+
+    let Reply::VolumeInfo { vol, muted } = ask(
+        &daemon,
+        &Command::VolumeSet {
+            level: None,
+            mute: Some(true),
+            delta_pct: None,
+        },
+    ) else {
+        panic!("volume answers with its own record");
+    };
+    assert!(muted, "zero is mute");
+    assert!(vol.abs() < f32::EPSILON);
+    let Reply::VolumeInfo { vol, .. } = ask(
+        &daemon,
+        &Command::VolumeSet {
+            level: None,
+            mute: Some(false),
+            delta_pct: None,
+        },
+    ) else {
+        panic!("volume answers with its own record");
+    };
+    assert!(
+        near(f64::from(vol), 0.4),
+        "an unmute restores the engine's pre-mute level: {vol}"
+    );
+}
+
+/// The ownership rule, end to end: a daemon started with a core does not write the engine
+/// record itself, so what survives a shutdown is what the C++ `Engine::shutdown` persisted
+/// through the storage port.
+#[test]
+fn the_engine_owns_the_record_the_daemon_restarts_from() {
+    let root = root_for("sidecar");
+    let _ = fs::create_dir_all(&root);
+    let db = root.join("library.db");
+    let socket = test_endpoint("sidecar");
+    let opts = Options {
+        db_path: db.clone(),
+        socket_path: socket.clone(),
+        pid_path: root.join("kanariv.pid"),
+        lock_path: root.join("kanariv.lock"),
+        config_path: root.join("config.json"),
+        version: "2.0.0".to_string(),
+        repeat_default: RepeatMode::Off,
+        core: CoreMode::Simulated,
+    };
+    let seed = Store::open(&db).expect("seed store");
+    let file = root.join("track.wav");
+    write_silent_wav(&file, TRACK_SECONDS);
+    let path = file.to_string_lossy().replace('\\', "/");
+    let mut fingerprint = [0_u8; 32];
+    for (slot, byte) in fingerprint.iter_mut().zip(path.bytes()) {
+        *slot = byte;
+    }
+    let track = seed
+        .insert_track(&TrackRow {
+            path,
+            duration: TRACK_SECONDS,
+            fingerprint,
+            ..TrackRow::default()
+        })
+        .expect("seed");
+    seed.enqueue(1, track, -1).expect("enqueue");
+    drop(seed);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let runner_stop = Arc::clone(&stop);
+    let runner = std::thread::spawn(move || {
+        kanariv_service::run(opts, Some(Store::open(&db).expect("store")), &runner_stop)
+    });
+    let mut reachable = false;
+    for _ in 0..100 {
+        if Connection::connect(&socket).is_ok() {
+            reachable = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(reachable, "the listener must come up");
+
+    ask_over(&socket, &Command::Play);
+    ask_over(
+        &socket,
+        &Command::VolumeSet {
+            level: Some(40.0),
+            mute: None,
+            delta_pct: None,
+        },
+    );
+    ask_over(&socket, &Command::Shutdown);
+    runner.join().expect("run returns").expect("clean exit");
+
+    let text = fs::read_to_string(root.join("library.db.state.json"))
+        .expect("the engine wrote its record");
+    let record: serde_json::Value = serde_json::from_str(&text).expect("parses");
+    assert!(
+        near(record["volume"].as_f64().expect("a volume"), 0.4),
+        "the shutdown write came from the engine: {text}"
+    );
+}
+
+#[cfg(windows)]
+fn test_endpoint(tag: &str) -> String {
+    format!(r"\\.\pipe\kanariv-core-test-{tag}-{}", std::process::id())
+}
+
+#[cfg(unix)]
+fn test_endpoint(tag: &str) -> String {
+    std::env::temp_dir()
+        .join(format!(
+            "kanariv-core-test-{tag}-{}.sock",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn ask_over(endpoint: &str, command: &Command) -> Reply {
+    let mut connection = Connection::connect(endpoint).expect("connect");
+    let envelope = kanariv_ipc::encode_request(1, command).expect("encode");
+    connection
+        .send_bytes(
+            &kanariv_ipc::encode(&serde_json::to_vec(&envelope).expect("dump")).expect("frame"),
+        )
+        .expect("send");
+    let reply = connection.recv_bytes().expect("recv");
+    kanariv_ipc::parse_reply(&reply).expect("reply").reply
+}

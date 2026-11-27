@@ -20,13 +20,15 @@
 
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 use kanariv_db::{StateStore, Store};
 use kanariv_ipc::{Command, Dispatch, Status, StatusCode, WireError};
 
 use crate::config;
-use crate::state::{Playback, State};
+use crate::state::{Playback, State, RESUME_EPSILON};
 use crate::Options;
+use kanariv_ipc::model::PlaybackState;
 
 /// A typed result to the reply's `result` object. Every kind this daemon answers
 /// is fully modelled, so a `None` here is a codec bug rather than bad input.
@@ -49,6 +51,8 @@ pub struct Daemon {
     store: Mutex<Option<Store>>,
     /// `<db path>.state.json`: the engine record the C++ daemon also reads and writes.
     sidecar: StateStore,
+    /// The C++ audio core, when this daemon was started with one. See `crate::core`.
+    core: crate::core::Core,
     /// `lastVolSaveMs_`, so a volume drag persists at most once a second.
     last_volume_save: AtomicU64,
 }
@@ -64,18 +68,179 @@ impl Daemon {
         if let Some(store) = store.as_ref() {
             crate::engine_state::apply_loaded(&sidecar.load(), store, &mut playback);
         }
+        let core = crate::core::Core::start(&options);
         Self {
             options,
             state: State::new(playback),
             store: Mutex::new(store),
             sidecar,
+            core,
             last_volume_save: AtomicU64::new(0),
         }
     }
 
+    /// Adopts what the engine reports, so a reply built from the mirror is the
+    /// engine's answer rather than the daemon's guess. The mirror keeps the fields the
+    /// daemon drives itself: cursor, permutation, repeat, shuffle, persisted path.
+    ///
+    /// Without a core this is the whole playback story, and `Playback::position` is the
+    /// clock the daemon runs.
+    fn sync_playback(&self) {
+        let Some(snapshot) = self.core.snapshot() else {
+            return;
+        };
+        let mut playback = self
+            .state
+            .playback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let running = snapshot.state == kanariv_ipc::model::PlaybackState::Playing;
+        playback.state = snapshot.state;
+        playback.duration = snapshot.duration;
+        playback.track_id = snapshot.track_id;
+        playback.volume = snapshot.volume;
+        playback.offset = snapshot.position;
+        playback.running_since = running.then(Instant::now);
+    }
+
+    /// `dispatch_playback.cpp`'s shape: the engine answered, so adopt its state, bump
+    /// the status sequence so `StatusWait` waiters wake (S5), and answer the status
+    /// with the word the C++ attaches. `None` means there is no core, which is the
+    /// answer the command gave before the bridge existed.
+    fn transported(&self, note: &str, answer: Option<crate::core::Call>) -> Dispatch {
+        match answer {
+            None => Err(unsupported_engine()),
+            Some(Err(error)) => Err(error),
+            Some(Ok(())) => {
+                self.sync_playback();
+                self.state.note_changed();
+                self.status(note)
+            }
+        }
+    }
+
+    /// The tail `statusAfterChange` is: adopt the engine, wake the `StatusWait`
+    /// parkers (S5), and answer the fresh status.
+    fn after_transport(&self, note: &str) -> Dispatch {
+        self.sync_playback();
+        self.state.note_changed();
+        self.status(note)
+    }
+
+    /// `handle(Play)`, including the word it attaches. A pause resumes in place; a
+    /// stopped session is a resume only when it replays mid-track at the persisted
+    /// position, because a resumed reply from the head reads as `Resuming X from 00:00`.
+    fn play(&self) -> Dispatch {
+        self.sync_playback();
+        let before = self.state.snapshot();
+        let before_pos = before.position();
+        answered(self.core.play(before.queue_id))?;
+        self.sync_playback();
+        let after = self.state.snapshot();
+        let resumed = before.state == PlaybackState::Paused
+            || (before.state == PlaybackState::Stopped
+                && before.track_id != 0
+                && after.track_id == before.track_id
+                && after.position() >= RESUME_EPSILON
+                && (after.position() - before_pos).abs() < RESUME_EPSILON);
+        self.state.note_changed();
+        self.status(if resumed { "resumed" } else { "started" })
+    }
+
+    /// `handle(Resume)`: the forgiving form, resolved here rather than by the client.
+    /// Playing is a no-op success and Stopped replays the queue instead of failing.
+    fn resume(&self) -> Dispatch {
+        self.sync_playback();
+        let before = self.state.snapshot();
+        if before.state == PlaybackState::Playing {
+            return self.after_transport("already_playing");
+        }
+        let was_paused = before.state == PlaybackState::Paused;
+        let answer = if was_paused {
+            self.core.resume()
+        } else {
+            self.core.play(before.queue_id)
+        };
+        answered(answer)?;
+        self.after_transport(if was_paused { "resumed" } else { "started" })
+    }
+
+    /// `handle(Restart)`: always the head of the current track. Stopped is the one
+    /// state with nothing loaded, so it starts the active queue; every other failure is
+    /// reported rather than read as "no track", which used to replay the queue and hide
+    /// the error.
+    fn restart(&self) -> Dispatch {
+        self.sync_playback();
+        let before = self.state.snapshot();
+        if before.state == PlaybackState::Stopped {
+            answered(self.core.play(before.queue_id))?;
+            return self.after_transport("");
+        }
+        answered(self.core.seek(0.0))?;
+        if self.state.snapshot().state == PlaybackState::Paused {
+            answered(self.core.resume())?;
+        }
+        self.after_transport("")
+    }
+
+    /// `handle(Seek)`.
+    fn seek(&self, seconds: f64) -> Dispatch {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err(WireError::new(
+                StatusCode::InvalidArg,
+                "seek: invalid seconds",
+            ));
+        }
+        self.transported("", self.core.seek(seconds))
+    }
+
+    /// `handle(SeekBy)`: the base and the clamp resolve under the dispatch lock, so a
+    /// relative seek cannot race another client's transport command between roundtrips.
+    fn seek_by(&self, delta: f64) -> Dispatch {
+        if !delta.is_finite() {
+            return Err(WireError::new(
+                StatusCode::InvalidArg,
+                "seek: invalid delta",
+            ));
+        }
+        self.sync_playback();
+        let target = (self.state.snapshot().position() + delta).max(0.0);
+        self.transported("", self.core.seek(target))
+    }
+
+    /// `handle(BookmarkGoto)`: storage resolves the bookmark, then the engine plays that
+    /// track and moves to the saved position.
+    fn bookmark_goto(&self, id: i64) -> Dispatch {
+        if self.core.absent() {
+            return Err(unsupported_engine());
+        }
+        let bookmark = {
+            let guard = self.store()?;
+            let store = guard.as_ref().expect("store() rejects an absent database");
+            store.bookmark_get(id).map_err(crate::reads::missing)?
+        };
+        answered(self.core.play_track(bookmark.track_id))?;
+        #[allow(clippy::cast_precision_loss)] // a position in ms is far inside f64 range
+        let seconds = bookmark.position_ms as f64 / 1000.0;
+        answered(self.core.seek(seconds))?;
+        self.after_transport("")
+    }
+
+    /// `Service`'s `engine_->shutdown()` at teardown: with a core attached this is the
+    /// write that persists the engine record, because the engine owns that file.
+    pub(crate) fn shutdown_core(&self) {
+        self.core.shutdown();
+    }
+
     /// `saveStateBestEffort`: the sidecar write nothing else depends on. A failure is
     /// swallowed here exactly as the C++ swallows it behind a log line.
+    ///
+    /// An attached engine loads and saves that record through its own storage port, so
+    /// the daemon stays out of the file rather than racing it.
     pub(crate) fn persist_engine_state(&self, position_ms: i64) {
+        if self.core.owns_state() {
+            return;
+        }
         let playback = self.state.snapshot();
         let guard = self
             .store
@@ -98,6 +263,12 @@ impl Daemon {
         playback: &Playback,
         position_ms: i64,
     ) -> std::result::Result<(), WireError> {
+        if self.core.owns_state() {
+            // The engine owns the record while it is attached; see
+            // `persist_engine_state`. The in-memory mirror still updates, which is what
+            // the daemon's own queue replies read.
+            return Ok(());
+        }
         let state = crate::engine_state::snapshot(playback, Some(store), position_ms);
         self.sidecar.save(&state).map_err(crate::reads::db_error)
     }
@@ -285,22 +456,26 @@ impl Daemon {
             | Command::PlaylistExport { .. }
             | Command::PlaylistImport { .. }
             | Command::PlaylistLoad { .. } => crate::playlists::dispatch(self, command),
-            // In `commandRunsWithoutDatabase` but still engine-dependent.
-            Command::Play
-            | Command::Pause
-            | Command::Resume
-            | Command::Restart
-            | Command::Stop
-            | Command::Next
-            | Command::Prev
-            | Command::Seek { .. }
-            | Command::SeekBy { .. }
-            | Command::DeviceList
-            | Command::DeviceSet { .. }
-            | Command::DeviceTest { .. } => Err(WireError::new(
-                StatusCode::Unsupported,
-                "not ported yet: this daemon answers without the engine",
-            )),
+            // The transport commands reach the engine when the daemon was started with
+            // one; without it they answer the way they did before the bridge existed.
+            Command::Play => self.play(),
+            Command::Pause => self.transported("", self.core.pause()),
+            Command::Resume => self.resume(),
+            Command::Restart => self.restart(),
+            Command::Stop => self.transported("", self.core.stop()),
+            Command::Next => self.transported("", self.core.next()),
+            Command::Prev => self.transported("", self.core.prev()),
+            Command::Seek { seconds } => self.seek(*seconds),
+            Command::SeekBy { delta } => self.seek_by(*delta),
+            // The bridge exposes no device enumeration yet, so these stay with the
+            // media phase rather than borrowing the transport answer: an attached
+            // engine changes the transport, not the device list.
+            Command::DeviceList | Command::DeviceSet { .. } | Command::DeviceTest { .. } => {
+                Err(WireError::new(
+                    StatusCode::Unsupported,
+                    "not ported yet: device control needs the media layer",
+                ))
+            }
             // Named rather than left to the fall-through, so a client can tell "this daemon does
             // not do that yet" from a routing bug, and so `library add` -- which the C++ CLI sends
             // on behalf of `playlist add <path>` -- says which phase owns it.
@@ -315,10 +490,7 @@ impl Daemon {
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the tag writer",
             )),
-            Command::BookmarkGoto { .. } => Err(WireError::new(
-                StatusCode::Unsupported,
-                "not ported yet: bookmark goto needs the engine",
-            )),
+            Command::BookmarkGoto { id } => self.bookmark_goto(*id),
             // The catch-all stays even though every current variant is routed above: a command
             // added to the wire must show up as a fall-through rather than silently borrow one of
             // the `Unsupported` messages.
@@ -502,6 +674,10 @@ impl Daemon {
         }
         drop(playback);
         if has_target {
+            // With a core the engine holds the real level, and `sync_playback` would
+            // put the old one straight back into the next reply.
+            applied(self.core.set_volume(target))?;
+            self.sync_playback();
             self.state.note_changed();
         }
         // `setVolume`'s M-3 throttle: a drag emits dozens of sets a second and each one
@@ -537,6 +713,35 @@ impl Daemon {
         playback.pre_mute_volume = target;
         target
     }
+}
+
+/// The engine's answer to one transport call, or the reason there is no engine.
+fn answered(answer: Option<crate::core::Call>) -> Result<(), WireError> {
+    match answer {
+        None => Err(unsupported_engine()),
+        Some(result) => result,
+    }
+}
+
+/// The same for a command the mirror can answer on its own. Volume was ported before the
+/// bridge existed, so a daemon without a core keeps applying it locally rather than
+/// borrowing the transport's `Unsupported`; with a core the engine's verdict is the one
+/// that counts.
+fn applied(answer: Option<crate::core::Call>) -> Result<(), WireError> {
+    match answer {
+        None | Some(Ok(())) => Ok(()),
+        Some(Err(error)) => Err(error),
+    }
+}
+
+/// The answer a transport command gives when the daemon runs without an attached
+/// core. Kept as one message so a client can tell "no engine here" from a routing
+/// bug, which is the fall-through's job.
+fn unsupported_engine() -> WireError {
+    WireError::new(
+        StatusCode::Unsupported,
+        "not ported yet: this daemon answers without the engine",
+    )
 }
 
 /// `dispatch_config.cpp`'s import gate, which runs on the file's *contents* before the live
@@ -620,6 +825,7 @@ pub fn runs_without_database(command: &Command) -> bool {
 mod tests {
     use std::fs;
 
+    use crate::CoreMode;
     use kanariv_ipc::{Payload, PlaybackState, Reply, Service};
 
     use super::*;
@@ -657,6 +863,7 @@ mod tests {
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
+            core: CoreMode::Off,
         }
     }
 

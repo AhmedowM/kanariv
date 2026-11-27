@@ -22,6 +22,7 @@ fn options(root: &std::path::Path) -> Options {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: kanariv_ipc::model::RepeatMode::Off,
+        core: kanariv_service::CoreMode::Off,
     }
 }
 
@@ -987,8 +988,9 @@ fn an_unported_command_says_which_phase_owns_it() {
         ),
         (
             Command::BookmarkGoto { id: 1 },
-            "bookmark goto needs the engine",
+            "this daemon answers without the engine",
         ),
+        (Command::DeviceList, "device control needs the media layer"),
     ] {
         let (code, message) = fail(&daemon, &command);
         assert_eq!(code, StatusCode::Unsupported, "{command:?}");

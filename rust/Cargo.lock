@@ -469,6 +469,7 @@ dependencies = [
 name = "kanariv-service"
 version = "2.0.0"
 dependencies = [
+ "kanariv-core-bridge",
  "kanariv-db",
  "kanariv-ipc",
  "kanariv-media",

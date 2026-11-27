@@ -31,7 +31,14 @@ const WATCHED: &[&str] = &[
 const CPP_LIBRARIES: &[&str] = &["engine", "db", "media", "player", "dsp", "utils"];
 
 /// Vendored archives, which `CMake` names without the `_static` suffix.
-const VENDOR_LIBRARIES: &[&str] = &["blake3", "kissfft", "sqlite3"];
+///
+/// `sqlite3` is deliberately absent: the tree builds it as a shared library, so its
+/// `.lib` is an import library, and linking it beside `kanariv-db`'s bundled SQLite puts
+/// two independent engines on one database file -- separate page caches, separate lock
+/// tables, and no `SQLITE_BUSY` between the layers that should be coordinating. The Rust
+/// bundle is the single one both sides bind to; `db_static` asks for nothing beyond the
+/// core API it provides.
+const VENDOR_LIBRARIES: &[&str] = &["blake3", "kissfft"];
 
 /// `FFmpeg` libraries the decoder path needs, as the MSVC import libs name them.
 const FFMPEG_LIBRARIES: &[&str] = &["avformat", "avcodec", "avutil", "swresample"];

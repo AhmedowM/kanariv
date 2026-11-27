@@ -26,6 +26,7 @@ fn options(root: &std::path::Path) -> Options {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
+        core: kanariv_service::CoreMode::Off,
     }
 }
 

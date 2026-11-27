@@ -147,6 +147,7 @@ pub fn host(config: &Config) -> Outcome {
             "one" => kanariv_ipc::model::RepeatMode::One,
             _ => kanariv_ipc::model::RepeatMode::Off,
         },
+        core: core_mode(),
     };
     // Announce before the run blocks, so the line is visible while it started.
     println!(
@@ -158,6 +159,26 @@ pub fn host(config: &Config) -> Outcome {
         Ok(()) => Outcome::ok(None, Some("daemon stopped".to_string())),
         Err(err) => Outcome::fail(format!("daemon error: {} (dbPath={db})", err.message)),
     }
+}
+
+/// Which engine backs the transport commands. `KANARIV_RUST_CORE=simulated` is the
+/// parity harness's switch: the C++ engine's `allowSimulatedPlayback` gives a
+/// wall-clock position and a silent backend, so a device-less host exercises the
+/// whole transport path. `live` plays through a device. Unset keeps the state-only
+/// mirror, which is also what a build without `--features core` does whatever this says.
+fn core_mode() -> kanariv_service::CoreMode {
+    let requested = match std::env::var("KANARIV_RUST_CORE").ok().as_deref() {
+        Some("live") => kanariv_service::CoreMode::Live,
+        Some("simulated") => kanariv_service::CoreMode::Simulated,
+        _ => kanariv_service::CoreMode::Off,
+    };
+    if requested != kanariv_service::CoreMode::Off && !cfg!(feature = "core") {
+        eprintln!(
+            "KANARIV_RUST_CORE is set but this binary was built without --features core; \
+             the transport commands answer Unsupported."
+        );
+    }
+    requested
 }
 
 fn run_foreground(config: &Config) -> Result<Outcome> {

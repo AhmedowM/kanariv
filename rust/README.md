@@ -32,8 +32,12 @@ that is four layers plus a pilot:
    through. A Rust binary opens the daemon's database through
    `kanariv::db::Database`, attaches a real `kanariv::engine::Engine`, plays the
    queue that `kanariv-db` wrote, and reads the position clock back across the
-   boundary — the whole §15.1 shape, proven by eight tests. Nothing consumes it
-   yet, so the daemon's playback commands still answer `Unsupported`.
+   boundary — the whole §15.1 shape, proven by eight tests.
+   `kanariv-service` consumes it behind `--features core`: the nine transport
+   commands, `bookmark goto` and volume then answer from the engine instead of the
+   daemon's mirror, which is what the same shape looks like from a client. It stays
+   opt-in because the feature needs the release-CRT tree below, and every other
+   gate runs without one.
 
 Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
 or audio thread: the isolation rule is that Rust enters the media path last, with a
@@ -73,8 +77,10 @@ rust/
     src/writes.rs     # history, bookmarks, lyrics, rating, library remove, preview
     src/playlists.rs  # the playlist family, including the M3U/PLS/JSON import readers
     src/engine_state.rs # loadState/saveStateLocked for the sidecar
+    src/core.rs       # the attached engine, or the reason there is not one (feature `core`)
     src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
     src/wire.rs       # kanariv-db rows to the wire's records
+    tests/core.rs     # the daemon with a real engine behind the transport
   kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
   kanariv-db-ffi/     # read-only C ABI pilot (cdylib, not linked)
     include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
@@ -86,6 +92,7 @@ rust/
     include/kanariv/core/host.hpp # the C++ facade, realtime-thread-guarded
     cpp/host.cpp              # its implementation, compiled by build.rs
     tests/handshake.rs        # what the Windows handshake must prove
+    build.rs                  # codegen + C++ compile, and the single-SQLite link rule
   CMakeLists.txt      # optional KANARIV_ENABLE_RUST_CLI / _RUST_DB / _RUST_DB_FFI
 ```
 
@@ -113,8 +120,11 @@ player — `App::previewFile` opens a `player::Player` and blocks on it
 (`src/app/preview.cpp`), so the media phase owns it; the daemon's half, a bare
 acknowledgement, already answers. The command keeps working through the C++ binary until then.
 What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
-half; what the daemon still lacks is the engine side (the playback commands, devices,
-`bookmark goto`), the media commands (`scan`, `analyze`, `add`) and the tag writer.
+half; what the daemon still lacks is device control (the bridge has no enumeration
+surface yet), the media commands (`scan`, `analyze`, `add`) and the tag writer. The
+playback commands and `bookmark goto` are answered by a real engine once the daemon is
+built with `--features core`; without it they keep the `Unsupported` reply the phase
+boundary asks for.
 
 ## Streams
 
@@ -150,11 +160,22 @@ targets and 50 MB.
 python scripts/configure.py release --toolchain clang \
   --define KANARIV_BUILD_STATIC=ON
 cargo test -p kanariv-core-bridge
+cargo test -p kanariv-service --features core    # the daemon with an engine attached
+KANARIV_RUST_CORE=simulated kanariv-rs start     # the same daemon as a client sees it
 ```
+
+`KANARIV_RUST_CORE=live|simulated` picks the engine's backend: `simulated` is the parity
+harness's mode, a wall-clock position and a silent output, so a device-less host still
+exercises the whole transport. A core-backed binary imports FFmpeg's DLLs, which have to
+be reachable on `PATH`.
 
 The tree comes from `KANARIV_CPP_BUILD_DIR`, else the release candidates under
 `build/`, and the bridge takes its compiler from that tree so the C++ build stays
-the source of truth.
+the source of truth. It also leaves the tree's `sqlite3.lib` out of the link: that is an
+import library, and beside `kanariv-db`'s bundled SQLite it would put two independent
+SQLite engines on one database file — separate page caches, separate lock tables, and no
+`SQLITE_BUSY` where the two layers should be coordinating. One bundle, reached by both,
+is the rule.
 
 Via CMake (off by default; the C++ build is untouched when disabled):
 
@@ -391,8 +412,9 @@ Ported and gated:
   carries a `NotFound` message in exactly one place — `no lyrics for track` — which is why those
   texts live in `kanariv-db` while the handlers blank everything else.
   The unported commands answer `Unsupported` naming the phase that owns them — media layer for
-  `library scan|add|analyze|maintenance`, tag writer for `tag edit|batch`, engine for `bookmark
-  goto` and the playback set — so `dispatch fell through:` means only a routing bug. That matters
+  `library scan|add|analyze|maintenance` and for `device list|set|test`, tag writer for `tag
+  edit|batch`, and the missing core for the transport set and `bookmark goto` in a daemon built
+  without `--features core` — so `dispatch fell through:` means only a routing bug. That matters
   for `playlist add <path>`: the C++ CLI sends a `LibraryAdd` for an unseen path first, so the
   path form belongs to the media phase while the `--id` form is already served.
 - Library maintenance: `src/writes.rs`'s handler plus `kanariv-db`'s `maintenance` module,
@@ -431,8 +453,12 @@ transcript — status renders, `--json` payloads, ~45 read commands, ~45 queue m
 commands with the three playlist export files they leave behind, ~30 config commands with the file
 they export, and a maintenance pass whose prune deletes rows and leaves the audio files behind,
 config and volume replies, the config file while serving and after exit, the engine record and
-its rotated generation, the lifecycle file list — diffs empty. Playback and device commands are
-not ported; the daemon answers `Unsupported` for those. The gate still seeds both sides with the
+its rotated generation, the lifecycle file list — diffs empty. Device commands answer
+`Unsupported` on both sides of that gate, and playback is not in it yet: the gate runs the
+default build, whose transport answers `Unsupported` while the C++ one plays. Built with
+`--features core` the Rust daemon answers from the real engine, so the next thing this bridge
+owes is a playback gate — transcript-diffed `play|pause|resume|seek|next|prev|restart`, position
+tolerance aside. The gate still seeds both sides with the
 C++ daemon, because creating a library row needs a fingerprint, a decoded duration and tags.
 The queue block keeps its shuffle cases on a one-row queue: the C++ builds its permutation from
 `std::random_device`, so `[0]` is the only permutation two binaries can agree on byte for byte,
