@@ -433,7 +433,8 @@ class KANARIV_API App {
      * @brief Library maintenance: report or prune missing/duplicate tracks.
      * @ingroup kanariv_app
      * @param action "report" or "prune".
-     * @param dryRun Report only, no changes (default true).
+     * @param dryRun Report only, no changes; `--dry-run` sets it, so the default is
+     *             false and `prune` actually prunes.
      * @param libraryId Library id (default: 1).
      */
     AppResult libraryMaintenance(const std::string& action, bool dryRun, std::int64_t libraryId);

@@ -213,7 +213,7 @@ struct LibraryOptions {
     bool favoritesJson = false;
     CLI::App* maintenance = nullptr;
     std::string maintenanceAction = "report";
-    bool maintenanceDryRun = true;
+    bool maintenanceDryRun = false;
     std::int64_t maintenanceLibraryId = 1;
     bool maintenanceJson = false;
 };
