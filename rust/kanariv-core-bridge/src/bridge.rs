@@ -18,6 +18,21 @@ pub(crate) mod ffi {
         message: String,
     }
 
+    /// One enumerated playback device, in the wire's field order.
+    struct Device {
+        id: String,
+        name: String,
+        is_default: bool,
+    }
+
+    /// The enumeration verdict beside its payload, so a realtime refusal is not
+    /// indistinguishable from a host with no devices.
+    struct DeviceList {
+        code: i32,
+        message: String,
+        devices: Vec<Device>,
+    }
+
     /// What the daemon reads out of the core on each poll.
     struct HostStatus {
         /// Wire `kanariv::types::StatusCode` number; 0 means the core answered.
@@ -161,6 +176,15 @@ pub(crate) mod ffi {
 
         /// Marks the calling thread realtime, so later entries are refused.
         fn forbid_current_thread(self: Pin<&mut CoreHost>);
+
+        /// Enumerates playback devices through the C++ audio layer.
+        fn list_devices(self: &CoreHost) -> DeviceList;
+
+        /// The C++ legacy-index rule; -1 means the reference is not an index.
+        fn legacy_device_index(self: &CoreHost, key: &str) -> i64;
+
+        /// Opens the selected output and plays the C++-owned fixture tone when asked.
+        fn test_device(self: &CoreHost, id: &str, tone: bool) -> Outcome;
 
         /// Re-reads a row's measured columns the way `reregisterTrackRow` does: the BLAKE3
         /// fingerprint, the stat, and the `FFmpeg` probe. Writing the tags is Rust's job.

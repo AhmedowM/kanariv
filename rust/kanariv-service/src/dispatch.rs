@@ -23,7 +23,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use kanariv_db::{StateStore, Store};
-use kanariv_ipc::{Command, Dispatch, Status, StatusCode, WireError};
+use kanariv_ipc::{Command, DeviceInfo, Dispatch, Status, StatusCode, WireError};
 
 use crate::config;
 use crate::state::{Playback, State, RESUME_EPSILON};
@@ -596,14 +596,8 @@ impl Daemon {
             Command::Prev => self.transported("", self.core.prev()),
             Command::Seek { seconds } => self.seek(*seconds),
             Command::SeekBy { delta } => self.seek_by(*delta),
-            // The bridge exposes no device enumeration yet, so these stay with the
-            // media phase rather than borrowing the transport answer: an attached
-            // engine changes the transport, not the device list.
             Command::DeviceList | Command::DeviceSet { .. } | Command::DeviceTest { .. } => {
-                Err(WireError::new(
-                    StatusCode::Unsupported,
-                    "not ported yet: device control needs the media layer",
-                ))
+                self.devices(command)
             }
             // Named rather than left to the fall-through, so a client can tell "this daemon does
             // not do that yet" from a routing bug.
@@ -737,6 +731,53 @@ impl Daemon {
                 StatusCode::Unsupported,
                 format!("not ported yet: {other:?}"),
             )),
+        }
+    }
+
+    /// `dispatch_config.cpp`'s device family: enumeration and output stay behind the
+    /// bridge, while reference matching and the two persisted keys stay here.
+    fn devices(&self, command: &Command) -> Dispatch {
+        match command {
+            Command::DeviceList => {
+                let devices = self.core.list_devices().ok_or_else(unsupported_device)??;
+                reply(&kanariv_ipc::Reply::Devices(devices))
+            }
+            Command::DeviceSet { id } => {
+                let devices = self.core.list_devices().ok_or_else(unsupported_device)??;
+                let index = self.core.legacy_device_index(id);
+                let Some(device) = match_device(&devices, id, index) else {
+                    return Err(WireError::new(
+                        StatusCode::NotFound,
+                        format!("device not found: {id}"),
+                    ));
+                };
+                let path = self.config_target();
+                config::set(&path, "device", &device.id)?;
+                config::set(&path, "deviceName", &device.name)?;
+                reply(&kanariv_ipc::Reply::Empty)
+            }
+            Command::DeviceTest { id, tone } => {
+                let test_id = match id {
+                    Some(id) => id.clone(),
+                    None => config::get(&self.config_target(), "device")
+                        .unwrap_or_else(|_| "auto".to_string()),
+                };
+                let devices = self.core.list_devices().ok_or_else(unsupported_device)??;
+                let index = self.core.legacy_device_index(&test_id);
+                if test_id != "auto" && match_device(&devices, &test_id, index).is_none() {
+                    return Err(WireError::new(
+                        StatusCode::NotFound,
+                        format!("device not found: {test_id}"),
+                    ));
+                }
+                if *tone {
+                    self.core
+                        .test_device(&test_id, true)
+                        .ok_or_else(unsupported_device)??;
+                }
+                reply(&kanariv_ipc::Reply::Empty)
+            }
+            other => unreachable!("device dispatch got an unowned command: {other:?}"),
         }
     }
 
@@ -879,6 +920,31 @@ fn applied(answer: Option<crate::core::Call>) -> Result<(), WireError> {
         None | Some(Ok(())) => Ok(()),
         Some(Err(error)) => Err(error),
     }
+}
+
+/// Opaque id first, then a nonempty exact display name, then the bridged legacy index.
+fn match_device<'a>(
+    devices: &'a [DeviceInfo],
+    key: &str,
+    legacy_index: Option<u32>,
+) -> Option<&'a DeviceInfo> {
+    if let Some(device) = devices.iter().find(|device| device.id == key) {
+        return Some(device);
+    }
+    if !key.is_empty() {
+        if let Some(device) = devices.iter().find(|device| device.name == key) {
+            return Some(device);
+        }
+    }
+    legacy_index.and_then(|index| devices.get(usize::try_from(index).ok()?))
+}
+
+/// The answer the device family gives when no bridge host was built or attached.
+pub(crate) fn unsupported_device() -> WireError {
+    WireError::new(
+        StatusCode::Unsupported,
+        "not ported yet: device control needs the core bridge",
+    )
 }
 
 /// The answer a transport command gives when the daemon runs without an attached
@@ -1389,6 +1455,49 @@ mod tests {
             Reply::ConfigValue(kanariv_ipc::ConfigValue { ref value, .. })
                 if value == "library.db"
         ));
+    }
+
+    #[test]
+    fn device_matching_prefers_id_then_name_then_the_bridged_index() {
+        let devices = vec![
+            DeviceInfo {
+                id: "0".to_string(),
+                name: "Named".to_string(),
+                is_default: false,
+            },
+            DeviceInfo {
+                id: "opaque".to_string(),
+                name: "0".to_string(),
+                is_default: true,
+            },
+            DeviceInfo {
+                id: "named-one".to_string(),
+                name: "1".to_string(),
+                is_default: false,
+            },
+        ];
+        let by_id = match_device(&devices, "0", Some(0)).expect("id wins over index");
+        assert_eq!(by_id.id, "0");
+        let by_name = match_device(&devices, "Named", Some(1)).expect("exact name");
+        assert_eq!(by_name.id, "0");
+        let numeric_name = match_device(&devices, "1", Some(0)).expect("name wins over index");
+        assert_eq!(numeric_name.id, "named-one");
+        let by_index = match_device(&devices, "2", Some(1)).expect("legacy index");
+        assert_eq!(by_index.id, "opaque");
+        assert!(match_device(&devices, "", None).is_none());
+        assert!(match_device(&devices, "3", Some(3)).is_none());
+
+        let empty_id = [DeviceInfo {
+            id: String::new(),
+            name: "not-the-key".to_string(),
+            is_default: false,
+        }];
+        assert_eq!(
+            match_device(&empty_id, "", None)
+                .expect("an empty id still matches")
+                .id,
+            ""
+        );
     }
 
     /// `resolveConfigPath`: an unset config path follows the database, and a database with no

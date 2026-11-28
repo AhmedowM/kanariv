@@ -1023,7 +1023,7 @@ fn an_unported_command_says_which_phase_owns_it() {
             Command::BookmarkGoto { id: 1 },
             "this daemon answers without the engine",
         ),
-        (Command::DeviceList, "device control needs the media layer"),
+        (Command::DeviceList, "device control needs the core bridge"),
     ] {
         let (code, message) = fail(&daemon, &command);
         assert_eq!(code, StatusCode::Unsupported, "{command:?}");

@@ -112,6 +112,14 @@ impl std::error::Error for BridgeError {}
 /// the shape every transport entry has — `Engine::pause` and friends return `Expected<void>`.
 pub type Verdict = Result<(), BridgeError>;
 
+/// One playback device reported by the C++ audio layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
 /// Playback state of the core, mirroring `kanariv::types::PlaybackState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -452,6 +460,41 @@ impl CoreHost {
     /// Marks the calling thread realtime.
     pub fn forbid_current_thread(&mut self) {
         self.inner.pin_mut().forbid_current_thread();
+    }
+
+    /// Enumerates playback devices through the C++ audio layer.
+    ///
+    /// # Errors
+    ///
+    /// [`BridgeError`] with [`Code::State`] when the call comes from a realtime thread.
+    pub fn list_devices(&self) -> Result<Vec<Device>, BridgeError> {
+        let raw = self.host().list_devices();
+        check(raw.code, &raw.message)?;
+        Ok(raw
+            .devices
+            .into_iter()
+            .map(|device| Device {
+                id: device.id,
+                name: device.name,
+                is_default: device.is_default,
+            })
+            .collect())
+    }
+
+    /// Interprets a legacy numeric device reference with the C++ rule.
+    #[must_use]
+    pub fn legacy_device_index(&self, key: &str) -> Option<u32> {
+        u32::try_from(self.host().legacy_device_index(key)).ok()
+    }
+
+    /// Checks an output and, when `tone` is true, plays the C++-owned fixture tone.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::State`] on a realtime thread, or the output factory's own error.
+    pub fn test_device(&self, id: &str, tone: bool) -> Verdict {
+        let outcome = self.host().test_device(id, tone);
+        check(outcome.code, &outcome.message)
     }
 
     /// Re-measures a file the daemon rewrote: the BLAKE3 pass, the stat, and the `FFmpeg`

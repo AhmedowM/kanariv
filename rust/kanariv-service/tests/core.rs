@@ -144,6 +144,12 @@ fn world_n(tag: &str, core: CoreMode, count: u32) -> (PathBuf, Daemon, Vec<i64>)
     (root, daemon, ids)
 }
 
+fn device_world(tag: &str, core: CoreMode) -> (PathBuf, Daemon) {
+    let root = root_for(tag);
+    let daemon = Daemon::new(options(&root, core), None);
+    (root, daemon)
+}
+
 fn ask(daemon: &Daemon, command: &Command) -> Reply {
     let value = daemon.dispatch(command).expect("reply");
     Payload::from_json(&value).expect("payload").reply
@@ -182,10 +188,129 @@ fn a_core_capable_daemon_still_runs_without_a_core() {
         "the off mode keeps the pre-bridge wording: {message}"
     );
     assert_eq!(status(&daemon).state, PlaybackState::Stopped);
-    // Devices never had a transport answer, with a core or without one.
+    // The bridge is compiled in, but Off still has no facade host for device calls.
     let (code, message) = fail(&daemon, &Command::DeviceList);
     assert_eq!(code, StatusCode::Unsupported);
-    assert!(message.contains("media layer"), "{message}");
+    assert!(message.contains("core bridge"), "{message}");
+}
+
+#[test]
+fn device_list_and_set_use_the_cpp_enumeration_and_persist_the_match() {
+    let (root, daemon) = device_world("devices", CoreMode::Simulated);
+    let Reply::Devices(devices) = ask(&daemon, &Command::DeviceList) else {
+        panic!("device list reply");
+    };
+    let value = |key: &str| {
+        kanariv_service::config::get(&root.join("config.json"), key).expect("config value")
+    };
+
+    if let Some(device) = devices.first() {
+        assert!(matches!(
+            ask(
+                &daemon,
+                &Command::DeviceSet {
+                    id: device.id.clone()
+                }
+            ),
+            Reply::Empty
+        ));
+        assert_eq!(value("device"), device.id);
+        assert_eq!(value("deviceName"), device.name);
+
+        assert!(matches!(
+            ask(
+                &daemon,
+                &Command::DeviceSet {
+                    id: device.name.clone()
+                }
+            ),
+            Reply::Empty
+        ));
+        assert_eq!(value("device"), device.id);
+        assert_eq!(value("deviceName"), device.name);
+
+        assert!(matches!(
+            ask(
+                &daemon,
+                &Command::DeviceSet {
+                    id: "0".to_string()
+                }
+            ),
+            Reply::Empty
+        ));
+        assert_eq!(value("device"), devices[0].id);
+        assert_eq!(value("deviceName"), devices[0].name);
+    }
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::DeviceSet {
+            id: "definitely-not-a-device".to_string(),
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert_eq!(message, "device not found: definitely-not-a-device");
+}
+
+#[test]
+fn device_test_uses_config_but_a_bad_read_falls_back_to_auto() {
+    let (root, daemon) = device_world("device-test", CoreMode::Simulated);
+    let Reply::Devices(devices) = ask(&daemon, &Command::DeviceList) else {
+        panic!("device list reply");
+    };
+    if let Some(device) = devices.first() {
+        assert!(matches!(
+            ask(
+                &daemon,
+                &Command::DeviceSet {
+                    id: device.id.clone()
+                }
+            ),
+            Reply::Empty
+        ));
+        assert!(matches!(
+            ask(
+                &daemon,
+                &Command::DeviceTest {
+                    id: None,
+                    tone: false
+                }
+            ),
+            Reply::Empty
+        ));
+    }
+
+    fs::write(root.join("config.json"), "{oops").expect("corrupt config");
+    assert!(matches!(
+        ask(
+            &daemon,
+            &Command::DeviceTest {
+                id: None,
+                tone: false
+            }
+        ),
+        Reply::Empty
+    ));
+    assert!(matches!(
+        ask(
+            &daemon,
+            &Command::DeviceTest {
+                id: Some("auto".to_string()),
+                tone: false
+            }
+        ),
+        Reply::Empty
+    ));
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::DeviceTest {
+            id: Some("definitely-not-a-device".to_string()),
+            tone: false,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert_eq!(message, "device not found: definitely-not-a-device");
 }
 
 /// The headline of milestone 4: the queue the Rust store wrote plays through the C++

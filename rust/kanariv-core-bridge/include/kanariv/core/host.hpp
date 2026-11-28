@@ -40,6 +40,8 @@ struct HostStatus;
 struct RowMeasure;
 struct Reregistered;
 struct SuspendPoint;
+struct Device;
+struct DeviceList;
 
 /**
  * @brief Hashed identity of the calling thread, the only shape that crosses.
@@ -162,6 +164,19 @@ public:
      * decode and monitor threads; the refusal it enables is the shipped one.
      */
     void forbid_current_thread();
+
+    /** @brief Enumerates playback devices without requiring an attached engine. */
+    [[nodiscard]] DeviceList list_devices() const;
+
+    /** @brief The C++ legacy-index rule; -1 means the text is not an index. */
+    [[nodiscard]] std::int64_t legacy_device_index(rust::Str key) const;
+
+    /**
+     * @brief Checks an output, optionally playing one second of 440 Hz stereo audio.
+     * @details The ring, tone synthesis and drain wait stay in this one control call; no
+     *          per-frame data crosses the bridge.
+     */
+    [[nodiscard]] Outcome test_device(rust::Str id, bool tone) const;
 
 private:
     friend std::unique_ptr<CoreHost> create_host();

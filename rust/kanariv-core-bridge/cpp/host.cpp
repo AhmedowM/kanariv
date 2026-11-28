@@ -10,12 +10,16 @@
 #include <kanariv/utils/thread.hpp>
 #include <kanariv/media/decoder.hpp>      // extractMetadata: the FFmpeg probe
 #include <kanariv/media/fingerprint.hpp>  // computeFingerprint: the BLAKE3 pass
+#include <kanariv/player/output.hpp>
+#include <kanariv/utils/ring.hpp>
 #include <utils/path_utf8.hpp>
 
 #include <engine/engine_access.hpp> // the service's own door onto Engine::Impl
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -387,6 +391,94 @@ Outcome CoreHost::name_control_thread(rust::Str name) {
     if (!result) {
         return make(k_code_state, std::format("setThreadName: {}", result.error().message));
     }
+    return success();
+}
+
+DeviceList CoreHost::list_devices() const {
+    std::scoped_lock guard{mutex_};
+    auto out = DeviceList{};
+    if (const auto blocked = violation("list_devices")) {
+        refuse(out, k_code_state, *blocked);
+        return out;
+    }
+
+    const auto list = kanariv::player::enumerateDevices();
+    out.devices.reserve(list.devices.size());
+    for (const auto& info : list.devices) {
+        auto device = Device{};
+        device.id = rust::String::lossy(info.id);
+        device.name = rust::String::lossy(info.name);
+        device.is_default = info.isDefault;
+        out.devices.push_back(std::move(device));
+    }
+    return out;
+}
+
+std::int64_t CoreHost::legacy_device_index(rust::Str key) const {
+    std::scoped_lock guard{mutex_};
+    if (violation("legacy_device_index")) {
+        return -1;
+    }
+    const auto index = kanariv::player::legacyDeviceIndex(as_view(key));
+    return index ? static_cast<std::int64_t>(*index) : -1;
+}
+
+Outcome CoreHost::test_device(rust::Str id, bool tone) const {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("test_device")) {
+        return make(k_code_state, *blocked);
+    }
+    if (!tone) {
+        return success();
+    }
+
+    constexpr std::uint32_t sample_rate = 48000;
+    constexpr std::uint32_t channels = 2;
+    constexpr double frequency = 440.0;
+    constexpr std::size_t duration_sec = 1;
+    constexpr std::size_t ring_capacity = 2048;
+
+    kanariv::utils::SpscRing<float> ring(ring_capacity, channels);
+    kanariv::player::AudioOutput::Config config{};
+    config.sampleRate = sample_rate;
+    config.channels = channels;
+    config.ring = &ring;
+    config.volume = 0.3F;
+    config.deviceId = std::string(as_view(id));
+    auto output = kanariv::player::AudioOutput::create(config);
+    if (!output) {
+        return make(std::to_underlying(output.error().code), output.error().message);
+    }
+
+    (void)(*output)->start();
+    const std::size_t total_frames = sample_rate * duration_sec;
+    double phase = 0.0;
+    const double phase_step = 2.0 * 3.14159265358979323846 * frequency / sample_rate;
+    std::array<float, 2> frame{};
+    std::size_t frames_written = 0;
+    while (frames_written < total_frames) {
+        const std::size_t count =
+            std::min<std::size_t>(ring.availableWrite(), total_frames - frames_written);
+        if (count == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+        for (std::size_t index = 0; index < count; ++index) {
+            const float sample = static_cast<float>(0.3 * std::sin(phase));
+            frame[0] = sample;
+            frame[1] = sample;
+            ring.write(frame.data(), 1);
+            phase += phase_step;
+            if (phase > 2.0 * 3.14159265358979323846) {
+                phase -= 2.0 * 3.14159265358979323846;
+            }
+        }
+        frames_written += count;
+    }
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    (void)(*output)->stop();
+    (*output)->shutdown();
     return success();
 }
 

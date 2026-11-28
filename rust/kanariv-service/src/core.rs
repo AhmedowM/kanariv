@@ -214,6 +214,34 @@ impl Core {
         self.synced(|host| host.suspend_current_track().map_err(wire))
     }
 
+    /// Device enumeration is a facade call, not an engine transport call. It still
+    /// requires a host, so `CoreMode::Off` and the unbuilt bridge answer `Unsupported`.
+    pub(crate) fn list_devices(&self) -> Option<Result<Vec<kanariv_ipc::DeviceInfo>, WireError>> {
+        self.device_call(|host| {
+            host.list_devices().map(|devices| {
+                devices
+                    .into_iter()
+                    .map(|device| kanariv_ipc::DeviceInfo {
+                        id: device.id,
+                        name: device.name,
+                        is_default: device.is_default,
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    /// The C++ legacy-index rule, consulted only after enumeration has succeeded.
+    pub(crate) fn legacy_device_index(&self, key: &str) -> Option<u32> {
+        self.synced(|host| host.legacy_device_index(key)).flatten()
+    }
+
+    /// The C++-owned output check and optional tone, as one control-plane call.
+    pub(crate) fn test_device(&self, id: &str, tone: bool) -> Option<Call> {
+        let id = id.to_string();
+        self.device_call(move |host| host.test_device(&id, tone))
+    }
+
     /// Reopens a track after its file was rewritten. Best-effort on the failure paths,
     /// which is how the C++ treats it there too, so the answer is discarded.
     pub(crate) fn resume_after_tag_write(
@@ -247,6 +275,22 @@ impl Core {
         let mut guard = self.lock_mut();
         if let Holder::Live(host) = &mut *guard {
             host.shutdown();
+        }
+    }
+
+    /// Runs a facade call that returns a value. `None` means no bridge host exists;
+    /// `Some(Err)` is the host's own refusal, including a failed attach.
+    fn device_call<F, R>(&self, call: F) -> Option<Result<R, WireError>>
+    where
+        F: FnOnce(
+            &mut kanariv_core_bridge::CoreHost,
+        ) -> Result<R, kanariv_core_bridge::BridgeError>,
+    {
+        let mut guard = self.lock_mut();
+        match &mut *guard {
+            Holder::Absent => None,
+            Holder::Failed(error) => Some(Err(same(error))),
+            Holder::Live(host) => Some(call(host).map_err(wire)),
         }
     }
 
@@ -384,6 +428,18 @@ impl Core {
     }
 
     pub(crate) fn suspend_current_track(&self) -> Option<Result<f64, WireError>> {
+        None
+    }
+
+    pub(crate) fn list_devices(&self) -> Option<Result<Vec<kanariv_ipc::DeviceInfo>, WireError>> {
+        None
+    }
+
+    pub(crate) fn legacy_device_index(&self, _key: &str) -> Option<u32> {
+        None
+    }
+
+    pub(crate) fn test_device(&self, _id: &str, _tone: bool) -> Option<Call> {
         None
     }
 
