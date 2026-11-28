@@ -61,11 +61,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let repo = clean(&manifest.join("..").join("..").canonicalize()?);
     let build_dir = select_tree(&repo)?;
     for library in CPP_LIBRARIES {
-        require(
-            &build_dir.join(format!("{library}_static.lib")),
-            &format!("{library}_static"),
-            &build_dir,
-        )?;
+        let path = build_dir.join(format!("{library}_static.lib"));
+        // The archives are inputs, not just prerequisites: a C++ rebuild in this tree
+        // must relink the bridge, or Rust answers from the engine it was first built
+        // against. `require` only proves the file exists.
+        println!("cargo:rerun-if-changed={}", clean(&path).display());
+        require(&path, &format!("{library}_static"), &build_dir)?;
     }
     for library in VENDOR_LIBRARIES {
         require(
