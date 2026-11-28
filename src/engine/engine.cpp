@@ -181,7 +181,7 @@ void Engine::Impl::shutdown() {
     // persist state (threads are gone; take the queue lock so saveStateLocked's
     // precondition holds and the state_ snapshot is consistent)
     if (hasDb()) {
-        std::lock_guard<std::timed_mutex> qlk(queueMutex_);
+        std::lock_guard<detail::QueueLock> qlk(queueMutex_);
         state_.cursorPos = static_cast<int64_t>(queue_.cursor);
         saveStateBestEffort(liveMs);
     }

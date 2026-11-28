@@ -22,7 +22,7 @@ Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage sto
     // loadState() writes the queue-locked state_/queue_ fields, and publishing
     // storage_ first would let a monitor tick observe (and persist) a
     // half-loaded state: take the queue lock across the attach.
-    std::lock_guard<std::timed_mutex> qlk(queueMutex_);
+    std::lock_guard<detail::QueueLock> qlk(queueMutex_);
     storage_ = std::move(storage);
     if (auto ec = loadState())
         return std::unexpected(*ec);

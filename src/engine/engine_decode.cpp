@@ -172,7 +172,7 @@ bool Engine::Impl::tryPublishCrossfade() {
     // Queue lock first (documented order queueMutex_ -> decodeMtx_), bounded:
     // a contended queue is not an error, the decode loop retries because
     // crossfadeActive_ is still set.
-    std::unique_lock<std::timed_mutex> qlk(queueMutex_, std::defer_lock);
+    std::unique_lock<detail::QueueLock> qlk(queueMutex_, std::defer_lock);
     if (!qlk.try_lock_for(crossfadePublishWait))
         return false;
 
@@ -324,7 +324,7 @@ void Engine::Impl::preloadCrossfade() {
     QueueFingerprint fingerprint;
     bool peeked = false;
     {
-        std::unique_lock<std::timed_mutex> qlk(queueMutex_);
+        std::unique_lock<detail::QueueLock> qlk(queueMutex_);
         if (playbackState_.load(std::memory_order_acquire) ==
             kanariv::types::PlaybackState::Playing) {
             fingerprint = queueFingerprintLocked();
@@ -360,7 +360,7 @@ void Engine::Impl::preloadCrossfade() {
         // keeps doPlayTrack()/stop() out, decodeMtx_ keeps pause()/seek() out,
         // so the state checked here still holds when the crossfade becomes
         // active.
-        std::unique_lock<std::timed_mutex> qlk(queueMutex_);
+        std::unique_lock<detail::QueueLock> qlk(queueMutex_);
         std::unique_lock<std::mutex> lk(decodeMtx_);
         // decodeMtx_ is held here, so hand the position down instead of letting
         // the persist path relock it.

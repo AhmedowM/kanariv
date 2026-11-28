@@ -309,8 +309,17 @@ Engine::ExpectedVoid Engine::Impl::seek(double seconds) {
     }
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
     transition(previousState, "seek restore");
-    if (hasDb())
-        saveStateBestEffort();
+    if (hasDb()) {
+        // A seek drag is the volume drag of the transport, so its sidecar
+        // rewrite joins the checkpoint window instead of costing a file write
+        // and a getQueue read inside every seek's queue-lock section. The
+        // window is the shorter of the two because a seek is an intentional
+        // position change; pause, track change and shutdown still always save.
+        const uint64_t now = detail::nowMs();
+        if (now - lastPosSaveMs_.load(std::memory_order_acquire) >= 1000 &&
+            saveStateLocked().has_value())
+            lastPosSaveMs_.store(now, std::memory_order_release);
+    }
     return {};
 }
 
@@ -385,7 +394,7 @@ Engine::ExpectedVoid Engine::Impl::setVolume(float g) {
     // updated and saveStateLocked() persists volume_ (the authoritative
     // value), so the next checkpoint picks it up. The pipeline applies the
     // value to the live sink (or to the graph installed next).
-    std::unique_lock<std::timed_mutex> qlk(queueMutex_, std::defer_lock);
+    std::unique_lock<detail::QueueLock> qlk(queueMutex_, std::defer_lock);
     if (!qlk.try_lock_for(queueLockWait))
         return {};
     state_.volume = g;

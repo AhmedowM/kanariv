@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <engine/queue_lock.hpp>
 #include <engine/queue_next.hpp>
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
@@ -37,9 +38,11 @@
 
 namespace kanariv::engine {
 
-// Transport-command wait budget: device setup under the queue lock routinely
-// takes tens of ms (device open + preroll), so a colliding skip waits
-// instead of failing Busy. Monitor paths keep try_lock (fail-fast).
+// Transport-command wait budget. Because `QueueLock` is FIFO, this covers the
+// callers ahead in line rather than a race: device setup under the queue lock
+// routinely takes tens of ms (device open + preroll), so a colliding skip waits
+// for those holds instead of failing Busy. Monitor paths keep try_lock, which
+// fails whenever anyone is in line, so a contended tick is skipped, not queued.
 inline constexpr std::chrono::milliseconds queueLockWait{500};
 // The decode thread's crossfade publication is on the audio path, so it never
 // waits on the queue lock for the full transport budget: a slow transport
@@ -484,7 +487,8 @@ struct Engine::Impl {
     // (crash-window volume loss <= 1 s; shutdown/track-change saves cover it).
     std::atomic<uint64_t> lastVolSaveMs_{0};
     // Session position persistence: engineTick() writes at most 1x/5s while
-    // playing; pause/seek/shutdown always save (crash window <= 5 s).
+    // playing and seek() 1x/1s; pause/shutdown always save (crash window <= 5 s
+    // of playing position, <= 1 s after an intentional seek).
     std::atomic<uint64_t> lastPosSaveMs_{0};
     // gaplessArmed_: 0->1 CAS arms gapless pre-roll ~300ms before track end (gaplessMs).
     // Reset to false on TrackStarted / next() failure. Requires engineTick() single-writer.
@@ -524,7 +528,7 @@ struct Engine::Impl {
     // re-arming `crossfadePending_` inside the window and this latch makes each
     // retry cheap instead of reopening the next decoder every tick.
     bool crossfadeRefused_{false}; ///< decodeMtx_ only.
-    mutable std::timed_mutex queueMutex_;
+    mutable detail::QueueLock queueMutex_;
 };
 
 } // namespace kanariv::engine
