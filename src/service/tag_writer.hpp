@@ -48,14 +48,4 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
 kanariv::utils::Expected<kanariv::types::TrackRow>
 reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::TrackRow t);
 
-/**
- * @brief The measurement half of `reregisterTrackRow`, with no store involved.
- * @param t Row carrying the merged tag fields, path, and id.
- * @return Refreshed row or Error (the fingerprint is the only failure).
- * @details Split out for the Rust daemon's bridge: there the store is Rust's own,
- * so the C++ side measures the rewritten file and the caller persists the row.
- */
-kanariv::utils::Expected<kanariv::types::TrackRow>
-refreshRowFromDisk(kanariv::types::TrackRow t);
-
 } // namespace kanariv::service::detail

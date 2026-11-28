@@ -188,16 +188,6 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
 
 kanariv::utils::Expected<kanariv::types::TrackRow>
 reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::TrackRow t) {
-    auto refreshed = refreshRowFromDisk(std::move(t));
-    if (!refreshed)
-        return std::unexpected{refreshed.error()};
-    if (auto upd = tracks.updateTrack(*refreshed); !upd)
-        return std::unexpected{upd.error()};
-    return refreshed;
-}
-
-kanariv::utils::Expected<kanariv::types::TrackRow>
-refreshRowFromDisk(kanariv::types::TrackRow t) {
     auto fpRes = kanariv::media::internal::computeFingerprint(t.path);
     if (!fpRes)
         return std::unexpected{fpRes.error()};
@@ -214,6 +204,8 @@ refreshRowFromDisk(kanariv::types::TrackRow t) {
         t.channels = static_cast<uint32_t>(meta->channels);
         t.bitrate = meta->bitrate;
     }
+    if (auto upd = tracks.updateTrack(t); !upd)
+        return std::unexpected{upd.error()};
     return t;
 }
 
