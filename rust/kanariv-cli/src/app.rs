@@ -307,6 +307,227 @@ impl App {
         self.confirm(&Command::QueueClear, Some("Queue cleared".to_string()))
     }
 
+    /// `App::queueRemove`. The queue is snapshotted in insertion order first, because
+    /// every selector is resolved client-side against positions the daemon assigned, and
+    /// the batch then sends discriminators (`#id:`/`#pos:`) rather than bare numbers.
+    pub fn queue_remove(
+        &self,
+        id: &str,
+        pos: &str,
+        paths: &[String],
+        recursive: bool,
+    ) -> Result<BatchReport> {
+        let has_id = !id.is_empty();
+        let has_pos = !pos.is_empty();
+        if let Some(err) = queue_remove_refusal(id, pos, paths) {
+            return Ok(BatchReport::fail(err));
+        }
+        let listing = self.send(&Command::QueueList {
+            order: "added".to_string(),
+        })?;
+        let Reply::QueueTracks(tracks) = &listing.reply else {
+            let mut report = BatchReport::default();
+            report.out_block(&crate::output::render_payload(&listing, 0, false));
+            return Ok(report);
+        };
+        let all: Vec<(usize, &kanariv_ipc::Track)> = tracks.iter().enumerate().collect();
+        let mut report = BatchReport::default();
+        let mut targets: Vec<(usize, i64)> = Vec::new();
+        let mut hard_fail = false;
+        if has_pos {
+            let Some(parsed) = crate::parse::parse_id(pos) else {
+                report.err_line(format!("queue remove: invalid number: {pos}"));
+                report.exit_code = 1;
+                return Ok(report);
+            };
+            if parsed < 0 || usize::try_from(parsed).unwrap_or(usize::MAX) >= all.len() {
+                return Ok(BatchReport {
+                    err: format!("queue remove: position out of range: {parsed}"),
+                    exit_code: 1,
+                    ..BatchReport::default()
+                });
+            }
+            let index = usize::try_from(parsed).unwrap_or_default();
+            targets.push((all[index].0, all[index].1.id));
+        } else if has_id {
+            let Some(parsed) = crate::parse::parse_id(id) else {
+                report.err_line(format!("queue remove: invalid number: {id}"));
+                report.exit_code = 1;
+                return Ok(report);
+            };
+            targets.extend(
+                all.iter()
+                    .filter(|(_, t)| t.id == parsed)
+                    .map(|(index, t)| (*index, t.id)),
+            );
+            if targets.is_empty() {
+                return Ok(BatchReport {
+                    err: format!("queue remove: track {parsed} is not in the queue"),
+                    exit_code: 1,
+                    ..BatchReport::default()
+                });
+            }
+        } else {
+            queue_remove_paths(
+                paths,
+                recursive,
+                &all,
+                &mut report,
+                &mut targets,
+                &mut hard_fail,
+            );
+        }
+        // Descending, so an earlier removal never shifts a later `#pos:` target.
+        targets.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+        let selectors: Vec<String> = if has_id {
+            targets.iter().map(|(_, id)| format!("#id:{id}")).collect()
+        } else {
+            targets
+                .iter()
+                .map(|(index, _)| format!("#pos:{index}"))
+                .collect()
+        };
+        let mut removed = 0_usize;
+        let mut removed_tracks = Vec::new();
+        if !selectors.is_empty() {
+            let res = self.send(&Command::QueueRemoveBatch { selectors })?;
+            removed = print_remove_report(&res, &mut report);
+            if let Reply::QueueRemoveReport { items } = &res.reply {
+                removed_tracks.extend(
+                    items
+                        .iter()
+                        .filter(|i| i.status == "removed")
+                        .filter_map(|i| i.track.clone()),
+                );
+            }
+        }
+        report.json = kanariv_ipc::serialize::result(&Reply::QueueTracks(removed_tracks));
+        report.exit_code = if removed == 0 {
+            i32::from(!targets.is_empty() || hard_fail)
+        } else {
+            0
+        };
+        Ok(report)
+    }
+
+    pub fn queue_move(&self, from: usize, to: usize) -> Result<Outcome> {
+        let payload = self.send(&Command::QueueMove { from, to })?;
+        let count = match &payload.reply {
+            Reply::QueueTracks(tracks) => tracks.len(),
+            _ => 0,
+        };
+        Ok(Outcome::confirm(
+            payload,
+            Some(format!("Moved to position {to}. Queue: {count} tracks")),
+        ))
+    }
+
+    /// `App::queueAdd`. The flag grammar is refused here before anything is sent, then
+    /// exactly one of three shapes goes out: a playlist's ids, one query, or paths
+    /// expanded client-side into a batch.
+    pub fn queue_add(
+        &self,
+        paths: &[String],
+        id: &str,
+        search: bool,
+        playlist: i64,
+        replace: bool,
+        recursive: bool,
+    ) -> Result<BatchReport> {
+        let has_id = !id.is_empty();
+        let has_playlist = playlist != 0;
+        if replace && !has_playlist {
+            return Ok(BatchReport::fail("queue add: --replace needs --playlist"));
+        }
+        if has_playlist && (has_id || search || !paths.is_empty()) {
+            return Ok(BatchReport::fail(
+                "queue add: --playlist takes no PATH, --id, or --search",
+            ));
+        }
+        if has_id && (!paths.is_empty() || search) {
+            return Ok(BatchReport::fail(
+                "queue add: --id takes no PATH or --search",
+            ));
+        }
+        if search && paths.len() != 1 {
+            return Ok(BatchReport::fail(
+                "queue add: --search takes exactly one query",
+            ));
+        }
+        if has_id && !crate::paths::is_numeric(id) {
+            return Ok(BatchReport::fail(
+                "queue add: --id needs a numeric library id",
+            ));
+        }
+        if !has_id && !search && !has_playlist && paths.is_empty() {
+            return Ok(BatchReport::fail(
+                "queue add: need a PATH, --id ID, or --search QUERY",
+            ));
+        }
+        let mut report = BatchReport::default();
+        if replace {
+            self.send(&Command::QueueClear)?;
+        }
+        if has_playlist {
+            return self.queue_add_playlist(playlist, report);
+        }
+        let mut added = 0_usize;
+        let mut hard_fail = false;
+        if has_id || search {
+            let query = if has_id {
+                id.to_string()
+            } else {
+                paths[0].clone()
+            };
+            let res = self.send(&Command::QueueAdd { query, search })?;
+            hard_fail = any_failed(&res);
+            added = print_add_report(&res, &mut report);
+            report.json = collect_added_tracks(&res);
+        } else {
+            let files = queue_add_expand(paths, recursive, &mut report, &mut hard_fail);
+            if files.is_empty() {
+                report.json = kanariv_ipc::serialize::result(&Reply::QueueTracks(Vec::new()));
+            } else {
+                let res = self.send(&Command::QueueAddBatch {
+                    queries: files,
+                    search: false,
+                })?;
+                hard_fail = hard_fail || any_failed(&res);
+                added = print_add_report(&res, &mut report);
+                report.json = collect_added_tracks(&res);
+            }
+        }
+        crate::batch::count_line_text(added, &mut report.out);
+        report.exit_code = i32::from(added == 0 && hard_fail);
+        Ok(report)
+    }
+
+    /// `queue add --playlist ID`: the playlist's own library ids go out as a batch, so a
+    /// refusal can only be the daemon's. That is why this branch fails on an empty result
+    /// alone, where the PATH branch also demands an unmatched token.
+    fn queue_add_playlist(&self, playlist: i64, mut report: BatchReport) -> Result<BatchReport> {
+        let found = self.send(&Command::PlaylistTracks { pid: playlist })?;
+        let Reply::PlaylistData { tracks, .. } = &found.reply else {
+            report.out_block(&crate::output::render_payload(&found, 0, false));
+            return Ok(report);
+        };
+        if tracks.is_empty() {
+            return Ok(BatchReport::fail(format!(
+                "queue add: playlist {playlist} has no tracks"
+            )));
+        }
+        let queries: Vec<String> = tracks.iter().map(|track| track.id.to_string()).collect();
+        let res = self.send(&Command::QueueAddBatch {
+            queries,
+            search: false,
+        })?;
+        let added = print_add_report(&res, &mut report);
+        report.json = collect_added_tracks(&res);
+        report.exit_code = i32::from(added == 0);
+        crate::batch::count_line_text(added, &mut report.out);
+        Ok(report)
+    }
+
     pub fn queue_shuffle(&self, mode: Option<&str>) -> Result<Outcome> {
         let on = match mode {
             None => None,
@@ -1252,6 +1473,180 @@ fn single_key_json(key: &str, value: Value) -> String {
 
 /// `kanariv::app::addedLabel`: "artist - title: file", falling back by part.
 #[must_use]
+/// `detail::printAddReportText`: one line per item, and how many were added.
+fn print_add_report(payload: &Payload, report: &mut BatchReport) -> usize {
+    let Reply::QueueAddReport { items } = &payload.reply else {
+        report.out_block(&crate::output::render_payload(payload, 0, false));
+        return 0;
+    };
+    let mut added = 0_usize;
+    for item in items {
+        match item.status.as_str() {
+            "added" => {
+                if let Some(track) = &item.track {
+                    report.out_line(format!("Added {}", added_label(track)));
+                }
+                added += 1;
+            }
+            "duplicate" => {
+                if let Some(track) = &item.track {
+                    report.err_line(format!("already in queue: {}", added_label(track)));
+                }
+            }
+            _ => report.err_line(format!(
+                "queue add: {}: {}",
+                item.query,
+                item.detail.as_deref().unwrap_or_default()
+            )),
+        }
+    }
+    added
+}
+
+/// `detail::printRemoveReportText`: one line per item, and how many went.
+fn print_remove_report(payload: &Payload, report: &mut BatchReport) -> usize {
+    let Reply::QueueRemoveReport { items } = &payload.reply else {
+        report.out_block(&crate::output::render_payload(payload, 0, false));
+        return 0;
+    };
+    let mut removed = 0_usize;
+    for item in items {
+        match item.status.as_str() {
+            "removed" => {
+                if let Some(track) = &item.track {
+                    report.out_line(format!("Removed from queue {}", added_label(track)));
+                }
+                removed += 1;
+            }
+            "missing" => report.err_line(format!("queue remove: not in queue: {}", item.selector)),
+            _ => report.err_line(format!(
+                "queue remove: {}: {}",
+                item.selector,
+                item.detail.as_deref().unwrap_or_default()
+            )),
+        }
+    }
+    removed
+}
+
+/// `detail::anyItemFailed`: a batch is a failure only when an item was refused.
+fn any_failed(payload: &Payload) -> bool {
+    let Reply::QueueAddReport { items } = &payload.reply else {
+        return false;
+    };
+    items.iter().any(|item| item.status == "failed")
+}
+
+/// `detail::collectAddedTracks`: every item whose track has an id, which is what the
+/// serializer already filtered by, so the payload's own `track` members are the set.
+fn collect_added_tracks(payload: &Payload) -> Option<serde_json::Value> {
+    let items = payload.json.get("items")?.as_array()?;
+    let tracks: Vec<serde_json::Value> = items
+        .iter()
+        .filter_map(|item| {
+            item.get("track")
+                .filter(|track| track.get("id").and_then(serde_json::Value::as_i64) != Some(0))
+                .cloned()
+        })
+        .collect();
+    Some(serde_json::json!({"type": "QueueTracks", "tracks": tracks}))
+}
+
+/// The `queue remove` selector grammar: one of PATH, `--id`, `--pos`, and the two keyword
+/// values must be numbers. `None` means the call is well-shaped enough to reach the daemon.
+fn queue_remove_refusal(id: &str, pos: &str, paths: &[String]) -> Option<String> {
+    let modes =
+        usize::from(!id.is_empty()) + usize::from(!pos.is_empty()) + usize::from(!paths.is_empty());
+    if modes == 0 {
+        return Some("queue remove: need PATH, --id ID, or --pos POS".to_string());
+    }
+    if modes > 1 {
+        return Some("queue remove: PATH, --id, and --pos are exclusive".to_string());
+    }
+    if (!id.is_empty() && !crate::paths::is_numeric(id))
+        || (!pos.is_empty() && !crate::paths::is_numeric(pos))
+    {
+        return Some("queue remove: --id and --pos need numeric values".to_string());
+    }
+    None
+}
+
+/// The PATH form of `queue remove`: expand each token client-side, then match the results
+/// against the snapshot by `pathKey`, taking each queue row at most once so a repeated path
+/// cannot remove the same row twice.
+fn queue_remove_paths(
+    paths: &[String],
+    recursive: bool,
+    all: &[(usize, &kanariv_ipc::Track)],
+    report: &mut BatchReport,
+    targets: &mut Vec<(usize, i64)>,
+    hard_fail: &mut bool,
+) {
+    let mut files = Vec::new();
+    let mut unmatched = Vec::new();
+    for token in paths {
+        crate::paths::expand_add_token(token, recursive, &mut files, &mut unmatched);
+    }
+    for token in &unmatched {
+        if crate::paths::is_numeric(token) {
+            report.err_line(format!(
+                "queue remove: '{token}' is not a file (use --id/--pos for ids)"
+            ));
+            *hard_fail = true;
+        } else if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
+            report.err_line(format!("No files matched: {token}"));
+        } else {
+            report.err_line(format!("queue remove: no such file: {token}"));
+            *hard_fail = true;
+        }
+    }
+    let mut taken = vec![false; all.len()];
+    for file in &files {
+        let key = crate::paths::path_key(file);
+        let mut found = false;
+        for (index, track) in all {
+            if !taken[*index] && crate::paths::path_key(&track.path) == key {
+                targets.push((*index, track.id));
+                taken[*index] = true;
+                found = true;
+            }
+        }
+        if !found {
+            report.err_line(format!("queue remove: not in queue: {file}"));
+            *hard_fail = true;
+        }
+    }
+}
+
+/// The PATH form of `queue add`: the expanded files, after reporting the tokens that
+/// yielded none.
+fn queue_add_expand(
+    paths: &[String],
+    recursive: bool,
+    report: &mut BatchReport,
+    hard_fail: &mut bool,
+) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut unmatched = Vec::new();
+    for token in paths {
+        crate::paths::expand_add_token(token, recursive, &mut files, &mut unmatched);
+    }
+    for token in &unmatched {
+        if crate::paths::is_numeric(token) {
+            report.err_line(format!(
+                "queue add: '{token}' is not a file (use --id for library ids)"
+            ));
+            *hard_fail = true;
+        } else if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
+            report.err_line(format!("No files matched: {token}"));
+        } else {
+            report.err_line(format!("queue add: no such file: {token}"));
+            *hard_fail = true;
+        }
+    }
+    files
+}
+
 pub fn added_label(track: &Track) -> String {
     let filename = crate::paths::filename_of(&track.path);
     let who = if !track.artist.is_empty() && !track.title.is_empty() {

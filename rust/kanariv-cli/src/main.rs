@@ -253,6 +253,9 @@ fn is_mutating(command: &Command) -> bool {
                 QueueCommand::Switch { .. }
                     | QueueCommand::Create { .. }
                     | QueueCommand::Delete { .. }
+                    | QueueCommand::Add { .. }
+                    | QueueCommand::Remove { .. }
+                    | QueueCommand::Move { .. }
                     | QueueCommand::Clear { .. }
                     | QueueCommand::Shuffle { .. }
                     | QueueCommand::Repeat { .. }
@@ -837,6 +840,29 @@ fn dispatch_queue(app: &App, command: QueueCommand) -> i32 {
         QueueCommand::Switch { qid, json } => render(app.queue_switch(qid), json),
         QueueCommand::Create { name, json } => render(app.queue_create(&name), json),
         QueueCommand::Delete { qid, json } => render(app.queue_delete(qid), json),
+        QueueCommand::Add {
+            paths,
+            id,
+            search,
+            recursive,
+            playlist,
+            replace,
+            json,
+        } => match app.queue_add(&paths, &id, search, playlist, replace, recursive) {
+            Err(err) => render_error(&err),
+            Ok(report) => render_batch(&report, json),
+        },
+        QueueCommand::Remove {
+            paths,
+            id,
+            pos,
+            recursive,
+            json,
+        } => match app.queue_remove(&id, &pos, &paths, recursive) {
+            Err(err) => render_error(&err),
+            Ok(report) => render_batch(&report, json),
+        },
+        QueueCommand::Move { from, to, json } => render(app.queue_move(from, to), json),
         QueueCommand::Clear { json } => render(app.queue_clear(), json),
         QueueCommand::Shuffle { mode, json } => render(app.queue_shuffle(mode.as_deref()), json),
         QueueCommand::Repeat { mode, json } => render(app.queue_repeat(mode.as_deref()), json),
@@ -956,6 +982,34 @@ mod tests {
         assert!(is_mutating(&Command::Queue {
             command: Some(QueueCommand::Shuffle {
                 mode: None,
+                json: false,
+            }),
+        }));
+        // `isMutating` lists add/remove/move alongside the rest.
+        assert!(is_mutating(&Command::Queue {
+            command: Some(QueueCommand::Add {
+                paths: vec![],
+                id: "1".into(),
+                search: false,
+                recursive: false,
+                playlist: 0,
+                replace: false,
+                json: false,
+            }),
+        }));
+        assert!(is_mutating(&Command::Queue {
+            command: Some(QueueCommand::Remove {
+                paths: vec![],
+                id: "1".into(),
+                pos: String::new(),
+                recursive: false,
+                json: false,
+            }),
+        }));
+        assert!(is_mutating(&Command::Queue {
+            command: Some(QueueCommand::Move {
+                from: 0,
+                to: 1,
                 json: false,
             }),
         }));

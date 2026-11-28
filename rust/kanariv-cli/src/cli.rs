@@ -231,6 +231,55 @@ pub enum QueueCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Add to queue
+    Add {
+        /// File, folder, or glob (repeatable)
+        #[arg(value_name = "PATH")]
+        paths: Vec<String>,
+        /// Library track id
+        #[arg(long, default_value = "")]
+        id: String,
+        /// Treat path as FTS query (single)
+        #[arg(long)]
+        search: bool,
+        /// Recurse into folders
+        #[arg(long)]
+        recursive: bool,
+        /// Playlist id to append
+        #[arg(long, default_value_t = 0)]
+        playlist: i64,
+        /// Clear queue first (with --playlist)
+        #[arg(long)]
+        replace: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove from queue
+    Remove {
+        /// File, folder, or glob (repeatable)
+        #[arg(value_name = "PATH")]
+        paths: Vec<String>,
+        /// Library track id
+        #[arg(long, default_value = "")]
+        id: String,
+        /// Queue position
+        #[arg(long, default_value = "")]
+        pos: String,
+        /// Recurse into folders
+        #[arg(long)]
+        recursive: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Move within queue
+    Move {
+        /// from index
+        from: usize,
+        /// to index
+        to: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// Clear queue
     Clear {
         #[arg(long)]
