@@ -25,20 +25,18 @@ that is four layers plus a pilot:
 6. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
    (schema, FTS5 search, queue positioning, playlists, history, bookmarks,
    lyrics), promoted during the DB phase.
-7. `kanariv-db-ffi` — a read-only C ABI (`cdylib`) over `kanariv-db`, plus a
-   standalone C++ parity executable. It measured cross-language cost and is a
-   pilot, not the daemon's persistence path.
-8. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
+7. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
    through. A Rust binary opens the daemon's database through
    `kanariv::db::Database`, attaches a real `kanariv::engine::Engine`, plays the
    queue that `kanariv-db` wrote, and reads the position clock back across the
-   boundary — the whole §15.1 shape, proven by eight tests.
+   boundary — the whole §15.1 shape, proven by thirteen tests.
    `kanariv-service` consumes it behind `--features core`: the nine transport
-   commands, `bookmark goto`, volume and the queue settings (`shuffle`, `repeat`,
-   `switch`, and the permutation the playback listing orders by) then answer from the
-   engine instead of the daemon's mirror, which is what the same shape looks like from a
-   client. It stays opt-in because the feature needs the release-CRT tree below, and
-   every other gate runs without one.
+   commands, `bookmark goto`, volume, the queue settings (`shuffle`, `repeat`,
+   `switch`, and the permutation the playback listing orders by) and the tag writes
+   (`tag edit`, `tag batch`) then answer from the engine instead of the daemon's
+   mirror, which is what the same shape looks like from a client. It stays opt-in
+   because the feature needs the release-CRT tree below, and every other gate runs
+   without one.
 
 Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
 or audio thread: the isolation rule is that Rust enters the media path last, with a
@@ -49,7 +47,7 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + db-ffi + core-bridge)
+  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + core-bridge)
   kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
@@ -83,10 +81,6 @@ rust/
     src/wire.rs       # kanariv-db rows to the wire's records
     tests/core.rs     # the daemon with a real engine behind the transport
   kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
-  kanariv-db-ffi/     # read-only C ABI pilot (cdylib, not linked)
-    include/kanariv/db_ffi.h  # C contract: open/close/search/get/string_free
-    src/lib.rs                # JSON-returning ABI + status mapping
-    parity.cpp                # C++ harness: same DB through both layers
   kanariv-core-bridge/ # cxx control plane over the C++ core (facade + glue, static)
     src/bridge.rs             # the #[cxx::bridge]: HostStatus, Outcome, CoreHost
     src/lib.rs                # safe wrapper: Code, PlaybackState, CoreHost
@@ -94,7 +88,7 @@ rust/
     cpp/host.cpp              # its implementation, compiled by build.rs
     tests/handshake.rs        # what the Windows handshake must prove
     build.rs                  # codegen + C++ compile, and the single-SQLite link rule
-  CMakeLists.txt      # optional KANARIV_ENABLE_RUST_CLI / _RUST_DB / _RUST_DB_FFI
+  CMakeLists.txt      # optional KANARIV_ENABLE_RUST_CLI / _RUST_DB
 ```
 
 ## Scope
@@ -122,10 +116,10 @@ player — `App::previewFile` opens a `player::Player` and blocks on it
 acknowledgement, already answers. The command keeps working through the C++ binary until then.
 What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
 half; what the daemon still lacks is device control (the bridge has no enumeration
-surface yet), the media commands (`scan`, `analyze`, `add`) and the tag writer. The
-playback commands and `bookmark goto` are answered by a real engine once the daemon is
-built with `--features core`; without it they keep the `Unsupported` reply the phase
-boundary asks for.
+surface yet) and the media commands (`scan`, `analyze`, `add`). The
+playback commands, `bookmark goto` and the tag writes are answered by a real engine and the
+C++ writer once the daemon is built with `--features core`; without it they keep the
+`Unsupported` reply the phase boundary asks for.
 
 ## Streams
 
@@ -148,7 +142,7 @@ the closing `]` at index 9 or later, so a bare `[mm:ss]` line is dropped and onl
 cargo build --release            # from rust/
 cargo test --workspace
 cargo fmt --all --check
-cargo clippy -p kanariv-cli -p kanariv-ipc -p kanariv-db -p kanariv-db-ffi --all-targets -- -D warnings
+cargo clippy -p kanariv-cli -p kanariv-ipc -p kanariv-db --all-targets -- -D warnings
 ```
 
 `kanariv-core-bridge` is the exception to those four lines: its build script
@@ -188,18 +182,12 @@ python scripts/configure.py dev --toolchain clang \
 python scripts/configure.py dev --toolchain clang \
   --define KANARIV_ENABLE_RUST_DB=ON
 cmake --build build/dev-clang-ninja-x64 --target kanariv_db_check
-
-python scripts/configure.py dev --toolchain clang \
-  --define KANARIV_ENABLE_RUST_DB_FFI=ON
-cmake --build build/dev-clang-ninja-x64 --target test_rust_db_ffi
-ctest -R test_rust_db_ffi --output-on-failure
 ```
 
 The CMake target `kanariv_rs` runs `cargo build --release -p kanariv-cli` and
 stages the binary next to the C++ `kanariv` executable. `kanariv_rs_check`
 runs rustfmt, clippy, and the CLI/IPC test suites. `kanariv_db_check` runs the
-same gates for `kanariv-db`; `kanariv_db_ffi_check` does so for the ABI crate.
-Neither is part of the default build.
+same gates for `kanariv-db`. Neither is part of the default build.
 
 On memory-constrained hosts (8 GB and below), parallel rustc/clang jobs can
 exhaust RAM and fail with `memory allocation ... failed` or
@@ -246,47 +234,18 @@ every FTS stage failed silently into the LIKE fallback. The fields are now
 qualified, and `search_uses_fts_stemming_not_only_like` guards the FTS path
 (a stemming-only match that LIKE cannot produce).
 
-## kanariv-db-ffi (C ABI pilot)
+## kanariv-db-ffi (retired 2026-11-28)
 
-`rust/kanariv-db-ffi` builds a small `cdylib` exposing:
-
-```c
-KanarivDbHandle* kanariv_db_ffi_open(const char* path, char** error);
-void             kanariv_db_ffi_close(KanarivDbHandle* handle);
-int32_t          kanariv_db_ffi_search_json(KanarivDbHandle*, const char* query,
-                                            int32_t limit, char** json, char** error);
-int32_t          kanariv_db_ffi_get_track_json(KanarivDbHandle*, int64_t id,
-                                               char** json, char** error);
-void             kanariv_db_ffi_string_free(char* value);
-```
-
-Status codes are 0/1/2/3 (ok / invalid argument / not found / internal), and
-every returned string is owned by the caller. Search returns a JSON array;
-lookup returns one JSON object. JSON keeps the ABI to scalars and byte strings
-while still exercising allocation, serialization, and error mapping.
-
-`parity.cpp` opens a temporary on-disk database, inserts tracks through the
-C++ `Database`, then queries the same file through the ABI and compares:
-result sets for nine queries (FTS, prefix, LIKE fallback, literal `%`, operator
-stripping, quoted phrase, empty/blank, no match), full field equality for
-lookup, and the error mappings. It runs as CTest case `test_rust_db_ffi`.
-
-The harness also prints a timing line. Measured with both sides in Release
-(`release` intent, clang, 2000 iterations of `search("Abb", 10)` on a
-four-track database), the medians were ~320 us for the C++ `searchTracks`
-call and ~590 us for `search_json`, with ~10% of the Rust number coming from
-JSON plus ABI marshaling (the crate alone measured ~540 us). Most of the
-remaining time sits in SQLite statement handling on both sides, not at the
-boundary. Treat these as ballpark figures: the corpus is tiny, run-to-run
-noise is around 20% on a desktop Windows host, both sides prepare statements
-per call, and Rust links bundled SQLite 3.54.1 while C++ uses the system
-3.49.1. A realistic-size library benchmark is needed before drawing cost
-conclusions.
-
-Deliberately not done: implementing the kanariv persistence ports, sharing an
-open connection or
-mutex across the boundary, and linking the ABI into the daemon. Those are the
-expensive, risky steps this pilot is meant to inform.
+The read-only C ABI pilot over `kanariv-db` -- its `cdylib`, its `db_ffi.h`
+contract and the `parity.cpp` harness that ran the same database through both
+layers -- measured what crossing a language boundary costs here, and §15.4 asked
+for it to be retired or migrated once the `cxx` bridge landed. The bridge landed,
+all FFI now flows through `cxx`, and the pilot is deleted rather than migrated:
+its parity coverage belongs to `kanariv-core-bridge/tests` and the daemon's
+`KANARIV_RUST_CORE=live` gates, and its numbers are recorded in `.dev/rust.md`
+(C++ `searchTracks` ~320 us, `search_json` over the ABI ~590 us, `kanariv-db`
+alone ~540 us, so JSON plus ABI marshaling is roughly 10% of the Rust figure and
+the rest is statement handling on a four-track corpus with ~20% run-to-run noise).
 
 ## Talking to the daemon
 
