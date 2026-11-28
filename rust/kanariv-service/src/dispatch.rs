@@ -277,6 +277,20 @@ impl Daemon {
         self.pushed(self.core.switch_queue(queue_id))
     }
 
+    /// `Engine::play` for a caller that has already chosen the queue, with no transition
+    /// word: `handle(PlaylistLoad)` answers `buildStatus`, which is the unclassified one.
+    pub(crate) fn engine_play(&self, queue_id: i64) -> Result<(), WireError> {
+        answered(self.core.play(queue_id))?;
+        self.sync_playback();
+        Ok(())
+    }
+
+    /// Whether a command that *needs* the engine can have it. A handler uses this to refuse
+    /// up front rather than half-apply a storage change for a start that will never come.
+    pub(crate) fn has_engine(&self) -> bool {
+        self.core.owns_state()
+    }
+
     fn pushed(&self, answer: Option<crate::core::Call>) -> Result<(), WireError> {
         applied(answer)?;
         self.sync_playback();
@@ -794,7 +808,7 @@ fn applied(answer: Option<crate::core::Call>) -> Result<(), WireError> {
 /// The answer a transport command gives when the daemon runs without an attached
 /// core. Kept as one message so a client can tell "no engine here" from a routing
 /// bug, which is the fall-through's job.
-fn unsupported_engine() -> WireError {
+pub(crate) fn unsupported_engine() -> WireError {
     WireError::new(
         StatusCode::Unsupported,
         "not ported yet: this daemon answers without the engine",

@@ -141,19 +141,18 @@ fn playlist_export(daemon: &Daemon, pid: i64, format: &str) -> Dispatch {
 /// `PlaylistLoad`: copy the playlist into a queue -- the active one when `replace`, a new
 /// `playlist: <name>` queue otherwise -- and report the queue id with the status.
 fn playlist_load(daemon: &Daemon, pid: i64, play: bool, replace: bool) -> Dispatch {
-    if play {
-        // The switch and the start are the engine's, and the queue work would otherwise be
-        // half-applied by a request that cannot be honoured.
-        return Err(WireError::new(
-            StatusCode::Unsupported,
-            "not ported yet: playlist load --play needs the engine",
-        ));
-    }
     let qid = {
         let guard = daemon.store()?;
         let store = guard.as_ref().expect("store() rejects an absent database");
         let rows = store.playlist_tracks(pid).map_err(missing)?;
         let playlist = store.get_playlist(pid).map_err(missing)?;
+        // The switch and the start belong to the engine. Refusing once the playlist has
+        // resolved -- but before any queue is created or cleared -- is what keeps a
+        // core-less daemon from half-applying a request it cannot honour, and keeps a
+        // missing playlist the store's own answer.
+        if play && !daemon.has_engine() {
+            return Err(crate::dispatch::unsupported_engine());
+        }
         let qid = if replace {
             let active = daemon.state().snapshot().queue_id;
             store.clear_queue(active).map_err(missing)?;
@@ -168,6 +167,12 @@ fn playlist_load(daemon: &Daemon, pid: i64, play: bool, replace: bool) -> Dispat
         note_enqueued(daemon, store, qid, ids.len());
         qid
     };
+    // The engine half of `--play`, in the C++'s order and with its unclassified status:
+    // `handle(PlaylistLoad)` builds the status rather than answering a transition.
+    if play {
+        daemon.engine_switch_queue(qid)?;
+        daemon.engine_play(qid)?;
+    }
     daemon.state().note_changed();
     let status = daemon.status_record("");
     reply(&kanariv_ipc::Reply::PlaylistLoaded {

@@ -638,6 +638,41 @@ fn listed(daemon: &Daemon, ids: &[i64]) -> Vec<i64> {
     rows.iter().map(|row| row.id).collect()
 }
 
+/// `playlist load --play` is the engine's switch plus its start. The C++ answers it with an
+/// unclassified status -- `buildStatus`, not `statusAfterChange("started")` -- so that is
+/// what this asserts too, alongside the queue id the new playlist landed on.
+#[test]
+fn playlist_load_play_starts_the_loaded_queue() {
+    let (root, daemon, ids) = world("loadplay", CoreMode::Simulated);
+    let pid = {
+        let store = Store::open(root.join("library.db")).expect("probe");
+        store
+            .create_playlist_from_tracks("mix", &[ids[2]])
+            .expect("playlist")
+    };
+    let Reply::PlaylistLoaded { queue_id, status } = ask(
+        &daemon,
+        &Command::PlaylistLoad {
+            pid,
+            play: true,
+            replace: false,
+        },
+    ) else {
+        panic!("playlist load answers with its own record");
+    };
+    assert!(
+        queue_id > 1,
+        "the non-replacing form creates a queue: {queue_id}"
+    );
+    assert_eq!(status.state, PlaybackState::Playing);
+    assert_eq!(
+        status.track_id, ids[2],
+        "the engine switched to the queue the daemon just loaded"
+    );
+    assert_eq!(status.transition, "", "and the reply is unclassified");
+    assert_eq!(status.q_size, 1);
+}
+
 #[cfg(windows)]
 fn test_endpoint(tag: &str) -> String {
     format!(r"\\.\pipe\kanariv-core-test-{tag}-{}", std::process::id())

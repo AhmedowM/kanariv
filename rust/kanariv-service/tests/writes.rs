@@ -890,25 +890,46 @@ fn load_copies_a_playlist_into_a_queue_and_replaces_when_asked() {
     );
 }
 
+/// `playlist load --play` gets its switch and its start from the engine, so a core-less
+/// daemon refuses once the playlist has resolved and before any queue exists: the request
+/// either means a loaded queue that plays, or no storage change at all.
 #[test]
 fn loading_to_play_stays_with_the_engine() {
     let (_root, daemon, store) = world("playlist-play");
-    seed(&store);
+    let ids = seed(&store);
+    let pid = store
+        .create_playlist_from_tracks("mix", &[ids[1]])
+        .expect("playlist");
     let (code, message) = fail(
         &daemon,
         &Command::PlaylistLoad {
-            pid: 1,
+            pid,
             play: true,
             replace: false,
         },
     );
     assert_eq!(code, StatusCode::Unsupported);
-    assert!(message.contains("--play"), "{message}");
+    assert!(
+        message.contains("without the engine"),
+        "the transport is the phase that owns `--play`: {message}"
+    );
     assert_eq!(
         store.list_queues().expect("queues").len(),
         1,
         "a request this daemon cannot honour changes nothing"
     );
+
+    // The store's answer still comes first: a playlist that is not there is not reported as
+    // a missing engine.
+    let (code, _) = fail(
+        &daemon,
+        &Command::PlaylistLoad {
+            pid: 99,
+            play: true,
+            replace: false,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
 }
 
 #[test]

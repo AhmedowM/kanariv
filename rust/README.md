@@ -405,7 +405,8 @@ Ported and gated:
   `LyricsSet`/`Remove`, `TrackRate`, `LibraryRemove` and `Preview` — the last because the daemon's
   half of `preview` really is an acknowledgement, the local player running in the CLI process.
   `src/playlists.rs` is the playlist family: `Create`/`Add`/`Delete`/`Rename`/`Save`/`Export`/
-  `Import`/`Load` without `--play`, including the M3U/PLS/JSON readers that turn a file into track
+  `Import`/`Load`, including the `--play` form once a core is attached and the M3U/PLS/JSON
+  readers that turn a file into track
   ids and the `matched|skipped|duplicates` report. Three contracts came out of the live gate
   rather than out of the source: bookmarks list as `ORDER BY created, id` and not by position;
   `playlistGetTracks` resolves the playlist row *before* the join, so an unknown id is `NotFound`
