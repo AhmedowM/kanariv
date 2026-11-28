@@ -455,11 +455,11 @@ commands with the three playlist export files they leave behind, ~30 config comm
 they export, and a maintenance pass whose prune deletes rows and leaves the audio files behind,
 config and volume replies, the config file while serving and after exit, the engine record and
 its rotated generation, the lifecycle file list — diffs empty. Device commands answer
-`Unsupported` on both sides of that gate, and playback is not in it yet: the gate runs the
-default build, whose transport answers `Unsupported` while the C++ one plays. Built with
-`--features core` the Rust daemon answers from the real engine, so the next thing this bridge
-owes is a playback gate — transcript-diffed `play|pause|resume|seek|next|prev|restart`, position
-tolerance aside. The gate still seeds both sides with the
+`Unsupported` on both sides of that gate. Playback has its own: `build/parity-playback.sh` runs
+the same C++ CLI's transport commands against the C++ daemon and against the Rust daemon built
+with `--features core` and `KANARIV_RUST_CORE=live` -- both on the machine's real output -- and
+diffs the transcript with only the wall clock normalized. Track ids, every error code and text,
+the volume family, the engine record and its cursor are compared as they came. The gate still seeds both sides with the
 C++ daemon, because creating a library row needs a fingerprint, a decoded duration and tags.
 The queue block keeps its shuffle cases on a one-row queue: the C++ builds its permutation from
 `std::random_device`, so `[0]` is the only permutation two binaries can agree on byte for byte,
