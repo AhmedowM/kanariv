@@ -33,12 +33,26 @@ impl SourceKind {
 }
 
 /// Persisted source identity and availability for a track.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceRef {
     pub kind: SourceKind,
     pub key: String,
     pub display_name: String,
     pub available: bool,
+}
+
+/// `SourceRef`'s member defaults in `include/kanariv/types/record.hpp`, where `available`
+/// starts **true**: a row is built for a file the caller just opened, and it takes an explicit
+/// act -- a failed reopen, a lost mount -- to mark one unavailable.
+impl Default for SourceRef {
+    fn default() -> Self {
+        Self {
+            kind: SourceKind::Path,
+            key: String::new(),
+            display_name: String::new(),
+            available: true,
+        }
+    }
 }
 
 impl SourceRef {
