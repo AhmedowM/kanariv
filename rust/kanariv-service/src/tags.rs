@@ -1,14 +1,18 @@
 //! The tag writes: `tag edit` and `tag batch`.
 //!
-//! `dispatch_tag.cpp`'s two handlers, with the file half handed to the bridge: the writer
-//! is C++ `TagLib` and the re-registration is the `FFmpeg` probe, so the daemon merges the
-//! field into its own row, asks the core to write and measure, then persists what came
-//! back. The order is the C++ one and it is not arbitrary — the file is written before the
-//! row, so a failed write leaves the database agreeing with the bytes on disk, and a track
-//! that is playing is released before the write and reopened after it, on every path.
+//! `dispatch_tag.cpp`'s two handlers, split the way the plan splits them: the file is
+//! rewritten here in Rust by [`kanariv_tag`] over `lofty`, and the core is asked only for
+//! what belongs to the audio side — the re-measurement (a BLAKE3 pass and an `FFmpeg`
+//! probe) and the release/reopen of a track that is playing. The order is the C++ one and
+//! it is not arbitrary — the file is written before the row, so a failed write leaves the
+//! database agreeing with the bytes on disk, and a track that is playing is released before
+//! the write and reopened after it, on every failure path.
 //!
-//! With no core attached the whole family answers `Unsupported`: there is no mirror of a
-//! tag writer in Rust yet, which is what Phase E's `lofty` swap replaces.
+//! With no core attached the whole family still answers `Unsupported`: without it the row
+//! would be persisted with numbers that were never re-read, and a playing track would be
+//! left without its file handles.
+
+use std::path::Path;
 
 use kanariv_ipc::{Command, Dispatch, StatusCode, TagBatchEditEntryResult, WireError};
 
@@ -27,11 +31,11 @@ const ALLOWED: [&str; 8] = [
     "disc_number",
 ];
 
-/// One `write_tags` crossing's shape: the re-measured row, or the writer's refusal.
+/// One write's shape: what the rewritten row measures, or the refusal that stopped it.
 pub(crate) type Write = Result<Measured, WireError>;
 
-/// What the daemon asks the core to write: the row's path, its writable fields, and the
-/// measured values a re-registration may leave alone.
+/// What a tag write works from: the row's path, the eight fields `lofty` writes, and the
+/// measured values the core's probe starts from so it can hand back what it could not read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Request {
     pub path: String,
@@ -80,10 +84,10 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
     if !ALLOWED.contains(&field) {
         return Err(invalid(format!("invalid field: {field}")));
     }
-    // A daemon with no writer refuses the whole family before it reads anything: the C++
-    // always has TagLib, so there is no ordering there to mirror, and an answer that names
-    // the missing phase beats a `NotFound` from a library this daemon cannot touch.
-    if !daemon.has_writer() {
+    // A daemon with no core refuses the whole family before it reads anything: the writer is
+    // Rust and always present, but the re-measurement and the reopen are not, and an answer
+    // that names the missing half beats a row persisted from numbers nobody re-read.
+    if !daemon.has_probe() {
         return Err(unported());
     }
     let guard = daemon.store()?;
@@ -94,10 +98,7 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
 
     // The format gate comes before the release, so an unwritable file never suspends a
     // playing track. The list is the writer's own, and its text names only the extension.
-    if !daemon
-        .tag_can_write(&request.path)
-        .expect("has_writer() answered for the core")
-    {
+    if !kanariv_tag::can_write(Path::new(&request.path)) {
         return Err(invalid(format!(
             "tag write not supported for this format: {}",
             extension_of(&request.path)
@@ -110,7 +111,7 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
         // clock freezes, which a status poll after the release cannot recover.
         position = daemon
             .tag_suspend()
-            .expect("the format gate above only passes with a core")?;
+            .expect("has_probe() answered for the core")?;
     }
     let measured = write(daemon, &request, field, loaded, position, was_paused, id)?;
     let mut updated = merged;
@@ -140,7 +141,7 @@ fn tag_batch_edit(
     dry_run: bool,
     entries: &[kanariv_ipc::TagBatchEditEntry],
 ) -> Dispatch {
-    if !daemon.has_writer() {
+    if !daemon.has_probe() {
         return Err(unported());
     }
     let mut results = Vec::with_capacity(entries.len());
@@ -212,10 +213,7 @@ fn commit_entry(
     let request = request_for(&merged);
     // The batch refuses with the whole path, which the single form does not; a client
     // compares these entry texts as they came.
-    if !daemon
-        .tag_can_write(&request.path)
-        .expect("has_writer() answered for the core")
-    {
+    if !kanariv_tag::can_write(Path::new(&request.path)) {
         return Err(format!(
             "tag write not supported for this format: {}",
             request.path
@@ -226,7 +224,7 @@ fn commit_entry(
     if loaded {
         position = daemon
             .tag_suspend()
-            .expect("the format gate above only passes with a core")
+            .expect("has_probe() answered for the core")
             .map_err(|error| error.message)?;
     }
     let measured = write(
@@ -329,9 +327,9 @@ fn apply(row: &mut kanariv_db::TrackRow, measured: Measured) {
     row.fingerprint = measured.fingerprint;
 }
 
-/// `writeFileTags` on the core, with the reopen the C++ performs on its failure paths: a
-/// track that was released has to be reopened even when the write refused, or playback is
-/// left suspended.
+/// The file half in Rust, then the core's re-measurement of what the file became, with the
+/// reopen the C++ performs on both of its failure paths: a track that was released has to be
+/// reopened even when the write refused, or playback is left suspended.
 fn write(
     daemon: &Daemon,
     request: &Request,
@@ -341,21 +339,54 @@ fn write(
     was_paused: bool,
     id: i64,
 ) -> Result<Measured, WireError> {
-    let result = daemon
-        .tag_write(request)
-        .expect("the format gate above only passes with a core");
-    match result {
-        Ok(measured) => Ok(measured),
-        Err(error) => {
+    if let Err(error) = write_file(request) {
+        daemon.log().warn(&format!(
+            "tag write failed file={} field={} err={}",
+            request.path, field, error.message
+        ));
+        if loaded {
+            daemon.tag_resume(id, position, was_paused);
+        }
+        return Err(error);
+    }
+    daemon
+        .tag_probe(request)
+        .expect("has_probe() answered for the core")
+        .map_err(|error| {
+            // The service logs nothing on a failed re-registration and writes no row: the
+            // file is ahead of the database until the next scan, which is what resumes.
             if loaded {
-                daemon.log().warn(&format!(
-                    "tag write failed file={} field={} err={}",
-                    request.path, field, error.message
-                ));
                 daemon.tag_resume(id, position, was_paused);
             }
-            Err(error)
-        }
+            error
+        })
+}
+
+/// `writeFileTags` over `lofty`: the whole writable subset of the row, so a field cleared to
+/// empty is removed from the file instead of written as an empty frame or a `"0"`.
+fn write_file(request: &Request) -> Result<(), WireError> {
+    kanariv_tag::write(
+        Path::new(&request.path),
+        &kanariv_tag::Fields {
+            title: &request.title,
+            artist: &request.artist,
+            album: &request.album,
+            album_artist: &request.album_artist,
+            genre: &request.genre,
+            year: request.year,
+            track: request.track_number,
+            disc: request.disc_number,
+        },
+    )
+    .map_err(|error| WireError::new(status_of(&error), error.message()))
+}
+
+/// The wire code for a writer refusal: a container this writer does not take is the C++'s
+/// `InvalidArg`, and anything the file itself refused is its `Io`.
+fn status_of(error: &kanariv_tag::Error) -> StatusCode {
+    match error {
+        kanariv_tag::Error::Unsupported(_) => StatusCode::InvalidArg,
+        kanariv_tag::Error::Unreadable(_) | kanariv_tag::Error::SaveFailed(_) => StatusCode::Io,
     }
 }
 
@@ -387,12 +418,12 @@ fn invalid(message: impl Into<String>) -> WireError {
     WireError::new(StatusCode::InvalidArg, message)
 }
 
-/// The answer a daemon without the C++ writer gives, kept word-for-word because a client
-/// that has to fall back matches on it.
+/// The answer a daemon with no core gives: the writer is built in, but the measurement that
+/// the row is persisted from is not.
 fn unported() -> WireError {
     WireError::new(
         StatusCode::Unsupported,
-        "not ported yet: this command needs the tag writer",
+        "not ported yet: this command needs the audio core's file probe",
     )
 }
 

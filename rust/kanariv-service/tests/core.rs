@@ -644,9 +644,9 @@ fn listed(daemon: &Daemon, ids: &[i64]) -> Vec<i64> {
     rows.iter().map(|row| row.id).collect()
 }
 
-/// The tag writer is C++ `TagLib`, and the re-registration is the `FFmpeg` probe, so the
-/// proof of the bridge's tag surface is a row whose file bytes and measured columns moved
-/// together -- which no Rust-only daemon could do.
+/// The writer is Rust `lofty` and the re-registration is the core's `FFmpeg` probe, so the
+/// proof of the split is a row whose file bytes and measured columns moved together --
+/// which neither half alone could do.
 #[test]
 fn a_tag_edit_writes_the_file_and_persists_what_it_measured() {
     let (root, daemon, ids) = world("tagedit", CoreMode::Simulated);

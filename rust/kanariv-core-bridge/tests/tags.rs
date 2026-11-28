@@ -1,16 +1,15 @@
-//! The bridge's `TagEditor` surface (plan §15.1): which formats the C++ writer accepts,
-//! what a write measures back, and the engine's release and reopen of a track whose file
-//! was rewritten under it.
+//! The bridge's surface under a tag write (plan §15.1): what a rewritten file measures back,
+//! and the engine's release and reopen of a track whose file was rewritten under it.
 //!
-//! These are the three things a daemon cannot do for itself: the extension list is the
-//! writer's, the re-registration numbers come from `TagLib` and the `FFmpeg` probe, and the
-//! suspend/resume pair is the only way to hand a playing track's file to a writer without
-//! the decoder holding it open.
+//! Writing the tags is Rust's own — `kanariv-tag` over `lofty` — so each test here pairs the
+//! halves the daemon pairs at runtime. What stays on this side is what the audio side owns:
+//! the BLAKE3 pass and the `FFmpeg` probe behind `reregisterTrackRow`, and the decoder's hold
+//! on a playing track's file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kanariv_core_bridge::{Code, CoreHost, PlaybackState, TagFields};
+use kanariv_core_bridge::{Code, CoreHost, PlaybackState, RowMeasure};
 
 /// A scratch directory this test owns, wiped first: a recycled pid would otherwise hand it
 /// the previous run's files.
@@ -52,30 +51,36 @@ fn write_silent_wav(path: &Path) {
     fs::write(path, bytes).expect("wav");
 }
 
-/// The eight writable fields, with the measured values a row would already carry.
-fn fields(path: &str, title: &str) -> TagFields {
-    TagFields {
+/// The row's measured half as the daemon hands it over: all zeros, so whatever comes back
+/// came from the file and not from the values that travelled with it.
+fn measure(path: &str) -> RowMeasure {
+    RowMeasure {
         path: path.to_string(),
-        title: title.to_string(),
-        artist: "kanariv".to_string(),
-        album: "bridge".to_string(),
-        album_artist: "kanariv".to_string(),
-        genre: "test".to_string(),
-        year: 2026,
-        track_number: 3,
-        disc_number: 1,
-        size: 0,
-        mtime: 0,
-        duration: 0.0,
-        sample_rate: 0,
-        channels: 0,
-        bitrate: 0,
-        fingerprint: [0; 32],
+        ..RowMeasure::default()
     }
 }
 
+/// The daemon's own half of the pipeline: `lofty` through `kanariv-tag`, with the fields the
+/// handler would have merged into its row.
+fn write_tags(path: &Path, title: &str) {
+    kanariv_tag::write(
+        path,
+        &kanariv_tag::Fields {
+            title,
+            artist: "kanariv",
+            album: "bridge",
+            album_artist: "kanariv",
+            genre: "test",
+            year: 2026,
+            track: 3,
+            disc: 1,
+        },
+    )
+    .expect("lofty writes a wav tag");
+}
+
 #[test]
-fn a_write_answers_with_the_row_the_service_would_have_persisted() {
+fn a_written_file_measures_back_the_row_the_service_would_have_persisted() {
     let root = scratch("write");
     let wav = root.join("one.wav");
     write_silent_wav(&wav);
@@ -83,64 +88,86 @@ fn a_write_answers_with_the_row_the_service_would_have_persisted() {
     let before = fs::metadata(&wav).expect("metadata").len();
 
     let host = CoreHost::create();
-    let first = host.write_tags(&fields(&path, "Rewritten")).expect("write");
+    write_tags(&wav, "Rewritten");
+    let first = host.probe_row(&measure(&path)).expect("probe");
     assert!(
         first.size > i64::try_from(before).expect("size"),
         "the tag chunk grew the file: {} over {before}",
         first.size
     );
-    assert!(first.fingerprint.iter().any(|&byte| byte != 0));
     assert_ne!(
         first.fingerprint, [0; 32],
         "the row was measured, not echoed"
     );
-    // What the probe reports for this file, from the file rather than the row it came with.
+    // What the probe reports for this file, read out of the file itself.
     assert!(first.duration > 0.9 && first.duration < 1.1, "{first:?}");
     assert_eq!(first.sample_rate, 8000);
     assert_eq!(first.channels, 1);
     assert_eq!(first.bitrate, 128_000);
     assert!(first.mtime > 0);
 
-    // The write is idempotent: TagLib replaces the frames it wrote, so a second call
-    // measures the same bytes it just measured.
-    let again = host
-        .write_tags(&fields(&path, "Rewritten"))
-        .expect("second write");
+    // Writing the same fields again changes nothing, so the probe agrees with itself.
+    write_tags(&wav, "Rewritten");
+    let again = host.probe_row(&measure(&path)).expect("second probe");
     assert_eq!(again.fingerprint, first.fingerprint);
     assert_eq!(again.size, first.size);
 }
 
+// The carried-through columns are compared exactly on purpose: the property under test is
+// that the probe returned the bytes it was handed, unrounded.
+#[allow(clippy::float_cmp)]
 #[test]
-fn an_unwritable_format_is_refused_and_left_alone() {
-    let root = scratch("refused");
+fn a_probe_keeps_what_the_file_cannot_tell() {
+    let root = scratch("notaudio");
     let decoy = root.join("one.txt");
     fs::write(&decoy, b"not audio").expect("write");
     let path = decoy.to_string_lossy().replace('\\', "/");
     let bytes = fs::read(&decoy).expect("read");
 
     let host = CoreHost::create();
-    // The gate the handler consults before it suspends anything, and the same list the
-    // writer enforces when it is called anyway.
-    assert!(!host.can_write_tags(&path));
-    let error = host
-        .write_tags(&fields(&path, "Nope"))
-        .expect_err("a text file has no tag to write");
-    assert_eq!(error.code, Code::InvalidArg);
+    // The fingerprint pass reads bytes, so it succeeds on anything; the metadata probe does
+    // not, and `reregisterTrackRow` treats that as best-effort — the columns it could not
+    // re-read are the ones it was handed. The stat is a different story: the file's own
+    // length and mtime replace what the row claimed.
+    let given = RowMeasure {
+        path: path.clone(),
+        size: 4242,
+        mtime: 1234,
+        duration: 3.5,
+        sample_rate: 44_100,
+        channels: 2,
+        bitrate: 320_000,
+        fingerprint: [7; 32],
+    };
+    let measured = host.probe_row(&given).expect("probe");
+    assert_eq!(measured.duration, 3.5);
+    assert_eq!(measured.sample_rate, 44_100);
+    assert_eq!(measured.channels, 2);
+    assert_eq!(measured.bitrate, 320_000);
+    assert_eq!(measured.size, 9, "the file's length, not the row's");
+    assert_ne!(measured.fingerprint, [7; 32], "re-hashed from the bytes");
     assert_eq!(
-        error.message,
-        "tag write not supported for this format: .txt"
+        fs::read(&decoy).expect("reread"),
+        bytes,
+        "a probe never writes"
     );
-    assert_eq!(fs::read(&decoy).expect("reread"), bytes);
+}
 
-    // Extension-only: the two entries the C++ list is documented on. `.tta` is absent
-    // because TagLib's TrueAudio class exposes no APE API, so a write there would be
-    // invisible to the reader that follows it.
-    assert!(host.can_write_tags(r"C:/x/a.flac"));
-    assert!(
-        host.can_write_tags(r"C:/x/A.MP3"),
-        "the list is case-folded"
+#[test]
+fn a_probe_of_a_missing_file_reports_the_cores_own_error() {
+    let root = scratch("missing");
+    let path = root.join("gone.flac").to_string_lossy().replace('\\', "/");
+
+    let host = CoreHost::create();
+    let error = host
+        .probe_row(&measure(&path))
+        .expect_err("there is nothing to fingerprint");
+    assert_eq!(
+        error.code,
+        Code::Io,
+        "the fingerprint pass reports a read failure"
     );
-    assert!(!host.can_write_tags(r"C:/x/a.tta"));
+    assert!(!error.message.is_empty());
 }
 
 #[test]
@@ -167,19 +194,18 @@ fn a_suspended_track_reopens_where_it_stopped() {
     assert_eq!(host.status().expect("status").state, PlaybackState::Paused);
     assert!(position >= 0.0);
 
-    let written = host
-        .write_tags(&fields(&path, "Mid-playback"))
-        .expect("write");
+    write_tags(&wav, "Mid-playback");
+    let measured = host.probe_row(&measure(&path)).expect("probe");
     let store = kanariv_db::Store::open(&db).expect("store");
     let mut row = store.get_track(track_id).expect("row");
     row.title = "Mid-playback".to_string();
-    row.size = written.size;
-    row.mtime = written.mtime;
-    row.duration = written.duration;
-    row.sample_rate = written.sample_rate;
-    row.channels = written.channels;
-    row.bitrate = written.bitrate;
-    row.fingerprint = written.fingerprint;
+    row.size = measured.size;
+    row.mtime = measured.mtime;
+    row.duration = measured.duration;
+    row.sample_rate = measured.sample_rate;
+    row.channels = measured.channels;
+    row.bitrate = measured.bitrate;
+    row.fingerprint = measured.fingerprint;
     store
         .update_track(&row)
         .expect("persist the re-registration");

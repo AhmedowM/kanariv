@@ -177,29 +177,15 @@ impl Core {
         self.transport(move |host| host.switch_queue(queue_id))
     }
 
-    /// `service::detail::canWriteFileTags`. `None` is no core, which is the tag family's
-    /// `Unsupported` answer; the format list belongs to the writer, so the daemon asks
-    /// rather than keeping a copy that could disagree with it.
-    pub(crate) fn can_write_tags(&self, path: &str) -> Option<bool> {
-        self.synced(|host| host.can_write_tags(path))
-    }
-
-    /// The tag write and the re-measurement of the file it just rewrote, which the daemon
-    /// persists as its own row update.
-    pub(crate) fn write_tags(
+    /// The re-measurement of a file the daemon rewrote with `kanariv-tag`: the BLAKE3
+    /// pass, the stat, and the `FFmpeg` probe behind `reregisterTrackRow`. `None` is no
+    /// core to ask, which is the tag family's `Unsupported` answer.
+    pub(crate) fn probe_row(
         &self,
         request: &crate::tags::Request,
     ) -> Option<Result<crate::tags::Measured, WireError>> {
-        let fields = kanariv_core_bridge::TagFields {
+        let measure = kanariv_core_bridge::RowMeasure {
             path: request.path.clone(),
-            title: request.title.clone(),
-            artist: request.artist.clone(),
-            album: request.album.clone(),
-            album_artist: request.album_artist.clone(),
-            genre: request.genre.clone(),
-            year: request.year,
-            track_number: request.track_number,
-            disc_number: request.disc_number,
             size: request.size,
             mtime: request.mtime,
             duration: request.duration,
@@ -209,7 +195,7 @@ impl Core {
             fingerprint: request.fingerprint,
         };
         self.synced(|host| {
-            host.write_tags(&fields)
+            host.probe_row(&measure)
                 .map(|measured| crate::tags::Measured {
                     size: measured.size,
                     mtime: measured.mtime,
@@ -390,11 +376,7 @@ impl Core {
         None
     }
 
-    pub(crate) fn can_write_tags(&self, _path: &str) -> Option<bool> {
-        None
-    }
-
-    pub(crate) fn write_tags(
+    pub(crate) fn probe_row(
         &self,
         _request: &crate::tags::Request,
     ) -> Option<Result<crate::tags::Measured, WireError>> {

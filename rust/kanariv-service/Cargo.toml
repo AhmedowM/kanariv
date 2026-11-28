@@ -19,6 +19,7 @@ kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
 kanariv-platform = { path = "../kanariv-platform" }
+kanariv-tag = { path = "../kanariv-tag" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 
 [[test]]

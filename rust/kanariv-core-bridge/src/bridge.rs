@@ -44,20 +44,13 @@ pub(crate) mod ffi {
         audio_thread_id: u64,
     }
 
-    /// A track row's writable half, as `service::detail::writeFileTags` reads it.
-    struct TagFields {
-        /// Absolute path, UTF-8; the file the writer opens.
+    /// A row's measured half, which is what the audio side is asked to re-read after the
+    /// daemon rewrote the file with `kanariv-tag`. No tag text crosses: writing tags is Rust.
+    struct RowMeasure {
+        /// Absolute path, UTF-8; the file the probe opens.
         path: String,
-        title: String,
-        artist: String,
-        album: String,
-        album_artist: String,
-        genre: String,
-        year: i32,
-        track_number: i32,
-        disc_number: i32,
-        /// The values a re-registration may leave alone, carried in so "not re-read"
-        /// means "still this" on both sides.
+        /// The values a probe may leave alone, carried in so "not re-read" means
+        /// "still this" on both sides.
         size: i64,
         mtime: i64,
         duration: f64,
@@ -67,11 +60,10 @@ pub(crate) mod ffi {
         fingerprint: Vec<u8>,
     }
 
-    /// A tag write's verdict with the row it re-measured: `code` 0 means the file is
-    /// written and `fingerprint`..`bitrate` are what the C++ would have persisted.
+    /// The probe's verdict with the row it re-measured: `code` 0 means
+    /// `fingerprint`..`bitrate` are what the C++ would have persisted.
     struct Reregistered {
-        /// Wire `kanariv::types::StatusCode` number; 0 means the write and the
-        /// re-measurement both answered.
+        /// Wire `kanariv::types::StatusCode` number; 0 means the probe answered.
         code: i32,
         message: String,
         size: i64,
@@ -170,12 +162,9 @@ pub(crate) mod ffi {
         /// Marks the calling thread realtime, so later entries are refused.
         fn forbid_current_thread(self: Pin<&mut CoreHost>);
 
-        /// `service::detail::canWriteFileTags`: the extension list the writer accepts.
-        fn can_write_tags(self: &CoreHost, path: &str) -> bool;
-
-        /// Writes a row's tags into its file, then re-measures it the way the C++
-        /// re-registration does, and hands the row back unpersisted.
-        fn write_tags(self: &CoreHost, fields: TagFields) -> Reregistered;
+        /// Re-reads a row's measured columns the way `reregisterTrackRow` does: the BLAKE3
+        /// fingerprint, the stat, and the `FFmpeg` probe. Writing the tags is Rust's job.
+        fn probe_row(self: &CoreHost, measure: RowMeasure) -> Reregistered;
 
         /// Releases the decoder's hold on the loaded track and reports where it was.
         fn suspend_current_track(self: Pin<&mut CoreHost>) -> SuspendPoint;

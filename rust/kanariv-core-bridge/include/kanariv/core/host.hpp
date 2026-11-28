@@ -37,7 +37,7 @@ namespace kanariv::core {
 // and a value return type may stay incomplete across a declaration.
 struct Outcome;
 struct HostStatus;
-struct TagFields;
+struct RowMeasure;
 struct Reregistered;
 struct SuspendPoint;
 
@@ -128,25 +128,18 @@ public:
     [[nodiscard]] Outcome name_control_thread(rust::Str name);
 
     /**
-     * @brief Whether TagLib can write tags into `path` (`service::detail::canWriteFileTags`).
-     * @details The extension list is the C++ authority, so the daemon asks rather
-     * than keeping a second copy that could drift from the writer it calls.
+     * @brief Re-measures a file the daemon just rewrote: fingerprint, size, mtime, and the
+     *        container's audio properties (`media::internal::computeFingerprint` plus
+     *        `media::extractMetadata`).
+     * @param measure The path and the values a field the probe cannot read keeps as it was.
+     * @details This is the audio side of a tag write, and it stays C++ for the same reason the
+     *          decoder does: the measurement is an FFmpeg probe and a BLAKE3 pass over the bytes.
+     *          The tag write itself is Rust (`kanariv-tag` over `lofty`), which is why the bridge
+     *          has no writer entry: the daemon writes the file, then asks here what it became.
+     *          A field the probe cannot read returns what it was given, as `reregisterTrackRow`
+     *          does in the service.
      */
-    [[nodiscard]] bool can_write_tags(rust::Str path) const;
-
-    /**
-     * @brief The bridge's `TagEditor` port: write a row's tags, then re-measure the file.
-     * @param fields The row's path and the fields the writer persists, plus the values a
-     *               re-registration may or may not replace.
-     * @details One call for the whole C++ sequence — `writeFileTags` then
-     *          `refreshRowFromDisk` — because the write error must short-circuit the
-     *          measurement exactly as it does in the service, and because a caller that
-     *          wrote first and measured second could observe a file another writer had
-     *          already changed again. The row comes back un-persisted: the daemon owns
-     *          its own store, and a field the C++ could not re-read keeps the value it
-     *          was given, which is what `reregisterTrackRow` leaves in its own row too.
-     */
-    [[nodiscard]] Reregistered write_tags(TagFields fields) const;
+    [[nodiscard]] Reregistered probe_row(RowMeasure measure) const;
 
     /**
      * @brief Releases the decoder's hold on the loaded track so its file can be rewritten

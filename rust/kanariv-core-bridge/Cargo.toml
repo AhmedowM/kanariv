@@ -18,6 +18,9 @@ cxx-build = "=1.0.205"
 # The seeded-queue test writes the database with the Rust store, so the engine
 # can be proven to read the same file the daemon serves.
 kanariv-db = { path = "../kanariv-db" }
+# The tag tests rewrite a file with the Rust writer, then ask the core what it became, which
+# is the pair the daemon actually runs; a hand-written tag chunk would not prove that.
+kanariv-tag = { path = "../kanariv-tag" }
 
 [lints]
 # Cargo refuses to inherit [workspace.lints] and override one key, so this crate

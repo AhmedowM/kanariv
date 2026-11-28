@@ -162,21 +162,15 @@ pub struct Status {
     pub audio_thread_id: u64,
 }
 
-/// A track row's writable half: the eight fields the C++ writer persists, plus the values
-/// a re-registration may leave alone, which it hands back unchanged when it has nothing
-/// newer. `service::detail::writeFileTags` and `reregisterTrackRow` decide both.
+/// A row's measured half: what the C++ probe is asked to re-read, and the values it keeps
+/// when the file tells it nothing. `reregisterTrackRow` decides both; the tag text is not
+/// part of it because writing tags is [`kanariv-tag`]'s job, not the core's.
+///
+/// [`kanariv-tag`]: ../kanariv_tag/index.html
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct TagFields {
+pub struct RowMeasure {
     /// Absolute path, UTF-8, as the daemon's store holds it.
     pub path: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub album_artist: String,
-    pub genre: String,
-    pub year: i32,
-    pub track_number: i32,
-    pub disc_number: i32,
     pub size: i64,
     pub mtime: i64,
     pub duration: f64,
@@ -460,40 +454,26 @@ impl CoreHost {
         self.inner.pin_mut().forbid_current_thread();
     }
 
-    /// Whether the C++ writer accepts this path's format (`canWriteFileTags`).
+    /// Re-measures a file the daemon rewrote: the BLAKE3 pass, the stat, and the `FFmpeg`
+    /// probe behind `reregisterTrackRow`.
     ///
-    /// The list is the C++'s, because a second copy here could drift from the writer
-    /// the daemon is about to call — and the refusal text names the format either way.
-    #[must_use]
-    pub fn can_write_tags(&self, path: &str) -> bool {
-        self.host().can_write_tags(path)
-    }
-
-    /// Writes a row's tags into its file and re-measures it, returning the row's new
-    /// technical values for the daemon to persist.
+    /// Returns the row's technical values as the C++ would have persisted them; the tag
+    /// text never crosses, since `kanariv-tag` owns writing it.
     ///
     /// # Errors
     ///
-    /// [`Code::InvalidArg`] for a format the writer refuses, [`Code::Io`] when `TagLib`
-    /// cannot open or save the file, and whatever the fingerprint pass reports.
-    pub fn write_tags(&self, fields: &TagFields) -> Result<Reregistered, BridgeError> {
-        let raw = self.host().write_tags(ffi::TagFields {
-            path: fields.path.clone(),
-            title: fields.title.clone(),
-            artist: fields.artist.clone(),
-            album: fields.album.clone(),
-            album_artist: fields.album_artist.clone(),
-            genre: fields.genre.clone(),
-            year: fields.year,
-            track_number: fields.track_number,
-            disc_number: fields.disc_number,
-            size: fields.size,
-            mtime: fields.mtime,
-            duration: fields.duration,
-            sample_rate: fields.sample_rate,
-            channels: fields.channels,
-            bitrate: fields.bitrate,
-            fingerprint: fields.fingerprint.to_vec(),
+    /// [`Code::Io`] when the file cannot be read, and whatever the fingerprint pass
+    /// reports — which, as in the service, is the only failure the probe propagates.
+    pub fn probe_row(&self, measure: &RowMeasure) -> Result<Reregistered, BridgeError> {
+        let raw = self.host().probe_row(ffi::RowMeasure {
+            path: measure.path.clone(),
+            size: measure.size,
+            mtime: measure.mtime,
+            duration: measure.duration,
+            sample_rate: measure.sample_rate,
+            channels: measure.channels,
+            bitrate: measure.bitrate,
+            fingerprint: measure.fingerprint.to_vec(),
         });
         check(raw.code, &raw.message)?;
         Ok(Reregistered {
@@ -525,8 +505,8 @@ impl CoreHost {
     /// Reopens a track after its file was rewritten, at `position`, restoring a pause.
     ///
     /// The row is read back through the host's own database, so the daemon persists
-    /// `write_tags`' answer before calling this. A track the listener moved away from
-    /// while suspended is a success, as it is in the C++.
+    /// [`CoreHost::probe_row`]'s answer before calling this. A track the listener moved
+    /// away from while suspended is a success, as it is in the C++.
     ///
     /// # Errors
     ///

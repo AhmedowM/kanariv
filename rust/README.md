@@ -25,16 +25,26 @@ that is four layers plus a pilot:
 6. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
    (schema, FTS5 search, queue positioning, playlists, history, bookmarks,
    lyrics), promoted during the DB phase.
-7. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
+8. `kanariv-tag` — the file tag writer over `lofty`, the `src/service/tag_writer.cpp`
+   half of `tag edit` and `tag batch`. Whole-row writes, so an empty field or a
+   non-positive number removes its item and a cleared title re-reads empty; the
+   container's `ID3v2`/Xiph/APE/MP4 keys come from `lofty`'s universal `ItemKey`s.
+   A WAV and an AIFF carry two tag chunks and `TagLib` writes them as a union, so a
+   write edits both -- an `ID3v2`-only write loses album artist and disc, which
+   `RIFF INFO` has no key for. `.wma`/`.asf` are refused: `lofty` 0.22 has no ASF type.
+9. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
    through. A Rust binary opens the daemon's database through
    `kanariv::db::Database`, attaches a real `kanariv::engine::Engine`, plays the
    queue that `kanariv-db` wrote, and reads the position clock back across the
-   boundary — the whole §15.1 shape, proven by thirteen tests.
+   boundary — the whole §15.1 shape, proven by fourteen tests.
    `kanariv-service` consumes it behind `--features core`: the nine transport
    commands, `bookmark goto`, volume, the queue settings (`shuffle`, `repeat`,
-   `switch`, and the permutation the playback listing orders by) and the tag writes
-   (`tag edit`, `tag batch`) then answer from the engine instead of the daemon's
-   mirror, which is what the same shape looks like from a client. It stays opt-in
+   `switch`, and the permutation the playback listing orders by) and the audio half of
+   a tag write (`tag edit`, `tag batch`) then answer from the engine instead of the
+   daemon's mirror, which is what the same shape looks like from a client. The tag
+   write itself is Rust -- `kanariv-tag` below -- and what crosses is the
+   re-measurement (BLAKE3 plus the `FFmpeg` probe) and the release/reopen of a track
+   whose file the engine is holding. It stays opt-in
    because the feature needs the release-CRT tree below, and every other gate runs
    without one.
 
@@ -81,6 +91,7 @@ rust/
     src/wire.rs       # kanariv-db rows to the wire's records
     tests/core.rs     # the daemon with a real engine behind the transport
   kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
+  kanariv-tag/        # the lofty tag writer (no FFI; pure Rust)
   kanariv-core-bridge/ # cxx control plane over the C++ core (facade + glue, static)
     src/bridge.rs             # the #[cxx::bridge]: HostStatus, Outcome, CoreHost
     src/lib.rs                # safe wrapper: Code, PlaybackState, CoreHost

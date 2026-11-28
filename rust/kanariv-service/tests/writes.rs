@@ -1011,7 +1011,9 @@ fn an_unported_command_says_which_phase_owns_it() {
                 field: "title".to_string(),
                 value: "x".to_string(),
             },
-            "tag writer",
+            // The writer is this daemon's own; what it cannot do without a core is measure
+            // the file it rewrote, which is the row's persisted half.
+            "file probe",
         ),
         (
             Command::BookmarkGoto { id: 1 },

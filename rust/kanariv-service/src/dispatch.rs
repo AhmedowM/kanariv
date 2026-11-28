@@ -306,20 +306,18 @@ impl Daemon {
         self.core.owns_state()
     }
 
-    /// Whether this daemon can write tags at all: the writer is C++ `TagLib`, so a daemon
-    /// with no core refuses the family instead of half-serving it from the database.
-    pub(crate) fn has_writer(&self) -> bool {
+    /// Whether this daemon can carry a tag write to its end. Writing the file is Rust's own
+    /// (`kanariv-tag`), but the re-measurement is an `FFmpeg` probe and a BLAKE3 pass, and a
+    /// playing track has to be released and reopened by the engine, so a daemon with no core
+    /// refuses the family instead of half-serving it from the database.
+    pub(crate) fn has_probe(&self) -> bool {
         self.core.owns_state()
     }
 
-    /// The tag surface, which is the C++ writer's: `None` means there is no core to ask,
-    /// which [`Daemon::has_writer`] rules out before a handler gets here.
-    pub(crate) fn tag_can_write(&self, path: &str) -> Option<bool> {
-        self.core.can_write_tags(path)
-    }
-
-    pub(crate) fn tag_write(&self, request: &crate::tags::Request) -> Option<crate::tags::Write> {
-        self.core.write_tags(request)
+    /// What the rewritten file measures back, which is the row the daemon persists. `None`
+    /// means there is no core to ask, which [`Daemon::has_probe`] rules out beforehand.
+    pub(crate) fn tag_probe(&self, request: &crate::tags::Request) -> Option<crate::tags::Write> {
+        self.core.probe_row(request)
     }
 
     /// Releases the file handles the engine holds on its loaded track, reporting the
