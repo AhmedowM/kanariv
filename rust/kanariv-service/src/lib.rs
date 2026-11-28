@@ -12,9 +12,10 @@
 //! reports, playlists, history, bookmarks, lyrics, `tag get` and `info` -- the
 //! engine-state sidecar, the queue mutations with the engine's queue state they
 //! drive, and, under `feature = "core"`, the transport commands answered by a real
-//! `kanariv::engine::Engine` attached through `kanariv-core-bridge`. Devices, the
-//! library scan/analyze, the tag writer and the media commands are still missing:
-//! with a database attached they answer `Unsupported`, and without one every command
+//! `kanariv::engine::Engine` attached through `kanariv-core-bridge`, the tag writes
+//! (`kanariv-tag` over `lofty`, with only the re-measurement crossing) and `library add`.
+//! Devices, the library scan and analyze, and direct-file playback are still missing: with a
+//! database attached they answer `Unsupported`, and without one every command
 //! outside `commandRunsWithoutDatabase` answers the same `State` error the C++ uses
 //! for a storage-less service.
 //!
@@ -31,6 +32,7 @@ mod core;
 pub mod dispatch;
 mod engine_state;
 mod log;
+mod media;
 mod playlists;
 mod queues;
 mod reads;

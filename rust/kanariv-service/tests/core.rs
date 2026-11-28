@@ -890,6 +890,163 @@ fn playlist_load_play_starts_the_loaded_queue() {
     assert_eq!(status.q_size, 1);
 }
 
+/// `Reply::Empty` carries no `PartialEq`, so the reply is matched rather than compared.
+fn is_empty(reply: &Reply) -> bool {
+    matches!(reply, Reply::Empty)
+}
+
+/// `handle(LibraryAdd)` of a file the library has never seen: the row's measured half comes
+/// from the core's probe -- the BLAKE3 fingerprint, the stat, the decoder's duration -- and its
+/// text half from `lofty`, which is the split the tag writes established.
+#[test]
+fn library_add_records_what_the_core_measured_and_lofty_read() {
+    let (root, daemon, _ids) = world("add", CoreMode::Simulated);
+    let file = root.join("fresh.wav");
+    write_silent_wav(&file, 2.0);
+    // The native spelling, so the reply proves the row is stored generic.
+    let native = file.to_string_lossy().into_owned();
+    let generic = native.replace('\\', "/");
+    assert!(is_empty(&ask(
+        &daemon,
+        &Command::LibraryAdd {
+            path: native.clone(),
+            recursive: false
+        }
+    )));
+
+    let store = Store::open(root.join("library.db")).expect("reopen");
+    let row = store.find_by_path(&generic).expect("added row");
+    assert_eq!(
+        row.size,
+        i64::try_from(fs::metadata(&file).expect("stat").len()).expect("size")
+    );
+    assert!(
+        row.mtime > 0,
+        "the stat's write time, not a clock the daemon made up"
+    );
+    assert!(near(row.duration, 2.0), "duration {}", row.duration);
+    assert_eq!((row.sample_rate, row.channels), (8000, 1));
+    assert_ne!(
+        row.fingerprint, [0_u8; 32],
+        "an added row carries a real fingerprint"
+    );
+    assert_eq!(row.title, "", "a silent WAV has no tag text to read");
+
+    // A second add of the same file is the row the library already had, not a failure.
+    assert!(is_empty(&ask(
+        &daemon,
+        &Command::LibraryAdd {
+            path: native,
+            recursive: false
+        }
+    )));
+    let again = Store::open(root.join("library.db")).expect("reopen again");
+    assert_eq!(
+        again.find_by_path(&generic).expect("still one row").id,
+        row.id
+    );
+}
+
+/// The three refusals `handle(LibraryAdd)` produces before it opens a file, in its order.
+#[test]
+fn library_add_refuses_before_it_probes() {
+    let (root, daemon, _ids) = world("add-refuse", CoreMode::Simulated);
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryAdd {
+            path: String::new(),
+            recursive: false,
+        },
+    );
+    assert_eq!(code, StatusCode::InvalidArg);
+    assert_eq!(message, "library add: missing path");
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryAdd {
+            path: (root.join("nowhere.wav")).to_string_lossy().into_owned(),
+            recursive: false,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert!(message.starts_with("path not found: "), "{message}");
+
+    // An extension the media layer does not take is `Unsupported` with the generic path, and
+    // it is refused before the probe runs: the C++ gates on `hasAudioExt` first.
+    let text = root.join("notes.txt");
+    fs::write(&text, b"not audio").expect("fixture");
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryAdd {
+            path: text.to_string_lossy().into_owned(),
+            recursive: false,
+        },
+    );
+    assert_eq!(code, StatusCode::Unsupported);
+    assert_eq!(
+        message,
+        format!(
+            "unsupported file type: {}",
+            text.to_string_lossy().replace('\\', "/")
+        )
+    );
+}
+
+/// A directory walk: audio files in and under it become rows, a non-audio file is skipped
+/// rather than ending the walk, and `recursive: false` stays at one level.
+#[test]
+fn library_add_walks_a_directory_the_way_the_iterator_does() {
+    let (root, daemon, _ids) = world("add-dir", CoreMode::Simulated);
+    let dir = root.join("music");
+    let deep = dir.join("deeper");
+    fs::create_dir_all(&deep).expect("dirs");
+    // Distinct lengths, because a fingerprint is content and size: two identical silent
+    // WAVs are the same track to the library, and the walk would dedupe one away.
+    write_silent_wav(&dir.join("one.wav"), 1.0);
+    fs::write(dir.join("notes.txt"), b"skipped").expect("fixture");
+    write_silent_wav(&deep.join("two.wav"), 2.0);
+
+    assert!(is_empty(&ask(
+        &daemon,
+        &Command::LibraryAdd {
+            path: dir.to_string_lossy().into_owned(),
+            recursive: true
+        }
+    )));
+    let store = Store::open(root.join("library.db")).expect("reopen");
+    let count = |name: &str| {
+        store
+            .find_by_path(&dir.join(name).to_string_lossy().replace('\\', "/"))
+            .is_ok()
+    };
+    assert!(
+        count("one.wav") && count("deeper/two.wav"),
+        "a recursive walk reaches both"
+    );
+    // The flat walk sees only the top level.
+    let dir2 = root.join("flat");
+    fs::create_dir_all(dir2.join("sub")).expect("dirs");
+    write_silent_wav(&dir2.join("a.wav"), 3.0);
+    write_silent_wav(&dir2.join("sub/b.wav"), 4.0);
+    assert!(is_empty(&ask(
+        &daemon,
+        &Command::LibraryAdd {
+            path: dir2.to_string_lossy().into_owned(),
+            recursive: false
+        }
+    )));
+    let store = Store::open(root.join("library.db")).expect("reopen again");
+    assert!(store
+        .find_by_path(&dir2.join("a.wav").to_string_lossy().replace('\\', "/"))
+        .is_ok());
+    assert!(
+        store
+            .find_by_path(&dir2.join("sub/b.wav").to_string_lossy().replace('\\', "/"))
+            .is_err(),
+        "a non-recursive walk does not descend"
+    );
+}
+
 #[cfg(windows)]
 fn test_endpoint(tag: &str) -> String {
     format!(r"\\.\pipe\kanariv-core-test-{tag}-{}", std::process::id())

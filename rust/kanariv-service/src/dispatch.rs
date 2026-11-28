@@ -606,15 +606,16 @@ impl Daemon {
                 ))
             }
             // Named rather than left to the fall-through, so a client can tell "this daemon does
-            // not do that yet" from a routing bug, and so `library add` -- which the C++ CLI sends
-            // on behalf of `playlist add <path>` -- says which phase owns it.
+            // not do that yet" from a routing bug.
             Command::LibraryScan { .. }
             | Command::LibraryAnalyze { .. }
-            | Command::LibraryAdd { .. }
             | Command::PlayFiles { .. } => Err(WireError::new(
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the media layer",
             )),
+            // `library add` is the media command whose file work is already Rust: the extension
+            // gate, the tag text and the row are local, and only the measurement crosses.
+            Command::LibraryAdd { .. } => crate::media::dispatch(self, command),
             // The tag writes reach the C++ writer through the bridge, and say so when the
             // daemon was started without one: there is no Rust mirror of TagLib to fall
             // back to, which is exactly what Phase E's `lofty` swap removes.

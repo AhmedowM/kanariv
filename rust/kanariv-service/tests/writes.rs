@@ -989,14 +989,18 @@ fn an_unknown_playlist_answers_the_databases_own_not_found() {
 /// only an unrouted command may report a fall-through.
 #[test]
 fn an_unported_command_says_which_phase_owns_it() {
-    let (_root, daemon, _store) = world("unported");
+    let (root, daemon, _store) = world("unported");
     for (command, phase) in [
         (
+            // A path that exists, because `library add` answers for a missing one before it
+            // asks for a core: the refusal a client should hear is the one about its path.
             Command::LibraryAdd {
-                path: "C:/a.flac".to_string(),
+                path: root.join("library.db").to_string_lossy().replace('\\', "/"),
                 recursive: false,
             },
-            "media layer",
+            // The add itself is this daemon's: extension gate, tag text and row are Rust.
+            // What it cannot do without a core is measure the file, same as the tag writes.
+            "file probe",
         ),
         (
             Command::LibraryScan {
