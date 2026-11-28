@@ -53,6 +53,7 @@ fn options(root: &Path, core: CoreMode) -> Options {
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
         core,
+        log_level: 2,
     }
 }
 
@@ -452,6 +453,7 @@ fn the_engine_owns_the_record_the_daemon_restarts_from() {
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
         core: CoreMode::Simulated,
+        log_level: 2,
     };
     let seed = Store::open(&db).expect("seed store");
     let file = root.join("track.wav");

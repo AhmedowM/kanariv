@@ -30,6 +30,7 @@ pub mod config;
 mod core;
 pub mod dispatch;
 mod engine_state;
+mod log;
 mod playlists;
 mod queues;
 mod reads;
@@ -73,6 +74,11 @@ pub struct Options {
     pub repeat_default: kanariv_ipc::model::RepeatMode,
     /// Whether the transport commands reach a real engine. See [`CoreMode`].
     pub core: CoreMode,
+    /// `cfg.base.logLevel`: the level the daemon's log file starts at. The C++ composes
+    /// it from the config file once at start, and `config set logLevel` is the one key
+    /// that also moves the running daemon's filter (`ConfigImport`/`ConfigReset` rewrite
+    /// the file only).
+    pub log_level: i32,
 }
 
 /// Where playback comes from.
@@ -124,16 +130,37 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     )
     .map_err(|err| io_wire("listen", err))?;
     write_pid(&daemon.options().pid_path)?;
+    // `Service::create` logs once the service exists, so a log reader can tell which
+    // process served a window. The version is the same string `status` reports.
+    daemon.log().info(&format!(
+        "daemon started version={} pid={} db={} socket={}",
+        daemon.options().version,
+        std::process::id(),
+        generic_path(&daemon.options().db_path),
+        daemon.options().socket_path
+    ));
 
     while !stop.load(Ordering::Acquire)
         && !daemon.state().shutdown_requested.load(Ordering::Acquire)
     {
         std::thread::sleep(RUN_POLL);
     }
+    daemon.log().info("daemon stopping");
     // Everything a racing starter observes must already be released by the time this
     // returns, which is why teardown runs here rather than in a destructor.
     teardown(daemon.options(), daemon.state(), server, &daemon);
     Ok(())
+}
+
+/// `std::filesystem::path::generic_string`: the C++ log line carries the forward-slashed
+/// db path, not the native one.
+fn generic_path(path: &Path) -> String {
+    let rendered = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        rendered.replace('\\', "/")
+    } else {
+        rendered
+    }
 }
 
 /// `Service::create`'s three gates, in order: the lock is the real one, then a live
@@ -241,6 +268,7 @@ mod tests {
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
             core: CoreMode::Off,
+            log_level: 2,
         }
     }
 
@@ -297,6 +325,7 @@ mod tests {
         let opts = options("status");
         let socket = opts.socket_path.clone();
         let pid_path = opts.pid_path.clone();
+        let db_path = opts.db_path.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let runner_stop = Arc::clone(&stop);
         let handle = std::thread::spawn(move || run(opts, None, &runner_stop));
@@ -334,6 +363,30 @@ mod tests {
         );
         assert!(!pid_path.exists(), "the pid file is removed on teardown");
         assert!(!stop.load(Ordering::Acquire));
+
+        // The lifecycle lines the C++ daemon writes beside its database: started once
+        // before it serves, stopping once after the loop, in `run`'s own order.
+        let log_text = fs::read_to_string(
+            db_path
+                .parent()
+                .expect("a db in a directory")
+                .join("kanariv.log"),
+        )
+        .expect("the daemon log beside the database");
+        let body = |line: &str| line.splitn(4, "] ").nth(3).unwrap_or(line).to_string();
+        let lines: Vec<String> = log_text.lines().map(body).collect();
+        assert_eq!(
+            lines,
+            vec![
+                format!(
+                    "daemon started version=2.0.0 pid={} db={} socket={}",
+                    std::process::id(),
+                    generic_path(&db_path),
+                    socket
+                ),
+                "daemon stopping".to_string()
+            ]
+        );
     }
 
     /// The storage-less gate: a command outside `commandRunsWithoutDatabase` gets the
@@ -380,6 +433,43 @@ mod tests {
             .expect("set");
         assert_eq!(value("theme"), "light");
         let _ = socket;
+    }
+
+    /// `handle(ConfigSet)` applies `logLevel` to the running logger, then confirms it at
+    /// the new level -- so raising past Info writes no confirmation and silences the
+    /// lifecycle lines after it, which is the difference the log-aware daemon gate found.
+    #[test]
+    fn config_set_log_level_applies_to_the_running_daemon() {
+        let opts = options("live-level");
+        let root = opts.db_path.parent().expect("root").to_path_buf();
+        let log_file = root.join("kanariv.log");
+        let _ = fs::remove_file(&log_file);
+        let daemon = Daemon::new(opts, None);
+        let body = |line: &str| line.splitn(4, "] ").nth(3).unwrap_or(line).to_string();
+        let messages = || -> Vec<String> {
+            fs::read_to_string(&log_file)
+                .expect("log file")
+                .lines()
+                .map(&body)
+                .collect()
+        };
+        let set = |value: &str| {
+            daemon
+                .dispatch(&Command::ConfigSet {
+                    key: "logLevel".to_string(),
+                    value: value.to_string(),
+                })
+                .expect("set level");
+        };
+        daemon.log().info("before");
+        set("warn");
+        assert_eq!(daemon.log().level(), log::Level::Warn);
+        daemon.log().info("muted");
+        set("error");
+        set("debug");
+        // Only the drop to Debug writes: the confirmation is an `info`, and at Warn
+        // and Error the filter has already moved above it.
+        assert_eq!(messages(), ["before", "log level set to Debug"]);
     }
 
     /// A `StatusWait` that times out still answers with a successful snapshot, which

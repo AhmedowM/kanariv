@@ -23,6 +23,7 @@ fn options(root: &std::path::Path) -> Options {
         version: "2.0.0".to_string(),
         repeat_default: kanariv_ipc::model::RepeatMode::Off,
         core: kanariv_service::CoreMode::Off,
+        log_level: 2,
     }
 }
 

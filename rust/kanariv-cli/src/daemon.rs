@@ -148,6 +148,7 @@ pub fn host(config: &Config) -> Outcome {
             _ => kanariv_ipc::model::RepeatMode::Off,
         },
         core: core_mode(),
+        log_level: config.log_level,
     };
     // Announce before the run blocks, so the line is visible while it started.
     println!(

@@ -53,6 +53,9 @@ pub struct Daemon {
     sidecar: StateStore,
     /// The C++ audio core, when this daemon was started with one. See `crate::core`.
     core: crate::core::Core,
+    /// `logger_`: the rotating `kanariv.log` beside the database, whose level
+    /// `config set logLevel` changes on the running daemon.
+    log: crate::log::Log,
     /// `lastVolSaveMs_`, so a volume drag persists at most once a second.
     last_volume_save: AtomicU64,
 }
@@ -69,14 +72,26 @@ impl Daemon {
             crate::engine_state::apply_loaded(&sidecar.load(), store, &mut playback);
         }
         let core = crate::core::Core::start(&options);
+        let log = crate::log::Log::for_db(
+            &options.db_path,
+            crate::log::Level::from_number(options.log_level),
+            false,
+        );
         Self {
             options,
             state: State::new(playback),
             store: Mutex::new(store),
             sidecar,
             core,
+            log,
             last_volume_save: AtomicU64::new(0),
         }
+    }
+
+    /// The daemon's log file, so a caller outside `run` can write the same lines.
+    #[must_use]
+    pub fn log(&self) -> &crate::log::Log {
+        &self.log
     }
 
     /// Adopts what the engine reports, so a reply built from the mirror is the
@@ -587,6 +602,7 @@ impl Daemon {
             }
             Command::ConfigSet { key, value } => {
                 let is_level = key == "logLevel" || key == "log_level";
+                let mut applied = None;
                 let stored = if is_level {
                     let Some(level) = config::log_level_value(value) else {
                         return Err(WireError::new(
@@ -596,11 +612,19 @@ impl Daemon {
                             ),
                         ));
                     };
+                    applied = Some(level);
                     level.to_string()
                 } else {
                     value.clone()
                 };
                 config::set(&self.config_target(), key, &stored)?;
+                // `logLevel` applies live, and the confirmation line is itself subject to
+                // the new filter -- at Warn an `info` no longer reaches the file.
+                if let Some(level) = applied {
+                    let level = crate::log::Level::from_number(level);
+                    self.log.set_level(level);
+                    self.log.info(&format!("log level set to {}", level.name()));
+                }
                 reply(&kanariv_ipc::Reply::ConfigValue(kanariv_ipc::ConfigValue {
                     key: key.clone(),
                     value: stored,
@@ -935,6 +959,7 @@ mod tests {
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
             core: CoreMode::Off,
+            log_level: 2,
         }
     }
 
