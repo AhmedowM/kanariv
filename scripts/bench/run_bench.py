@@ -703,16 +703,26 @@ def build_report(results: dict, host: dict, limits: dict) -> str:
     lines += [
         "## Startup",
         "",
-        "| Case | C++ median | Rust median | ratio | gate |",
-        "|---|---|---|---|---|",
+        "A daemon's readiness is a tail, not a point: the gate is on the median, but the number",
+        "that decides whether a client waits is the worst of the 30. Both columns are printed so",
+        "a lower median bought with a heavier tail is visible as such.",
+        "",
+        "| Case | C++ median | C++ p95 / max | Rust median | Rust p95 / max | ratio | gate |",
+        "|---|---|---|---|---|---|---|",
     ]
-    for label, left, right, gate in (
-        (f"CLI cold start ({dig(cpp, 'cold.n') or 0} runs)", cold_l, cold_r, "cli_cold_start"),
-        (f"Daemon readiness ({dig(cpp, 'ready.n') or 0} runs)", ready_l, ready_r, "daemon_readiness"),
+    for label, key, left, right, gate in (
+        (f"CLI cold start ({dig(cpp, 'cold.n') or 0} runs)", "cold", cold_l, cold_r, "cli_cold_start"),
+        (f"Daemon readiness ({dig(cpp, 'ready.n') or 0} runs)", "ready", ready_l, ready_r, "daemon_readiness"),
     ):
         value = ratio(left, right)
         mark = "-" if value is None else ("pass" if value <= THRESHOLDS[gate] else "OVER")
-        lines.append(f"| {label} | {fmt(left)} ms | {fmt(right)} ms | {fmt(value)}x | {mark} |")
+        lines.append(
+            f"| {label} | {fmt(left)} ms "
+            f"| {fmt(dig(cpp, key + '.p95'))} / {fmt(dig(cpp, key + '.max'))} "
+            f"| {fmt(right)} ms "
+            f"| {fmt(dig(rs, key + '.p95'))} / {fmt(dig(rs, key + '.max'))} "
+            f"| {fmt(value)}x | {mark} |"
+        )
     lines.append("")
 
     lines += [
@@ -738,8 +748,8 @@ def build_report(results: dict, host: dict, limits: dict) -> str:
         "Spread, not just the median: the Rust column's p99 and the worst single call are the",
         "numbers that show a lock or an allocation the C++ side does not have.",
         "",
-        "| Group | C++ p99 / max | Rust p99 / max | Rust accepted / refused |",
-        "|---|---|---|---|",
+        "| Group | C++ p99 / max | Rust p99 / max | C++ accepted / refused | Rust accepted / refused |",
+        "|---|---|---|---|---|",
     ]
     for group in GROUPS:
         left = dig(cpp, f"latency.{group}") or {}
@@ -747,9 +757,18 @@ def build_report(results: dict, host: dict, limits: dict) -> str:
         lines.append(
             f"| {group} | {fmt(left.get('p99'))} / {fmt(left.get('max'))} "
             f"| {fmt(right.get('p99'))} / {fmt(right.get('max'))} "
+            f"| {left.get('accepted', '-')} / {left.get('refused', '-')} "
             f"| {right.get('accepted', '-')} / {right.get('refused', '-')} |"
         )
-    lines.append("")
+    lines += [
+        "",
+        "A refusal is a reply too, so both counts are printed: a group whose ratio is measured",
+        "on work one side refused and the other accepted is not a latency comparison. The",
+        "transport refusals are 250 cycles minus the first one because the group pauses every",
+        "cycle and a second `Pause` on a paused track is an error the engine answers the same way",
+        "for both daemons -- the identical count is what the same engine behind both implies.",
+        "",
+    ]
 
     lines += ["## Batch throughput", "", "| Case | C++ | Rust | ratio |", "|---|---|---|---|"]
     for key in ("queue_add_500_ops_per_s", "playlist_load_500_ops_per_s"):
@@ -965,9 +984,23 @@ def main() -> int:
     )
     parser.add_argument("--out", default=None)
     parser.add_argument("--report", default=".dev/reports/rust-bench.md")
+    parser.add_argument(
+        "--render",
+        default=None,
+        help="a results-*.json to re-render the report from, measuring nothing",
+    )
     parser.add_argument("--root", default=None, help="scratch dir (default: a temp dir)")
     parser.add_argument("--keep", action="store_true", help="leave the corpus and roots behind")
     args = parser.parse_args()
+
+    # The report is a rendering of the JSON, so a wording fix must not cost a 30-minute rerun.
+    if args.render is not None:
+        saved = json.loads(Path(args.render).read_text(encoding="utf-8"))
+        report = (REPO / args.report).resolve()
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(build_report(saved["results"], saved["host"], saved["thresholds"]), encoding="utf-8")
+        print(f"report: {report}", flush=True)
+        return 0
 
     limits = QUICK if args.quick else FULL
     wanted = {name.strip() for name in args.metrics.split(",") if name.strip()}
