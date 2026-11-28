@@ -39,10 +39,14 @@ fn generic(path: &std::path::Path) -> String {
 fn root_for(tag: &str) -> std::path::PathBuf {
     static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
+    let root = std::env::temp_dir().join(format!(
         "kanariv-queues-{tag}-{}-{serial}",
         std::process::id()
-    ))
+    ));
+    // Windows recycles pids, so this name can already hold a previous run's
+    // database and engine record.
+    let _ = std::fs::remove_dir_all(&root);
+    root
 }
 
 fn sidecar(root: &std::path::Path) -> std::path::PathBuf {

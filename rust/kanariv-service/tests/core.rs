@@ -36,10 +36,14 @@ fn near(actual: f64, want: f64) -> bool {
 fn root_for(tag: &str) -> PathBuf {
     static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
+    let root = std::env::temp_dir().join(format!(
         "kanariv-core-{tag}-{}-{serial}",
         std::process::id()
-    ))
+    ));
+    // Windows recycles pids, so this name can already hold a previous run's
+    // database, engine record, or `.state.json`.
+    let _ = fs::remove_dir_all(&root);
+    root
 }
 
 fn options(root: &Path, core: CoreMode) -> Options {
