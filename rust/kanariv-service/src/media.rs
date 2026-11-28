@@ -71,15 +71,34 @@ fn library_add(daemon: &Daemon, path: &str, recursive: bool) -> Dispatch {
     Err(invalid(format!("not a file or directory: {path}")))
 }
 
-/// `addSingleFile`: extension gate, probe, tag text, then the row.
+/// `addSingleFile`: the extension gate, then the row.
+///
+/// The gate belongs to `library add` alone. `ensureLibraryTrack`, which is the same builder the
+/// `queue add`/`playlist add` path of a new file uses, has none: those branches reach here only
+/// after the caller has already decided the path names an audio file.
 fn add_file(daemon: &Daemon, generic_path: &str) -> Result<(), WireError> {
-    let path = Path::new(generic_path);
-    if !kanariv_media::has_audio_extension(path) {
+    if !kanariv_media::has_audio_extension(Path::new(generic_path)) {
         return Err(WireError::new(
             StatusCode::Unsupported,
             format!("unsupported file type: {generic_path}"),
         ));
     }
+    let guard = daemon.store()?;
+    let store = guard.as_ref().expect("store() rejects an absent database");
+    ensure_track(daemon, store, generic_path).map(|_| ())
+}
+
+/// `ensureLibraryTrack`: measure the file, read its tags, insert the row, and hand back what
+/// the library ended up with -- the new one, or the duplicate the insert refused for.
+///
+/// The returned row carries its id, which is what the queue path needs; `library add` discards
+/// it. The probe comes before the tag read because the C++ propagates its failure first, and a
+/// file the core cannot measure must not become a row.
+pub(crate) fn ensure_track(
+    daemon: &Daemon,
+    store: &kanariv_db::Store,
+    generic_path: &str,
+) -> Result<kanariv_db::TrackRow, WireError> {
     // The probe first, because the C++ propagates its failure before it builds a row.
     let measured = daemon
         .tag_probe(&Request {
@@ -90,9 +109,7 @@ fn add_file(daemon: &Daemon, generic_path: &str) -> Result<(), WireError> {
 
     // Tag text is lofty's, which is what Phase E's swap asked for: a row added by this daemon
     // reads its text from the same Rust writer that edits it later.
-    let tags = kanariv_tag::read(path).unwrap_or_default();
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let tags = kanariv_tag::read(Path::new(generic_path)).unwrap_or_default();
     let row = kanariv_db::TrackRow {
         path: generic_path.to_string(),
         fingerprint: measured.fingerprint,
@@ -113,16 +130,12 @@ fn add_file(daemon: &Daemon, generic_path: &str) -> Result<(), WireError> {
         ..Default::default()
     };
     match store.insert_track(&row) {
-        Ok(_) => Ok(()),
+        Ok(id) => Ok(kanariv_db::TrackRow { id, ..row }),
         // A duplicate is not a failure to the C++: it is the row the library already had.
-        Err(kanariv_db::DbError::AlreadyExists(_))
-            if store
-                .find_by_fingerprint(&row.fingerprint)
-                .or_else(|_| store.find_by_path(&row.path))
-                .is_ok() =>
-        {
-            Ok(())
-        }
+        Err(kanariv_db::DbError::AlreadyExists(_)) => store
+            .find_by_fingerprint(&row.fingerprint)
+            .or_else(|_| store.find_by_path(&row.path))
+            .map_err(crate::reads::db_error),
         Err(error) => Err(crate::reads::db_error(error)),
     }
 }
@@ -163,9 +176,9 @@ fn collect(dir: &Path, recursive: bool, depth: usize, files: &mut Vec<PathBuf>) 
     }
 }
 
-/// The stored spelling: `pathToUtf8` is `generic_u8string`, so a walked entry is recorded with
-/// forward slashes even on Windows, where `read_dir` yields backslashes.
-fn generic_of(path: &Path) -> String {
+/// The stored spelling: `pathToUtf8` is `generic_u8string`, so a row is recorded with forward
+/// slashes even on Windows, where `read_dir` yields backslashes and a client may pass either.
+pub(crate) fn generic_of(path: &Path) -> String {
     let rendered = path.to_string_lossy();
     if cfg!(windows) {
         rendered.replace('\\', "/")

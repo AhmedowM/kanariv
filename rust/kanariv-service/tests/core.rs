@@ -890,6 +890,53 @@ fn playlist_load_play_starts_the_loaded_queue() {
     assert_eq!(status.q_size, 1);
 }
 
+/// `ensureLibraryTrack`, which is what `queue add <path>` and `playlist add <path>` send for a
+/// file the library has never seen: the row is built, enqueued, and reported in one command.
+/// The same command on a core-less daemon refuses with the probe's name, which
+/// `a_path_already_in_the_library_adds_the_row_the_cpp_would_return` pins.
+#[test]
+fn with_a_core_a_new_file_joins_the_library_and_the_queue() {
+    let (root, daemon, ids) = world("queue-add", CoreMode::Simulated);
+    let file = root.join("unseen.wav");
+    // 4 seconds, because a fingerprint is content plus size: equal to a seeded track would
+    // dedupe onto that row and the command would report a duplicate rather than a new file.
+    write_silent_wav(&file, 4.0);
+    let generic = file.to_string_lossy().replace('\\', "/");
+    let Reply::QueueAddReport { items } = ask(
+        &daemon,
+        &Command::QueueAdd {
+            query: generic.clone(),
+            search: false,
+        },
+    ) else {
+        panic!("report");
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].status, "added", "{:?}", items[0].detail);
+    let track = items[0].track.as_ref().expect("the new row");
+    assert_eq!(
+        track.id,
+        ids.len() as i64 + 1,
+        "the next id in a fresh library"
+    );
+    assert_eq!(track.path, generic);
+    assert!(near(track.duration, 4.0), "duration {}", track.duration);
+    assert!(
+        !near(track.duration, TRACK_SECONDS),
+        "the report is the new file, not a seeded one"
+    );
+
+    // And it is queued, which is the point of the command.
+    let store = Store::open(root.join("library.db")).expect("reopen");
+    let queued: Vec<i64> = store
+        .queue_tracks(1)
+        .expect("queue")
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert!(queued.contains(&track.id), "queued ids: {queued:?}");
+}
+
 /// `Reply::Empty` carries no `PartialEq`, so the reply is matched rather than compared.
 fn is_empty(reply: &Reply) -> bool {
     matches!(reply, Reply::Empty)

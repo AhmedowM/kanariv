@@ -181,7 +181,7 @@ fn queue_add(daemon: &Daemon, query: &str, search: bool) -> Dispatch {
     let store = guard.as_ref().expect("store() rejects an absent database");
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
-    let resolved = resolve_add_query(store, query, search)?;
+    let resolved = resolve_add_query(daemon, store, query, search)?;
     let mut have = queued_ids(store, qid);
     let mut fresh: Vec<i64> = Vec::new();
     let mut items = Vec::with_capacity(resolved.len());
@@ -218,7 +218,7 @@ fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatc
     let mut fresh: Vec<i64> = Vec::new();
     let mut items: Vec<QueueAddItem> = Vec::new();
     for query in queries {
-        let resolved = match resolve_add_query(store, query, search) {
+        let resolved = match resolve_add_query(daemon, store, query, search) {
             Ok(rows) => rows,
             Err(err) => {
                 items.push(QueueAddItem {
@@ -651,7 +651,12 @@ pub(crate) fn enqueue_in_chunks(store: &Store, qid: i64, ids: &[i64]) -> Result<
 /// fingerprints the file, decodes its duration and reads its tags to make a row that does not
 /// exist yet. A path the library already knows resolves to the same row the C++ would end up
 /// returning, because that one looks the new row up by fingerprint and falls back to the path.
-fn resolve_add_query(store: &Store, query: &str, search: bool) -> Result<Vec<TrackRow>, WireError> {
+fn resolve_add_query(
+    daemon: &Daemon,
+    store: &Store,
+    query: &str,
+    search: bool,
+) -> Result<Vec<TrackRow>, WireError> {
     if search {
         let rows = store
             .search_tracks(query, ADD_SEARCH_LIMIT)
@@ -666,6 +671,8 @@ fn resolve_add_query(store: &Store, query: &str, search: bool) -> Result<Vec<Tra
     }
     let path = std::path::Path::new(query);
     let exists = path.try_exists().unwrap_or(false);
+    // The row is stored generic, so a query in native spelling still finds it.
+    let generic = crate::media::generic_of(path);
     if kanariv_media::has_audio_extension(path) {
         if !exists {
             return Err(WireError::new(
@@ -673,12 +680,18 @@ fn resolve_add_query(store: &Store, query: &str, search: bool) -> Result<Vec<Tra
                 format!("track not found: {query}"),
             ));
         }
-        return store.find_by_path(query).map(|row| vec![row]).map_err(|_| {
-            WireError::new(
+        // A path the library knows is the row it already had; one it does not is built here,
+        // which is `ensureLibraryTrack` and now the daemon's own work.
+        if let Ok(row) = store.find_by_path(&generic) {
+            return Ok(vec![row]);
+        }
+        if !daemon.has_probe() {
+            return Err(WireError::new(
                 StatusCode::Unsupported,
-                "not ported yet: queue add of a new file needs the media phase",
-            )
-        });
+                "not ported yet: this command needs the audio core's file probe",
+            ));
+        }
+        return crate::media::ensure_track(daemon, store, &generic).map(|row| vec![row]);
     }
     if let Some(id) = parse_id(trim_ascii(query)) {
         if id != 0 {
