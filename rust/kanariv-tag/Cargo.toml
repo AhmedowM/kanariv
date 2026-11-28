@@ -1,0 +1,12 @@
+[package]
+name = "kanariv-tag"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lofty = "0.22.2"
+
+[lints]
+workspace = true

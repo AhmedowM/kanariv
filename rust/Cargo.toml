@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kanariv-ipc", "kanariv-platform", "kanariv-db", "kanariv-media", "kanariv-service", "kanariv-cli", "kanariv-core-bridge"]
+members = ["kanariv-ipc", "kanariv-platform", "kanariv-db", "kanariv-media", "kanariv-service", "kanariv-cli", "kanariv-core-bridge", "kanariv-tag"]
 
 [workspace.package]
 version = "2.0.0"
