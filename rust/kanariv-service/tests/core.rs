@@ -644,6 +644,217 @@ fn listed(daemon: &Daemon, ids: &[i64]) -> Vec<i64> {
     rows.iter().map(|row| row.id).collect()
 }
 
+/// The tag writer is C++ `TagLib`, and the re-registration is the `FFmpeg` probe, so the
+/// proof of the bridge's tag surface is a row whose file bytes and measured columns moved
+/// together -- which no Rust-only daemon could do.
+#[test]
+fn a_tag_edit_writes_the_file_and_persists_what_it_measured() {
+    let (root, daemon, ids) = world("tagedit", CoreMode::Simulated);
+    let store = Store::open(root.join("library.db")).expect("probe");
+    let before = store.get_track(ids[0]).expect("row");
+
+    let Reply::Empty = ask(
+        &daemon,
+        &Command::TagEdit {
+            id: ids[0],
+            field: "title".to_string(),
+            value: "Rewritten".to_string(),
+        },
+    ) else {
+        panic!("tag edit answers empty, as the C++ does");
+    };
+
+    let after = store.get_track(ids[0]).expect("reread");
+    assert_eq!(after.title, "Rewritten", "the merged field persists");
+    assert!(
+        after.size > before.size,
+        "the tag chunk grew the file: {} over {}",
+        after.size,
+        before.size
+    );
+    assert_ne!(after.fingerprint, before.fingerprint, "it was re-hashed");
+    assert!(near(after.duration, TRACK_SECONDS), "{after:?}");
+    assert_eq!(after.sample_rate, 8000);
+    assert_eq!(after.channels, 1);
+
+    // Writing the same tags again is a no-op on the bytes, so the second measurement has
+    // to agree with the first. A writer that appended instead of replaced would not.
+    ask(
+        &daemon,
+        &Command::TagEdit {
+            id: ids[0],
+            field: "title".to_string(),
+            value: "Rewritten".to_string(),
+        },
+    );
+    let again = store.get_track(ids[0]).expect("third read");
+    assert_eq!(again.fingerprint, after.fingerprint);
+    assert_eq!(again.size, after.size);
+}
+
+/// The format gate runs before anything is released or written, and its text is the C++'s:
+/// `tag edit` names only the extension, and both file and row are left as they were.
+#[test]
+fn a_tag_edit_refuses_a_format_the_writer_does_not_take() {
+    let root = root_for("tagtxt");
+    let _ = fs::create_dir_all(&root);
+    let db = root.join("library.db");
+    let file = root.join("note.txt");
+    fs::write(&file, b"not audio at all").expect("txt");
+    let path = file.to_string_lossy().replace('\\', "/");
+    let id = {
+        let store = Store::open(&db).expect("store");
+        store
+            .insert_track(&TrackRow {
+                path,
+                title: "Note".to_string(),
+                duration: 1.0,
+                ..TrackRow::default()
+            })
+            .expect("seed")
+    };
+    let daemon = Daemon::new(
+        options(&root, CoreMode::Simulated),
+        Some(Store::open(&db).expect("daemon store")),
+    );
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::TagEdit {
+            id,
+            field: "title".to_string(),
+            value: "Nope".to_string(),
+        },
+    );
+    assert_eq!(code, StatusCode::InvalidArg);
+    assert_eq!(message, "tag write not supported for this format: .txt");
+    assert_eq!(
+        fs::read(&file).expect("reread"),
+        b"not audio at all",
+        "the file is untouched"
+    );
+    assert_eq!(
+        Store::open(&db)
+            .expect("probe")
+            .get_track(id)
+            .expect("row")
+            .title,
+        "Note",
+        "and so is the row: the file is the source of truth"
+    );
+}
+
+/// `tag batch` never throws: one bad entry is one line of the report, and the counts are
+/// the reply. The entry texts are the C++'s, path included in the format refusal.
+#[test]
+fn a_tag_batch_reports_every_entry_on_its_own() {
+    let (root, daemon, ids) = world("tagbatch", CoreMode::Simulated);
+    let Reply::TagBatchEditResult {
+        succeeded,
+        failed,
+        results,
+    } = ask(
+        &daemon,
+        &Command::TagBatchEdit {
+            dry_run: false,
+            entries: vec![
+                entry(Some(ids[0]), None, "artist", "Bob"),
+                entry(Some(ids[1]), None, "mood", "x"),
+                entry(None, Some("C:/nowhere.wav"), "title", "x"),
+                entry(None, None, "title", "x"),
+            ],
+        },
+    )
+    else {
+        panic!("tag batch answers with its own report");
+    };
+    assert_eq!((succeeded, failed), (1, 3));
+    assert_eq!(results[0].id, Some(ids[0]));
+    assert!(results[0].ok);
+    assert_eq!(results[1].error, "invalid field: mood");
+    assert_eq!(
+        results[2].error,
+        "track not found for path 'C:/nowhere.wav'"
+    );
+    assert_eq!(results[3].error, "no id or path specified");
+    assert_eq!(results[3].field, "title");
+
+    // A dry run validates exactly as far as it writes: the unknown field still fails, and
+    // a good entry is reported ok without touching the row.
+    let Reply::TagBatchEditResult {
+        succeeded,
+        failed,
+        results,
+    } = ask(
+        &daemon,
+        &Command::TagBatchEdit {
+            dry_run: true,
+            entries: vec![
+                entry(Some(ids[2]), None, "genre", "Ambient"),
+                entry(Some(ids[2]), None, "cover", "x"),
+            ],
+        },
+    )
+    else {
+        panic!("a dry run answers with its report too");
+    };
+    assert_eq!((succeeded, failed), (1, 1));
+    assert_eq!(results[1].error, "invalid field: cover");
+    assert_eq!(
+        Store::open(root.join("library.db"))
+            .expect("probe")
+            .get_track(ids[2])
+            .expect("row")
+            .genre,
+        "",
+        "a dry run writes nothing"
+    );
+}
+
+/// The dance the C++ handler exists for: a playing track's file is held by the decoder, so
+/// the write releases it, reopens it at the same position, and playback goes on.
+#[test]
+fn a_tag_edit_on_a_playing_track_leaves_it_playing() {
+    let (_root, daemon, ids) = world("tagplay", CoreMode::Simulated);
+    play(&daemon);
+    let before = status(&daemon);
+    assert_eq!(before.track_id, ids[0]);
+    assert_eq!(before.state, PlaybackState::Playing);
+
+    ask(
+        &daemon,
+        &Command::TagEdit {
+            id: ids[0],
+            field: "title".to_string(),
+            value: "While playing".to_string(),
+        },
+    );
+
+    let after = status(&daemon);
+    assert_eq!(after.state, PlaybackState::Playing, "it was never stopped");
+    assert_eq!(after.track_id, ids[0], "and never moved off the track");
+    assert!(
+        after.pos >= 0.0,
+        "the reopen landed inside the track: {}",
+        after.pos
+    );
+}
+
+/// One `TagBatchEdit` assignment, spelled out because the wire carries both selectors.
+fn entry(
+    id: Option<i64>,
+    path: Option<&str>,
+    field: &str,
+    value: &str,
+) -> kanariv_ipc::TagBatchEditEntry {
+    kanariv_ipc::TagBatchEditEntry {
+        id,
+        path: path.map(str::to_string),
+        field: field.to_string(),
+        value: value.to_string(),
+    }
+}
+
 /// `playlist load --play` is the engine's switch plus its start. The C++ answers it with an
 /// unclassified status -- `buildStatus`, not `statusAfterChange("started")` -- so that is
 /// what this asserts too, alongside the queue id the new playlist landed on.

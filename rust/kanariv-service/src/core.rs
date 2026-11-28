@@ -177,6 +177,68 @@ impl Core {
         self.transport(move |host| host.switch_queue(queue_id))
     }
 
+    /// `service::detail::canWriteFileTags`. `None` is no core, which is the tag family's
+    /// `Unsupported` answer; the format list belongs to the writer, so the daemon asks
+    /// rather than keeping a copy that could disagree with it.
+    pub(crate) fn can_write_tags(&self, path: &str) -> Option<bool> {
+        self.synced(|host| host.can_write_tags(path))
+    }
+
+    /// The tag write and the re-measurement of the file it just rewrote, which the daemon
+    /// persists as its own row update.
+    pub(crate) fn write_tags(
+        &self,
+        request: &crate::tags::Request,
+    ) -> Option<Result<crate::tags::Measured, WireError>> {
+        let fields = kanariv_core_bridge::TagFields {
+            path: request.path.clone(),
+            title: request.title.clone(),
+            artist: request.artist.clone(),
+            album: request.album.clone(),
+            album_artist: request.album_artist.clone(),
+            genre: request.genre.clone(),
+            year: request.year,
+            track_number: request.track_number,
+            disc_number: request.disc_number,
+            size: request.size,
+            mtime: request.mtime,
+            duration: request.duration,
+            sample_rate: request.sample_rate,
+            channels: request.channels,
+            bitrate: request.bitrate,
+            fingerprint: request.fingerprint,
+        };
+        self.synced(|host| {
+            host.write_tags(&fields)
+                .map(|measured| crate::tags::Measured {
+                    size: measured.size,
+                    mtime: measured.mtime,
+                    duration: measured.duration,
+                    sample_rate: measured.sample_rate,
+                    channels: measured.channels,
+                    bitrate: measured.bitrate,
+                    fingerprint: measured.fingerprint,
+                })
+                .map_err(wire)
+        })
+    }
+
+    /// Releases the decoder's hold on the track it is playing, reporting where it was.
+    pub(crate) fn suspend_current_track(&self) -> Option<Result<f64, WireError>> {
+        self.synced(|host| host.suspend_current_track().map_err(wire))
+    }
+
+    /// Reopens a track after its file was rewritten. Best-effort on the failure paths,
+    /// which is how the C++ treats it there too, so the answer is discarded.
+    pub(crate) fn resume_after_tag_write(
+        &self,
+        track_id: i64,
+        position: f64,
+        was_paused: bool,
+    ) -> Option<Call> {
+        self.transport(move |host| host.resume_after_tag_write(track_id, position, was_paused))
+    }
+
     /// Runs a call against an attached core that reports nothing back. A daemon whose
     /// attach failed has no permutation to keep in step, and its transport calls already
     /// say why.
@@ -325,6 +387,30 @@ impl Core {
     }
 
     pub(crate) fn switch_queue(&self, _queue_id: i64) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn can_write_tags(&self, _path: &str) -> Option<bool> {
+        None
+    }
+
+    pub(crate) fn write_tags(
+        &self,
+        _request: &crate::tags::Request,
+    ) -> Option<Result<crate::tags::Measured, WireError>> {
+        None
+    }
+
+    pub(crate) fn suspend_current_track(&self) -> Option<Result<f64, WireError>> {
+        None
+    }
+
+    pub(crate) fn resume_after_tag_write(
+        &self,
+        _track_id: i64,
+        _position: f64,
+        _was_paused: bool,
+    ) -> Option<Call> {
         None
     }
 

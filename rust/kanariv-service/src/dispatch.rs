@@ -306,6 +306,57 @@ impl Daemon {
         self.core.owns_state()
     }
 
+    /// Whether this daemon can write tags at all: the writer is C++ `TagLib`, so a daemon
+    /// with no core refuses the family instead of half-serving it from the database.
+    pub(crate) fn has_writer(&self) -> bool {
+        self.core.owns_state()
+    }
+
+    /// The tag surface, which is the C++ writer's: `None` means there is no core to ask,
+    /// which [`Daemon::has_writer`] rules out before a handler gets here.
+    pub(crate) fn tag_can_write(&self, path: &str) -> Option<bool> {
+        self.core.can_write_tags(path)
+    }
+
+    pub(crate) fn tag_write(&self, request: &crate::tags::Request) -> Option<crate::tags::Write> {
+        self.core.write_tags(request)
+    }
+
+    /// Releases the file handles the engine holds on its loaded track, reporting the
+    /// position to reopen at.
+    pub(crate) fn tag_suspend(&self) -> Option<Result<f64, WireError>> {
+        self.core.suspend_current_track()
+    }
+
+    /// Reopens a track after its file was rewritten. Its answer is discarded on the paths
+    /// that call it, which is the C++'s `(void)` on the same calls.
+    pub(crate) fn tag_resume(
+        &self,
+        track_id: i64,
+        position: f64,
+        was_paused: bool,
+    ) -> Option<crate::core::Call> {
+        self.core
+            .resume_after_tag_write(track_id, position, was_paused)
+    }
+
+    /// Whether the engine holds `id` right now, and where it would resume: the C++ handler
+    /// asks `state()` and `currentTrackId()` the same three questions.
+    pub(crate) fn holder(&self, id: i64) -> (bool, f64, bool) {
+        let Some(snapshot) = self.core.snapshot() else {
+            return (false, 0.0, false);
+        };
+        let loaded = matches!(
+            snapshot.state,
+            kanariv_ipc::model::PlaybackState::Playing | kanariv_ipc::model::PlaybackState::Paused
+        ) && snapshot.track_id == id;
+        (
+            loaded,
+            snapshot.position,
+            snapshot.state == kanariv_ipc::model::PlaybackState::Paused,
+        )
+    }
+
     fn pushed(&self, answer: Option<crate::core::Call>) -> Result<(), WireError> {
         applied(answer)?;
         self.sync_playback();
@@ -566,10 +617,12 @@ impl Daemon {
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the media layer",
             )),
-            Command::TagEdit { .. } | Command::TagBatchEdit { .. } => Err(WireError::new(
-                StatusCode::Unsupported,
-                "not ported yet: this command needs the tag writer",
-            )),
+            // The tag writes reach the C++ writer through the bridge, and say so when the
+            // daemon was started without one: there is no Rust mirror of TagLib to fall
+            // back to, which is exactly what Phase E's `lofty` swap removes.
+            Command::TagEdit { .. } | Command::TagBatchEdit { .. } => {
+                crate::tags::dispatch(self, command)
+            }
             Command::BookmarkGoto { id } => self.bookmark_goto(*id),
             // The catch-all stays even though every current variant is routed above: a command
             // added to the wire must show up as a fall-through rather than silently borrow one of

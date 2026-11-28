@@ -35,6 +35,7 @@ mod playlists;
 mod queues;
 mod reads;
 pub mod state;
+mod tags;
 pub mod wire;
 mod writes;
 

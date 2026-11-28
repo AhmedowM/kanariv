@@ -128,11 +128,16 @@ impl Log {
         Level::from_number(self.level.load(Ordering::Relaxed))
     }
 
-    /// Logs at `Info`, the only level the daemon writes today: the C++ service's
-    /// other lines come from the handler families that still answer `Unsupported`
-    /// here, and a quieter level gets added with whichever one ports.
+    /// Logs at `Info`, which is what a successful `tag edit` and the daemon's own
+    /// lifecycle lines use.
     pub fn info(&self, msg: &str) {
         self.write(Level::Info, msg);
+    }
+
+    /// Logs at `Warn`: the C++ service reports a refused tag write there, because the
+    /// file is left as it was and the caller's error already carries the reason.
+    pub fn warn(&self, msg: &str) {
+        self.write(Level::Warn, msg);
     }
 
     /// `Logger::enabled`: no callback means no logging, and so does the level.
