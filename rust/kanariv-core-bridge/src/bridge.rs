@@ -44,6 +44,54 @@ pub(crate) mod ffi {
         audio_thread_id: u64,
     }
 
+    /// A track row's writable half, as `service::detail::writeFileTags` reads it.
+    struct TagFields {
+        /// Absolute path, UTF-8; the file the writer opens.
+        path: String,
+        title: String,
+        artist: String,
+        album: String,
+        album_artist: String,
+        genre: String,
+        year: i32,
+        track_number: i32,
+        disc_number: i32,
+        /// The values a re-registration may leave alone, carried in so "not re-read"
+        /// means "still this" on both sides.
+        size: i64,
+        mtime: i64,
+        duration: f64,
+        sample_rate: u32,
+        channels: u32,
+        bitrate: i32,
+        fingerprint: Vec<u8>,
+    }
+
+    /// A tag write's verdict with the row it re-measured: `code` 0 means the file is
+    /// written and `fingerprint`..`bitrate` are what the C++ would have persisted.
+    struct Reregistered {
+        /// Wire `kanariv::types::StatusCode` number; 0 means the write and the
+        /// re-measurement both answered.
+        code: i32,
+        message: String,
+        size: i64,
+        mtime: i64,
+        duration: f64,
+        sample_rate: u32,
+        channels: u32,
+        bitrate: i32,
+        fingerprint: Vec<u8>,
+    }
+
+    /// The engine's release of a track, with the position it held when it let go.
+    struct SuspendPoint {
+        /// Wire `kanariv::types::StatusCode` number; 0 means the file handles are gone.
+        code: i32,
+        message: String,
+        /// Seconds into the track, read before the transport clock froze.
+        position: f64,
+    }
+
     unsafe extern "C++" {
         include!("kanariv/core/host.hpp");
 
@@ -121,5 +169,23 @@ pub(crate) mod ffi {
 
         /// Marks the calling thread realtime, so later entries are refused.
         fn forbid_current_thread(self: Pin<&mut CoreHost>);
+
+        /// `service::detail::canWriteFileTags`: the extension list the writer accepts.
+        fn can_write_tags(self: &CoreHost, path: &str) -> bool;
+
+        /// Writes a row's tags into its file, then re-measures it the way the C++
+        /// re-registration does, and hands the row back unpersisted.
+        fn write_tags(self: &CoreHost, fields: TagFields) -> Reregistered;
+
+        /// Releases the decoder's hold on the loaded track and reports where it was.
+        fn suspend_current_track(self: Pin<&mut CoreHost>) -> SuspendPoint;
+
+        /// Reopens a track after its file was rewritten, from the row the daemon stored.
+        fn resume_after_tag_write(
+            self: Pin<&mut CoreHost>,
+            track_id: i64,
+            position: f64,
+            was_paused: bool,
+        ) -> Outcome;
     }
 }

@@ -27,6 +27,14 @@ const WATCHED: &[&str] = &[
     "build.rs",
 ];
 
+/// C++ sources outside this crate that the facade calls into, named by the same
+/// path `CMake` compiles. `tag_writer.cpp` is service-local, and the service
+/// archive is deliberately not linked: it is the daemon this crate replaces.
+const REPO_SOURCES: &[&str] = &["src/service/tag_writer.cpp"];
+
+/// `TagLib`'s archive directory under the `CMake` build tree, and the static library name.
+const TAGLIB_ARCHIVE: (&str, &str) = ("_deps/taglib-build/taglib", "tag");
+
 /// `CMake` component archives the facade links, in dependency order.
 const CPP_LIBRARIES: &[&str] = &["engine", "db", "media", "player", "dsp", "utils"];
 
@@ -44,7 +52,14 @@ const VENDOR_LIBRARIES: &[&str] = &["blake3", "kissfft"];
 const FFMPEG_LIBRARIES: &[&str] = &["avformat", "avcodec", "avutil", "swresample"];
 
 /// Release-CRT trees, most specific first, then the Debug one it must not be.
+///
+/// The static tree wins because the bridge links the core into a Rust binary: a tree built
+/// `KANARIV_BUILD_SHARED=ON` hands `TagLib` and `blake3` as import libraries, so the daemon
+/// ends up needing their DLLs at run time. `build/release-clang-ninja-x64` is kept as the
+/// fallback for a machine that has only that one, and the cost shows up as the vendor
+/// imports in `kanariv-rs.exe`.
 const TREE_CANDIDATES: &[&str] = &[
+    "build/release-static-clang-ninja-x64",
     "build/release-clang-ninja-x64",
     "build/release-lto-clang-ninja-x64",
     "build/release",
@@ -94,6 +109,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flag_if_supported("-Wpedantic")
         // cxx names its generated symbols with '$', which clang warns about.
         .flag_if_supported("-Wno-dollar-in-identifier-extension");
+    for source in REPO_SOURCES {
+        println!(
+            "cargo:rerun-if-changed={}",
+            clean(&repo.join(source)).display()
+        );
+        build.file(clean(&repo.join(source)).display().to_string());
+    }
+    // TagLib, the way the service component sees it: every header directory of the
+    // pinned source (its includes are flat, `<apefile.h>`), and `TAGLIB_STATIC`
+    // because the amalgamation is linked rather than imported.
+    let taglib_src = build_dir.join("_deps").join("taglib-src");
+    if taglib_src.exists() {
+        build.define("TAGLIB_STATIC", None);
+        build.include(&taglib_src);
+        build.include(build_dir.join("_deps").join("taglib-build"));
+        for dir in header_dirs(&taglib_src) {
+            build.include(dir);
+        }
+    }
     if let Some(compiler) = cxx_compiler(&build_dir) {
         build.compiler(compiler);
     }
@@ -102,6 +136,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rustc-link-search=native={}", build_dir.display());
     for library in CPP_LIBRARIES {
         println!("cargo:rustc-link-lib=static={library}_static");
+    }
+    let (taglib_dir, taglib_lib) = TAGLIB_ARCHIVE;
+    if build_dir.join(taglib_dir).exists() {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            clean(&build_dir.join(taglib_dir)).display()
+        );
+        println!("cargo:rustc-link-lib=static={taglib_lib}");
     }
     for library in VENDOR_LIBRARIES {
         println!("cargo:rustc-link-lib=static={library}");
@@ -119,6 +161,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
     Ok(())
+}
+
+/// Every directory under `root` that holds a header, which is how `TagLib`'s flat
+/// includes resolve: `CMakeLists.txt` derives the same list by globbing its source.
+fn header_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut holds_headers = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "h") {
+                holds_headers = true;
+            }
+        }
+        if holds_headers {
+            dirs.push(clean(&dir));
+        }
+    }
+    dirs
 }
 
 /// The directories holding the `FFmpeg` imports the tree links against.

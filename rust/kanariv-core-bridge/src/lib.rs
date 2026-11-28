@@ -162,6 +162,42 @@ pub struct Status {
     pub audio_thread_id: u64,
 }
 
+/// A track row's writable half: the eight fields the C++ writer persists, plus the values
+/// a re-registration may leave alone, which it hands back unchanged when it has nothing
+/// newer. `service::detail::writeFileTags` and `reregisterTrackRow` decide both.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TagFields {
+    /// Absolute path, UTF-8, as the daemon's store holds it.
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    pub year: i32,
+    pub track_number: i32,
+    pub disc_number: i32,
+    pub size: i64,
+    pub mtime: i64,
+    pub duration: f64,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub bitrate: i32,
+    pub fingerprint: [u8; 32],
+}
+
+/// What the file measures once its tags are written — the row's re-registered half.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reregistered {
+    pub size: i64,
+    pub mtime: i64,
+    pub duration: f64,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub bitrate: i32,
+    pub fingerprint: [u8; 32],
+}
+
 /// Handle on the C++ core, owned by the daemon's control thread.
 ///
 /// Deliberately not `Debug`: the C++ type is opaque, so the only honest way to
@@ -423,6 +459,107 @@ impl CoreHost {
     pub fn forbid_current_thread(&mut self) {
         self.inner.pin_mut().forbid_current_thread();
     }
+
+    /// Whether the C++ writer accepts this path's format (`canWriteFileTags`).
+    ///
+    /// The list is the C++'s, because a second copy here could drift from the writer
+    /// the daemon is about to call — and the refusal text names the format either way.
+    #[must_use]
+    pub fn can_write_tags(&self, path: &str) -> bool {
+        self.host().can_write_tags(path)
+    }
+
+    /// Writes a row's tags into its file and re-measures it, returning the row's new
+    /// technical values for the daemon to persist.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::InvalidArg`] for a format the writer refuses, [`Code::Io`] when `TagLib`
+    /// cannot open or save the file, and whatever the fingerprint pass reports.
+    pub fn write_tags(&self, fields: &TagFields) -> Result<Reregistered, BridgeError> {
+        let raw = self.host().write_tags(ffi::TagFields {
+            path: fields.path.clone(),
+            title: fields.title.clone(),
+            artist: fields.artist.clone(),
+            album: fields.album.clone(),
+            album_artist: fields.album_artist.clone(),
+            genre: fields.genre.clone(),
+            year: fields.year,
+            track_number: fields.track_number,
+            disc_number: fields.disc_number,
+            size: fields.size,
+            mtime: fields.mtime,
+            duration: fields.duration,
+            sample_rate: fields.sample_rate,
+            channels: fields.channels,
+            bitrate: fields.bitrate,
+            fingerprint: fields.fingerprint.to_vec(),
+        });
+        check(raw.code, &raw.message)?;
+        Ok(Reregistered {
+            size: raw.size,
+            mtime: raw.mtime,
+            duration: raw.duration,
+            sample_rate: raw.sample_rate,
+            channels: raw.channels,
+            bitrate: raw.bitrate,
+            fingerprint: to_array(&raw.fingerprint),
+        })
+    }
+
+    /// Releases the decoder's hold on the loaded track so its file can be rewritten.
+    ///
+    /// Returns the position the engine held when it let go, which is what
+    /// [`CoreHost::resume_after_tag_write`] should return to.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::State`] with no track loaded or no engine attached, [`Code::Busy`] when
+    /// the queue lock refused, and any other code the engine reports.
+    pub fn suspend_current_track(&mut self) -> Result<f64, BridgeError> {
+        let point = self.inner.pin_mut().suspend_current_track();
+        check(point.code, &point.message)?;
+        Ok(point.position)
+    }
+
+    /// Reopens a track after its file was rewritten, at `position`, restoring a pause.
+    ///
+    /// The row is read back through the host's own database, so the daemon persists
+    /// `write_tags`' answer before calling this. A track the listener moved away from
+    /// while suspended is a success, as it is in the C++.
+    ///
+    /// # Errors
+    ///
+    /// Any code the core reports; see [`CoreHost::play`].
+    pub fn resume_after_tag_write(
+        &mut self,
+        track_id: i64,
+        position: f64,
+        was_paused: bool,
+    ) -> Verdict {
+        let outcome = self
+            .inner
+            .pin_mut()
+            .resume_after_tag_write(track_id, position, was_paused);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// The C++ host behind the handle, which `create` always built.
+    fn host(&self) -> &ffi::CoreHost {
+        self.inner
+            .as_ref()
+            .expect("create_host always returns a host")
+    }
+}
+
+/// A bridge `Vec` back into the array length the wire guarantees; a short one is a core
+/// that measured nothing, and zero-filling is what its row would have held.
+fn to_array(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0_u8; 32];
+    for (slot, byte) in out.iter_mut().zip(bytes) {
+        *slot = *byte;
+    }
+    out
 }
 
 fn check(code: i32, message: &str) -> Verdict {
