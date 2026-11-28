@@ -178,8 +178,11 @@ impl Listener {
                 match err {
                     ERROR_PIPE_CONNECTED => {}
                     // Broken or absent peers: drop the instance cleanly and
-                    // listen again on a fresh one.
-                    ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_PIPE_BUSY => {
+                    // listen again on a fresh one. `ERROR_NO_DATA` is the case
+                    // the C++ calls D-10: a client connected and vanished
+                    // before this call, so the instance reads as "being closed"
+                    // for as long as it is retried -- a live but deaf daemon.
+                    ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_PIPE_BUSY | 232 => {
                         if self.closed.load(Ordering::Acquire) {
                             return Err(crate::interrupted_error());
                         }

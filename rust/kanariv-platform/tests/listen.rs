@@ -124,3 +124,29 @@ fn a_polling_stream_distinguishes_idle_from_closed() {
     .expect_err("closed");
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
 }
+
+/// The C++ D-10 case, driven in a fixed order rather than by racing a live accept
+/// loop: with no acceptor running, a client opens the only listening instance and
+/// closes it without a word. `ConnectNamedPipe` then answers that handle with
+/// `ERROR_NO_DATA` for as long as it is retried, so a loop that merely sleeps and
+/// calls it again is a live but deaf daemon -- every later client gets
+/// `ERROR_PIPE_BUSY`, and the daemon never recovers on its own.
+#[test]
+fn a_vanished_client_leaves_the_listener_listening() {
+    let listener = Listener::bind(&endpoint("vanish")).expect("bind");
+    let path = listener.path().to_string();
+
+    drop(client(&path).expect("probe connects"));
+
+    let served = std::thread::spawn(move || {
+        let mut stream = listener.accept().expect("accept");
+        let mut request = [0_u8; 4];
+        stream.read_exact(&mut request).expect("read");
+        &request == b"ping"
+    });
+    // Long enough for the accept thread to hit the dead instance and replace it.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut client = client(&path).expect("a later client still gets in");
+    client.write_all(b"ping").expect("write");
+    assert!(served.join().expect("join"), "the exchange completes");
+}
