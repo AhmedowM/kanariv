@@ -64,8 +64,12 @@ fn options(root: &Path, core: CoreMode) -> Options {
 /// `writeSilentWav` from `tests/test_engine_gapless.cpp`: a real PCM16 file the decoder
 /// opens, so the engine's duration is its own measurement and not the row's claim.
 fn write_silent_wav(path: &Path, seconds: f64) {
+    let rate = 8000.0;
+    write_silent_wav_frames(path, (rate * seconds) as u32);
+}
+
+fn write_silent_wav_frames(path: &Path, frames: u32) {
     let rate: u32 = 8000;
-    let frames = (f64::from(rate) * seconds) as u32;
     let data = frames * 2;
     let mut file = fs::File::create(path).expect("wav");
     let put16 = |file: &mut fs::File, value: u16| {
@@ -192,6 +196,16 @@ fn a_core_capable_daemon_still_runs_without_a_core() {
     let (code, message) = fail(&daemon, &Command::DeviceList);
     assert_eq!(code, StatusCode::Unsupported);
     assert!(message.contains("core bridge"), "{message}");
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryScan {
+            path: Some(String::new()),
+            full_hash: false,
+        },
+    );
+    assert_eq!(code, StatusCode::Unsupported);
+    assert!(message.contains("file probe"), "{message}");
 }
 
 #[test]
@@ -1217,6 +1231,321 @@ fn library_add_walks_a_directory_the_way_the_iterator_does() {
             .is_err(),
         "a non-recursive walk does not descend"
     );
+}
+
+fn scan_reply(daemon: &Daemon, path: Option<String>, full_hash: bool) -> Reply {
+    ask(daemon, &Command::LibraryScan { path, full_hash })
+}
+
+fn scan_added(reply: &Reply) -> u64 {
+    let Reply::ScanReport { added } = reply else {
+        panic!("scan report");
+    };
+    *added
+}
+
+/// The unmatched-root fallback inserts real measured rows, skips unchanged files on a repeat,
+/// and reports a missing directory as an empty successful scan.
+#[test]
+fn library_scan_direct_inserts_and_repeats_without_duplicates() {
+    let (root, daemon, _ids) = world("scan-direct", CoreMode::Simulated);
+    let dir = root.join("direct");
+    fs::create_dir_all(dir.join("nested")).expect("scan dirs");
+    write_silent_wav(&dir.join("one.wav"), 1.0);
+    write_silent_wav(&dir.join("nested/two.wav"), 2.0);
+    fs::write(dir.join("notes.txt"), b"not audio").expect("fixture");
+    let native = dir.to_string_lossy().into_owned();
+
+    assert_eq!(
+        scan_added(&scan_reply(&daemon, Some(native.clone()), false)),
+        2
+    );
+    let store = Store::open(root.join("library.db")).expect("reopen");
+    let one = store
+        .find_by_path(&dir.join("one.wav").to_string_lossy().replace('\\', "/"))
+        .expect("top-level row");
+    assert!(near(one.duration, 1.0), "duration {}", one.duration);
+    assert_eq!((one.sample_rate, one.channels), (8000, 1));
+    assert_ne!(one.fingerprint, [0; 32]);
+    assert!(store
+        .find_by_path(
+            &dir.join("nested/two.wav")
+                .to_string_lossy()
+                .replace('\\', "/")
+        )
+        .is_ok());
+
+    assert_eq!(scan_added(&scan_reply(&daemon, Some(native), false)), 0);
+    assert_eq!(
+        Store::open(root.join("library.db"))
+            .expect("reopen again")
+            .count_tracks()
+            .expect("count"),
+        5,
+        "three seeded tracks plus the two scanned rows"
+    );
+
+    assert_eq!(
+        scan_added(&scan_reply(
+            &daemon,
+            Some(root.join("missing").to_string_lossy().into_owned()),
+            false,
+        )),
+        0
+    );
+}
+
+/// A configured root follows the upsert path: it preserves user-owned columns, remeasures a
+/// rewritten file, and advances the library's `last_scanned` marker even on a no-op scan.
+#[test]
+fn library_scan_configured_updates_the_existing_row_and_touches_the_library() {
+    let (root, daemon, _ids) = world("scan-configured", CoreMode::Simulated);
+    let dir = root.join("configured");
+    fs::create_dir_all(&dir).expect("scan dir");
+    let file = dir.join("one.wav");
+    write_silent_wav(&file, 1.0);
+    let native = dir.to_string_lossy().into_owned();
+    let generic = file.to_string_lossy().replace('\\', "/");
+    let scan = |full_hash| {
+        ask(
+            &daemon,
+            &Command::LibraryScan {
+                path: Some(native.clone()),
+                full_hash,
+            },
+        )
+    };
+
+    {
+        let store = Store::open(root.join("library.db")).expect("configure store");
+        store
+            .connection()
+            .execute(
+                "UPDATE libraries SET path=?, name=? WHERE id=1",
+                [native.replace('\\', "/"), "configured".to_string()],
+            )
+            .expect("configure root");
+    }
+    assert_eq!(scan_added(&scan(false)), 1, "configured insert");
+    assert_eq!(scan_added(&scan(false)), 0, "unchanged skip after probe");
+    let id = {
+        let store = Store::open(root.join("library.db")).expect("read inserted row");
+        let row = store.find_by_path(&generic).expect("scanned row");
+        store.set_rating(row.id, 5).expect("user-owned rating");
+        store
+            .connection()
+            .execute(
+                "UPDATE tracks SET play_count=7, date_added=99 WHERE id=?",
+                [row.id],
+            )
+            .expect("user-owned columns");
+        row.id
+    };
+
+    assert_eq!(scan_added(&scan(false)), 0, "after user-owned columns");
+    let old = fs::metadata(&file).expect("old stat");
+    write_silent_wav(&file, 2.0);
+    let fresh = fs::metadata(&file).expect("new stat");
+    assert_ne!(old.len(), fresh.len(), "the rewrite changed the file");
+    assert_eq!(scan_added(&scan(false)), 0, "unchanged row was updated");
+    let store = Store::open(root.join("library.db")).expect("read updated row");
+    let row = store.get_track(id).expect("same row");
+    assert!(near(row.duration, 2.0), "duration {}", row.duration);
+    assert_eq!(row.size, i64::try_from(fresh.len()).expect("size"));
+    assert_eq!(row.rating, 5);
+    assert_eq!(row.play_count, 7);
+    assert_eq!(row.date_added, 99);
+    let library = store
+        .list_libraries()
+        .expect("libraries")
+        .into_iter()
+        .find(|library| library.id == 1)
+        .expect("default library");
+    assert!(library.last_scanned >= 1_000_000_000_000);
+}
+
+/// The configured scanner flushes at 500 rows without losing the tail of a larger library.
+#[test]
+fn library_scan_flushes_five_hundred_row_batches() {
+    let (root, daemon, _ids) = world("scan-batches", CoreMode::Simulated);
+    let dir = root.join("batches");
+    fs::create_dir_all(&dir).expect("scan dir");
+    for index in 0..501_u32 {
+        write_silent_wav_frames(&dir.join(format!("{index:03}.wav")), 80 + index);
+    }
+    let native = dir.to_string_lossy().into_owned();
+    {
+        let store = Store::open(root.join("library.db")).expect("configure store");
+        store
+            .connection()
+            .execute(
+                "UPDATE libraries SET path=? WHERE id=1",
+                [native.replace('\\', "/")],
+            )
+            .expect("configure root");
+    }
+
+    assert_eq!(scan_added(&scan_reply(&daemon, Some(native), false)), 501);
+    assert_eq!(
+        Store::open(root.join("library.db"))
+            .expect("reopen")
+            .count_tracks()
+            .expect("count"),
+        504,
+        "three seeded tracks plus both scan batches"
+    );
+}
+
+/// A failed C++ metadata probe clears scan-owned fields while preserving user-owned columns.
+#[test]
+fn library_scan_clears_stale_tags_when_the_audio_probe_fails() {
+    let (root, daemon, _ids) = world("scan-metadata-failure", CoreMode::Simulated);
+    let dir = root.join("metadata-failure");
+    fs::create_dir_all(&dir).expect("scan dir");
+    let file = dir.join("broken.wav");
+    fs::write(&file, b"not audio").expect("broken audio fixture");
+    let native = dir.to_string_lossy().into_owned();
+    let generic = file.to_string_lossy().replace('\\', "/");
+    let id = {
+        let store = Store::open(root.join("library.db")).expect("seed store");
+        store
+            .connection()
+            .execute(
+                "UPDATE libraries SET path=? WHERE id=1",
+                [native.replace('\\', "/")],
+            )
+            .expect("configure root");
+        store
+            .insert_track(&TrackRow {
+                path: generic.clone(),
+                fingerprint: [0x5a; 32],
+                size: 1,
+                mtime: 1,
+                library_id: 1,
+                title: "Stale".to_string(),
+                artist: "Stale Artist".to_string(),
+                album: "Stale Album".to_string(),
+                album_artist: "Stale Group".to_string(),
+                genre: "Stale Genre".to_string(),
+                cover_art_path: "stale.jpg".to_string(),
+                duration: 9.0,
+                sample_rate: 44_100,
+                channels: 2,
+                bitrate: 320_000,
+                year: 1999,
+                track_num: 9,
+                disc_num: 4,
+                rating: 5,
+                play_count: 7,
+                ..TrackRow::default()
+            })
+            .expect("seed stale row")
+    };
+
+    assert_eq!(scan_added(&scan_reply(&daemon, Some(native), false)), 0);
+    let store = Store::open(root.join("library.db")).expect("read updated row");
+    let row = store.get_track(id).expect("same row");
+    assert_eq!(row.title, "");
+    assert_eq!(row.artist, "");
+    assert_eq!(row.album, "");
+    assert_eq!(row.album_artist, "");
+    assert_eq!(row.genre, "");
+    assert_eq!(row.cover_art_path, "");
+    assert_eq!(row.year, 0);
+    assert_eq!(row.track_num, 0);
+    assert_eq!(row.disc_num, 0);
+    assert!(row.duration.abs() < f64::EPSILON);
+    assert_eq!(row.sample_rate, 0);
+    assert_eq!(row.channels, 0);
+    assert_eq!(row.bitrate, 0);
+    assert_eq!(row.rating, 5);
+    assert_eq!(row.play_count, 7);
+}
+
+/// A missing configured root reports `NotFound`, while an unmatched root returns an empty
+/// successful report; both come from the C++ handler's two branches.
+#[test]
+fn library_scan_distinguishes_missing_configured_and_direct_roots() {
+    let (root, daemon, _ids) = world("scan-missing", CoreMode::Simulated);
+    let configured = root.join("configured-missing");
+    let native = configured.to_string_lossy().into_owned();
+    let store = Store::open(root.join("library.db")).expect("configure store");
+    store
+        .connection()
+        .execute(
+            "UPDATE libraries SET path=? WHERE id=1",
+            [native.replace('\\', "/")],
+        )
+        .expect("configure root");
+    drop(store);
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::LibraryScan {
+            path: Some(native),
+            full_hash: false,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert_eq!(message, "path not found");
+    assert_eq!(
+        scan_added(&scan_reply(
+            &daemon,
+            Some(root.join("direct-missing").to_string_lossy().into_owned()),
+            false,
+        )),
+        0
+    );
+}
+
+/// Full-file hashing must reach the shared C++ implementation rather than silently reusing
+/// the sampled head/tail fingerprint used by `library add`.
+#[test]
+fn library_scan_full_hash_records_the_full_file_digest() {
+    let (root, daemon, _ids) = world("scan-full", CoreMode::Simulated);
+    let dir = root.join("full");
+    fs::create_dir_all(&dir).expect("scan dir");
+    let file = dir.join("one.wav");
+    write_silent_wav(&file, 1.0);
+    let native = dir.to_string_lossy().into_owned();
+    assert_eq!(
+        scan_added(&scan_reply(&daemon, Some(native.clone()), false)),
+        1
+    );
+    let generic = file.to_string_lossy().replace('\\', "/");
+    let sampled = Store::open(root.join("library.db"))
+        .expect("reopen")
+        .find_by_path(&generic)
+        .expect("sampled row")
+        .fingerprint;
+
+    let host = kanariv_core_bridge::CoreHost::create();
+    let full = host
+        .probe_row(&kanariv_core_bridge::RowMeasure {
+            path: generic,
+            full_hash: true,
+            ..kanariv_core_bridge::RowMeasure::default()
+        })
+        .expect("full probe");
+    assert_ne!(sampled, full.fingerprint);
+
+    // A full scan of the same bytes skips the unchanged row, so compare a fresh direct root.
+    let second = root.join("full-second");
+    fs::create_dir_all(&second).expect("second scan dir");
+    fs::copy(&file, second.join("one.wav")).expect("copy fixture");
+    assert_eq!(
+        scan_added(&scan_reply(
+            &daemon,
+            Some(second.to_string_lossy().into_owned()),
+            true,
+        )),
+        1
+    );
+    let stored = Store::open(root.join("library.db"))
+        .expect("reopen again")
+        .find_by_path(&second.join("one.wav").to_string_lossy().replace('\\', "/"))
+        .expect("full row");
+    assert_eq!(stored.fingerprint, full.fingerprint);
 }
 
 #[cfg(windows)]

@@ -494,14 +494,15 @@ Reregistered CoreHost::probe_row(RowMeasure measure) const {
     const auto path = kanariv::utils::detail::pathFromUtf8(text);
     // The fingerprint failure is the only one the C++ propagates; the rest are best-effort,
     // which is why the caller's own numbers seed the answer and stay when a probe says nothing.
-    if (const auto fp = kanariv::media::internal::computeFingerprint(path); !fp) {
+    const auto fp = measure.full_hash ? kanariv::media::internal::computeFullFingerprint(path)
+                                      : kanariv::media::internal::computeFingerprint(path);
+    if (!fp) {
         refuse(out, std::to_underlying(fp.error().code), fp.error().message);
         return out;
-    } else {
-        out.code = k_code_ok;
-        for (const auto byte : *fp) {
-            out.fingerprint.push_back(byte);
-        }
+    }
+    out.code = k_code_ok;
+    for (const auto byte : *fp) {
+        out.fingerprint.push_back(byte);
     }
 
     out.size = measure.size;
@@ -521,7 +522,9 @@ Reregistered CoreHost::probe_row(RowMeasure measure) const {
     // `extractMetadata` takes the path as text, which is the shape the row carries it in
     // (`types::TrackRow::path` is a UTF-8 `std::string`); only the fingerprint and the stat
     // need a `std::filesystem::path`.
-    if (const auto meta = kanariv::media::extractMetadata(text); meta) {
+    const auto meta = kanariv::media::extractMetadata(text);
+    out.metadata_ok = meta.has_value();
+    if (meta) {
         if (meta->duration > 0) {
             out.duration = meta->duration;
         }

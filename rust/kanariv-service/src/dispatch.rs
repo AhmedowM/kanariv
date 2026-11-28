@@ -320,6 +320,12 @@ impl Daemon {
         self.core.probe_row(request)
     }
 
+    /// A scan measurement, including the full-file BLAKE3 mode. `None` means there is no
+    /// core to ask, which [`Daemon::has_probe`] rules out beforehand.
+    pub(crate) fn scan_probe(&self, path: &str, full_hash: bool) -> Option<crate::tags::Write> {
+        self.core.scan_probe(path, full_hash)
+    }
+
     /// Releases the file handles the engine holds on its loaded track, reporting the
     /// position to reopen at.
     pub(crate) fn tag_suspend(&self) -> Option<Result<f64, WireError>> {
@@ -601,15 +607,13 @@ impl Daemon {
             }
             // Named rather than left to the fall-through, so a client can tell "this daemon does
             // not do that yet" from a routing bug.
-            Command::LibraryScan { .. }
-            | Command::LibraryAnalyze { .. }
-            | Command::PlayFiles { .. } => Err(WireError::new(
+            Command::LibraryScan { .. } | Command::LibraryAdd { .. } => {
+                crate::media::dispatch(self, command)
+            }
+            Command::LibraryAnalyze { .. } | Command::PlayFiles { .. } => Err(WireError::new(
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the media layer",
             )),
-            // `library add` is the media command whose file work is already Rust: the extension
-            // gate, the tag text and the row are local, and only the measurement crosses.
-            Command::LibraryAdd { .. } => crate::media::dispatch(self, command),
             // The tag writes reach the C++ writer through the bridge, and say so when the
             // daemon was started without one: there is no Rust mirror of TagLib to fall
             // back to, which is exactly what Phase E's `lofty` swap removes.

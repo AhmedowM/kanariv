@@ -140,6 +140,10 @@ impl Log {
         self.write(Level::Warn, msg);
     }
 
+    pub fn error(&self, msg: &str) {
+        self.write(Level::Error, msg);
+    }
+
     /// `Logger::enabled`: no callback means no logging, and so does the level.
     fn write(&self, level: Level, msg: &str) {
         if level < self.level() {

@@ -186,6 +186,7 @@ impl Core {
     ) -> Option<Result<crate::tags::Measured, WireError>> {
         let measure = kanariv_core_bridge::RowMeasure {
             path: request.path.clone(),
+            full_hash: false,
             size: request.size,
             mtime: request.mtime,
             duration: request.duration,
@@ -194,9 +195,30 @@ impl Core {
             bitrate: request.bitrate,
             fingerprint: request.fingerprint,
         };
+        self.measure(&measure)
+    }
+
+    /// A scan measurement, with the same C++ probe selected for full or sampled hashing.
+    pub(crate) fn scan_probe(
+        &self,
+        path: &str,
+        full_hash: bool,
+    ) -> Option<Result<crate::tags::Measured, WireError>> {
+        self.measure(&kanariv_core_bridge::RowMeasure {
+            path: path.to_string(),
+            full_hash,
+            ..kanariv_core_bridge::RowMeasure::default()
+        })
+    }
+
+    fn measure(
+        &self,
+        measure: &kanariv_core_bridge::RowMeasure,
+    ) -> Option<Result<crate::tags::Measured, WireError>> {
         self.synced(|host| {
-            host.probe_row(&measure)
+            host.probe_row(measure)
                 .map(|measured| crate::tags::Measured {
+                    metadata_ok: measured.metadata_ok,
                     size: measured.size,
                     mtime: measured.mtime,
                     duration: measured.duration,
@@ -423,6 +445,14 @@ impl Core {
     pub(crate) fn probe_row(
         &self,
         _request: &crate::tags::Request,
+    ) -> Option<Result<crate::tags::Measured, WireError>> {
+        None
+    }
+
+    pub(crate) fn scan_probe(
+        &self,
+        _path: &str,
+        _full_hash: bool,
     ) -> Option<Result<crate::tags::Measured, WireError>> {
         None
     }

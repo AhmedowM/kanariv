@@ -1,12 +1,8 @@
-#include <blake3.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <fstream>
-#include <ios>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -30,31 +26,10 @@ using kanariv::utils::Error;
 using kanariv::utils::makeError;
 using kanariv::utils::StatusCode;
 
-/// Full-file BLAKE3: the `ScanMode::Full` counterpart of `computeFingerprint`.
-kanariv::utils::Expected<std::array<uint8_t, 32>>
-fullFileFingerprint(const std::filesystem::path& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
-        return std::unexpected{makeError(StatusCode::Io, "cannot open file for hashing")};
-    blake3_hasher hasher;
-    blake3_hasher_init(&hasher);
-    std::array<std::byte, 8192> buf{};
-    while (f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size())) ||
-           f.gcount())
-        blake3_hasher_update(&hasher, buf.data(), static_cast<size_t>(f.gcount()));
-    // A read error mid-file would hash a prefix and yield a digest that looks
-    // valid; report it instead of persisting a wrong fingerprint.
-    if (f.bad())
-        return std::unexpected{makeError(StatusCode::Io, "read error while hashing")};
-    std::array<uint8_t, 32> out{};
-    blake3_hasher_finalize(&hasher, out.data(), out.size());
-    return out;
-}
-
 FingerprintProvider defaultFingerprintProvider(ScanMode mode) {
     if (mode == ScanMode::Full)
         return
-            [](const std::filesystem::path& path, ScanMode) { return fullFileFingerprint(path); };
+            [](const std::filesystem::path& path, ScanMode) { return computeFullFingerprint(path); };
     return [](const std::filesystem::path& path, ScanMode) { return computeFingerprint(path); };
 }
 

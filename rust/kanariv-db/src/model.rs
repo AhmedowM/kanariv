@@ -162,6 +162,15 @@ pub struct Library {
     pub extensions: String,
 }
 
+/// Counters from one configured scan's persistence batches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanTotals {
+    pub scanned: u64,
+    pub added: u64,
+    pub updated: u64,
+    pub failed: u64,
+}
+
 /// Playback history entry, including the track snapshot produced by JOINs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoryEntry {

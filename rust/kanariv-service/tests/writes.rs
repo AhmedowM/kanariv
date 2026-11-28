@@ -1007,7 +1007,8 @@ fn an_unported_command_says_which_phase_owns_it() {
                 path: None,
                 full_hash: false,
             },
-            "media layer",
+            // The walk and rows are Rust's, but without the core it cannot measure files.
+            "file probe",
         ),
         (
             Command::TagEdit {

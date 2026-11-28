@@ -1,12 +1,13 @@
 # kanariv-rs (Rust rewrite, in progress)
 
 **Destination:** one Rust binary that owns everything except the realtime audio
-thread — CLI, daemon, IPC server and client, decode path, ring buffer, audio
-output, file tags and persistence. The C++ tree is the reference implementation
-every Rust layer is validated against, not a permanent partner.
+region — CLI, daemon, IPC server and client, file tags and persistence. Miniaudio,
+the FFmpeg decode paths, the SPSC ring and the realtime callback remain one C++
+region attached through `cxx`; the C++ tree remains the reference implementation
+for that region and for every parity gate.
 
-Work is sequenced from the edges inward so each step has a live oracle. Today
-that is four layers plus a pilot:
+Work is sequenced from the edges inward so each step has a live oracle. The
+workspace now has these layers:
 
 1. `kanariv-ipc` — a reusable, FFI-free codec and transport for the existing
    IPC wire. It models all 69 commands and all 28 result kinds key-for-key
@@ -17,36 +18,29 @@ that is four layers plus a pilot:
 3. `kanariv-cli` (binary `kanariv-rs`) — the Rust frontend at CLI parity with the
    C++ shell, and the host of the Rust daemon (`--daemon --foreground`).
 4. `kanariv-service` — the daemon: the single-instance rule, the lifecycle files,
-   and the dispatch subset that answers without a database or an audio device.
-5. `kanariv-media` — the `src/media` side that is not the audio thread yet: today
-   the audio-extension set both binaries must agree on, which decides what a scan
-   collects and whether a `queue add` argument is a file. Decode, ring and output
-   arrive here with the media phase.
-6. `kanariv-db` — a link-free reimplementation of the SQLite persistence layer
-   (schema, FTS5 search, queue positioning, playlists, history, bookmarks,
-   lyrics), promoted during the DB phase.
-8. `kanariv-tag` — the file tag writer over `lofty`, the `src/service/tag_writer.cpp`
-   half of `tag edit` and `tag batch`. Whole-row writes, so an empty field or a
-   non-positive number removes its item and a cleared title re-reads empty; the
-   container's `ID3v2`/Xiph/APE/MP4 keys come from `lofty`'s universal `ItemKey`s.
-   A WAV and an AIFF carry two tag chunks and `TagLib` writes them as a union, so a
-   write edits both -- an `ID3v2`-only write loses album artist and disc, which
-   `RIFF INFO` has no key for. `.wma`/`.asf` are refused: `lofty` 0.22 has no ASF type.
-9. `kanariv-core-bridge` — the `cxx` control plane the C++ audio core is attached
-   through. A Rust binary opens the daemon's database through
-   `kanariv::db::Database`, attaches a real `kanariv::engine::Engine`, plays the
-   queue that `kanariv-db` wrote, and reads the position clock back across the
-   boundary — the whole §15.1 shape, proven by fourteen tests.
-   `kanariv-service` consumes it behind `--features core`: the nine transport
-   commands, `bookmark goto`, volume, the queue settings (`shuffle`, `repeat`,
-   `switch`, and the permutation the playback listing orders by) and the audio half of
-   a tag write (`tag edit`, `tag batch`) then answer from the engine instead of the
-   daemon's mirror, which is what the same shape looks like from a client. The tag
-   write itself is Rust -- `kanariv-tag` below -- and what crosses is the
-   re-measurement (BLAKE3 plus the `FFmpeg` probe) and the release/reopen of a track
-   whose file the engine is holding. It stays opt-in
-   because the feature needs the release-CRT tree below, and every other gate runs
-   without one.
+   and 50 of 69 wire commands without a core, 67 with one attached.
+5. `kanariv-media` — the audio-extension contract shared by library add, queue
+   and playlist file resolution, and library scan.
+6. `kanariv-db` — the daemon's SQLite persistence layer (schema, FTS5 search,
+   queue positioning, playlists, history, bookmarks, lyrics and scan batches),
+   using bundled SQLite so the bridge and daemon share one engine.
+7. `kanariv-tag` — the file tag reader and writer over `lofty`, used by library
+   add/scan and the `src/service/tag_writer.cpp` half of `tag edit` and `tag batch`.
+   Whole-row writes, so an empty field or a non-positive number removes its item
+   and a cleared title re-reads empty; the container's `ID3v2`/Xiph/APE/MP4 keys
+   come from `lofty`'s universal `ItemKey`s. A WAV and an AIFF carry two tag chunks
+   and `TagLib` writes them as a union, so a write edits both — an `ID3v2`-only
+   write loses album artist and disc, which `RIFF INFO` has no key for.
+   `.wma`/`.asf` are refused: `lofty` 0.22 has no ASF type.
+8. `kanariv-core-bridge` — the `cxx` control plane for the C++ audio region. A
+   Rust binary opens the daemon's database through `kanariv::db::Database`,
+   attaches a real `kanariv::engine::Engine`, plays the queue that `kanariv-db`
+   wrote, and reads the position clock back across the boundary. Device
+   enumeration and the one-call output test, file measurement, full-file BLAKE3,
+   and track release/reopen also cross here; no call crosses the decode loop or
+   audio callback. `kanariv-service` consumes it behind `--features core`, which
+   raises daemon coverage to 67 of 69 commands. The feature stays opt-in because
+   it needs the release-CRT tree below, and every other gate runs without one.
 
 Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
 or audio thread: the isolation rule is that Rust enters the media path last, with a
@@ -57,7 +51,7 @@ the one built by default, and every Rust target is opt-in.
 
 ```
 rust/
-  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + core-bridge)
+  Cargo.toml          # workspace (ipc + platform + cli + service + media + db + tag + core-bridge)
   kanariv-ipc/        # wire codec, client and server transport (no CLI policy)
     src/frame.rs      # [u32 BE length][JSON], 16 MiB cap
     src/command.rs    # typed Command, exact C++ JSON, both directions
@@ -71,12 +65,12 @@ rust/
     src/unix.rs       # 0700 socket dir + socket, stale unlink, wake-on-close
     src/lib.rs        # Endpoint, Listener, Stream, deadline-aware transfers
   kanariv-cli/        # CLI, config discovery, daemon lifecycle
-  kanariv-db/         # experimental SQLite parity crate (not linked)
+  kanariv-db/         # the daemon's SQLite persistence layer
     src/schema.rs     # schema/pragmas/triggers, the C++ ladder's v10 end state
-    src/store.rs      # CRUD, 3-stage search, queue gaps, history, playlists
+    src/store.rs      # CRUD, 3-stage search, queue gaps, history, playlists, scan batches
     src/state_store.rs # the engine-state sidecar, byte for byte
     tests/schema_parity.rs  # compares SCHEMA against src/db/migration.cpp
-    tests/store.rs          # behavior tests (17 total across both files)
+    tests/store.rs          # behavior tests, including configured scan merges
   kanariv-service/    # the daemon: lifecycle, state, dispatch
     src/lib.rs        # run(): single-instance gate, pid/socket, teardown order
     src/state.rs      # Playback behind one lock, status_seq and its condvar
@@ -85,19 +79,23 @@ rust/
     src/queues.rs     # the queue mutations, and the engine's queue state with them
     src/writes.rs     # history, bookmarks, lyrics, rating, library remove, preview
     src/playlists.rs  # the playlist family, including the M3U/PLS/JSON import readers
+    src/media.rs      # library add and scan, including full-file hashing
+    src/tags.rs       # lofty reads and the audio-probe measurement shared by writes/scans
     src/engine_state.rs # loadState/saveStateLocked for the sidecar
     src/core.rs       # the attached engine, or the reason there is not one (feature `core`)
     src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
     src/wire.rs       # kanariv-db rows to the wire's records
     tests/core.rs     # the daemon with a real engine behind the transport
   kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
-  kanariv-tag/        # the lofty tag writer (no FFI; pure Rust)
-  kanariv-core-bridge/ # cxx control plane over the C++ core (facade + glue, static)
+  kanariv-tag/        # lofty tag reader/writer (no FFI; pure Rust)
+  kanariv-core-bridge/ # cxx control plane over the C++ audio region (facade + glue, static)
     src/bridge.rs             # the #[cxx::bridge]: HostStatus, Outcome, CoreHost
     src/lib.rs                # safe wrapper: Code, PlaybackState, CoreHost
     include/kanariv/core/host.hpp # the C++ facade, realtime-thread-guarded
     cpp/host.cpp              # its implementation, compiled by build.rs
     tests/handshake.rs        # what the Windows handshake must prove
+    tests/devices.rs          # enumeration, legacy index and output-test ownership
+    tests/tags.rs             # sampled/full fingerprints and probe verdicts
     build.rs                  # codegen + C++ compile, and the single-SQLite link rule
   CMakeLists.txt      # optional KANARIV_ENABLE_RUST_CLI / _RUST_DB
 ```
@@ -109,13 +107,13 @@ Implemented (parity with the C++ shell's slice):
 | Group | Commands |
 | --- | --- |
 | Lifecycle | `start [--foreground]`, `shutdown` |
-| Transport | `play`, `pause`, `resume`, `restart`, `stop`, `next`, `prev`, `seek`, direct play (`kanariv PATH... [--save]`) |
+| Transport | `play`, `pause`, `resume`, `restart`, `stop`, `next`, `prev`, `seek`, direct-play command parsing (daemon `play files` pending) |
 | Reporting | `status`, `status --watch` / `--follow`, `info`, `volume`, `version` |
 | Queue | `queue list`, `queue queues`, `queue tracks`, `queue switch`, `queue create`, `queue delete`, `queue clear`, `queue shuffle`, `queue repeat` |
 | Config | `config get`, `config set`, `config list`, `config export`, `config import`, `config reset` |
-| Device | `device list`, `device set`, `device test` |
+| Device | `device list`, `device set`, `device test` (core-backed) |
 | Playlist | `playlist list`, `playlist tracks`, `playlist create`, `playlist add`, `playlist load`, `playlist save`, `playlist delete`, `playlist rename`, `playlist export`, `playlist import` |
-| Library | `library scan`, `library analyze`, `library search`, `library stats`, `library add`, `library remove`, `library list`, `library favorites`, `library maintenance` |
+| Library | `library scan` (core-backed), `library search`, `library stats`, `library add` (core-backed), `library remove`, `library list`, `library favorites`, `library maintenance`; `library analyze` pending |
 | Tags | `tag edit`, `tag get` (record, single field, cover art to a file), `tag batch`, `track rate` |
 | History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
 | Lyrics | `lyrics set` (text or `--file`), `lyrics get` (record, `--out` to a file, `--live` streamed), `lyrics remove` |
@@ -125,12 +123,12 @@ Implemented (parity with the C++ shell's slice):
 player — `App::previewFile` opens a `player::Player` and blocks on it
 (`src/app/preview.cpp`), so the media phase owns it; the daemon's half, a bare
 acknowledgement, already answers. The command keeps working through the C++ binary until then.
-What the daemon phase no longer needs is transport work: `kanariv-ipc::server` is the listening
-half; what the daemon still lacks is device control (the bridge has no enumeration
-surface yet) and the media commands (`scan`, `analyze`, `add`). The
-playback commands, `bookmark goto` and the tag writes are answered by a real engine and the
-C++ writer once the daemon is built with `--features core`; without it they keep the
-`Unsupported` reply the phase boundary asks for.
+
+Daemon coverage is **50 of 69** commands in the plain build and **67 of 69** with
+`--features core` and `KANARIV_RUST_CORE=live|simulated`. Only `library analyze`
+and `play files` remain `Unsupported`. Device control, playback, `bookmark goto`,
+tag writes, `library add` and `library scan` need the attached core; without it
+they keep the phase-specific `Unsupported` reply rather than gaining a C++ dependency.
 
 ## Streams
 
@@ -208,11 +206,11 @@ exhaust RAM and fail with `memory allocation ... failed` or
 CARGO_BUILD_JOBS=2 cmake --build build/rust-cli-clang --target kanariv_rs_check
 ```
 
-## kanariv-db (experimental)
+## kanariv-db
 
-`kanariv-db` reimplements the persistence slice of `kanariv::db::Database`
-directly on rusqlite 0.42 with bundled SQLite (FTS5 enabled). It exists to
-measure whether a Rust DB is worth pursuing, not to ship.
+`kanariv-db` is the Rust daemon's persistence layer, implemented directly on
+rusqlite 0.42 with bundled SQLite (FTS5 enabled). It opens the same schema and
+file as the C++ daemon, so either daemon can read what the other wrote.
 
 Parity mechanisms:
 
@@ -225,19 +223,18 @@ Parity mechanisms:
   -> NULL, the three-stage search (exact MATCH -> prefix MATCH -> escaped
   LIKE with FTS errors tolerated), FTS trigger propagation on update/delete,
   queue gaps/midpoint insertion/renormalization, transactional batch rollback,
-  playlist reorder, history + play-count updates, bookmarks/lyrics upsert, and
-  cascade deletes.
+  playlist reorder, history + play-count updates, bookmarks/lyrics upsert,
+  cascade deletes, and configured scan's unchanged skip, metadata merge/clear,
+  fingerprint move and user-field preservation.
 
 Implemented surface: tracks (insert/update/get/lookup/delete/rating/dirty/
 list/search), queues and queue items (including batch enqueue and positioning),
-manual playlists, libraries, playback history and stats, bookmarks, and lyrics.
-
-Known gaps (intentionally untouched in this experiment): write batching, smart
-playlists, engine-state persistence, JSON import/export, and
-scanning/maintenance. The daemon does not link the crate, so the C++ layer
-remains authoritative. Because rusqlite 0.42 needs a newer compiler, the crate
-declares `rust-version = "1.89.0"` while the workspace MSRV stays 1.75 for the
-IPC/CLI crates.
+manual playlists, libraries, playback history and stats, bookmarks, lyrics, and
+500-row transactional scan batches. Engine-state persistence lives in
+`StateStore`; JSON import/export, smart playlists and maintenance remain outside
+this crate. Because rusqlite 0.42 needs a newer compiler, the crate declares
+`rust-version = "1.89.0"` while the workspace MSRV stays 1.85 for the
+IPC/CLI/service crates.
 
 The parity harness also caught a real defect in this crate: the FTS join used
 the unqualified shared SELECT list, so `title`/`artist` were ambiguous and

@@ -179,6 +179,8 @@ pub struct Status {
 pub struct RowMeasure {
     /// Absolute path, UTF-8, as the daemon's store holds it.
     pub path: String,
+    /// Hash the whole file rather than the sampled head/tail digest.
+    pub full_hash: bool,
     pub size: i64,
     pub mtime: i64,
     pub duration: f64,
@@ -191,6 +193,8 @@ pub struct RowMeasure {
 /// What the file measures once its tags are written — the row's re-registered half.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reregistered {
+    /// Whether the C++ `FFmpeg` metadata extraction succeeded.
+    pub metadata_ok: bool,
     pub size: i64,
     pub mtime: i64,
     pub duration: f64,
@@ -500,8 +504,9 @@ impl CoreHost {
     /// Re-measures a file the daemon rewrote: the BLAKE3 pass, the stat, and the `FFmpeg`
     /// probe behind `reregisterTrackRow`.
     ///
-    /// Returns the row's technical values as the C++ would have persisted them; the tag
-    /// text never crosses, since `kanariv-tag` owns writing it.
+    /// Returns the row's technical values as the C++ would have persisted them and whether
+    /// `FFmpeg` metadata extraction succeeded; the tag text never crosses, since `kanariv-tag`
+    /// owns writing it.
     ///
     /// # Errors
     ///
@@ -510,6 +515,7 @@ impl CoreHost {
     pub fn probe_row(&self, measure: &RowMeasure) -> Result<Reregistered, BridgeError> {
         let raw = self.host().probe_row(ffi::RowMeasure {
             path: measure.path.clone(),
+            full_hash: measure.full_hash,
             size: measure.size,
             mtime: measure.mtime,
             duration: measure.duration,
@@ -520,6 +526,7 @@ impl CoreHost {
         });
         check(raw.code, &raw.message)?;
         Ok(Reregistered {
+            metadata_ok: raw.metadata_ok,
             size: raw.size,
             mtime: raw.mtime,
             duration: raw.duration,

@@ -139,7 +139,8 @@ public:
      *          The tag write itself is Rust (`kanariv-tag` over `lofty`), which is why the bridge
      *          has no writer entry: the daemon writes the file, then asks here what it became.
      *          A field the probe cannot read returns what it was given, as `reregisterTrackRow`
-     *          does in the service.
+     *          does in the service. `metadata_ok` distinguishes that best-effort probe failure
+     *          from a successful extraction, which configured scans use to clear stale tags.
      */
     [[nodiscard]] Reregistered probe_row(RowMeasure measure) const;
 

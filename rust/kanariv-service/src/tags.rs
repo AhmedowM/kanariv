@@ -59,6 +59,8 @@ pub(crate) struct Request {
 /// What the rewritten file measured back, which is what the row becomes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Measured {
+    /// Whether the C++ audio probe succeeded; a failed scan probe clears stale tags.
+    pub metadata_ok: bool,
     pub size: i64,
     pub mtime: i64,
     pub duration: f64,

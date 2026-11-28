@@ -20,7 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::error::{DbError, Result};
 use crate::model::{
     Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
-    QueueItem, SourceRef, TopRow, TrackRow,
+    QueueItem, ScanTotals, SourceRef, TopRow, TrackRow,
 };
 use crate::schema::{INSERT_TRACK, SCHEMA, UPDATE_TRACK};
 
@@ -108,92 +108,12 @@ impl Store {
 
     /// Inserts a track and returns its row id.
     pub fn insert_track(&self, t: &TrackRow) -> Result<i64> {
-        let source = t.source.normalized(&t.path);
-        let date_added = (t.date_added != 0).then_some(t.date_added);
-        let stored = self.conn.execute(
-            INSERT_TRACK,
-            params![
-                &t.fingerprint[..],
-                t.path,
-                t.size,
-                t.mtime,
-                t.duration,
-                i64::from(t.sample_rate),
-                i64::from(t.channels),
-                i64::from(t.bitrate),
-                t.title,
-                t.artist,
-                t.album,
-                t.album_artist,
-                t.genre,
-                i64::from(t.year),
-                i64::from(t.track_num),
-                i64::from(t.disc_num),
-                t.cover_art_path,
-                i64::from(t.rating),
-                t.play_count,
-                t.last_played,
-                date_added,
-                t.last_scanned,
-                i64::from(t.dirty),
-                t.normalized_library_id(),
-                source.kind as i64,
-                source.key,
-                i64::from(source.available),
-                source.display_name,
-            ],
-        );
-        match stored {
-            Ok(_) => Ok(self.conn.last_insert_rowid()),
-            Err(err) if is_unique_violation(&err) => Err(DbError::AlreadyExists(err.to_string())),
-            Err(err) => Err(err.into()),
-        }
+        insert_track_in(&self.conn, t)
     }
 
     /// Updates all mutable columns of an existing track.
     pub fn update_track(&self, t: &TrackRow) -> Result<()> {
-        if t.id == 0 {
-            return Err(DbError::invalid_arg(String::new()));
-        }
-        let source = t.source.normalized(&t.path);
-        let changed = self.conn.execute(
-            UPDATE_TRACK,
-            params![
-                &t.fingerprint[..],
-                t.path,
-                t.size,
-                t.mtime,
-                t.duration,
-                i64::from(t.sample_rate),
-                i64::from(t.channels),
-                i64::from(t.bitrate),
-                t.title,
-                t.artist,
-                t.album,
-                t.album_artist,
-                t.genre,
-                i64::from(t.year),
-                i64::from(t.track_num),
-                i64::from(t.disc_num),
-                t.cover_art_path,
-                i64::from(t.rating),
-                t.play_count,
-                t.last_played,
-                t.date_added,
-                t.last_scanned,
-                i64::from(t.dirty),
-                t.normalized_library_id(),
-                source.kind as i64,
-                source.key,
-                i64::from(source.available),
-                source.display_name,
-                t.id,
-            ],
-        )?;
-        if changed == 0 {
-            return Err(DbError::not_found(format!("track {}", t.id)));
-        }
-        Ok(())
+        update_track_in(&self.conn, t)
     }
 
     /// Loads a track by id.
@@ -207,20 +127,13 @@ impl Store {
 
     /// Finds a track by filesystem path (first row, as the C++ lookup does).
     pub fn find_by_path(&self, path: &str) -> Result<TrackRow> {
-        self.one_track(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE path=?"),
-            [path],
-        )?
-        .ok_or_else(|| DbError::not_found(format!("path {path}")))
+        find_by_path_in(&self.conn, path)?.ok_or_else(|| DbError::not_found(format!("path {path}")))
     }
 
     /// Finds a track by its 32-byte content fingerprint.
     pub fn find_by_fingerprint(&self, fingerprint: &[u8; 32]) -> Result<TrackRow> {
-        self.one_track(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE fingerprint=?"),
-            [&fingerprint[..]],
-        )?
-        .ok_or_else(|| DbError::not_found("fingerprint"))
+        find_by_fingerprint_in(&self.conn, fingerprint)?
+            .ok_or_else(|| DbError::not_found("fingerprint"))
     }
 
     /// Finds a track by durable source identity.
@@ -863,6 +776,93 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Number of stored tracks, for the configured scan's global count delta.
+    pub fn count_tracks(&self) -> Result<u64> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    /// Applies one configured-scanner batch, preserving the C++ upsert rules.
+    pub fn apply_scan_batch(&self, tracks: &[TrackRow], library_id: i64) -> Result<ScanTotals> {
+        if tracks.is_empty() {
+            return Ok(ScanTotals::default());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut totals = ScanTotals::default();
+        for discovered in tracks {
+            totals.scanned += 1;
+            if discovered.fingerprint == [0; 32] {
+                totals.failed += 1;
+                continue;
+            }
+            let existing_path = find_by_path_in(&tx, &discovered.path).ok().flatten();
+            if existing_path
+                .as_ref()
+                .is_some_and(|row| row.size == discovered.size && row.mtime == discovered.mtime)
+            {
+                continue;
+            }
+            if let Some(mut updated) = find_by_fingerprint_in(&tx, &discovered.fingerprint)
+                .ok()
+                .flatten()
+            {
+                updated.path.clone_from(&discovered.path);
+                updated.size = discovered.size;
+                updated.mtime = discovered.mtime;
+                updated.library_id = library_id;
+                merge_scan_metadata(&mut updated, discovered);
+                if update_track_in(&tx, &updated).is_ok() {
+                    totals.updated += 1;
+                } else {
+                    totals.failed += 1;
+                }
+                if let Some(duplicate) = existing_path.as_ref().and_then(|row| {
+                    (row.id != updated.id && row.fingerprint == discovered.fingerprint)
+                        .then_some(row.id)
+                }) {
+                    let _ = delete_track_in(&tx, duplicate);
+                }
+            } else if let Some(mut updated) = existing_path {
+                updated.fingerprint = discovered.fingerprint;
+                updated.size = discovered.size;
+                updated.mtime = discovered.mtime;
+                updated.library_id = library_id;
+                merge_scan_metadata(&mut updated, discovered);
+                updated.dirty = false;
+                if update_track_in(&tx, &updated).is_ok() {
+                    totals.updated += 1;
+                } else {
+                    totals.failed += 1;
+                }
+            } else {
+                let mut inserted = discovered.clone();
+                inserted.library_id = library_id;
+                inserted.date_added = now_millis();
+                if insert_track_in(&tx, &inserted).is_ok() {
+                    totals.added += 1;
+                } else {
+                    totals.failed += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(totals)
+    }
+
+    /// Records a completed configured scan; the C++ treats this write as best-effort.
+    pub fn touch_library(&self, library_id: i64) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE libraries SET last_scanned=? WHERE id=?",
+            params![now_millis(), library_id],
+        )?;
+        if changed == 0 {
+            return Err(DbError::not_found(format!("library {library_id}")));
+        }
+        Ok(())
+    }
+
     // --------------------------------------------------------------- history
 
     /// Records a play: increments the counter and inserts a history row.
@@ -1239,6 +1239,192 @@ impl Store {
 }
 
 // ------------------------------------------------------------- helpers
+
+fn insert_track_in(conn: &Connection, t: &TrackRow) -> Result<i64> {
+    let source = t.source.normalized(&t.path);
+    let date_added = (t.date_added != 0).then_some(t.date_added);
+    let stored = conn.execute(
+        INSERT_TRACK,
+        params![
+            &t.fingerprint[..],
+            t.path,
+            t.size,
+            t.mtime,
+            t.duration,
+            i64::from(t.sample_rate),
+            i64::from(t.channels),
+            i64::from(t.bitrate),
+            t.title,
+            t.artist,
+            t.album,
+            t.album_artist,
+            t.genre,
+            i64::from(t.year),
+            i64::from(t.track_num),
+            i64::from(t.disc_num),
+            t.cover_art_path,
+            i64::from(t.rating),
+            t.play_count,
+            t.last_played,
+            date_added,
+            t.last_scanned,
+            i64::from(t.dirty),
+            t.normalized_library_id(),
+            source.kind as i64,
+            source.key,
+            i64::from(source.available),
+            source.display_name,
+        ],
+    );
+    match stored {
+        Ok(_) => Ok(conn.last_insert_rowid()),
+        Err(err) if is_unique_violation(&err) => Err(DbError::AlreadyExists(err.to_string())),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn update_track_in(conn: &Connection, t: &TrackRow) -> Result<()> {
+    if t.id == 0 {
+        return Err(DbError::invalid_arg(String::new()));
+    }
+    let source = t.source.normalized(&t.path);
+    let changed = conn.execute(
+        UPDATE_TRACK,
+        params![
+            &t.fingerprint[..],
+            t.path,
+            t.size,
+            t.mtime,
+            t.duration,
+            i64::from(t.sample_rate),
+            i64::from(t.channels),
+            i64::from(t.bitrate),
+            t.title,
+            t.artist,
+            t.album,
+            t.album_artist,
+            t.genre,
+            i64::from(t.year),
+            i64::from(t.track_num),
+            i64::from(t.disc_num),
+            t.cover_art_path,
+            i64::from(t.rating),
+            t.play_count,
+            t.last_played,
+            t.date_added,
+            t.last_scanned,
+            i64::from(t.dirty),
+            t.normalized_library_id(),
+            source.kind as i64,
+            source.key,
+            i64::from(source.available),
+            source.display_name,
+            t.id,
+        ],
+    )?;
+    if changed == 0 {
+        return Err(DbError::not_found(format!("track {}", t.id)));
+    }
+    Ok(())
+}
+
+fn find_by_path_in(conn: &Connection, path: &str) -> Result<Option<TrackRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE path=?"),
+            [path],
+            track_from_row,
+        )
+        .optional()?)
+}
+
+fn find_by_fingerprint_in(conn: &Connection, fingerprint: &[u8; 32]) -> Result<Option<TrackRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE fingerprint=?"),
+            [&fingerprint[..]],
+            track_from_row,
+        )
+        .optional()?)
+}
+
+fn delete_track_in(conn: &Connection, id: i64) -> Result<()> {
+    if id == 0 {
+        return Err(DbError::invalid_arg(String::new()));
+    }
+    let changed = conn.execute("DELETE FROM tracks WHERE id=?", [id])?;
+    if changed == 0 {
+        return Err(DbError::not_found(format!("track {id}")));
+    }
+    Ok(())
+}
+
+fn merge_scan_metadata(target: &mut TrackRow, discovered: &TrackRow) {
+    let has_metadata = !discovered.title.is_empty()
+        || !discovered.artist.is_empty()
+        || !discovered.album.is_empty()
+        || !discovered.album_artist.is_empty()
+        || !discovered.genre.is_empty()
+        || discovered.year != 0
+        || discovered.track_num != 0
+        || discovered.disc_num != 0
+        || discovered.duration > 0.0
+        || discovered.sample_rate != 0
+        || discovered.channels != 0
+        || discovered.bitrate != 0;
+    if !has_metadata {
+        target.title.clear();
+        target.artist.clear();
+        target.album.clear();
+        target.album_artist.clear();
+        target.genre.clear();
+        target.year = 0;
+        target.track_num = 0;
+        target.disc_num = 0;
+        target.cover_art_path.clear();
+        target.duration = 0.0;
+        target.sample_rate = 0;
+        target.channels = 0;
+        target.bitrate = 0;
+        return;
+    }
+    if !discovered.title.is_empty() {
+        target.title.clone_from(&discovered.title);
+    }
+    if !discovered.artist.is_empty() {
+        target.artist.clone_from(&discovered.artist);
+    }
+    if !discovered.album.is_empty() {
+        target.album.clone_from(&discovered.album);
+    }
+    if !discovered.album_artist.is_empty() {
+        target.album_artist.clone_from(&discovered.album_artist);
+    }
+    if !discovered.genre.is_empty() {
+        target.genre.clone_from(&discovered.genre);
+    }
+    if discovered.year != 0 {
+        target.year = discovered.year;
+    }
+    if discovered.track_num != 0 {
+        target.track_num = discovered.track_num;
+    }
+    if discovered.disc_num != 0 {
+        target.disc_num = discovered.disc_num;
+    }
+    if discovered.duration > 0.0 {
+        target.duration = discovered.duration;
+    }
+    if discovered.sample_rate != 0 {
+        target.sample_rate = discovered.sample_rate;
+    }
+    if discovered.channels != 0 {
+        target.channels = discovered.channels;
+    }
+    if discovered.bitrate != 0 {
+        target.bitrate = discovered.bitrate;
+    }
+}
 
 /// `top_*` row: name, how many tracks carry it, and their summed plays.
 fn top_row_from_row(row: &Row<'_>) -> rusqlite::Result<TopRow> {

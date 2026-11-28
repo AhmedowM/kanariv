@@ -64,6 +64,8 @@ pub(crate) mod ffi {
     struct RowMeasure {
         /// Absolute path, UTF-8; the file the probe opens.
         path: String,
+        /// Scan's full-file BLAKE3 instead of the sampled fingerprint used by tag writes.
+        full_hash: bool,
         /// The values a probe may leave alone, carried in so "not re-read" means
         /// "still this" on both sides.
         size: i64,
@@ -81,6 +83,8 @@ pub(crate) mod ffi {
         /// Wire `kanariv::types::StatusCode` number; 0 means the probe answered.
         code: i32,
         message: String,
+        /// Whether `FFmpeg` extracted usable audio metadata; false clears scan-owned tags.
+        metadata_ok: bool,
         size: i64,
         mtime: i64,
         duration: f64,

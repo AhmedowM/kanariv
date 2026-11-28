@@ -18,7 +18,6 @@
  * LE32(version=1))`. Fast for large files; stable across metadata-only changes because only audio
  * bytes are hashed (but file-size is mixed in to avoid collisions on truncated files).
  * - Full (used when `kanariv::media::ScanMode::Full`): hashes the entire file sequentially.
- * See `kanariv/media/scan.hpp` for the full-file path.
  */
 
 namespace kanariv::media::internal {
@@ -70,5 +69,9 @@ inline constexpr size_t sample = 64uz * 1024uz;
  */
 KANARIV_API kanariv::utils::Expected<std::array<uint8_t, 32>>
 computeFingerprint(const std::filesystem::path& path);
+
+/// Computes a full-file BLAKE3 fingerprint, without the sampled digest's size/version trailer.
+KANARIV_API kanariv::utils::Expected<std::array<uint8_t, 32>>
+computeFullFingerprint(const std::filesystem::path& path);
 
 } // namespace kanariv::media::internal

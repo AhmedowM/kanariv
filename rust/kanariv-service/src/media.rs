@@ -1,30 +1,337 @@
-//! The media commands: `library add`.
+//! The media commands: `library add` and `library scan`.
 //!
-//! `dispatch_library.cpp`'s `handle(LibraryAdd)`, with the same split the tag writes ended
-//! with: the file is *read* here — extension gate in `kanariv-media`, tag text in
-//! `kanariv-tag` over `lofty` — and only the measurement the audio side owns crosses the
-//! bridge. [`kanariv_core_bridge`] is not imported directly: the daemon's `tag_probe` is the
-//! same `probe_row` call, and it already turns the C++'s code and message into a `WireError`.
+//! `dispatch_library.cpp`'s two file-discovery handlers, with the same split the tag writes
+//! ended with: Rust owns the walk, tag text and rows, while the C++ probe owns the fingerprint,
+//! stat and `FFmpeg` audio columns. [`kanariv_core_bridge`] is not imported directly: the daemon's
+//! probe methods are the same `probe_row` call, and already turn its code into a `WireError`.
 //!
-//! The order is the C++'s. A row is inserted with the fingerprint the probe returned, so a
-//! file the probe refused never becomes a row; a directory walk ignores a per-file failure
-//! because the C++ counts only successes and answers `Empty` either way.
-//!
-//! Without an attached core the whole family answers `Unsupported`, as the tag writes do: the
-//! extension gate and the tag text would be real, but the fingerprint, the size, the mtime and
-//! the probe-derived audio columns would be invented, and `library add` exists to record them.
+//! A configured scan uses the C++ scanner's deduplication, metadata merge and 500-row batches;
+//! an unmatched root uses its insert-only fallback. Without an attached core both answer
+//! `Unsupported`, because neither can produce a fingerprint the audio side actually measured.
 
+use std::fs::ReadDir;
 use std::path::{Path, PathBuf};
 
-use kanariv_ipc::{Command, Dispatch, StatusCode, WireError};
+use kanariv_ipc::{Command, Dispatch, Reply, StatusCode, WireError};
 
 use crate::dispatch::{reply, Daemon};
+use crate::reads::db_error;
 use crate::tags::Request;
 
 pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
     match command {
         Command::LibraryAdd { path, recursive } => library_add(daemon, path, *recursive),
+        Command::LibraryScan { path, full_hash } => {
+            library_scan(daemon, path.as_deref(), *full_hash)
+        }
         other => unreachable!("media::dispatch got an unowned command: {other:?}"),
+    }
+}
+
+/// `handle(LibraryScan)`: a matching library root gets the configured scanner's upsert
+/// semantics; every other root gets the insert-only fallback.
+fn library_scan(daemon: &Daemon, path: Option<&str>, full_hash: bool) -> Dispatch {
+    if !daemon.has_probe() {
+        return Err(unported());
+    }
+    let root = if let Some(path) = path {
+        PathBuf::from(path)
+    } else {
+        let db = &daemon.options().db_path;
+        let parent = db
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map_or_else(std::env::current_dir, |parent| Ok(parent.to_path_buf()))
+            .unwrap_or_else(|_| PathBuf::from("."));
+        parent.join("music")
+    };
+    let library = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.list_libraries().ok().and_then(|libraries| {
+            libraries
+                .into_iter()
+                .find(|library| Path::new(&library.path) == root)
+        })
+    };
+    match library {
+        Some(library) => configured_scan(daemon, &library, &root, full_hash),
+        None => direct_scan(daemon, &root, full_hash),
+    }
+}
+
+fn configured_scan(
+    daemon: &Daemon,
+    library: &kanariv_db::Library,
+    root: &Path,
+    full_hash: bool,
+) -> Dispatch {
+    if !root.exists() {
+        return Err(WireError::new(StatusCode::NotFound, "path not found"));
+    }
+    let root_text = generic_of(root);
+    daemon.log().info(&format!(
+        "scan started root={root_text} mode={}",
+        mode_name(full_hash)
+    ));
+    let before = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.count_tracks().unwrap_or(0)
+    };
+    let mut totals = kanariv_db::ScanTotals::default();
+    let mut batch = Vec::with_capacity(500);
+    let mut files = ScanFiles::new(root, daemon, true);
+    for file in files.by_ref() {
+        let generic = generic_of(&file);
+        match measure_file(daemon, &generic, full_hash) {
+            Ok(row) if row.fingerprint == [0; 32] => {
+                totals.scanned += 1;
+                totals.failed += 1;
+                daemon.log().error(&format!(
+                    "scan: refusing to store all-zero fingerprint file={generic}"
+                ));
+            }
+            Ok(row) => batch.push(row),
+            Err(error) => {
+                totals.failed += 1;
+                daemon.log().warn(&format!(
+                    "scan skipped file={generic} reason={}",
+                    error.message
+                ));
+            }
+        }
+        if batch.len() == 500 {
+            merge_totals(&mut totals, persist_batch(daemon, library.id, &batch)?);
+            batch.clear();
+        }
+    }
+    if !batch.is_empty() {
+        merge_totals(&mut totals, persist_batch(daemon, library.id, &batch)?);
+    }
+    totals.failed += files.skipped;
+    let after = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.count_tracks().unwrap_or(before)
+    };
+    daemon.log().info(&format!(
+        "scan finished root={root_text} scanned={} added={} updated={} failed={}",
+        totals.scanned, totals.added, totals.updated, totals.failed
+    ));
+    {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        if let Err(error) = store.touch_library(library.id) {
+            daemon
+                .log()
+                .warn(&format!("scan: recording last_scanned failed: {error}"));
+        }
+    }
+    reply(&Reply::ScanReport {
+        added: after.saturating_sub(before),
+    })
+}
+
+fn direct_scan(daemon: &Daemon, root: &Path, full_hash: bool) -> Dispatch {
+    let root_text = generic_of(root);
+    daemon.log().info(&format!(
+        "scan started root={root_text} mode={} (direct)",
+        mode_name(full_hash)
+    ));
+    let mut added = 0_u64;
+    let mut seen = 0_u64;
+    for file in ScanFiles::new(root, daemon, false) {
+        let generic = generic_of(&file);
+        let Ok(row) = measure_file(daemon, &generic, full_hash) else {
+            continue;
+        };
+        if row.fingerprint == [0; 32] {
+            continue;
+        }
+        seen += 1;
+        let inserted = {
+            let guard = daemon.store()?;
+            let store = guard.as_ref().expect("store() rejects an absent database");
+            if store
+                .find_by_path(&generic)
+                .is_ok_and(|existing| existing.size == row.size && existing.mtime == row.mtime)
+            {
+                None
+            } else {
+                Some(store.insert_track(&row))
+            }
+        };
+        match inserted {
+            Some(Ok(_)) => added += 1,
+            Some(Err(error)) => daemon
+                .log()
+                .warn(&format!("scan insert failed file={generic} err={error}")),
+            None => {}
+        }
+    }
+    daemon.log().info(&format!(
+        "scan finished root={root_text} scanned={seen} added={added}"
+    ));
+    reply(&Reply::ScanReport { added })
+}
+
+fn persist_batch(
+    daemon: &Daemon,
+    library_id: i64,
+    batch: &[kanariv_db::TrackRow],
+) -> Result<kanariv_db::ScanTotals, WireError> {
+    let guard = daemon.store()?;
+    let store = guard.as_ref().expect("store() rejects an absent database");
+    store.apply_scan_batch(batch, library_id).map_err(db_error)
+}
+
+fn merge_totals(total: &mut kanariv_db::ScanTotals, batch: kanariv_db::ScanTotals) {
+    total.scanned += batch.scanned;
+    total.added += batch.added;
+    total.updated += batch.updated;
+    total.failed += batch.failed;
+}
+
+fn measure_file(
+    daemon: &Daemon,
+    generic_path: &str,
+    full_hash: bool,
+) -> Result<kanariv_db::TrackRow, WireError> {
+    let measured = daemon
+        .scan_probe(generic_path, full_hash)
+        .expect("has_probe() answered for the core")?;
+    let tags = if measured.metadata_ok {
+        kanariv_tag::read(Path::new(generic_path)).unwrap_or_default()
+    } else {
+        kanariv_tag::ReadFields::default()
+    };
+    Ok(kanariv_db::TrackRow {
+        path: generic_path.to_string(),
+        fingerprint: measured.fingerprint,
+        size: measured.size,
+        mtime: measured.mtime,
+        duration: measured.duration,
+        sample_rate: measured.sample_rate,
+        channels: measured.channels,
+        bitrate: measured.bitrate,
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        album_artist: tags.album_artist,
+        genre: tags.genre,
+        year: tags.year,
+        track_num: tags.track,
+        disc_num: tags.disc,
+        ..Default::default()
+    })
+}
+
+fn mode_name(full_hash: bool) -> &'static str {
+    if full_hash {
+        "full"
+    } else {
+        "sampled"
+    }
+}
+
+/// Lazy pre-order walk matching `recursive_directory_iterator`: directory symlinks are not
+/// followed, while a symlink to a regular file is still a candidate.
+struct ScanFiles<'a> {
+    stack: Vec<ReadDir>,
+    daemon: &'a Daemon,
+    report: bool,
+    skipped: u64,
+}
+
+impl<'a> ScanFiles<'a> {
+    fn new(root: &'a Path, daemon: &'a Daemon, report: bool) -> Self {
+        let mut out = Self {
+            stack: Vec::new(),
+            daemon,
+            report,
+            skipped: 0,
+        };
+        match std::fs::read_dir(root) {
+            Ok(entries) => out.stack.push(entries),
+            Err(error) => {
+                out.walk_error(root, &error);
+                out.stack.clear();
+            }
+        }
+        out
+    }
+
+    fn walk_error(&self, path: &Path, error: &std::io::Error) {
+        if self.report {
+            self.daemon
+                .log()
+                .error(&format!("scan walk error: {} ({error})", generic_of(path)));
+        }
+    }
+
+    fn skipped(&mut self, path: &Path, error: &std::io::Error) {
+        self.skipped += 1;
+        if self.report {
+            self.daemon.log().warn(&format!(
+                "scan skipped file={} reason={error}",
+                generic_of(path)
+            ));
+        }
+    }
+}
+
+impl Iterator for ScanFiles<'_> {
+    type Item = PathBuf;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let step = self.stack.last_mut()?.next();
+            let entry = match step {
+                Some(Ok(entry)) => entry,
+                Some(Err(error)) => {
+                    self.walk_error(Path::new(""), &error);
+                    self.stack.clear();
+                    continue;
+                }
+                None => {
+                    self.stack.pop();
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    self.skipped(&path, &error);
+                    continue;
+                }
+            };
+            if kind.is_dir() {
+                match std::fs::read_dir(&path) {
+                    Ok(entries) => self.stack.push(entries),
+                    Err(error) => {
+                        self.walk_error(&path, &error);
+                        self.stack.clear();
+                    }
+                }
+                continue;
+            }
+            let regular = if kind.is_symlink() {
+                match entry.metadata() {
+                    Ok(meta) => meta.is_file(),
+                    Err(error) => {
+                        self.skipped(&path, &error);
+                        continue;
+                    }
+                }
+            } else {
+                kind.is_file()
+            };
+            if regular && kanariv_media::has_audio_extension(&path) {
+                return Some(path);
+            }
+        }
     }
 }
 

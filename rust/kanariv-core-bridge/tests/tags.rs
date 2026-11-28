@@ -101,6 +101,7 @@ fn a_written_file_measures_back_the_row_the_service_would_have_persisted() {
     );
     // What the probe reports for this file, read out of the file itself.
     assert!(first.duration > 0.9 && first.duration < 1.1, "{first:?}");
+    assert!(first.metadata_ok);
     assert_eq!(first.sample_rate, 8000);
     assert_eq!(first.channels, 1);
     assert_eq!(first.bitrate, 128_000);
@@ -131,6 +132,7 @@ fn a_probe_keeps_what_the_file_cannot_tell() {
     // length and mtime replace what the row claimed.
     let given = RowMeasure {
         path: path.clone(),
+        full_hash: false,
         size: 4242,
         mtime: 1234,
         duration: 3.5,
@@ -140,6 +142,7 @@ fn a_probe_keeps_what_the_file_cannot_tell() {
         fingerprint: [7; 32],
     };
     let measured = host.probe_row(&given).expect("probe");
+    assert!(!measured.metadata_ok);
     assert_eq!(measured.duration, 3.5);
     assert_eq!(measured.sample_rate, 44_100);
     assert_eq!(measured.channels, 2);
@@ -168,6 +171,39 @@ fn a_probe_of_a_missing_file_reports_the_cores_own_error() {
         "the fingerprint pass reports a read failure"
     );
     assert!(!error.message.is_empty());
+}
+
+#[test]
+fn full_hash_covers_bytes_the_sampled_fingerprint_never_reads() {
+    let root = scratch("full-hash");
+    let file = root.join("large.bin");
+    let mut bytes = vec![0x5a_u8; 256 * 1024 + 17];
+    fs::write(&file, &bytes).expect("write");
+    let path = file.to_string_lossy().replace('\\', "/");
+    let host = CoreHost::create();
+
+    let sampled_before = host.probe_row(&measure(&path)).expect("sampled probe");
+    let full_before = host
+        .probe_row(&RowMeasure {
+            path: path.clone(),
+            full_hash: true,
+            ..RowMeasure::default()
+        })
+        .expect("full probe");
+    bytes[100 * 1024] ^= 0xff;
+    fs::write(&file, &bytes).expect("rewrite middle byte");
+
+    let sampled_after = host.probe_row(&measure(&path)).expect("sampled probe");
+    let full_after = host
+        .probe_row(&RowMeasure {
+            path,
+            full_hash: true,
+            ..RowMeasure::default()
+        })
+        .expect("full probe");
+    assert_eq!(sampled_after.fingerprint, sampled_before.fingerprint);
+    assert_ne!(full_after.fingerprint, full_before.fingerprint);
+    assert_ne!(full_before.fingerprint, [0; 32]);
 }
 
 #[test]

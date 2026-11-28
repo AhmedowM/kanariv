@@ -66,6 +66,90 @@ fn duplicate_fingerprint_is_already_exists() {
     ));
 }
 
+#[allow(clippy::float_cmp)] // These fixture values are exactly representable in SQLite.
+#[test]
+fn configured_scan_skips_unchanged_and_merges_changed_rows() {
+    let store = Store::open_in_memory().unwrap();
+    let mut original = track("C:/music/a.mp3", "Old");
+    original.artist = "Kept artist".to_owned();
+    original.cover_art_path = "C:/cover.jpg".to_owned();
+    original.play_count = 7;
+    original.rating = 4;
+    original.date_added = 99;
+    original.dirty = true;
+    let id = store.insert_track(&original).unwrap();
+    store
+        .connection()
+        .execute(
+            "UPDATE tracks SET replay_gain_track=-3.5, replay_gain_album=-2.5 WHERE id=?",
+            [id],
+        )
+        .expect("seed analysis-owned columns");
+
+    let unchanged = store.apply_scan_batch(&[original.clone()], 1).unwrap();
+    assert_eq!(unchanged.scanned, 1);
+    assert_eq!(unchanged.added + unchanged.updated + unchanged.failed, 0);
+
+    let mut changed = original.clone();
+    changed.fingerprint = fingerprint("changed");
+    changed.size = 123;
+    changed.mtime = 456;
+    changed.title = "New".to_owned();
+    changed.artist.clear();
+    changed.duration = 4.25;
+    let totals = store.apply_scan_batch(&[changed.clone()], 1).unwrap();
+    assert_eq!(totals.updated, 1);
+    let row = store.get_track(id).unwrap();
+    assert_eq!(row.title, "New");
+    assert_eq!(
+        row.artist, "Kept artist",
+        "empty tags do not erase old text"
+    );
+    assert_eq!(row.play_count, 7);
+    assert_eq!(row.rating, 4);
+    assert_eq!(row.date_added, 99);
+    assert_eq!(row.replay_gain_track, -3.5);
+    assert_eq!(row.replay_gain_album, -2.5);
+    assert!(!row.dirty);
+
+    changed.fingerprint = fingerprint("untagged");
+    changed.size = 789;
+    changed.title.clear();
+    changed.duration = 0.0;
+    let totals = store.apply_scan_batch(&[changed], 1).unwrap();
+    assert_eq!(totals.updated, 1);
+    let row = store.get_track(id).unwrap();
+    assert_eq!(row.title, "");
+    assert_eq!(row.artist, "");
+    assert_eq!(row.cover_art_path, "");
+    assert_eq!(row.duration, 0.0);
+    assert_eq!(row.play_count, 7);
+    assert_eq!(row.replay_gain_track, -3.5);
+    assert_eq!(row.replay_gain_album, -2.5);
+}
+
+#[test]
+fn configured_scan_moves_a_fingerprint_and_refuses_the_zero_sentinel() {
+    let store = Store::open_in_memory().unwrap();
+    let id = insert(&store, "C:/music/old.mp3", "Same bytes");
+    let mut moved = store.get_track(id).unwrap();
+    moved.path = "C:/music/new.mp3".to_owned();
+    moved.size = 10;
+    moved.mtime = 20;
+    let totals = store.apply_scan_batch(&[moved], 1).unwrap();
+    assert_eq!(totals.updated, 1);
+    assert_eq!(store.count_tracks().unwrap(), 1);
+    assert_eq!(store.get_track(id).unwrap().path, "C:/music/new.mp3");
+
+    let totals = store.apply_scan_batch(&[TrackRow::default()], 1).unwrap();
+    assert_eq!(totals.scanned, 1);
+    assert_eq!(totals.failed, 1);
+    assert_eq!(store.count_tracks().unwrap(), 1);
+
+    store.touch_library(1).unwrap();
+    assert!(store.list_libraries().unwrap()[0].last_scanned > 0);
+}
+
 #[test]
 fn missing_and_invalid_track_operations() {
     let store = Store::open_in_memory().unwrap();

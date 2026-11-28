@@ -52,4 +52,25 @@ computeFingerprint(const std::filesystem::path& path) {
     return out;
 }
 
+kanariv::utils::Expected<std::array<uint8_t, 32>>
+computeFullFingerprint(const std::filesystem::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "cannot open file for hashing")};
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    std::array<std::byte, 8192> buf{};
+    while (f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size())) ||
+           f.gcount())
+        blake3_hasher_update(&hasher, buf.data(), static_cast<size_t>(f.gcount()));
+    // A short read must not become a valid-looking digest of a prefix.
+    if (f.bad())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "read error while hashing")};
+    std::array<uint8_t, 32> out{};
+    blake3_hasher_finalize(&hasher, out.data(), out.size());
+    return out;
+}
+
 } // namespace kanariv::media::internal
