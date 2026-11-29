@@ -18,11 +18,13 @@
 //! the milestone named, so the daemon's `Unsupported` answers stay honest.
 
 mod bridge;
+mod storage;
 
 use std::fmt;
 
 use bridge::ffi;
 use cxx::UniquePtr;
+pub use storage::RustStorage;
 
 /// Hashed identity of the calling thread, as the C++ core computes it.
 #[must_use]
@@ -253,7 +255,17 @@ impl CoreHost {
     /// [`Code::InvalidArg`] for an empty path, [`Code::AlreadyExists`] when a
     /// core is already attached, and whatever the database or engine reports.
     pub fn attach(&mut self, db_path: &str, simulated: bool) -> Verdict {
-        let outcome = self.inner.pin_mut().attach(db_path, simulated);
+        if db_path.is_empty() {
+            return Err(BridgeError {
+                code: Code::InvalidArg,
+                message: "attach: a database path is required".to_string(),
+            });
+        }
+        let storage = RustStorage::open(db_path).map_err(|(code, message)| BridgeError {
+            code: Code::from_wire(code),
+            message,
+        })?;
+        let outcome = self.inner.pin_mut().attach(Box::new(storage), simulated);
         check(outcome.code, &outcome.message)
     }
 

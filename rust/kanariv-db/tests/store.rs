@@ -571,3 +571,25 @@ fn set_replay_gain_updates_only_gain_columns() {
         Err(DbError::NotFound(_))
     ));
 }
+
+#[test]
+fn queue_exists_and_queue_track_at_match_cpp() {
+    let store = Store::open_in_memory().unwrap();
+    let a = insert(&store, "C:/qa.mp3", "QA");
+    let b = insert(&store, "C:/qb.mp3", "QB");
+    store.enqueue(1, a, -1).unwrap();
+    store.enqueue(1, b, -1).unwrap();
+
+    assert!(store.queue_exists(1).unwrap());
+    assert!(!store.queue_exists(999).unwrap());
+    assert_eq!(store.queue_track_at(1, 0).unwrap().id, a);
+    assert_eq!(store.queue_track_at(1, 1).unwrap().id, b);
+    assert!(matches!(
+        store.queue_track_at(1, -1),
+        Err(DbError::NotFound(_))
+    ));
+    assert!(matches!(
+        store.queue_track_at(1, 2),
+        Err(DbError::NotFound(_))
+    ));
+}

@@ -2,7 +2,7 @@
 name = "kanariv-core-bridge"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.89"
 publish.workspace = true
 description = "cxx control plane between the Rust daemon and the C++ audio core (plan 15.1, Phase C8 spike)"
 
@@ -10,14 +10,12 @@ description = "cxx control plane between the Rust daemon and the C++ audio core 
 # cxx and cxx-build must stay on the same version: the generated C++ glue and
 # the runtime are only compatible pair-for-pair (§15.1 pins the bridge).
 cxx = "=1.0.205"
+kanariv-db = { path = "../kanariv-db" }
 
 [build-dependencies]
 cxx-build = "=1.0.205"
 
 [dev-dependencies]
-# The seeded-queue test writes the database with the Rust store, so the engine
-# can be proven to read the same file the daemon serves.
-kanariv-db = { path = "../kanariv-db" }
 # The tag tests rewrite a file with the Rust writer, then ask the core what it became, which
 # is the pair the daemon actually runs; a hand-written tag chunk would not prove that.
 kanariv-tag = { path = "../kanariv-tag" }

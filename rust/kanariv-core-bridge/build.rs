@@ -23,12 +23,13 @@ use std::path::{Path, PathBuf};
 const WATCHED: &[&str] = &[
     "src/bridge.rs",
     "cpp/host.cpp",
+    "cpp/rust_storage.hpp",
     "include/kanariv/core/host.hpp",
     "build.rs",
 ];
 
 /// `CMake` component archives the facade links, in dependency order.
-const CPP_LIBRARIES: &[&str] = &["engine", "db", "media", "player", "dsp", "utils"];
+const CPP_LIBRARIES: &[&str] = &["engine", "media", "player", "dsp", "utils"];
 
 /// Vendored archives, which `CMake` names without the `_static` suffix.
 ///

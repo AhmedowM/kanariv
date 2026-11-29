@@ -6,6 +6,8 @@
 //! `StatusCode` number in a struct field rather than as a C++ exception, since
 //! cxx's `Exception` carries a message only and the code would be lost.
 
+use crate::storage::RustStorage;
+
 /// The bridge namespace is the C++ one, so neither side needs a name alias.
 #[cxx::bridge(namespace = "kanariv::core")]
 #[allow(unsafe_code)] // Generated trampolines; hand-written unsafe stays forbidden.
@@ -114,6 +116,163 @@ pub(crate) mod ffi {
         block_energies: Vec<f64>,
     }
 
+    struct DbTrack {
+        id: i64,
+        size: i64,
+        mtime: i64,
+        duration: f64,
+        play_count: i64,
+        last_played: i64,
+        date_added: i64,
+        last_scanned: i64,
+        library_id: i64,
+        path: String,
+        title: String,
+        artist: String,
+        album: String,
+        album_artist: String,
+        genre: String,
+        cover_art_path: String,
+        fingerprint: Vec<u8>,
+        sample_rate: u32,
+        channels: u32,
+        bitrate: i32,
+        year: i32,
+        track_num: i32,
+        disc_num: i32,
+        rating: i32,
+        dirty: bool,
+        source_kind: i32,
+        source_key: String,
+        source_available: bool,
+        source_display_name: String,
+        replay_gain_track: f64,
+        replay_gain_album: f64,
+    }
+
+    struct DbTrackResult {
+        code: i32,
+        message: String,
+        track: DbTrack,
+    }
+
+    struct DbQueue {
+        id: i64,
+        name: String,
+        repeat_mode: i32,
+        temp: bool,
+        library_id: i64,
+    }
+
+    struct DbQueueResult {
+        code: i32,
+        message: String,
+        queue: DbQueue,
+    }
+
+    struct DbQueueListResult {
+        code: i32,
+        message: String,
+        queues: Vec<DbQueue>,
+    }
+
+    struct DbBoolResult {
+        code: i32,
+        message: String,
+        value: bool,
+    }
+
+    struct DbUsizeResult {
+        code: i32,
+        message: String,
+        value: usize,
+    }
+
+    struct DbOptionalUsizeResult {
+        code: i32,
+        message: String,
+        has_value: bool,
+        value: usize,
+    }
+
+    struct DbHistoryEntry {
+        id: i64,
+        track_id: i64,
+        started_at: i64,
+        completed_at: i64,
+        position_ms: i64,
+        completion_pct: f64,
+        queue_id: i64,
+        title: String,
+        artist: String,
+        path: String,
+        duration: f64,
+    }
+
+    struct DbHistoryListResult {
+        code: i32,
+        message: String,
+        entries: Vec<DbHistoryEntry>,
+    }
+
+    struct DbPlaybackStatsResult {
+        code: i32,
+        message: String,
+        num_tracks: i64,
+        num_playlists: i64,
+        num_queue_items: i64,
+        num_history: i64,
+        num_bookmarks: i64,
+        num_libraries: i64,
+        total_duration_ms: i64,
+    }
+
+    struct DbEngineState {
+        queue_name: String,
+        cursor_pos: i64,
+        current_path: String,
+        has_current_track_id: bool,
+        current_track_id: i64,
+        shuffle_perm: Vec<i64>,
+        repeat_mode: i32,
+        shuffle_enabled: bool,
+        volume: f32,
+        pre_mute_volume: f32,
+        position_ms: i64,
+    }
+
+    struct DbEngineStateResult {
+        code: i32,
+        message: String,
+        state: DbEngineState,
+    }
+
+    extern "Rust" {
+        type RustStorage;
+
+        fn get_track(self: &RustStorage, id: i64) -> DbTrackResult;
+        fn find_by_path(self: &RustStorage, path: &str) -> DbTrackResult;
+        fn get_queue(self: &RustStorage, qid: i64) -> DbQueueResult;
+        fn queue_exists(self: &RustStorage, qid: i64) -> DbBoolResult;
+        fn list_queues(self: &RustStorage) -> DbQueueListResult;
+        fn queue_count(self: &RustStorage, qid: i64) -> DbUsizeResult;
+        fn queue_index_of(self: &RustStorage, qid: i64, track_id: i64) -> DbOptionalUsizeResult;
+        fn queue_track_at(self: &RustStorage, qid: i64, index: i64) -> DbTrackResult;
+        fn mark_played(
+            self: &RustStorage,
+            track_id: i64,
+            started_at: i64,
+            completion_pct: f64,
+            duration_ms: i64,
+            queue_id: i64,
+        ) -> Outcome;
+        fn list_history(self: &RustStorage, limit: i32) -> DbHistoryListResult;
+        fn clear_history(self: &RustStorage) -> Outcome;
+        fn get_stats(self: &RustStorage) -> DbPlaybackStatsResult;
+        fn load_state(self: &RustStorage) -> DbEngineStateResult;
+        fn save_state(self: &RustStorage, state: &DbEngineState) -> Outcome;
+    }
+
     unsafe extern "C++" {
         include!("kanariv/core/host.hpp");
 
@@ -126,8 +285,8 @@ pub(crate) mod ffi {
         /// Builds a host; the calling thread becomes the control thread.
         fn create_host() -> UniquePtr<CoreHost>;
 
-        /// Opens the daemon's database and attaches an engine to it.
-        fn attach(self: Pin<&mut CoreHost>, db_path: &str, simulated: bool) -> Outcome;
+        /// Attaches an engine backed by Rust-owned persistence (`kanariv-db`).
+        fn attach(self: Pin<&mut CoreHost>, storage: Box<RustStorage>, simulated: bool) -> Outcome;
 
         /// Stops the engine's threads and persists its state.
         fn shutdown(self: Pin<&mut CoreHost>);

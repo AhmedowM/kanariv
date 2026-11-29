@@ -501,6 +501,35 @@ impl Store {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Returns true if the queue exists (`Database::queueExists`).
+    pub fn queue_exists(&self, qid: i64) -> Result<bool> {
+        match self.get_queue(qid) {
+            Ok(_) => Ok(true),
+            Err(DbError::NotFound(_)) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Returns the track at zero-based `index` in `qid` (`Database::queueTrackAt`).
+    pub fn queue_track_at(&self, qid: i64, index: i64) -> Result<TrackRow> {
+        let qid = normalize_queue_id(qid);
+        if index < 0 {
+            return Err(DbError::not_found("not found"));
+        }
+        let track_id: i64 = self
+            .conn
+            .query_row(
+                "SELECT track_id FROM queue WHERE queue_id=? ORDER BY position LIMIT 1 OFFSET ?",
+                params![qid, index],
+                |row| row.get(0),
+            )
+            .map_err(|err| match err {
+                rusqlite::Error::QueryReturnedNoRows => DbError::not_found("not found"),
+                other => DbError::Sqlite(other),
+            })?;
+        self.get_track(track_id)
+    }
+
     /// Finds a track's zero-based index in a queue.
     pub fn queue_index_of(&self, qid: i64, track_id: i64) -> Result<Option<usize>> {
         let qid = normalize_queue_id(qid);

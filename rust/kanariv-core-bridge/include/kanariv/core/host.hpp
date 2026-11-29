@@ -18,7 +18,7 @@
 
 #include <rust/cxx.h> // cxx's own header; the generated one comes from the .cpp
 
-#include <kanariv/db/database.hpp>
+#include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/engine.hpp>
 
 #include <cstddef>
@@ -43,6 +43,7 @@ struct SuspendPoint;
 struct Device;
 struct DeviceList;
 struct LoudnessMeasurement;
+struct RustStorage;
 
 /**
  * @brief Hashed identity of the calling thread, the only shape that crosses.
@@ -69,11 +70,11 @@ public:
     ~CoreHost() = default;
 
     /**
-     * @brief Opens the database and attaches an engine to it.
-     * @param db_path The daemon's SQLite file, which the Rust store also writes.
+     * @brief Attaches an engine backed by Rust-owned persistence (`kanariv-db`).
+     * @param storage Boxed `RustStorage` handle owning `kanariv_db::Store` and `StateStore`.
      * @param simulated Timer-only playback, for hosts with no audio device.
      */
-    [[nodiscard]] Outcome attach(rust::Str db_path, bool simulated);
+    [[nodiscard]] Outcome attach(rust::Box<RustStorage> storage, bool simulated);
 
     /** @brief Tears the engine down; the host stays usable and can re-attach. */
     void shutdown();
@@ -205,7 +206,8 @@ private:
     /// The engine, or the reason every control call is refused.
     [[nodiscard]] std::optional<std::string> require_engine() const;
 
-    std::shared_ptr<kanariv::db::Database> database_;
+    std::shared_ptr<rust::Box<RustStorage>> rust_storage_;
+    kanariv::contracts::Storage storage_;
     std::unique_ptr<kanariv::engine::Engine> engine_;
     mutable std::mutex mutex_;
     std::vector<std::uint64_t> realtime_;
