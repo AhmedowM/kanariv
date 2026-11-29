@@ -302,47 +302,110 @@ pub(crate) fn lyrics_get(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     reply(&kanariv_ipc::Reply::Lyrics(wire::lyrics(&row)))
 }
 
-/// `TagGet`'s database half: the row by id, or by path then id.
+/// `TagGet`: the row by id, or by path then id, plus optional cover art extraction.
 ///
-/// `cover` is not served: it reads the stored `cover_art_path` file and falls back to
-/// extracting embedded art from the audio. Answering `Unsupported` instead of the
-/// `NotFound` a cover-less library would give keeps an unported path looking like a
-/// missing file.
+/// When `cover` is true, prefers the stored `cover_art_path` file and falls back to extracting
+/// embedded `CoverFront` art from the audio file via `kanariv-tag`.
 pub(crate) fn tag_get(
     daemon: &Daemon,
     id: Option<i64>,
     path: Option<&str>,
     cover: bool,
 ) -> Dispatch {
-    if cover {
-        return Err(WireError::new(
-            StatusCode::Unsupported,
-            "not ported yet: cover extraction lands with the tags phase",
-        ));
-    }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
-    let track = match (id, path) {
-        (Some(id), _) => id,
-        (None, Some(path)) => store
-            .find_by_path(path)
-            .map_err(missing)
-            .map(|row| row.id)?,
-        (None, None) => {
+    let row = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        let track = match (id, path) {
+            (Some(id), _) => id,
+            (None, Some(path)) => store
+                .find_by_path(path)
+                .map_err(missing)
+                .map(|row| row.id)?,
+            (None, None) => {
+                return Err(WireError::new(
+                    StatusCode::InvalidArg,
+                    "tag get: id or path required",
+                ));
+            }
+        };
+        store
+            .get_track(track)
+            .map_err(|err| track_missing(err, track))?
+    };
+
+    let (cover_mime, cover_data) = if cover {
+        let mut mime = None;
+        let mut data = None;
+        if !row.cover_art_path.is_empty() {
+            if let Ok(bytes) = std::fs::read(&row.cover_art_path) {
+                if !bytes.is_empty() {
+                    mime = Some(mime_type_from_path(&row.cover_art_path).to_string());
+                    data = Some(base64_encode(&bytes));
+                }
+            }
+        }
+        if data.is_none() && !row.path.is_empty() {
+            if let Some(art) = kanariv_tag::read_cover(std::path::Path::new(&row.path)) {
+                mime = Some(art.mime);
+                data = Some(base64_encode(&art.data));
+            }
+        }
+        if data.is_none() {
             return Err(WireError::new(
-                StatusCode::InvalidArg,
-                "tag get: id or path required",
+                StatusCode::NotFound,
+                format!("tag get: no cover art for track {}", row.id),
             ));
         }
+        (mime, data)
+    } else {
+        (None, None)
     };
-    let row = store
-        .get_track(track)
-        .map_err(|err| track_missing(err, track))?;
+
     reply(&kanariv_ipc::Reply::SingleTrack {
         track: wire::track(&row),
-        cover_mime: None,
-        cover_data: None,
+        cover_mime,
+        cover_data,
     })
+}
+
+fn mime_type_from_path(path: &str) -> &'static str {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("webp") => "image/webp",
+        Some("tiff" | "tif") => "image/tiff",
+        _ => "application/octet-stream",
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        let triple = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(char::from(TABLE[((triple >> 18) & 0x3f) as usize]));
+        out.push(char::from(TABLE[((triple >> 12) & 0x3f) as usize]));
+        out.push(if chunk.len() > 1 {
+            char::from(TABLE[((triple >> 6) & 0x3f) as usize])
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(TABLE[(triple & 0x3f) as usize])
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 /// `Info`: the playing track's row, with the play counters the reply repeats.

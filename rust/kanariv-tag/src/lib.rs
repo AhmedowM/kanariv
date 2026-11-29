@@ -34,6 +34,7 @@ use std::path::Path;
 
 use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
+use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 
@@ -99,6 +100,13 @@ pub struct ReadFields {
     pub year: i32,
     pub track: i32,
     pub disc: i32,
+}
+
+/// Embedded front cover art extracted from an audio file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverArt {
+    pub data: Vec<u8>,
+    pub mime: String,
 }
 
 /// `std::filesystem::path::extension`, lowercased, without the dot; empty when there is none.
@@ -195,6 +203,40 @@ pub fn read(path: &Path) -> Result<ReadFields, Error> {
         track: unsigned(tag.track()),
         disc: unsigned(tag.disk()),
     })
+}
+
+/// Extracts the first `CoverFront` picture from `path`'s tags (preferring the container's
+/// primary tag, then falling back to any other tag on the file).
+#[must_use]
+pub fn read_cover(path: &Path) -> Option<CoverArt> {
+    let tagged = Probe::open(path).ok()?.read().ok()?;
+    let kind = chosen_kind(&tagged);
+    let ordered = tagged
+        .tag(kind)
+        .into_iter()
+        .chain(tagged.tags().iter().filter(|tag| tag.tag_type() != kind));
+    for tag in ordered {
+        for pic in tag.pictures() {
+            if pic.pic_type() == PictureType::CoverFront && !pic.data().is_empty() {
+                let fallback = if tag.tag_type() == TagType::VorbisComments {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                };
+                let mime = pic
+                    .mime_type()
+                    .map(lofty::picture::MimeType::as_str)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or(fallback)
+                    .to_string();
+                return Some(CoverArt {
+                    data: pic.data().to_vec(),
+                    mime,
+                });
+            }
+        }
+    }
+    None
 }
 
 fn unsigned(value: Option<u32>) -> i32 {
@@ -600,6 +642,40 @@ mod tests {
             None,
             "and so is the RIFF INFO one"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_cover_extracts_embedded_front_cover_and_returns_none_when_absent() {
+        use lofty::config::WriteOptions;
+        use lofty::file::{AudioFile, TaggedFileExt};
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::probe::Probe;
+        use lofty::tag::{Tag, TagType};
+
+        let dir = std::env::temp_dir().join(format!("kanariv-tag-cover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("cover.wav");
+        write_wav(&path);
+        assert_eq!(super::read_cover(&path), None);
+
+        let mut tagged = Probe::open(&path).expect("open").read().expect("read");
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(Picture::new_unchecked(
+            PictureType::CoverFront,
+            Some(MimeType::Png),
+            None,
+            vec![0x89, b'P', b'N', b'G'],
+        ));
+        tagged.insert_tag(tag);
+        tagged
+            .save_to_path(&path, WriteOptions::default())
+            .expect("save");
+
+        let cover = super::read_cover(&path).expect("embedded cover");
+        assert_eq!(cover.mime, "image/png");
+        assert_eq!(cover.data, vec![0x89, b'P', b'N', b'G']);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

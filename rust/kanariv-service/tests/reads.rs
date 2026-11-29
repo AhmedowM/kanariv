@@ -427,8 +427,44 @@ fn tag_get_resolves_id_or_path_and_defers_cover_art() {
             path: None,
             cover: true,
         })
-        .expect_err("cover extraction is not ported");
-    assert_eq!(err.code, StatusCode::Unsupported);
+        .expect_err("no cover art");
+    assert_eq!(err.code, StatusCode::NotFound);
+    assert_eq!(err.message, format!("tag get: no cover art for track {id}"));
+
+    // A stored `cover_art_path` is read, MIME-typed, and base64-encoded.
+    let cover_file =
+        std::env::temp_dir().join(format!("kanariv-reads-cover-{}.png", std::process::id()));
+    std::fs::write(&cover_file, b"\x89PNG\r\n\x1a\n").expect("cover file");
+    let cover_store = Store::open_in_memory().expect("store");
+    let cover_id = cover_store
+        .insert_track(&TrackRow {
+            path: "C:/covered.mp3".to_string(),
+            title: "Covered".to_string(),
+            fingerprint: [77; 32],
+            cover_art_path: cover_file.to_string_lossy().replace('\\', "/"),
+            ..TrackRow::default()
+        })
+        .expect("insert covered");
+    let cover_daemon = self::daemon(cover_store);
+    let covered = ask(
+        &cover_daemon,
+        &kanariv_ipc::Command::TagGet {
+            id: Some(cover_id),
+            path: None,
+            cover: true,
+        },
+    );
+    let _ = std::fs::remove_file(&cover_file);
+    let kanariv_ipc::Reply::SingleTrack {
+        cover_mime,
+        cover_data,
+        ..
+    } = covered
+    else {
+        panic!("expected SingleTrack");
+    };
+    assert_eq!(cover_mime.as_deref(), Some("image/png"));
+    assert_eq!(cover_data.as_deref(), Some("iVBORw0KGgo="));
 }
 
 #[test]
