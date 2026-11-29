@@ -326,6 +326,19 @@ impl Daemon {
         self.core.scan_probe(path, full_hash)
     }
 
+    /// Decodes one file and measures its `ReplayGain` 2.0 loudness without holding the core lock.
+    pub(crate) fn analyze_loudness(
+        &self,
+        path: &str,
+    ) -> Result<crate::core::LoudnessMeasurement, WireError> {
+        self.core.analyze_loudness(path).unwrap_or_else(|| {
+            Err(WireError::new(
+                StatusCode::Unsupported,
+                "not ported yet: this command needs the media layer",
+            ))
+        })
+    }
+
     /// Releases the file handles the engine holds on its loaded track, reporting the
     /// position to reopen at.
     pub(crate) fn tag_suspend(&self) -> Option<Result<f64, WireError>> {
@@ -607,10 +620,10 @@ impl Daemon {
             }
             // Named rather than left to the fall-through, so a client can tell "this daemon does
             // not do that yet" from a routing bug.
-            Command::LibraryScan { .. } | Command::LibraryAdd { .. } => {
-                crate::media::dispatch(self, command)
-            }
-            Command::LibraryAnalyze { .. } | Command::PlayFiles { .. } => Err(WireError::new(
+            Command::LibraryScan { .. }
+            | Command::LibraryAdd { .. }
+            | Command::LibraryAnalyze { .. } => crate::media::dispatch(self, command),
+            Command::PlayFiles { .. } => Err(WireError::new(
                 StatusCode::Unsupported,
                 "not ported yet: this command needs the media layer",
             )),

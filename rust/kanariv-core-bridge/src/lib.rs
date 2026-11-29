@@ -120,6 +120,15 @@ pub struct Device {
     pub is_default: bool,
 }
 
+/// Loudness measurement of one decoded file (`kanariv::media::analyzeLoudness`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoudnessMeasurement {
+    pub integrated_lufs: f64,
+    pub true_peak_dbtp: f64,
+    pub gain_db: f64,
+    pub block_energies: Vec<f64>,
+}
+
 /// Playback state of the core, mirroring `kanariv::types::PlaybackState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -574,12 +583,56 @@ impl CoreHost {
         check(outcome.code, &outcome.message)
     }
 
+    /// Checks whether the calling thread is marked realtime on this host without holding
+    /// the host lock across subsequent work.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::State`] when called from a thread marked realtime.
+    pub fn check_realtime(&self, entry: &str) -> Verdict {
+        let outcome = self.host().check_realtime(entry);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Decodes one file and measures its `ReplayGain` 2.0 loudness without holding the host
+    /// lock across the decode.
+    ///
+    /// # Errors
+    ///
+    /// [`Code::State`] on a realtime thread, [`Code::Io`] when decoding fails,
+    /// [`Code::Unsupported`] when the stream format is unsupported, or [`Code::Internal`].
+    pub fn analyze_loudness(&self, path: &str) -> Result<LoudnessMeasurement, BridgeError> {
+        let raw = self.host().analyze_loudness(path);
+        loudness_from_raw(raw)
+    }
+
     /// The C++ host behind the handle, which `create` always built.
     fn host(&self) -> &ffi::CoreHost {
         self.inner
             .as_ref()
             .expect("create_host always returns a host")
     }
+}
+
+/// Decodes one file and measures its `ReplayGain` 2.0 loudness after the caller has
+/// already verified [`CoreHost::check_realtime`], so no host mutex is held during decode.
+///
+/// # Errors
+///
+/// [`Code::Io`] when decoding fails, [`Code::Unsupported`] when the stream format is
+/// unsupported, or [`Code::Internal`].
+pub fn analyze_loudness_file(path: &str) -> Result<LoudnessMeasurement, BridgeError> {
+    loudness_from_raw(ffi::analyze_loudness_file(path))
+}
+
+fn loudness_from_raw(raw: ffi::LoudnessMeasurement) -> Result<LoudnessMeasurement, BridgeError> {
+    check(raw.code, &raw.message)?;
+    Ok(LoudnessMeasurement {
+        integrated_lufs: raw.integrated_lufs,
+        true_peak_dbtp: raw.true_peak_dbtp,
+        gain_db: raw.gain_db,
+        block_energies: raw.block_energies,
+    })
 }
 
 /// A bridge `Vec` back into the array length the wire guarantees; a short one is a core

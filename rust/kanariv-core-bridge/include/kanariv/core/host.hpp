@@ -42,6 +42,7 @@ struct Reregistered;
 struct SuspendPoint;
 struct Device;
 struct DeviceList;
+struct LoudnessMeasurement;
 
 /**
  * @brief Hashed identity of the calling thread, the only shape that crosses.
@@ -54,6 +55,9 @@ class CoreHost;
 
 /** @brief Builds an empty host; the calling thread becomes the control thread. */
 [[nodiscard]] std::unique_ptr<CoreHost> create_host();
+
+/** @brief Re-entrant per-file loudness measurement (`kanariv::media::analyzeLoudness`). */
+[[nodiscard]] LoudnessMeasurement analyze_loudness_file(rust::Str path);
 
 /**
  * @brief Owning handle on the C++ core, held by the Rust daemon as a UniquePtr.
@@ -172,12 +176,23 @@ public:
     /** @brief The C++ legacy-index rule; -1 means the text is not an index. */
     [[nodiscard]] std::int64_t legacy_device_index(rust::Str key) const;
 
-    /**
-     * @brief Checks an output, optionally playing one second of 440 Hz stereo audio.
+    /** @brief Checks an output, optionally playing one second of 440 Hz stereo audio.
      * @details The ring, tone synthesis and drain wait stay in this one control call; no
      *          per-frame data crosses the bridge.
      */
     [[nodiscard]] Outcome test_device(rust::Str id, bool tone) const;
+
+    /**
+     * @brief Checks the realtime-thread guard without holding `mutex_` across later work.
+     */
+    [[nodiscard]] Outcome check_realtime(rust::Str entry) const;
+
+    /**
+     * @brief Decodes one file and measures its ReplayGain 2.0 loudness.
+     * @details Acquires `mutex_` only for the realtime-thread guard at entry and releases
+     *          it before decoding so status and transport calls never block behind FFmpeg.
+     */
+    [[nodiscard]] LoudnessMeasurement analyze_loudness(rust::Str path) const;
 
 private:
     friend std::unique_ptr<CoreHost> create_host();

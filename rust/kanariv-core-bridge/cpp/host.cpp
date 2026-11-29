@@ -10,6 +10,7 @@
 #include <kanariv/utils/thread.hpp>
 #include <kanariv/media/decoder.hpp>      // extractMetadata: the FFmpeg probe
 #include <kanariv/media/fingerprint.hpp>  // computeFingerprint: the BLAKE3 pass
+#include <kanariv/media/loudness.hpp>     // analyzeLoudness: ReplayGain 2.0 decode pass
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/ring.hpp>
 #include <utils/path_utf8.hpp>
@@ -575,6 +576,45 @@ Outcome CoreHost::resume_after_tag_write(std::int64_t track_id, double position,
         return make(std::to_underlying(row.error().code), row.error().message);
     }
     return from(kanariv::engine::detail::EngineAccess::resumeAfterTagWrite(*engine_, *row, position, was_paused));
+}
+
+Outcome CoreHost::check_realtime(rust::Str entry) const {
+    const auto name = std::string(as_view(entry));
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation(name.c_str())) {
+        return make(k_code_state, *blocked);
+    }
+    return success();
+}
+
+LoudnessMeasurement analyze_loudness_file(rust::Str path) {
+    auto out = LoudnessMeasurement{};
+    const auto result = kanariv::media::analyzeLoudness(as_view(path));
+    if (!result) {
+        refuse(out, std::to_underlying(result.error().code), result.error().message);
+        return out;
+    }
+    out.code = k_code_ok;
+    out.integrated_lufs = result->integratedLufs;
+    out.true_peak_dbtp = result->truePeakDbtp;
+    out.gain_db = result->gainDb;
+    out.block_energies.reserve(result->blockEnergies.size());
+    for (const double energy : result->blockEnergies) {
+        out.block_energies.push_back(energy);
+    }
+    return out;
+}
+
+LoudnessMeasurement CoreHost::analyze_loudness(rust::Str path) const {
+    {
+        std::scoped_lock guard{mutex_};
+        if (const auto blocked = violation("analyze_loudness")) {
+            auto out = LoudnessMeasurement{};
+            refuse(out, k_code_state, *blocked);
+            return out;
+        }
+    }
+    return analyze_loudness_file(path);
 }
 
 } // namespace kanariv::core

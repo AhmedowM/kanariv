@@ -1,14 +1,17 @@
-//! The media commands: `library add` and `library scan`.
+//! The media commands: `library add`, `library scan`, and `library analyze`.
 //!
-//! `dispatch_library.cpp`'s two file-discovery handlers, with the same split the tag writes
-//! ended with: Rust owns the walk, tag text and rows, while the C++ probe owns the fingerprint,
-//! stat and `FFmpeg` audio columns. [`kanariv_core_bridge`] is not imported directly: the daemon's
-//! probe methods are the same `probe_row` call, and already turn its code into a `WireError`.
+//! `dispatch_library.cpp`'s file-discovery and loudness handlers, with the same split the tag
+//! writes ended with: Rust owns the walk, tag text, album grouping, EBU R128 album integration,
+//! and rows, while the C++ probe owns the fingerprint, stat, `FFmpeg` audio columns, and
+//! per-file `FFmpeg` loudness decode. [`kanariv_core_bridge`] is not imported directly: the
+//! daemon's probe/loudness methods already turn its code into a `WireError`.
 //!
 //! A configured scan uses the C++ scanner's deduplication, metadata merge and 500-row batches;
-//! an unmatched root uses its insert-only fallback. Without an attached core both answer
-//! `Unsupported`, because neither can produce a fingerprint the audio side actually measured.
+//! an unmatched root uses its insert-only fallback. Without an attached core all three answer
+//! `Unsupported`, because none can produce a fingerprint or loudness measurement the audio side
+//! actually measured.
 
+use std::collections::BTreeMap;
 use std::fs::ReadDir;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +27,10 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
         Command::LibraryScan { path, full_hash } => {
             library_scan(daemon, path.as_deref(), *full_hash)
         }
+        Command::LibraryAnalyze {
+            library_id,
+            reanalyze,
+        } => library_analyze(daemon, *library_id, *reanalyze),
         other => unreachable!("media::dispatch got an unowned command: {other:?}"),
     }
 }
@@ -504,4 +511,119 @@ fn unported() -> WireError {
         StatusCode::Unsupported,
         "not ported yet: this command needs the audio core's file probe",
     )
+}
+
+/// `handle(LibraryAnalyze)`: measures per-track and album `ReplayGain` 2.0 gains.
+fn library_analyze(daemon: &Daemon, library_id: Option<i64>, reanalyze: bool) -> Dispatch {
+    if !daemon.has_probe() {
+        return Err(unported());
+    }
+    let filter = library_id.filter(|&id| id != 0);
+    let listed = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.list_tracks(filter).map_err(db_error)?
+    };
+
+    let tracks = listed.len() as i64;
+    let mut groups: BTreeMap<String, Vec<kanariv_db::TrackRow>> = BTreeMap::new();
+    for track in listed {
+        groups
+            .entry(analyze_group_key(&track))
+            .or_default()
+            .push(track);
+    }
+
+    let mut analyzed = 0_i64;
+    let mut failed = 0_i64;
+    let mut skipped = 0_i64;
+
+    for members in groups.values() {
+        let needs_work = reanalyze || members.iter().any(|track| !already_analyzed(track));
+        if !needs_work {
+            skipped += members.len() as i64;
+            continue;
+        }
+
+        let mut measured: Vec<(&kanariv_db::TrackRow, f64)> = Vec::with_capacity(members.len());
+        let mut album_energies: Vec<f64> = Vec::new();
+        let mut album_true_peak = f64::NEG_INFINITY;
+        let mut group_complete = true;
+
+        for track in members {
+            match daemon.analyze_loudness(&track.path) {
+                Ok(measurement) => {
+                    measured.push((track, measurement.gain_db));
+                    album_energies.extend_from_slice(&measurement.block_energies);
+                    if measurement.true_peak_dbtp > album_true_peak {
+                        album_true_peak = measurement.true_peak_dbtp;
+                    }
+                }
+                Err(error) => {
+                    group_complete = false;
+                    failed += 1;
+                    daemon.log().warn(&format!(
+                        "analyze failed track={} err={}",
+                        track.path, error.message
+                    ));
+                }
+            }
+        }
+
+        let album_gain_db = if group_complete {
+            let album_lufs = kanariv_media::loudness::integrated_loudness(&album_energies);
+            kanariv_media::loudness::replay_gain_db(album_lufs, album_true_peak)
+        } else {
+            0.0
+        };
+
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        for (track, track_gain_db) in measured {
+            // Preserve the previous album gain when any group member failed so a later pass
+            // recomputes the whole album rather than persisting a partial measurement.
+            let album_value = if group_complete {
+                album_gain_db
+            } else {
+                track.replay_gain_album
+            };
+            match store.set_replay_gain(track.id, track_gain_db, album_value) {
+                Ok(()) => analyzed += 1,
+                Err(error) => {
+                    failed += 1;
+                    daemon.log().warn(&format!(
+                        "analyze: storing gain failed track={} err={error}",
+                        track.path
+                    ));
+                }
+            }
+        }
+    }
+
+    daemon.log().info(&format!(
+        "analyze finished tracks={tracks} analyzed={analyzed} failed={failed} skipped={skipped}"
+    ));
+
+    reply(&Reply::AnalyzeReport {
+        tracks,
+        analyzed,
+        failed,
+        skipped,
+    })
+}
+
+fn analyze_group_key(track: &kanariv_db::TrackRow) -> String {
+    if track.album.is_empty() {
+        return format!("track:{}", track.id);
+    }
+    let artist = if track.album_artist.is_empty() {
+        &track.artist
+    } else {
+        &track.album_artist
+    };
+    format!("{artist}\x1f{}", track.album)
+}
+
+fn already_analyzed(track: &kanariv_db::TrackRow) -> bool {
+    track.replay_gain_track != 0.0 && track.replay_gain_album != 0.0
 }

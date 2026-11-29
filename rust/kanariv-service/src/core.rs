@@ -37,6 +37,13 @@ pub(crate) struct Snapshot {
 /// One transport call's shape: the engine's verdict, or `None` for no engine.
 pub(crate) type Call = std::result::Result<(), WireError>;
 
+/// Loudness measurement of one decoded file, decoupled from bridge types.
+pub(crate) struct LoudnessMeasurement {
+    pub true_peak_dbtp: f64,
+    pub gain_db: f64,
+    pub block_energies: Vec<f64>,
+}
+
 /// The attached core, or the reason there is not one.
 pub(crate) struct Core {
     #[cfg(feature = "core")]
@@ -264,6 +271,34 @@ impl Core {
         self.device_call(move |host| host.test_device(&id, tone))
     }
 
+    /// Decodes one file and measures its `ReplayGain` 2.0 loudness without holding `self.inner`
+    /// or `CoreHost::mutex_` across the decode.
+    pub(crate) fn analyze_loudness(
+        &self,
+        path: &str,
+    ) -> Option<Result<LoudnessMeasurement, WireError>> {
+        let check = {
+            let guard = self.lock();
+            match &*guard {
+                Holder::Absent => return None,
+                Holder::Failed(error) => return Some(Err(error.clone())),
+                Holder::Live(host) => host.check_realtime("analyze_loudness").map_err(wire),
+            }
+        };
+        if let Err(error) = check {
+            return Some(Err(error));
+        }
+        Some(
+            kanariv_core_bridge::analyze_loudness_file(path)
+                .map(|measured| LoudnessMeasurement {
+                    true_peak_dbtp: measured.true_peak_dbtp,
+                    gain_db: measured.gain_db,
+                    block_energies: measured.block_energies,
+                })
+                .map_err(wire),
+        )
+    }
+
     /// Reopens a track after its file was rewritten. Best-effort on the failure paths,
     /// which is how the C++ treats it there too, so the answer is discarded.
     pub(crate) fn resume_after_tag_write(
@@ -470,6 +505,13 @@ impl Core {
     }
 
     pub(crate) fn test_device(&self, _id: &str, _tone: bool) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn analyze_loudness(
+        &self,
+        _path: &str,
+    ) -> Option<Result<LoudnessMeasurement, WireError>> {
         None
     }
 

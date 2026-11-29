@@ -4,9 +4,12 @@
 //! scan collects, which paths a glob expands, and which `queue add` argument is treated as a
 //! file rather than a query. Both binaries have to answer the same way for one transcript to
 //! diff, so the set lives here rather than in either caller. The decode, ring and output side
-//! of `src/media` lands in this crate with the media phase.
+//! of `src/media` stays in C++ behind `kanariv-core-bridge`; pure EBU R128 album integration
+//! lives here so album `ReplayGain` is computed without crossing FFI per block.
 
 #![forbid(unsafe_code)]
+
+pub mod loudness;
 
 /// `kanariv::media::kAudioExtensions`: the decode and tag-write extension set.
 const AUDIO_EXTENSIONS: [&str; 15] = [

@@ -1548,6 +1548,181 @@ fn library_scan_full_hash_records_the_full_file_digest() {
     assert_eq!(stored.fingerprint, full.fingerprint);
 }
 
+fn write_tone_wav(path: &Path, amplitude: f64, seconds: f64) {
+    let rate: u32 = 48_000;
+    let frames = (f64::from(rate) * seconds) as usize;
+    let data = u32::try_from(frames * 2).expect("data bytes");
+    let mut bytes: Vec<u8> = Vec::with_capacity(44 + frames * 2);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    let freq = 997.0;
+    for i in 0..frames {
+        let t = i as f64 / f64::from(rate);
+        let sample = (amplitude * (2.0 * std::f64::consts::PI * freq * t).sin() * 32767.0)
+            .round()
+            .clamp(-32768.0, 32767.0) as i16;
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    fs::write(path, bytes).expect("tone wav");
+}
+
+fn analyze_reply(
+    daemon: &Daemon,
+    library_id: Option<i64>,
+    reanalyze: bool,
+) -> (i64, i64, i64, i64) {
+    let Reply::AnalyzeReport {
+        tracks,
+        analyzed,
+        failed,
+        skipped,
+    } = ask(
+        daemon,
+        &Command::LibraryAnalyze {
+            library_id,
+            reanalyze,
+        },
+    )
+    else {
+        panic!("expected AnalyzeReport");
+    };
+    (tracks, analyzed, failed, skipped)
+}
+
+#[test]
+fn library_analyze_measures_album_groups_skips_analyzed_and_reanalyzes() {
+    let (root, daemon, ids) = world("analyze", CoreMode::Simulated);
+    let store = Store::open(root.join("library.db")).expect("open");
+    for id in ids {
+        store.delete_track(id).expect("clear seed");
+    }
+    let album_a = root.join("album_a.wav");
+    let album_b = root.join("album_b.wav");
+    let solo = root.join("solo.wav");
+    let silence = root.join("silence.wav");
+    write_tone_wav(&album_a, 0.1, 1.0);
+    write_tone_wav(&album_b, 0.5, 1.1);
+    write_tone_wav(&solo, 0.25, 1.2);
+    write_tone_wav(&silence, 0.0, 1.3);
+    let insert_row = |path: &Path, fp: u8, album: &str, artist: &str, album_artist: &str| {
+        store
+            .insert_track(&kanariv_db::TrackRow {
+                path: path.to_string_lossy().replace('\\', "/"),
+                title: fp.to_string(),
+                artist: artist.to_string(),
+                album: album.to_string(),
+                album_artist: album_artist.to_string(),
+                fingerprint: [fp; 32],
+                duration: 1.0,
+                ..kanariv_db::TrackRow::default()
+            })
+            .expect("insert")
+    };
+    // Album group falls back to `artist` when `album_artist` is empty on one track and matches
+    // `album_artist` on the other.
+    let id_a = insert_row(&album_a, 10, "Shared Album", "Artist", "");
+    let id_b = insert_row(&album_b, 11, "Shared Album", "Feat", "Artist");
+    let id_solo = insert_row(&solo, 12, "", "Solo", "");
+    let id_silence = insert_row(&silence, 13, "", "Silent", "");
+
+    // Unknown library filter is an empty successful report, not NotFound.
+    assert_eq!(analyze_reply(&daemon, Some(999), false), (0, 0, 0, 0));
+
+    // First pass analyzes all four tracks.
+    assert_eq!(analyze_reply(&daemon, None, false), (4, 4, 0, 0));
+    let row_a = store.get_track(id_a).expect("row a");
+    let row_b = store.get_track(id_b).expect("row b");
+    let row_solo = store.get_track(id_solo).expect("row solo");
+    let row_silence = store.get_track(id_silence).expect("row silence");
+
+    assert_ne!(row_a.replay_gain_track.to_bits(), 0.0_f64.to_bits());
+    assert_ne!(row_b.replay_gain_track.to_bits(), 0.0_f64.to_bits());
+    assert_ne!(
+        row_a.replay_gain_track.to_bits(),
+        row_b.replay_gain_track.to_bits()
+    );
+    assert_eq!(
+        row_a.replay_gain_album.to_bits(),
+        row_b.replay_gain_album.to_bits()
+    );
+    let avg = 0.5 * (row_a.replay_gain_track + row_b.replay_gain_track);
+    assert!(
+        (row_a.replay_gain_album - avg).abs() > 0.1,
+        "album gain must integrate blocks, not average track gains: album={} avg={avg}",
+        row_a.replay_gain_album
+    );
+    assert_eq!(
+        row_solo.replay_gain_track.to_bits(),
+        row_solo.replay_gain_album.to_bits()
+    );
+    assert_eq!(row_silence.replay_gain_track.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(row_silence.replay_gain_album.to_bits(), 0.0_f64.to_bits());
+
+    // Second pass skips the three nonzero rows and re-measures the 0.0 silence sentinel.
+    assert_eq!(analyze_reply(&daemon, None, false), (4, 1, 0, 3));
+
+    // Explicit reanalyze measures every row again.
+    assert_eq!(analyze_reply(&daemon, None, true), (4, 4, 0, 0));
+}
+
+#[test]
+fn library_analyze_preserves_previous_album_gain_when_a_member_fails() {
+    let (root, daemon, ids) = world("analyze-incomplete", CoreMode::Simulated);
+    let store = Store::open(root.join("library.db")).expect("open");
+    for id in ids {
+        store.delete_track(id).expect("clear seed");
+    }
+    let good = root.join("good.wav");
+    let missing = root.join("missing.wav");
+    write_tone_wav(&good, 0.25, 1.0);
+    let good_id = store
+        .insert_track(&kanariv_db::TrackRow {
+            path: good.to_string_lossy().replace('\\', "/"),
+            title: "Good".to_string(),
+            artist: "Band".to_string(),
+            album: "Broken".to_string(),
+            fingerprint: [21; 32],
+            duration: 1.0,
+            ..kanariv_db::TrackRow::default()
+        })
+        .expect("insert good");
+    let _missing_id = store
+        .insert_track(&kanariv_db::TrackRow {
+            path: missing.to_string_lossy().replace('\\', "/"),
+            title: "Missing".to_string(),
+            artist: "Band".to_string(),
+            album: "Broken".to_string(),
+            fingerprint: [22; 32],
+            duration: 1.0,
+            ..kanariv_db::TrackRow::default()
+        })
+        .expect("insert missing");
+    store
+        .set_replay_gain(good_id, -1.0, -3.25)
+        .expect("seed prior album gain");
+
+    assert_eq!(analyze_reply(&daemon, None, true), (2, 1, 1, 0));
+    let updated = store.get_track(good_id).expect("good row");
+    assert_ne!(updated.replay_gain_track.to_bits(), (-1.0_f64).to_bits());
+    assert_ne!(updated.replay_gain_track.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(
+        updated.replay_gain_album.to_bits(),
+        (-3.25_f64).to_bits(),
+        "incomplete group must preserve previous album gain"
+    );
+}
+
 #[cfg(windows)]
 fn test_endpoint(tag: &str) -> String {
     format!(r"\\.\pipe\kanariv-core-test-{tag}-{}", std::process::id())

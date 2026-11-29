@@ -103,6 +103,17 @@ pub(crate) mod ffi {
         position: f64,
     }
 
+    /// Loudness measurement of one decoded file (`kanariv::media::analyzeLoudness`).
+    struct LoudnessMeasurement {
+        /// Wire `kanariv::types::StatusCode` number; 0 means the measurement succeeded.
+        code: i32,
+        message: String,
+        integrated_lufs: f64,
+        true_peak_dbtp: f64,
+        gain_db: f64,
+        block_energies: Vec<f64>,
+    }
+
     unsafe extern "C++" {
         include!("kanariv/core/host.hpp");
 
@@ -204,5 +215,14 @@ pub(crate) mod ffi {
             position: f64,
             was_paused: bool,
         ) -> Outcome;
+
+        /// Checks whether the calling thread is marked realtime on this host.
+        fn check_realtime(self: &CoreHost, entry: &str) -> Outcome;
+
+        /// Decodes one file and measures its ReplayGain 2.0 loudness without holding `mutex_`.
+        fn analyze_loudness(self: &CoreHost, path: &str) -> LoudnessMeasurement;
+
+        /// Re-entrant file loudness measurement after the caller checked `check_realtime`.
+        fn analyze_loudness_file(path: &str) -> LoudnessMeasurement;
     }
 }

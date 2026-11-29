@@ -549,3 +549,25 @@ fn default_library_exists() {
     assert_eq!(libraries[0].id, 1);
     assert_eq!(libraries[0].path, "");
 }
+
+#[test]
+fn set_replay_gain_updates_only_gain_columns() {
+    let store = Store::open_in_memory().unwrap();
+    let id = insert(&store, "C:/gain.mp3", "Gain");
+    store.set_rating(id, 4).unwrap();
+
+    store.set_replay_gain(id, -6.25, -4.5).unwrap();
+    let row = store.get_track(id).unwrap();
+    assert_eq!(row.replay_gain_track.to_bits(), (-6.25_f64).to_bits());
+    assert_eq!(row.replay_gain_album.to_bits(), (-4.5_f64).to_bits());
+    assert_eq!(row.rating, 4);
+
+    assert!(matches!(
+        store.set_replay_gain(0, -1.0, -1.0),
+        Err(DbError::InvalidArg(_))
+    ));
+    assert!(matches!(
+        store.set_replay_gain(999, -1.0, -1.0),
+        Err(DbError::NotFound(_))
+    ));
+}

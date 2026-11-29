@@ -192,6 +192,21 @@ impl Store {
         Ok(())
     }
 
+    /// Updates a track's `ReplayGain` 2.0 columns (`Database::Impl::setReplayGainLocked`).
+    pub fn set_replay_gain(&self, id: i64, track_gain_db: f64, album_gain_db: f64) -> Result<()> {
+        if id == 0 {
+            return Err(DbError::invalid_arg("id 0"));
+        }
+        let changed = self.conn.execute(
+            "UPDATE tracks SET replay_gain_track=?, replay_gain_album=? WHERE id=?",
+            params![track_gain_db, album_gain_db, id],
+        )?;
+        if changed == 0 {
+            return Err(DbError::not_found(String::new()));
+        }
+        Ok(())
+    }
+
     /// Lists live tracks, optionally scoped to one library, ordered by id.
     pub fn list_tracks(&self, library_id: Option<i64>) -> Result<Vec<TrackRow>> {
         let (sql, filter) = match library_id {

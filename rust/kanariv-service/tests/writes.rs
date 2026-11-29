@@ -1011,6 +1011,13 @@ fn an_unported_command_says_which_phase_owns_it() {
             "file probe",
         ),
         (
+            Command::LibraryAnalyze {
+                library_id: None,
+                reanalyze: false,
+            },
+            "file probe",
+        ),
+        (
             Command::TagEdit {
                 id: 1,
                 field: "title".to_string(),
