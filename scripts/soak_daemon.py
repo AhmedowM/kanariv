@@ -186,9 +186,17 @@ class Soak:
             return False
         # Prove the socket is really down, then prove a clean restart works.
         ok, _ = self.run_cli(["status"], expect=1)
-        ok2, out2 = self.run_cli(["start"])
-        if not ok2:
-            self.fail("restart", out2)
+        # Avoid capture_output=True on `start`: on Windows, a detached daemon spawned with
+        # bInheritHandles=TRUE keeps the parent's PIPE write end open until daemon exit.
+        start_proc = subprocess.run(
+            [self.cli, "--config", str(self.cfg), "start"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=self.args.cmd_timeout,
+        )
+        if start_proc.returncode != 0:
+            self.fail("restart", "exit=%d (want 0) [start]" % start_proc.returncode)
             return False
         ok3, out3 = self.run_cli(["status"])
         if not ok3:
