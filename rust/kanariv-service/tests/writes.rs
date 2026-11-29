@@ -1031,6 +1031,17 @@ fn an_unported_command_says_which_phase_owns_it() {
             Command::BookmarkGoto { id: 1 },
             "this daemon answers without the engine",
         ),
+        (
+            Command::PlayFiles {
+                paths: vec![{
+                    let p = root.join("play.wav");
+                    fs::write(&p, b"x").expect("fixture");
+                    p.to_string_lossy().replace('\\', "/")
+                }],
+                save: false,
+            },
+            "this daemon answers without the engine",
+        ),
         (Command::DeviceList, "device control needs the core bridge"),
     ] {
         let (code, message) = fail(&daemon, &command);

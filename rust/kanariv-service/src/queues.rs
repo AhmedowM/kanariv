@@ -55,8 +55,74 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
         Command::QueueClear => queue_clear(daemon),
         Command::QueueShuffle { on } => queue_shuffle(daemon, *on),
         Command::QueueRepeat { mode } => queue_repeat(daemon, *mode),
+        Command::PlayFiles { paths, save } => play_files(daemon, paths, *save),
         other => unreachable!("queues::dispatch got a non-queue command: {other:?}"),
     }
+}
+
+/// `PlayFiles`: validate every path, ensure rows in order, create a temp/saved queue,
+/// enqueue in chunks, stop any playing track, switch to the new queue, and play.
+fn play_files(daemon: &Daemon, paths: &[String], save: bool) -> Dispatch {
+    if paths.is_empty() {
+        return Err(WireError::new(
+            StatusCode::InvalidArg,
+            "play files: missing paths",
+        ));
+    }
+    for raw in paths {
+        let path = std::path::Path::new(raw);
+        let is_regular = std::fs::metadata(path).is_ok_and(|meta| meta.is_file());
+        if !is_regular {
+            return Err(WireError::new(
+                StatusCode::NotFound,
+                format!("track not found: {raw}"),
+            ));
+        }
+        if !kanariv_media::has_audio_extension(path) {
+            return Err(WireError::new(
+                StatusCode::Unsupported,
+                format!("unsupported file type: {raw}"),
+            ));
+        }
+    }
+    if !daemon.has_engine() || !daemon.has_probe() {
+        return Err(WireError::new(
+            StatusCode::Unsupported,
+            "not ported yet: this daemon answers without the engine",
+        ));
+    }
+
+    let qid = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        let mut ids = Vec::with_capacity(paths.len());
+        for raw in paths {
+            let generic = crate::media::generic_of(std::path::Path::new(raw));
+            let row = crate::media::ensure_track(daemon, store, &generic)?;
+            ids.push(row.id);
+        }
+        let first = std::path::Path::new(&paths[0])
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        let qid = store
+            .create_queue(&format!("temp: {first}"), 1)
+            .map_err(db_error)?;
+        if !save {
+            store.set_queue_temp(qid, true).map_err(db_error)?;
+        }
+        enqueue_in_chunks(store, qid, &ids).map_err(db_error)?;
+        note_enqueued(daemon, store, qid, ids.len());
+        qid
+    };
+
+    // Stop first: `Engine::play` while playing restarts the current track instead of starting
+    // the newly created queue.
+    daemon.engine_stop()?;
+    daemon.engine_switch_queue(qid)?;
+    daemon.engine_play(qid)?;
+    daemon.state().note_changed();
+    daemon.status("")
 }
 
 /// `QueueCreate`: a new queue inherits the configured default repeat mode, which is why

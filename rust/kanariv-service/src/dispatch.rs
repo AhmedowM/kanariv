@@ -300,6 +300,14 @@ impl Daemon {
         Ok(())
     }
 
+    /// `Engine::stop` for callers that need to halt the active track before switching queues
+    /// (`handle(PlayFiles)`).
+    pub(crate) fn engine_stop(&self) -> Result<(), WireError> {
+        answered(self.core.stop())?;
+        self.sync_playback();
+        Ok(())
+    }
+
     /// Whether a command that *needs* the engine can have it. A handler uses this to refuse
     /// up front rather than half-apply a storage change for a start that will never come.
     pub(crate) fn has_engine(&self) -> bool {
@@ -574,7 +582,8 @@ impl Daemon {
             | Command::QueueMove { .. }
             | Command::QueueClear
             | Command::QueueShuffle { .. }
-            | Command::QueueRepeat { .. } => crate::queues::dispatch(self, command),
+            | Command::QueueRepeat { .. }
+            | Command::PlayFiles { .. } => crate::queues::dispatch(self, command),
             Command::QueueList { .. }
             | Command::QueueQueues
             | Command::LibraryList { .. }
@@ -623,10 +632,6 @@ impl Daemon {
             Command::LibraryScan { .. }
             | Command::LibraryAdd { .. }
             | Command::LibraryAnalyze { .. } => crate::media::dispatch(self, command),
-            Command::PlayFiles { .. } => Err(WireError::new(
-                StatusCode::Unsupported,
-                "not ported yet: this command needs the media layer",
-            )),
             // The tag writes reach the C++ writer through the bridge, and say so when the
             // daemon was started without one: there is no Rust mirror of TagLib to fall
             // back to, which is exactly what Phase E's `lofty` swap removes.

@@ -1723,6 +1723,141 @@ fn library_analyze_preserves_previous_album_gain_when_a_member_fails() {
     );
 }
 
+#[test]
+fn play_files_validates_paths_before_mutating_storage() {
+    let (root, daemon, _ids) = world("play-files-validate", CoreMode::Simulated);
+    let store = Store::open(root.join("library.db")).expect("open");
+    let queues_before = store.list_queues().expect("queues").len();
+    let tracks_before = store.count_tracks().expect("tracks");
+
+    let (code, message) = fail(
+        &daemon,
+        &Command::PlayFiles {
+            paths: Vec::new(),
+            save: false,
+        },
+    );
+    assert_eq!(code, StatusCode::InvalidArg);
+    assert_eq!(message, "play files: missing paths");
+
+    let good = root.join("good.wav");
+    write_tone_wav(&good, 0.25, 1.0);
+    let missing = root.join("missing.wav");
+    let (code, message) = fail(
+        &daemon,
+        &Command::PlayFiles {
+            paths: vec![
+                good.to_string_lossy().into_owned(),
+                missing.to_string_lossy().into_owned(),
+            ],
+            save: false,
+        },
+    );
+    assert_eq!(code, StatusCode::NotFound);
+    assert!(message.starts_with("track not found: "), "{message}");
+
+    let bad_ext = root.join("notes.txt");
+    fs::write(&bad_ext, b"not audio").expect("txt");
+    let (code, message) = fail(
+        &daemon,
+        &Command::PlayFiles {
+            paths: vec![
+                good.to_string_lossy().into_owned(),
+                bad_ext.to_string_lossy().into_owned(),
+            ],
+            save: false,
+        },
+    );
+    assert_eq!(code, StatusCode::Unsupported);
+    assert!(message.starts_with("unsupported file type: "), "{message}");
+
+    assert_eq!(store.list_queues().expect("queues").len(), queues_before);
+    assert_eq!(store.count_tracks().expect("tracks"), tracks_before);
+}
+
+#[test]
+fn play_files_dedupes_preserves_order_and_switches_from_playing_track() {
+    let (root, daemon, _ids) = world("play-files-live", CoreMode::Simulated);
+    // Start playing the seeded queue so `play_files` must stop it before switching.
+    let Reply::Status(_) = ask(&daemon, &Command::Play) else {
+        panic!("expected Status");
+    };
+
+    let existing_file = root.join("existing.wav");
+    write_tone_wav(&existing_file, 0.3, 1.1);
+    assert!(is_empty(&ask(
+        &daemon,
+        &Command::LibraryAdd {
+            path: existing_file.to_string_lossy().into_owned(),
+            recursive: false,
+        }
+    )));
+    let store = Store::open(root.join("library.db")).expect("open");
+    let existing_generic = existing_file.to_string_lossy().replace('\\', "/");
+    let existing = store
+        .find_by_path(&existing_generic)
+        .expect("added existing track");
+    let first = root.join("first.wav");
+    let second = root.join("second.wav");
+    write_tone_wav(&first, 0.2, 1.0);
+    write_tone_wav(&second, 0.4, 1.2);
+    let first_generic = first.to_string_lossy().replace('\\', "/");
+    let second_generic = second.to_string_lossy().replace('\\', "/");
+
+    let Reply::Status(status) = ask(
+        &daemon,
+        &Command::PlayFiles {
+            paths: vec![
+                first.to_string_lossy().into_owned(),
+                existing.path.clone(),
+                second.to_string_lossy().into_owned(),
+            ],
+            save: false,
+        },
+    ) else {
+        panic!("expected Status");
+    };
+    assert_eq!(status.state, PlaybackState::Playing);
+    assert_eq!(status.transition, "");
+    assert_eq!(status.path, first_generic);
+
+    let first_row = store.find_by_path(&first_generic).expect("first row");
+    let second_row = store.find_by_path(&second_generic).expect("second row");
+    let queues = store.list_queues().expect("queues");
+    let temp_q = queues
+        .iter()
+        .find(|q| q.name == "temp: first.wav")
+        .expect("temp queue");
+    assert!(temp_q.temp);
+    let q_ids: Vec<i64> = store
+        .queue_tracks(temp_q.id)
+        .expect("queue tracks")
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(q_ids, vec![first_row.id, existing.id, second_row.id]);
+
+    // `save: true` creates a non-temporary queue and plays it.
+    let Reply::Status(saved_status) = ask(
+        &daemon,
+        &Command::PlayFiles {
+            paths: vec![second.to_string_lossy().into_owned()],
+            save: true,
+        },
+    ) else {
+        panic!("expected Status");
+    };
+    assert_eq!(saved_status.state, PlaybackState::Playing);
+    assert_eq!(saved_status.path, second_generic);
+    let saved_q = store
+        .list_queues()
+        .expect("queues")
+        .into_iter()
+        .find(|q| q.name == "temp: second.wav")
+        .expect("saved queue");
+    assert!(!saved_q.temp);
+}
+
 #[cfg(windows)]
 fn test_endpoint(tag: &str) -> String {
     format!(r"\\.\pipe\kanariv-core-test-{tag}-{}", std::process::id())
