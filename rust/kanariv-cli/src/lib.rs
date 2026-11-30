@@ -225,7 +225,81 @@ fn dispatch(app: &App, command: Command) -> i32 {
             Some(command) => dispatch_lyrics(app, command),
             None => print_group_help("lyrics"),
         },
+        Command::Preview { file, keep_playing } => run_preview(app, &file, keep_playing),
     }
+}
+
+#[cfg(feature = "core")]
+fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
+    use std::io::Write as _;
+
+    if !std::path::Path::new(file).exists() {
+        return render_outcome(
+            &Outcome::fail(format!("preview: file not found {file}")),
+            false,
+        );
+    }
+
+    let daemon_state = || -> Option<ipc::PlaybackState> {
+        let payload = client::send(
+            &app.config().socket_path,
+            &ipc::Command::StatusReq,
+            std::time::Duration::from_millis(2000),
+        )
+        .ok()?;
+        payload.status().map(|st| st.state)
+    };
+
+    let ducked = if keep_playing {
+        false
+    } else if daemon_state() == Some(ipc::PlaybackState::Playing) {
+        app.pause().is_ok()
+    } else {
+        false
+    };
+
+    let mut player = match kanariv_core_bridge::PreviewPlayer::open(file) {
+        Ok(player) => player,
+        Err(err) => {
+            if ducked && daemon_state() == Some(ipc::PlaybackState::Paused) {
+                let _ = app.resume();
+            }
+            return render_outcome(&Outcome::fail(err.message), false);
+        }
+    };
+
+    println!("preview playing {file}");
+    let _ = std::io::stdout().flush();
+
+    let stop = live::StopFlag::install();
+    let mut interrupted = false;
+    while player.is_playing() {
+        if stop.requested() {
+            interrupted = true;
+            player.stop();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    if ducked && daemon_state() == Some(ipc::PlaybackState::Paused) {
+        let _ = app.resume();
+    }
+
+    let line = if interrupted {
+        "preview stopped"
+    } else {
+        "preview done"
+    };
+    render_outcome(&Outcome::ok(None, Some(line.to_string())), false)
+}
+
+#[cfg(not(feature = "core"))]
+fn run_preview(_app: &App, _file: &str, _keep_playing: bool) -> i32 {
+    render_outcome(
+        &Outcome::fail("preview requires a build with the audio core enabled"),
+        false,
+    )
 }
 
 fn save_first_run_defaults(enabled: bool, cfg: &config::Config) {
@@ -1145,5 +1219,9 @@ mod tests {
         }));
         assert!(!is_mutating(&Command::Tag { command: None }));
         assert!(!is_mutating(&Command::Track { command: None }));
+        assert!(!is_mutating(&Command::Preview {
+            file: "clip.wav".into(),
+            keep_playing: false,
+        }));
     }
 }

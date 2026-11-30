@@ -14,6 +14,7 @@
 #include <kanariv/media/loudness.hpp>     // analyzeLoudness: ReplayGain 2.0 decode pass
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/ring.hpp>
+#include <kanariv/utils/status_format.hpp>
 #include <utils/path_utf8.hpp>
 
 #include <engine/engine_access.hpp> // the service's own door onto Engine::Impl
@@ -630,6 +631,47 @@ LoudnessMeasurement CoreHost::analyze_loudness(rust::Str path) const {
         }
     }
     return analyze_loudness_file(path);
+}
+
+std::unique_ptr<PreviewHost> create_preview() {
+    return std::unique_ptr<PreviewHost>(new PreviewHost());
+}
+
+Outcome PreviewHost::open_and_play(rust::Str path) {
+    player_.reset();
+    auto created = kanariv::player::Player::create();
+    if (!created) {
+        return make(std::to_underlying(created.error().code),
+                    std::string("preview: player create failed (") +
+                        std::string(kanariv::utils::toString(created.error().code)) +
+                        "): " + created.error().message);
+    }
+    auto player = std::move(*created);
+    const std::string path_str(as_view(path));
+    if (auto opened = player->open(path_str); !opened) {
+        return make(std::to_underlying(opened.error().code),
+                    std::string("preview: open failed (") +
+                        std::string(kanariv::utils::toString(opened.error().code)) +
+                        "): " + opened.error().message);
+    }
+    if (auto played = player->play(); !played) {
+        return make(std::to_underlying(played.error().code),
+                    std::string("preview: play failed (") +
+                        std::string(kanariv::utils::toString(played.error().code)) +
+                        "): " + played.error().message);
+    }
+    player_ = std::move(player);
+    return success();
+}
+
+bool PreviewHost::is_playing() const {
+    return player_ && player_->state() == kanariv::player::State::Playing;
+}
+
+void PreviewHost::stop() {
+    if (player_) {
+        (void)player_->stop();
+    }
 }
 
 } // namespace kanariv::core

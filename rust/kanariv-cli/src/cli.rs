@@ -173,6 +173,14 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<LyricsCommand>,
     },
+    /// Preview file (ephemeral)
+    Preview {
+        /// Audio file path
+        file: String,
+        /// Do not pause a playing daemon while previewing
+        #[arg(long)]
+        keep_playing: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -855,6 +863,19 @@ mod tests {
             Some(Command::Playlist {
                 command: Some(PlaylistCommand::Export { ref format, .. })
             }) if format == "m3u"
+        ));
+    }
+
+    #[test]
+    fn preview_parses_file_and_keep_playing() {
+        let cli = Cli::try_parse_from(["kanariv", "preview", "clip.wav", "--keep-playing"])
+            .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Preview {
+                ref file,
+                keep_playing: true
+            }) if file == "clip.wav"
         ));
     }
 

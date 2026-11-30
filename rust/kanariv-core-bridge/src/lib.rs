@@ -637,6 +637,39 @@ pub fn analyze_loudness_file(path: &str) -> Result<LoudnessMeasurement, BridgeEr
     loudness_from_raw(ffi::analyze_loudness_file(path))
 }
 
+/// Standalone ephemeral audio preview player (`kanariv::player::Player`).
+pub struct PreviewPlayer {
+    inner: UniquePtr<ffi::PreviewHost>,
+}
+
+impl PreviewPlayer {
+    /// Opens `path` and starts local audio playback immediately.
+    ///
+    /// # Errors
+    /// Returns a [`BridgeError`] if audio device initialization, demuxing, or playback start fails.
+    pub fn open(path: &str) -> Result<Self, BridgeError> {
+        let mut inner = ffi::create_preview();
+        let outcome = inner.pin_mut().open_and_play(path);
+        check(outcome.code, &outcome.message)?;
+        Ok(Self { inner })
+    }
+
+    /// True while the player is actively rendering audio.
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(ffi::PreviewHost::is_playing)
+    }
+
+    /// Stops preview playback.
+    pub fn stop(&mut self) {
+        if let Some(host) = self.inner.as_mut() {
+            host.stop();
+        }
+    }
+}
+
 fn loudness_from_raw(raw: ffi::LoudnessMeasurement) -> Result<LoudnessMeasurement, BridgeError> {
     check(raw.code, &raw.message)?;
     Ok(LoudnessMeasurement {

@@ -20,6 +20,7 @@
 
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/player/player.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -211,6 +212,32 @@ private:
     std::unique_ptr<kanariv::engine::Engine> engine_;
     mutable std::mutex mutex_;
     std::vector<std::uint64_t> realtime_;
+};
+
+class PreviewHost;
+
+/** @brief Builds a standalone ephemeral preview player (not tied to CoreHost). */
+[[nodiscard]] std::unique_ptr<PreviewHost> create_preview();
+
+/**
+ * @brief Standalone `kanariv::player::Player` handle for `kanariv preview`.
+ */
+class PreviewHost {
+public:
+    PreviewHost(const PreviewHost&) = delete;
+    PreviewHost& operator=(const PreviewHost&) = delete;
+    ~PreviewHost() = default;
+
+    [[nodiscard]] Outcome open_and_play(rust::Str path);
+    [[nodiscard]] bool is_playing() const;
+    void stop();
+
+private:
+    friend std::unique_ptr<PreviewHost> create_preview();
+
+    PreviewHost() = default;
+
+    std::unique_ptr<kanariv::player::Player> player_;
 };
 
 } // namespace kanariv::core

@@ -383,5 +383,20 @@ pub(crate) mod ffi {
 
         /// Re-entrant file loudness measurement after the caller checked `check_realtime`.
         fn analyze_loudness_file(path: &str) -> LoudnessMeasurement;
+
+        /// Ephemeral preview player for `kanariv preview`.
+        type PreviewHost;
+
+        /// Allocates an empty preview player wrapper.
+        fn create_preview() -> UniquePtr<PreviewHost>;
+
+        /// Creates a `Player`, opens `path`, and starts playback.
+        fn open_and_play(self: Pin<&mut PreviewHost>, path: &str) -> Outcome;
+
+        /// True while the preview player remains in `PlaybackState::Playing`.
+        fn is_playing(self: &PreviewHost) -> bool;
+
+        /// Stops active preview playback cleanly.
+        fn stop(self: Pin<&mut PreviewHost>);
     }
 }

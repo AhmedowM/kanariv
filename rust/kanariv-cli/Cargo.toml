@@ -14,6 +14,7 @@ path = "src/main.rs"
 chrono.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
+kanariv-core-bridge = { path = "../kanariv-core-bridge", optional = true }
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
@@ -22,10 +23,9 @@ kanariv-service = { path = "../kanariv-service" }
 serde_json.workspace = true
 
 [features]
-# The daemon hosts a real C++ engine for the transport commands. Off by default so
-# `cargo test --workspace` does not need a release-CRT build tree; `KANARIV_RUST_CORE`
-# then selects live or simulated playback for a parity run.
-core = ["kanariv-service/core"]
+# The daemon hosts a real C++ engine for the transport commands and local file
+# preview. Off by default so `cargo test --workspace` needs no C++ build tree.
+core = ["kanariv-service/core", "dep:kanariv-core-bridge"]
 
 [lints]
 workspace = true
