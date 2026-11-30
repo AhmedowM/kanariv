@@ -17,3 +17,6 @@ leak:av_realloc_f
 # Non-seekable av_probe_input_buffer2 in Ubuntu 24.04 libavutil.so.58 leaks
 # an internal probe allocation whose stripped stack ends at av_malloc.
 leak:av_malloc
+# miniaudio's JACK backend dlopen/dlclose of libjack.so on headless Ubuntu 24.04
+# leaks a 48-byte static/db init object inside <unknown module>.
+leak:ma_context_init__jack

@@ -52,6 +52,9 @@ endforeach()
 unset(_cli_dep)
 target_link_libraries(kanariv_cli_shell PUBLIC CLI11::CLI11 Threads::Threads)
 ca_set_warnings(kanariv_cli_shell)
+if(MSVC AND KANARIV_BUILD_SHARED)
+  target_compile_options(kanariv_cli_shell PRIVATE /wd4251 /wd4275)
+endif()
 ca_set_module_warnings(kanariv_cli_shell)
 kanariv_apply_extra_flags(kanariv_cli_shell)
 
@@ -68,6 +71,9 @@ target_link_libraries(kanariv_cli PRIVATE kanariv_cli_shell)
 # so it reaches the CLI as $<LINK_ONLY:...> through app's transitive deps
 # (app -> service -> media/player/engine/db).
 ca_set_warnings(kanariv_cli)
+if(MSVC AND KANARIV_BUILD_SHARED)
+  target_compile_options(kanariv_cli PRIVATE /wd4251 /wd4275)
+endif()
 ca_set_module_warnings(kanariv_cli)
 kanariv_apply_extra_flags(kanariv_cli)
 # Needed on MinGW for template instantiation deduplication across executable + static libs.

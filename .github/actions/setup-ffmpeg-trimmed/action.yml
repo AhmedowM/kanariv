@@ -41,7 +41,7 @@ runs:
       run: |
         set -euo pipefail
         if command -v cygpath >/dev/null 2>&1; then
-          TROOT="$(cygpath "${{ github.workspace }}/ffmpeg-trimmed")"
+          TROOT="$(cygpath -m "${{ github.workspace }}/ffmpeg-trimmed")"
         else
           TROOT="${{ github.workspace }}/ffmpeg-trimmed"
         fi

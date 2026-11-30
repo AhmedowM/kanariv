@@ -73,7 +73,9 @@ std::string uniqueEndpoint(const std::filesystem::path& dir, std::string_view na
     (void)dir;
     return "\\\\.\\pipe\\kanariv-test-client-" + id;
 #else
-    return (dir / ("kanariv-test-client-" + id + ".sock")).generic_string();
+    (void)id;
+    // Keep socket paths short for macOS's 104-byte sockaddr_un::sun_path limit.
+    return (dir / ("kc-" + std::to_string(counter.fetch_add(1)) + ".sock")).generic_string();
 #endif
 }
 

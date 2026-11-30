@@ -644,6 +644,9 @@ jobs:
           ls /tmp/kanariv-install-mod/modules/*/*.cppm /tmp/kanariv-install-mod/modules/*/*/*.cppm | head -n 20
 
       - name: Smoke compile (find_package + import kanariv.utils)
+        env:
+          CC: gcc-16
+          CXX: g++-16
         run: |
           mkdir -p /tmp/kanariv-mod-smoke
           # Correct consumption: link kanariv::utils (which carries its own
