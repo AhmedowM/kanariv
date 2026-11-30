@@ -67,13 +67,9 @@ jobs:
           fetch-depth: 0
 
       - name: Install GCC ${{ matrix.version }}
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-${{ matrix.version }} g++-${{ matrix.version }}
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-${{ matrix.version }} 100 --slave /usr/bin/g++ g++ /usr/bin/g++-${{ matrix.version }} --slave /usr/bin/gcov gcov /usr/bin/gcov-${{ matrix.version }} || true
-          sudo update-alternatives --set gcc /usr/bin/gcc-${{ matrix.version }} || true
-          gcc --version; g++ --version
+        uses: ./.github/actions/setup-linux-gcc
+        with:
+          version: ${{ matrix.version }}
 
       - name: Install dependencies
         run: |
@@ -130,21 +126,10 @@ jobs:
           fetch-depth: 0
 
       - name: Install LLVM Clang ${{ matrix.version }} (apt.llvm.org)
-        run: |
-          # Same hardened installer as compilers.yml.
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          echo "codename: $CODENAME"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-${{ matrix.version }} main" | sudo tee /etc/apt/sources.list.d/llvm-${{ matrix.version }}.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-${{ matrix.version }}
-          /usr/bin/clang-${{ matrix.version }} --version
-          sudo ln -sf /usr/bin/clang-${{ matrix.version }} /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-${{ matrix.version }} /usr/local/bin/clang++
-          hash -r; clang --version; clang++ --version
+        uses: ./.github/actions/setup-linux-llvm
+        with:
+          version: ${{ matrix.version }}
+          install-lld: "false"
 
       - name: Install dependencies
         run: |
@@ -284,12 +269,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install LLVM
-        run: |
-          choco install llvm -y --no-progress || echo "llvm choco install failed"
-          export PATH="/c/Program Files/LLVM/bin:$PATH"
-          echo "/c/Program Files/LLVM/bin" >> $GITHUB_PATH
-          clang++ --version || exit 1
-        shell: bash
+        uses: ./.github/actions/setup-windows-llvm
 
       - name: Install dependencies
         run: |

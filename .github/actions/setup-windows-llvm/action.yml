@@ -1,0 +1,36 @@
+name: Setup LLVM Clang (Windows)
+description: Download and unpack pinned official LLVM Clang release for Windows (MSVC ABI).
+
+inputs:
+  version:
+    description: Full LLVM version to download
+    required: false
+    default: "21.1.0"
+  arch:
+    description: Target architecture (x86_64 or arm64)
+    required: false
+    default: "x86_64"
+
+runs:
+  using: composite
+  steps:
+    - name: Download & install LLVM ${{ inputs.version }} (${{ inputs.arch }})
+      shell: bash
+      env:
+        LLVM_VER: ${{ inputs.version }}
+        TARGET_ARCH: ${{ inputs.arch }}
+      run: |
+        set -euo pipefail
+        if [ "$TARGET_ARCH" = "arm64" ]; then
+          TRIPLE="aarch64-pc-windows-msvc"
+        else
+          TRIPLE="x86_64-pc-windows-msvc"
+        fi
+        curl -fsSL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VER}/clang+llvm-${LLVM_VER}-${TRIPLE}.tar.xz"
+        LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/llvm"
+        mkdir -p "$LLVM_ROOT"
+        tar -xJf llvm.tar.xz -C "$LLVM_ROOT" --strip-components=1
+        rm -f llvm.tar.xz
+        echo "$(cygpath -w "$LLVM_ROOT/bin")" >> "$GITHUB_PATH"
+        "$LLVM_ROOT/bin/clang++.exe" --version | head -n 1
+        "$LLVM_ROOT/bin/clang.exe" --version | head -n 1

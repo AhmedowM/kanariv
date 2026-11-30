@@ -87,18 +87,7 @@ jobs:
 
       - name: Setup LLVM Clang 21 (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-21 lld-21
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
-          hash -r; clang --version; clang++ --version
+        uses: ./.github/actions/setup-linux-llvm
 
       - name: Select Xcode 26 (macOS)
         if: runner.os == 'macOS'
@@ -110,15 +99,13 @@ jobs:
 
       - name: Setup LLVM 21.1.0 (Windows)
         if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          LLVM_VER=21.1.0
-          curl -fsSL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VER}/clang+llvm-${LLVM_VER}-x86_64-pc-windows-msvc.tar.xz"
-          LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/llvm"
-          mkdir -p "$LLVM_ROOT"
-          tar -xJf llvm.tar.xz -C "$LLVM_ROOT" --strip-components=1
-          echo "$(cygpath -w "$LLVM_ROOT/bin")" >> "$GITHUB_PATH"
-          "$LLVM_ROOT/bin/clang++.exe" --version
+        uses: ./.github/actions/setup-windows-llvm
+
+      - name: Setup ccache (Linux/macOS)
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: rust-${{ matrix.label }}
 
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'

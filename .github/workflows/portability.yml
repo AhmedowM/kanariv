@@ -55,34 +55,21 @@ jobs:
           fetch-depth: 0
 
       - name: Setup LLVM 21
+        uses: ./.github/actions/setup-linux-llvm
+
+      - name: Install build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-21 lld-21
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
-          hash -r; clang --version
           sudo apt-get install -y ninja-build
           cmake --version; ninja --version
 
       - name: "Download trimmed FFmpeg (required: no system fallback here)"
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-          KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-        run: |
-          gh release download "$DEPS_TAG" \
-            --repo "$DEPS_REPO" \
-            --pattern "ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz" \
-            --dir . \
-            --clobber
-          mkdir -p "$KANARIV_TRIMMED_ROOT"
-          tar -xzf ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz -C "$KANARIV_TRIMMED_ROOT"
-          echo "KANARIV_TRIMMED_ROOT=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_ENV"
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.DEPS_TAG }}
+          asset-pattern: ffmpeg-trimmed-*-linux-x86_64.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
+          required: "true"
 
       - name: Configure + build + install
         run: |

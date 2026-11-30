@@ -1,0 +1,95 @@
+name: Setup Trimmed FFmpeg
+description: Download and extract a trimmed FFmpeg archive from deps-private with optional fallback.
+
+inputs:
+  deps-tag:
+    description: Release tag in deps-repo
+    required: false
+    default: "ffmpeg-trimmed-8.1.2-2"
+  asset-pattern:
+    description: Release asset filename pattern
+    required: true
+  deps-repo:
+    description: Repository hosting trimmed FFmpeg releases
+    required: false
+    default: "AhmedowM/deps-private"
+  token:
+    description: GitHub token with read access to deps-repo
+    required: true
+  required:
+    description: Fail if the trimmed asset cannot be downloaded
+    required: false
+    default: "false"
+
+outputs:
+  trim-root:
+    description: Extracted trimmed FFmpeg root directory (empty if unavailable)
+    value: ${{ steps.dl.outputs.trim_root }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download & extract trimmed FFmpeg
+      id: dl
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        DEPS_TAG: ${{ inputs.deps-tag }}
+        ASSET_PATTERN: ${{ inputs.asset-pattern }}
+        DEPS_REPO: ${{ inputs.deps-repo }}
+        REQUIRED: ${{ inputs.required }}
+      run: |
+        set -euo pipefail
+        if command -v cygpath >/dev/null 2>&1; then
+          TROOT="$(cygpath "${{ github.workspace }}/ffmpeg-trimmed")"
+        else
+          TROOT="${{ github.workspace }}/ffmpeg-trimmed"
+        fi
+        if gh release download "$DEPS_TAG" \
+          --repo "$DEPS_REPO" \
+          --pattern "$ASSET_PATTERN" \
+          --dir . \
+          --clobber; then
+          mkdir -p "$TROOT"
+          tar -xzf $ASSET_PATTERN -C "$TROOT"
+          rm -f $ASSET_PATTERN
+          if [ "${RUNNER_OS:-}" = "macOS" ]; then
+            libdir="$TROOT/lib"
+            for dylib in "$libdir"/libavcodec.*.dylib "$libdir"/libavformat.*.dylib \
+                         "$libdir"/libavutil.*.dylib "$libdir"/libswresample.*.dylib; do
+              [ -f "$dylib" ] || continue
+              name="$(basename "$dylib")"
+              case "$name" in
+                *.[0-9]*.[0-9]*.dylib) soname="${name%.[0-9]*.[0-9]*.dylib}.dylib" ;;
+                *) soname="$name" ;;
+              esac
+              install_name_tool -id "@rpath/$soname" "$dylib"
+              otool -L "$dylib" | tail -n +2 | while IFS= read -r line; do
+                old="$(echo "$line" | awk '{print $1}')"
+                case "$old" in
+                  /*)
+                    target="$(basename "$old")"
+                    case "$target" in
+                      libavcodec*|libavformat*|libavutil*|libswresample*)
+                        case "$target" in
+                          *.[0-9]*.[0-9]*.dylib) tsoname="${target%.[0-9]*.[0-9]*.dylib}.dylib" ;;
+                          *) tsoname="$target" ;;
+                        esac
+                        install_name_tool -change "$old" "@rpath/$tsoname" "$dylib" || true
+                        ;;
+                    esac
+                    ;;
+                esac
+              done
+              codesign --force -s - "$dylib" || true
+            done
+          fi
+          echo "KANARIV_TRIMMED_ROOT=$TROOT" >> "$GITHUB_ENV"
+          echo "trim_root=$TROOT" >> "$GITHUB_OUTPUT"
+        elif [ "$REQUIRED" = "true" ]; then
+          echo "::error::Failed to download required trimmed FFmpeg ($ASSET_PATTERN from $DEPS_REPO@$DEPS_TAG)"
+          exit 1
+        else
+          echo "::warning::trimmed FFmpeg unavailable -- falling back to default provider"
+          echo "trim_root=" >> "$GITHUB_OUTPUT"
+        fi

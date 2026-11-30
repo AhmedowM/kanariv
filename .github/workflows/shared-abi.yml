@@ -89,32 +89,11 @@ jobs:
 
       - name: Setup GCC 16 (Linux)
         if: matrix.setup == 'gcc'
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          sudo update-alternatives --set gcc /usr/bin/gcc-16 || true
-          gcc --version | head -n 1
-          g++ --version | head -n 1
+        uses: ./.github/actions/setup-linux-gcc
 
       - name: Setup LLVM Clang 21 (Linux)
         if: matrix.setup == 'llvm-linux'
-        run: |
-          # Same installer as release.yml / the bake-off.
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-21 lld-21
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
-          hash -r
-          clang --version | head -n 1
-          clang++ --version | head -n 1
+        uses: ./.github/actions/setup-linux-llvm
 
       - name: Select Xcode 26 (macOS / apple)
         if: matrix.setup == 'apple'

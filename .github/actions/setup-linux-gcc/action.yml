@@ -1,0 +1,27 @@
+name: Setup GCC (Ubuntu)
+description: Install GCC/G++ from ppa:ubuntu-toolchain-r/test and configure update-alternatives.
+
+inputs:
+  version:
+    description: GCC major version to install
+    required: false
+    default: "16"
+
+runs:
+  using: composite
+  steps:
+    - name: Install GCC ${{ inputs.version }}
+      shell: bash
+      env:
+        GCC_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
+        sudo apt-get update
+        sudo apt-get install -y "gcc-${GCC_VERSION}" "g++-${GCC_VERSION}"
+        sudo update-alternatives --install /usr/bin/gcc gcc "/usr/bin/gcc-${GCC_VERSION}" 100 \
+          --slave /usr/bin/g++ g++ "/usr/bin/g++-${GCC_VERSION}" \
+          --slave /usr/bin/gcov gcov "/usr/bin/gcov-${GCC_VERSION}"
+        sudo update-alternatives --set gcc "/usr/bin/gcc-${GCC_VERSION}"
+        gcc --version | head -n 1
+        g++ --version | head -n 1

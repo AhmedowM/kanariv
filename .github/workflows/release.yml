@@ -36,19 +36,7 @@ jobs:
 
       - name: Setup LLVM Clang (Linux)
         if: runner.os == 'Linux'
-        run: |
-          # Same installer as the bake-off / compilers.yml legs.
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-21 lld-21
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
-          hash -r; clang --version; clang++ --version
+        uses: ./.github/actions/setup-linux-llvm
 
       - name: Select Xcode 26 (macOS)
         if: runner.os == 'macOS'
@@ -64,20 +52,9 @@ jobs:
 
       - name: Setup LLVM Clang 21 (Windows)
         if: runner.os == 'Windows'
-        run: |
-          # Pinned LLVM 21; official arch-matched archive (MSVC ABI target).
-          LLVM_VER=21.1.0
-          if [ "${{ matrix.label }}" = "windows-arm64" ]; then TRIPLE=aarch64-pc-windows-msvc; else TRIPLE=x86_64-pc-windows-msvc; fi
-          curl -fsSL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VER}/clang+llvm-${LLVM_VER}-${TRIPLE}.tar.xz"
-          # RUNNER_TEMP is a native path (D:\a\_temp); normalize for bash
-          # tools, then hand GITHUB_PATH the native form back via cygpath.
-          LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/llvm"
-          mkdir -p "$LLVM_ROOT"
-          tar -xJf llvm.tar.xz -C "$LLVM_ROOT" --strip-components=1
-          echo "$(cygpath -w "$LLVM_ROOT/bin")" >> "$GITHUB_PATH"
-          "$LLVM_ROOT/bin/clang++.exe" --version
-          "$LLVM_ROOT/bin/clang.exe" --version
-        shell: bash
+        uses: ./.github/actions/setup-windows-llvm
+        with:
+          arch: ${{ matrix.arch }}
 
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
@@ -112,35 +89,11 @@ jobs:
       # outage must never block a release).
       - name: Download trimmed FFmpeg
         id: trimdl
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-          KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-        run: |
-          if gh release download "ffmpeg-trimmed-8.1.2-2" \
-            --repo "AhmedowM/deps-private" \
-            --pattern "${{ matrix.trim_asset }}" \
-            --dir . \
-            --clobber; then
-            echo "trim_root=${{ github.workspace }}/ffmpeg-trimmed" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- release ships default provider"
-            echo "trim_root=" >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
-
-      - name: Extract trimmed FFmpeg
-        if: steps.trimdl.outputs.trim_root != ''
-        run: |
-          # cygpath exists on Windows/Git-Bash only; elsewhere the workspace
-          # path is already POSIX. Normalize only when available.
-          if command -v cygpath >/dev/null 2>&1; then
-            troot="$(cygpath "${{ steps.trimdl.outputs.trim_root }}")"
-          else
-            troot="${{ steps.trimdl.outputs.trim_root }}"
-          fi
-          mkdir -p "$troot"
-          tar -xzf "${{ matrix.trim_asset }}" -C "$troot"
-        shell: bash
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2-2
+          asset-pattern: ${{ matrix.trim_asset }}
+          token: ${{ secrets.DEPS_PAT }}
 
       # Release packaging only -- testing lives in ci.yml. The trimmed-first
       # cascade in CMakeLists.txt picks the trimmed provider when

@@ -123,24 +123,11 @@ jobs:
       - name: "Download trimmed FFmpeg (fallback: system)"
         id: trimdl
         if: ${{ !inputs.force_system }}
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-          KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-        run: |
-          if gh release download "$DEPS_TAG" \
-            --repo "$DEPS_REPO" \
-            --pattern "ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz" \
-            --dir . \
-            --clobber; then
-            mkdir -p "$KANARIV_TRIMMED_ROOT"
-            tar -xzf ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
-            echo "KANARIV_TRIMMED_ROOT=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_ENV"
-            echo "trim_root=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- leg uses system provider"
-            echo "trim_root=" >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.DEPS_TAG }}
+          asset-pattern: ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg
@@ -237,29 +224,11 @@ jobs:
 
       - name: Setup GCC 16
         if: matrix.compiler == 'gcc'
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          sudo update-alternatives --set gcc /usr/bin/gcc-16 || true
-          gcc --version; g++ --version
+        uses: ./.github/actions/setup-linux-gcc
 
       - name: Setup LLVM 21
         if: matrix.compiler == 'llvm'
-        run: |
-          # Same hardened installer as compilers.yml / release.yml.
-          sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg ca-certificates
-          CODENAME="$(lsb_release -cs)"
-          sudo install -d -m 0755 /usr/share/keyrings
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
-          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
-          sudo apt-get install -y clang-21 lld-21
-          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
-          hash -r; clang --version; clang++ --version
+        uses: ./.github/actions/setup-linux-llvm
 
       - name: Install dependencies
         run: |
@@ -271,23 +240,11 @@ jobs:
       - name: "Download trimmed FFmpeg (fallback: system)"
         id: trimdl
         if: ${{ !inputs.force_system }}
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-          KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-        run: |
-          if gh release download "$DEPS_TAG" \
-            --repo "$DEPS_REPO" \
-            --pattern "ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz" \
-            --dir . \
-            --clobber; then
-            mkdir -p "$KANARIV_TRIMMED_ROOT"
-            tar -xzf ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
-            echo "KANARIV_TRIMMED_ROOT=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_ENV"
-            echo "trim_root=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- leg uses system provider"
-            echo "trim_root=" >> "$GITHUB_OUTPUT"
-          fi
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.DEPS_TAG }}
+          asset-pattern: ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg
@@ -397,19 +354,9 @@ jobs:
 
       - name: Setup LLVM 21
         if: matrix.compiler == 'llvm'
-        run: |
-          # Pinned LLVM 21, arch-matched official archive (MSVC ABI target).
-          LLVM_VER=21.1.0
-          if [ "${{ matrix.arch }}" = "arm64" ]; then TRIPLE=aarch64-pc-windows-msvc; else TRIPLE=x86_64-pc-windows-msvc; fi
-          curl -fsSL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VER}/clang+llvm-${LLVM_VER}-${TRIPLE}.tar.xz"
-          # RUNNER_TEMP is a native path (D:\a\_temp); normalize for bash
-          # tools, then hand GITHUB_PATH the native form back via cygpath.
-          LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/llvm"
-          mkdir -p "$LLVM_ROOT"
-          tar -xJf llvm.tar.xz -C "$LLVM_ROOT" --strip-components=1
-          echo "$(cygpath -w "$LLVM_ROOT/bin")" >> "$GITHUB_PATH"
-          "$LLVM_ROOT/bin/clang++.exe" --version
-        shell: bash
+        uses: ./.github/actions/setup-windows-llvm
+        with:
+          arch: ${{ matrix.arch }}
 
       - name: Install dependencies
         run: |
@@ -421,31 +368,11 @@ jobs:
       - name: "Download trimmed FFmpeg (fallback: system)"
         id: trimdl
         if: ${{ !inputs.force_system }}
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-        run: |
-          if gh release download "$DEPS_TAG" \
-            --repo "$DEPS_REPO" \
-            --pattern "ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz" \
-            --dir . \
-            --clobber; then
-            # Git-Bash (not MSYS2): no automatic path conversion, so
-            # normalize with cygpath like release.yml/ci.yml do -- a raw
-            # "D:\..." path silently mkdirs/tars the wrong place.
-            if command -v cygpath >/dev/null 2>&1; then
-              TROOT="$(cygpath "${{ github.workspace }}/ffmpeg-trimmed")"
-            else
-              TROOT="${{ github.workspace }}/ffmpeg-trimmed"
-            fi
-            mkdir -p "$TROOT"
-            tar -xzf ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz -C "$TROOT"
-            echo "KANARIV_TRIMMED_ROOT=$TROOT" >> "$GITHUB_ENV"
-            echo "trim_root=$TROOT" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- leg uses system provider"
-            echo "trim_root=" >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.DEPS_TAG }}
+          asset-pattern: ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg

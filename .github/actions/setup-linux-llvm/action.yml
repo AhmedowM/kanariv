@@ -1,0 +1,42 @@
+name: Setup LLVM Clang (Ubuntu)
+description: Install LLVM Clang (and optionally LLD) from apt.llvm.org over HTTPS with a scoped keyring.
+
+inputs:
+  version:
+    description: LLVM major version to install
+    required: false
+    default: "21"
+  install-lld:
+    description: Whether to also install lld-<version>
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install LLVM Clang ${{ inputs.version }}
+      shell: bash
+      env:
+        LLVM_VERSION: ${{ inputs.version }}
+        INSTALL_LLD: ${{ inputs.install-lld }}
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y lsb-release wget gnupg ca-certificates
+        CODENAME="$(lsb_release -cs)"
+        sudo install -d -m 0755 /usr/share/keyrings
+        wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+          | sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm-org.gpg
+        echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-${LLVM_VERSION} main" \
+          | sudo tee "/etc/apt/sources.list.d/llvm-${LLVM_VERSION}.list" >/dev/null
+        for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
+        PKGS="clang-${LLVM_VERSION}"
+        if [ "$INSTALL_LLD" = "true" ]; then
+          PKGS="$PKGS lld-${LLVM_VERSION}"
+        fi
+        sudo apt-get install -y $PKGS
+        sudo ln -sf "/usr/bin/clang-${LLVM_VERSION}" /usr/local/bin/clang
+        sudo ln -sf "/usr/bin/clang++-${LLVM_VERSION}" /usr/local/bin/clang++
+        hash -r
+        clang --version | head -n 1
+        clang++ --version | head -n 1

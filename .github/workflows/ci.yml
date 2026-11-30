@@ -49,16 +49,13 @@ jobs:
 
       - name: Setup GCC (Ubuntu)
         if: runner.os == 'Linux'
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          gcc-16 --version
-          g++-16 --version
-          # also make gcc/g++ point to 16 for tools that call plain gcc
-          sudo update-alternatives --set gcc /usr/bin/gcc-16 || true
-          gcc --version; g++ --version
+        uses: ./.github/actions/setup-linux-gcc
+
+      - name: Setup ccache (Linux/macOS)
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ci-build-${{ matrix.os }}-${{ matrix.compiler }}
 
       - name: Setup LLVM Clang (macOS)
         if: runner.os == 'macOS'
@@ -235,6 +232,40 @@ jobs:
           python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --package
         shell: bash
 
+      - name: Install & downstream smoke (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake --install "build/ci-${{ matrix.toolchain }}" --prefix /tmp/kanariv-install
+          test -f /tmp/kanariv-install/include/kanariv/version.hpp
+          test ! -d /tmp/kanariv-install/include/kanariv/src
+          test -f /tmp/kanariv-install/lib/cmake/kanariv/kanarivConfig.cmake
+          test -f /tmp/kanariv-install/lib/cmake/kanariv/FindFFmpeg.cmake
+          test -f /tmp/kanariv-install/include/kanariv/version_config.hpp
+          /tmp/kanariv-install/bin/kanariv --version
+          mkdir -p /tmp/kanariv-smoke
+          cat > /tmp/kanariv-smoke/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.28)
+          project(kanariv_smoke CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
+          find_package(kanariv CONFIG REQUIRED)
+          add_executable(smoke main.cpp)
+          target_link_libraries(smoke PRIVATE kanariv::utils)
+          EOF
+          cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
+          #include <kanariv/utils.hpp>
+          #include <kanariv/version.hpp>
+          #include <print>
+          int main() {
+            std::println("kanariv smoke ok: {}", kanariv::version::shortVersion());
+            return 0;
+          }
+          EOF
+          cmake -B /tmp/kanariv-smoke/build -G Ninja -DCMAKE_PREFIX_PATH=/tmp/kanariv-install -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-smoke
+          cmake --build /tmp/kanariv-smoke/build -v
+          /tmp/kanariv-smoke/build/smoke
+
       - name: Upload artifact - package
         uses: actions/upload-artifact@v4
         with:
@@ -292,27 +323,12 @@ jobs:
           fetch-depth: 0
 
       - name: Download trimmed archive from deps-private
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-        run: |
-          gh release download "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz" \
-            --dir . \
-            --clobber
-        shell: bash
-
-      - name: Extract trimmed archive
-        run: |
-          if command -v cygpath >/dev/null 2>&1; then
-            troot="$(cygpath "$KANARIV_TRIMMED_ROOT")"
-          else
-            troot="$KANARIV_TRIMMED_ROOT"
-          fi
-          mkdir -p "$troot"
-          tar -xzf ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz -C "$troot"
-          ls "$troot/bin"
-        shell: bash
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.RELEASE_TAG }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure (trimmed, fallback to default provider)
         id: pick
@@ -320,7 +336,7 @@ jobs:
         # one (module FATALS without a complete FFmpeg_ROOT). Same fallback
         # contract as the other trim jobs.
         run: |
-          if python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-msvc; then
+          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-msvc; then
             echo "build_dir=build/ci-trimmed-msvc" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else
@@ -382,12 +398,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup GCC
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          gcc-16 --version; g++-16 --version
+        uses: ./.github/actions/setup-linux-gcc
 
       - name: Install dependencies
         run: |
@@ -397,25 +408,17 @@ jobs:
           ninja --version
 
       - name: Download trimmed archive from deps-private
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-        run: |
-          gh release download "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz" \
-            --dir . \
-            --clobber
-
-      - name: Extract trimmed archive
-        run: |
-          mkdir -p "$KANARIV_TRIMMED_ROOT"
-          tar -xzf ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz -C "$KANARIV_TRIMMED_ROOT"
-          ls "$KANARIV_TRIMMED_ROOT/lib"
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.RELEASE_TAG }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure (trimmed, fallback to default provider)
         id: pick
         run: |
-          if python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-gcc; then
+          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-gcc; then
             echo "build_dir=build/ci-trimmed-gcc" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else
@@ -467,84 +470,17 @@ jobs:
           ninja --version
 
       - name: Download trimmed archive from deps-private
-        env:
-          GH_TOKEN: ${{ secrets.DEPS_PAT }}
-        run: |
-          gh release download "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz" \
-            --dir . \
-            --clobber
-
-      - name: Extract trimmed archive
-        run: |
-          mkdir -p "$KANARIV_TRIMMED_ROOT"
-          tar -xzf ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz -C "$KANARIV_TRIMMED_ROOT"
-          ls "$KANARIV_TRIMMED_ROOT/lib"
-
-      - name: Fix FFmpeg dylib install names (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          # The trimmed FFmpeg archive was built on the old `caudio` repo, where
-          # the Actions workspace was /Users/runner/work/caudio/caudio/. Its
-          # dylibs carry absolute install_name paths pointing there
-          # (e.g. /Users/runner/work/caudio/caudio/ffmpeg-trimmed/lib/libavcodec.62.dylib),
-          # which break after the rename to `kanariv` (workspace is now
-          # /Users/runner/work/kanariv/kanariv/). Rewire each dylib's id and
-          # cross-references to @rpath so build-tree test binaries resolve them
-          # via rpath instead of a stale absolute path. Re-sign afterwards because
-          # install_name_tool invalidates code signatures on macOS.
-          set -euo pipefail
-          libdir="$KANARIV_TRIMMED_ROOT/lib"
-          for dylib in "$libdir"/libavcodec.*.dylib "$libdir"/libavformat.*.dylib \
-                       "$libdir"/libavutil.*.dylib  "$libdir"/libswresample.*.dylib; do
-            [ -f "$dylib" ] || continue
-            name="$(basename "$dylib")"
-            # SONAME: libavcodec.63.1.102.dylib -> libavcodec.63.dylib
-            #         libavcodec.62.dylib   -> libavcodec.62.dylib  (single component)
-            case "$name" in
-              *.[0-9]*.[0-9]*.dylib)
-                soname="${name%.[0-9]*.[0-9]*.dylib}.dylib"
-                ;;
-              *)
-                soname="$name"
-                ;;
-            esac
-            # 1) Rewire this dylib's own id to @rpath/<soname>
-            install_name_tool -id "@rpath/$soname" "$dylib"
-            # 2) Rewire every absolute FFmpeg cross-reference inside it to @rpath/<soname>
-            otool -L "$dylib" | tail -n +2 | while IFS= read -r line; do
-              old="$(echo "$line" | awk '{print $1}')"
-              case "$old" in
-                /*)
-                  target="$(basename "$old")"
-                  # Only rewire FFmpeg cross-references, never system dylibs
-                  # (libSystem.B.dylib etc. resolve via the dyld fallback
-                  # search path, not @rpath).
-                  case "$target" in
-                    libavcodec*|libavformat*|libavutil*|libswresample*)
-                      case "$target" in
-                        *.[0-9]*.[0-9]*.dylib)
-                          tsoname="${target%.[0-9]*.[0-9]*.dylib}.dylib"
-                          ;;
-                        *)
-                          tsoname="$target"
-                          ;;
-                      esac
-                      install_name_tool -change "$old" "@rpath/$tsoname" "$dylib" || true
-                      ;;
-                  esac
-                  ;;
-              esac
-            done
-            # 3) Re-sign (install_name_tool invalidates the code signature)
-            codesign --force -s - "$dylib" || true
-          done
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ env.RELEASE_TAG }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz
+          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure (trimmed, fallback to default provider)
         id: pick
         run: |
-          if python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-clang; then
+          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-clang; then
             echo "build_dir=build/ci-trimmed-clang" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else
@@ -587,12 +523,12 @@ jobs:
           fetch-depth: 0
 
       - name: Setup GCC
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          gcc-16 --version; g++-16 --version
+        uses: ./.github/actions/setup-linux-gcc
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ci-sanitizers
 
       - name: Install dependencies
         run: |
@@ -626,90 +562,6 @@ jobs:
           --define CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           --build-dir build/ci-sanitizers --jobs 4 --test
 
-  install-smoke:
-    name: install-smoke (ubuntu-24.04 / gcc-16)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      KANARIV_TEST_NOAUDIO: 1
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Setup GCC
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          gcc-16 --version; g++-16 --version
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz patchelf pkg-config libdbus-1-dev
-          cmake --version
-          ninja --version
-
-      - name: Configure
-        env:
-          CC: gcc-16
-          CXX: g++-16
-        run: python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc
-
-      - name: Build
-        run: python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --build
-
-      - name: Test
-        env:
-          KANARIV_TEST_NOAUDIO: 1
-        run: python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --test
-
-      - name: Install to /tmp/kanariv-install
-        run: cmake --install build/ci-gcc --prefix /tmp/kanariv-install
-
-      - name: Verify install layout
-        run: |
-          echo "=== install tree ==="
-          find /tmp/kanariv-install -type f | head -n 100
-          echo "=== kanariv --version ==="
-          /tmp/kanariv-install/bin/kanariv --version || build/ci-gcc/kanariv --version || echo "kanariv --version check failed"
-          echo "=== version.hpp ==="
-          test -f /tmp/kanariv-install/include/kanariv/version.hpp && echo "version.hpp found" || (echo "version.hpp missing" && exit 1)
-          echo "=== no module sources in header-mode install ==="
-          test ! -d /tmp/kanariv-install/include/kanariv/src && echo "no src/*.cppm (expected, modules OFF)" || (echo "unexpected src/*.cppm shipped" && exit 1)
-          test -f /tmp/kanariv-install/lib/cmake/kanariv/kanarivConfig.cmake && echo "kanarivConfig.cmake found" || echo "kanarivConfig.cmake missing"
-          test -f /tmp/kanariv-install/lib/cmake/kanariv/FindFFmpeg.cmake && echo "FindFFmpeg.cmake found" || (echo "FindFFmpeg.cmake missing" && exit 1)
-          test -f /tmp/kanariv-install/include/kanariv/version_config.hpp && echo "version_config.hpp found" || (echo "version_config.hpp missing" && exit 1)
-
-      - name: Smoke compile (find_package + headers)
-        run: |
-          mkdir -p /tmp/kanariv-smoke
-          cat > /tmp/kanariv-smoke/CMakeLists.txt << 'EOF'
-          cmake_minimum_required(VERSION 3.28)
-          project(kanariv_smoke CXX)
-          set(CMAKE_CXX_STANDARD 23)
-          set(CMAKE_CXX_STANDARD_REQUIRED ON)
-          list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
-          find_package(kanariv CONFIG REQUIRED)
-          add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::utils)
-          EOF
-          cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
-          #include <kanariv/utils.hpp>
-          #include <kanariv/version.hpp>
-          #include <print>
-          int main() {
-            std::println("kanariv smoke ok: {}", kanariv::version::shortVersion());
-            return 0;
-          }
-          EOF
-          cmake -B /tmp/kanariv-smoke/build -G Ninja -DCMAKE_PREFIX_PATH=/tmp/kanariv-install -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-smoke
-          cmake --build /tmp/kanariv-smoke/build -v
-          /tmp/kanariv-smoke/build/smoke || ./tmp/kanariv-smoke/build/smoke
-
   modules-smoke:
     name: modules-smoke (ubuntu-24.04 / gcc-16)
     runs-on: ubuntu-24.04
@@ -723,12 +575,12 @@ jobs:
           fetch-depth: 0
 
       - name: Setup GCC
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          gcc-16 --version; g++-16 --version
+        uses: ./.github/actions/setup-linux-gcc
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ci-modules-smoke
 
       - name: Install dependencies
         run: |
