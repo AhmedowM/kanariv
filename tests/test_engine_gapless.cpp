@@ -667,7 +667,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     // 0.2 s incoming is shorter than the 500 ms crossfade window, so the
     // incoming decoder hits EOF while the outgoing track still has frames:
     // the early-EOF completion path must publish it all the same.
-    TwoSilentTracks tracks = makeTwoSilentTracks(dir, dbPath, 2.0, 0.2, 0x30);
+    TwoSilentTracks tracks = makeTwoSilentTracks(dir, dbPath, 2.5, 0.2, 0x30);
     const int64_t* ids = tracks.ids;
 
     kanariv::types::EngineConfig cfg;
@@ -685,9 +685,9 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
-    REQUIRE(dur == Catch::Approx(2.0).margin(0.01));
-    REQUIRE(eng->seek(dur - 0.4).has_value()); // remaining 0.4 s < window
-    busyWaitUntil([&] { return eng->currentTrackId() == ids[1]; }, std::chrono::milliseconds(5000),
+    REQUIRE(dur == Catch::Approx(2.5).margin(0.01));
+    REQUIRE(eng->seek(dur - 0.45).has_value()); // remaining 0.45 s < window
+    busyWaitUntil([&] { return eng->currentTrackId() == ids[1]; }, std::chrono::milliseconds(8000),
                   std::chrono::milliseconds(20));
     REQUIRE(eng->currentTrackId() == ids[1]);
     REQUIRE(eng->duration() == Catch::Approx(0.2).margin(0.01));

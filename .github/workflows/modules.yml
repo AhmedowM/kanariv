@@ -16,9 +16,9 @@ name: Modules (manual)
   workflow_dispatch:
     inputs:
       gcc_versions:
-        description: 'GCC majors on ubuntu-24.04 (JSON array; 13 excluded: no module scanner pre-14)'
+        description: 'GCC majors on ubuntu-24.04 (JSON array; 13 has no scanner, 14 has partition GCM Bad file data bug)'
         required: false
-        default: '["14", "15"]'
+        default: '["15"]'
       clang_versions:
         description: 'LLVM majors on ubuntu-24.04 via apt.llvm.org (JSON array; 18 excluded: broken stdlib pairing)'
         required: false

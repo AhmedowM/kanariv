@@ -146,13 +146,14 @@ jobs:
           python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" --arch "${{ matrix.arch }}" $TRIMMED --build-dir "$BUILD_DIR" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON $EXTRA 2>&1 | tee configure.log
           echo "build_dir=$BUILD_DIR" >> "$GITHUB_OUTPUT"
           echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
+          echo "trimmed=$TRIMMED" >> "$GITHUB_OUTPUT"
           echo "extra=$EXTRA" >> "$GITHUB_OUTPUT"
 
       - name: Build
         run: |
           set -o pipefail
           START=$SECONDS
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON ${{ steps.cfg.outputs.extra }} --build 2>&1 | tee build.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" ${{ steps.cfg.outputs.trimmed }} --build-dir "${{ steps.cfg.outputs.build_dir }}" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON ${{ steps.cfg.outputs.extra }} --build 2>&1 | tee build.log
           echo "build_seconds=$((SECONDS - START))" | tee -a build.log
 
       - name: Install + smoke + measure
@@ -264,12 +265,13 @@ jobs:
           python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" $TRIMMED --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
           echo "build_dir=$BUILD_DIR" >> "$GITHUB_OUTPUT"
           echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
+          echo "trimmed=$TRIMMED" >> "$GITHUB_OUTPUT"
 
       - name: Build
         run: |
           set -o pipefail
           START=$SECONDS
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" ${{ steps.cfg.outputs.trimmed }} --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
           echo "build_seconds=$((SECONDS - START))" | tee -a build.log
 
       - name: Install + smoke + measure
@@ -392,13 +394,14 @@ jobs:
           python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" --arch "${{ matrix.arch }}" $TRIMMED --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
           echo "build_dir=$BUILD_DIR" >> "$GITHUB_OUTPUT"
           echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
+          echo "trimmed=$TRIMMED" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Build
         run: |
           set -o pipefail
           START=$SECONDS
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" ${{ steps.cfg.outputs.trimmed }} --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
           echo "build_seconds=$((SECONDS - START))" | tee -a build.log
         shell: bash
 
