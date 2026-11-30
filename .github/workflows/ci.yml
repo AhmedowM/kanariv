@@ -675,7 +675,5 @@ jobs:
           }
           EOF
           cmake -B /tmp/kanariv-mod-smoke/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=/tmp/kanariv-install-mod -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-mod-smoke
-          grep -rn "version\.cppm" /tmp/kanariv-install-mod/lib/cmake/kanariv/ || true
-          cat /tmp/kanariv-mod-smoke/build/CMakeFiles/smoke.dir/CXXDependInfo.json || true
           cmake --build /tmp/kanariv-mod-smoke/build -v
           /tmp/kanariv-mod-smoke/build/smoke

@@ -84,9 +84,8 @@ foreach(_kanariv_comp IN LISTS _kanariv_components)
   else()
     continue()
   endif()
-  add_library(kanariv::${_kanariv_comp} INTERFACE IMPORTED)
-  set_target_properties(kanariv::${_kanariv_comp} PROPERTIES
-    INTERFACE_LINK_LIBRARIES "${_kanariv_primary}")
+  set_target_properties(${_kanariv_primary} PROPERTIES IMPORTED_GLOBAL TRUE)
+  add_library(kanariv::${_kanariv_comp} ALIAS ${_kanariv_primary})
 endforeach()
 
 # Advertise component availability so check_required_components() rejects a
