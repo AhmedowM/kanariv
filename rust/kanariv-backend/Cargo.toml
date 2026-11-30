@@ -1,0 +1,21 @@
+[package]
+name = "kanariv-backend"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.89"
+publish.workspace = true
+description = "Single cdylib (kanariv_rs.dll) bundling the entire Rust stack + C++ audio core"
+
+[lib]
+name = "kanariv_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+kanariv-cli = { path = "../kanariv-cli", features = ["core"] }
+kanariv-db = { path = "../kanariv-db" }
+kanariv-ipc = { path = "../kanariv-ipc" }
+kanariv-service = { path = "../kanariv-service", features = ["core"] }
+
+[lints]
+rust = { unsafe_code = "deny" }
+clippy = { all = { level = "warn", priority = -1 }, pedantic = { level = "warn", priority = -1 }, struct_field_names = "allow" }

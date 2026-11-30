@@ -1,0 +1,17 @@
+[package]
+name = "kanariv-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Thin executable dynamically linked against kanariv_rs.dll"
+
+[[bin]]
+name = "kanariv-rs-dyn"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+rust = { unsafe_code = "deny" }
+clippy = { all = { level = "warn", priority = -1 }, pedantic = { level = "warn", priority = -1 } }

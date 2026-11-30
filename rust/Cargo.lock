@@ -443,6 +443,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanariv-backend"
+version = "2.0.0"
+dependencies = [
+ "kanariv-cli",
+ "kanariv-db",
+ "kanariv-ipc",
+ "kanariv-service",
+]
+
+[[package]]
 name = "kanariv-cli"
 version = "2.0.0"
 dependencies = [
@@ -483,6 +493,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "kanariv-launcher"
+version = "2.0.0"
 
 [[package]]
 name = "kanariv-media"
