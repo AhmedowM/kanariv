@@ -122,15 +122,15 @@ pub(crate) fn queue_queues(daemon: &Daemon) -> Dispatch {
     let store = guard.as_ref().expect("store() rejects an absent database");
     let playback = daemon.state().snapshot();
     let entries = store
-        .list_queues()
+        .list_queues_with_counts()
         .map_err(db_error)?
         .iter()
-        .map(|queue| {
-            // `n ? *n : 0`: a count that fails reads as an empty queue.
-            let count = store
-                .queue_count(queue.id)
-                .map_or(0, |n| u64::try_from(n).unwrap_or(0));
-            wire::queue(queue, count, queue.id == playback.queue_id)
+        .map(|(queue, count)| {
+            wire::queue(
+                queue,
+                u64::try_from(*count).unwrap_or(0),
+                queue.id == playback.queue_id,
+            )
         })
         .collect();
     reply(&kanariv_ipc::Reply::Queues(entries))

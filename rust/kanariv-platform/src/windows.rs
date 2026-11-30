@@ -286,7 +286,40 @@ impl Listener {
     }
 }
 
+/// Wait step while `ERROR_PIPE_BUSY` drains during client connect.
+const CONNECT_BUSY_SLICE: Duration = Duration::from_millis(50);
+const ERROR_PIPE_BUSY_I32: i32 = ERROR_PIPE_BUSY as i32;
+
 impl Stream {
+    /// Connects a client stream to `endpoint`, retrying `ERROR_PIPE_BUSY` until `budget`.
+    ///
+    /// # Errors
+    /// Propagates the OS open error once `budget` elapses or a non-busy error occurs.
+    pub fn connect(endpoint: &Endpoint, budget: Duration) -> io::Result<Self> {
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(endpoint.path())
+            {
+                Ok(file) => {
+                    return Ok(Self {
+                        file,
+                        polled: false,
+                    });
+                }
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY_I32) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(err);
+                    }
+                    std::thread::sleep(CONNECT_BUSY_SLICE);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
     /// Mirrors `detail::setNonBlocking`: byte read mode plus `PIPE_NOWAIT`, so a
     /// stalled peer can never park a connection thread. The daemon drops the
     /// connection when this fails, exactly as the C++ returns early.

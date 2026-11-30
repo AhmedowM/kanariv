@@ -11,13 +11,13 @@
 
 pub mod loudness;
 
-/// `kanariv::media::kAudioExtensions`: the decode and tag-write extension set.
+/// `kanariv::media::kAudioExtensions`: the decode and tag-write extension set (dotless).
 const AUDIO_EXTENSIONS: [&str; 15] = [
-    ".mp3", ".flac", ".ogg", ".opus", ".oga", ".wav", ".m4a", ".mp4", ".wma", ".asf", ".aiff",
-    ".aif", ".ape", ".mpc", ".wv",
+    "mp3", "flac", "ogg", "opus", "oga", "wav", "m4a", "mp4", "wma", "asf", "aiff", "aif", "ape",
+    "mpc", "wv",
 ];
 
-/// `kanariv::media::hasAudioExt`: the extension, lowercased and compared against the set.
+/// `kanariv::media::hasAudioExt`: the extension, ASCII-case-insensitively compared against the set.
 ///
 /// Only the extension counts -- a file named `notes.mp3` is an audio path here exactly as it is
 /// in C++, and a path with no extension never matches.
@@ -26,8 +26,9 @@ pub fn has_audio_extension(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {
-            let dotted = format!(".{}", ext.to_lowercase());
-            AUDIO_EXTENSIONS.contains(&dotted.as_str())
+            AUDIO_EXTENSIONS
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
         })
 }
 
@@ -51,7 +52,7 @@ mod tests {
     #[test]
     fn every_listed_extension_matches_itself() {
         for ext in AUDIO_EXTENSIONS {
-            let name = format!("track{ext}");
+            let name = format!("track.{ext}");
             assert!(has_audio_extension(Path::new(&name)), "{name} is audio");
         }
     }

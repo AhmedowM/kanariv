@@ -141,6 +141,7 @@ fn configured_scan(
 }
 
 fn direct_scan(daemon: &Daemon, root: &Path, full_hash: bool) -> Dispatch {
+    const DIRECT_BATCH_SIZE: usize = 64;
     let root_text = generic_of(root);
     daemon.log().info(&format!(
         "scan started root={root_text} mode={} (direct)",
@@ -148,6 +149,34 @@ fn direct_scan(daemon: &Daemon, root: &Path, full_hash: bool) -> Dispatch {
     ));
     let mut added = 0_u64;
     let mut seen = 0_u64;
+    let mut pending: Vec<(String, kanariv_db::TrackRow)> = Vec::with_capacity(DIRECT_BATCH_SIZE);
+    let flush_direct = |pending: &mut Vec<(String, kanariv_db::TrackRow)>,
+                        added: &mut u64|
+     -> Result<(), WireError> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store
+            .transaction(|| {
+                for (generic, row) in pending.drain(..) {
+                    if store.find_by_path(&generic).is_ok_and(|existing| {
+                        existing.size == row.size && existing.mtime == row.mtime
+                    }) {
+                        continue;
+                    }
+                    match store.insert_track(&row) {
+                        Ok(_) => *added += 1,
+                        Err(error) => daemon
+                            .log()
+                            .warn(&format!("scan insert failed file={generic} err={error}")),
+                    }
+                }
+                Ok(())
+            })
+            .map_err(db_error)
+    };
     for file in ScanFiles::new(root, daemon, false) {
         let generic = generic_of(&file);
         let Ok(row) = measure_file(daemon, &generic, full_hash) else {
@@ -157,26 +186,12 @@ fn direct_scan(daemon: &Daemon, root: &Path, full_hash: bool) -> Dispatch {
             continue;
         }
         seen += 1;
-        let inserted = {
-            let guard = daemon.store()?;
-            let store = guard.as_ref().expect("store() rejects an absent database");
-            if store
-                .find_by_path(&generic)
-                .is_ok_and(|existing| existing.size == row.size && existing.mtime == row.mtime)
-            {
-                None
-            } else {
-                Some(store.insert_track(&row))
-            }
-        };
-        match inserted {
-            Some(Ok(_)) => added += 1,
-            Some(Err(error)) => daemon
-                .log()
-                .warn(&format!("scan insert failed file={generic} err={error}")),
-            None => {}
+        pending.push((generic, row));
+        if pending.len() >= DIRECT_BATCH_SIZE {
+            flush_direct(&mut pending, &mut added)?;
         }
     }
+    flush_direct(&mut pending, &mut added)?;
     daemon.log().info(&format!(
         "scan finished root={root_text} scanned={seen} added={added}"
     ));
@@ -579,25 +594,30 @@ fn library_analyze(daemon: &Daemon, library_id: Option<i64>, reanalyze: bool) ->
 
         let guard = daemon.store()?;
         let store = guard.as_ref().expect("store() rejects an absent database");
-        for (track, track_gain_db) in measured {
-            // Preserve the previous album gain when any group member failed so a later pass
-            // recomputes the whole album rather than persisting a partial measurement.
-            let album_value = if group_complete {
-                album_gain_db
-            } else {
-                track.replay_gain_album
-            };
-            match store.set_replay_gain(track.id, track_gain_db, album_value) {
-                Ok(()) => analyzed += 1,
-                Err(error) => {
-                    failed += 1;
-                    daemon.log().warn(&format!(
-                        "analyze: storing gain failed track={} err={error}",
-                        track.path
-                    ));
+        store
+            .transaction(|| {
+                for (track, track_gain_db) in measured {
+                    // Preserve the previous album gain when any group member failed so a later pass
+                    // recomputes the whole album rather than persisting a partial measurement.
+                    let album_value = if group_complete {
+                        album_gain_db
+                    } else {
+                        track.replay_gain_album
+                    };
+                    match store.set_replay_gain(track.id, track_gain_db, album_value) {
+                        Ok(()) => analyzed += 1,
+                        Err(error) => {
+                            failed += 1;
+                            daemon.log().warn(&format!(
+                                "analyze: storing gain failed track={} err={error}",
+                                track.path
+                            ));
+                        }
+                    }
                 }
-            }
-        }
+                Ok(())
+            })
+            .map_err(db_error)?;
     }
 
     daemon.log().info(&format!(

@@ -109,6 +109,8 @@ pub struct State {
     pub sequence: AtomicU64,
     pub shutting_down: AtomicBool,
     pub shutdown_requested: AtomicBool,
+    pub shutdown_lock: Mutex<()>,
+    pub shutdown_cv: Condvar,
 }
 
 impl State {
@@ -121,6 +123,8 @@ impl State {
             sequence: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),
             shutdown_requested: AtomicBool::new(false),
+            shutdown_lock: Mutex::new(()),
+            shutdown_cv: Condvar::new(),
         }
     }
 

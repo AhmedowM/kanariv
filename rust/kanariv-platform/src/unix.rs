@@ -115,6 +115,16 @@ impl Listener {
 }
 
 impl Stream {
+    /// Connects a client stream to `endpoint`.
+    ///
+    /// # Errors
+    /// Propagates the Unix domain socket connect error.
+    pub fn connect(endpoint: &Endpoint, _budget: Duration) -> io::Result<Self> {
+        Ok(Self {
+            inner: UnixStream::connect(endpoint.path())?,
+        })
+    }
+
     /// Mirrors `detail::setNonBlocking`: the daemon refuses a connection it
     /// cannot poll, so no transfer ever parks a thread past its deadline.
     ///

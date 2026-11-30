@@ -12,6 +12,7 @@
 //! None of these bump the status sequence except `load`, matching the C++: the others answer
 //! `Empty` or a report, and the client that wants the transport re-asks for it.
 
+use std::collections::HashSet;
 use std::fs;
 
 use kanariv_db::Store;
@@ -64,8 +65,7 @@ fn playlist_add(daemon: &Daemon, pid: i64, track_id: i64) -> Dispatch {
     let store = guard.as_ref().expect("store() rejects an absent database");
     store.get_playlist(pid).map_err(missing)?;
     store.get_track(track_id).map_err(missing)?;
-    let rows = store.playlist_tracks(pid).map_err(missing)?;
-    if rows.iter().any(|row| row.id == track_id) {
+    if store.playlist_has_track(pid, track_id).map_err(missing)? {
         return Err(WireError::new(
             StatusCode::AlreadyExists,
             "already on playlist",
@@ -113,12 +113,11 @@ fn playlist_save(daemon: &Daemon, name: &str, queue_id: Option<i64>) -> Dispatch
     let pid = store.create_playlist(name, 0, "").map_err(db_error)?;
     let qid = queue_id.unwrap_or(1);
     let items = store.list_queue_items(qid).map_err(missing)?;
-    let mut seen: Vec<i64> = Vec::with_capacity(items.len());
+    let mut seen: HashSet<i64> = HashSet::with_capacity(items.len());
     for item in &items {
-        if seen.contains(&item.track_id) {
+        if !seen.insert(item.track_id) {
             continue;
         }
-        seen.push(item.track_id);
         store
             .playlist_add_track(pid, item.track_id, -1)
             .map_err(missing)?;
@@ -205,6 +204,7 @@ fn playlist_import(daemon: &Daemon, path: &str, name: Option<&str>) -> Dispatch 
 
     let guard = daemon.store()?;
     let store = guard.as_ref().expect("store() rejects an absent database");
+    let mut seen: HashSet<i64> = HashSet::new();
     let mut ids: Vec<i64> = Vec::new();
     let mut skipped = 0_u64;
     let mut duplicates = 0_u64;
@@ -213,7 +213,7 @@ fn playlist_import(daemon: &Daemon, path: &str, name: Option<&str>) -> Dispatch 
             skipped += 1;
             continue;
         };
-        if ids.contains(&row.id) {
+        if !seen.insert(row.id) {
             duplicates += 1;
             continue;
         }

@@ -22,6 +22,7 @@
 //! `ensureLibraryTrack` (fingerprint, decoder duration, tag metadata) and so arrive with the
 //! media phase.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -258,9 +259,8 @@ fn queue_add(daemon: &Daemon, query: &str, search: bool) -> Dispatch {
     let mut fresh: Vec<i64> = Vec::new();
     let mut items = Vec::with_capacity(resolved.len());
     for row in &resolved {
-        let queued = have.contains(&row.id);
+        let queued = !have.insert(row.id);
         if !queued {
-            have.push(row.id);
             fresh.push(row.id);
         }
         items.push(QueueAddItem {
@@ -309,9 +309,8 @@ fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatc
             }
         };
         for row in &resolved {
-            let queued = have.contains(&row.id);
+            let queued = !have.insert(row.id);
             if !queued {
-                have.push(row.id);
                 fresh.push(row.id);
             }
             items.push(QueueAddItem {
@@ -390,7 +389,8 @@ fn queue_remove_batch(daemon: &Daemon, selectors: &[String]) -> Dispatch {
     let store = guard.as_ref().expect("store() rejects an absent database");
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
-    let mut items: Vec<QueueRemoveItem> = Vec::new();
+    let mut rows = store.queue_tracks(qid).map_err(db_error)?;
+    let mut items: Vec<QueueRemoveItem> = Vec::with_capacity(selectors.len());
     let mut changed = false;
     for raw in selectors {
         let mut item = QueueRemoveItem {
@@ -399,36 +399,27 @@ fn queue_remove_batch(daemon: &Daemon, selectors: &[String]) -> Dispatch {
             status: String::new(),
             detail: None,
         };
-        let Ok(selector) = parse_selector(raw) else {
-            item.status = "failed".to_string();
-            item.detail = Some(
-                parse_selector(raw)
-                    .err()
-                    .unwrap_or("invalid idOrIndex (use #pos:<n> or #id:<n>)")
-                    .to_string(),
-            );
-            items.push(item);
-            continue;
-        };
-        let rows = store.queue_tracks(qid).map_err(db_error)?;
-        let mut index = selector.number;
-        if selector.by_track_id {
-            let found = store
-                .queue_index_of(qid, selector.number)
-                .map_err(db_error)?;
-            let Some(at) = found else {
-                item.status = "missing".to_string();
+        let selector = match parse_selector(raw) {
+            Ok(selector) => selector,
+            Err(message) => {
+                item.status = "failed".to_string();
+                item.detail = Some(message.to_string());
                 items.push(item);
                 continue;
-            };
-            index = i64::try_from(at).unwrap_or(0);
-        }
-        if index < 0 || usize::try_from(index).unwrap_or(usize::MAX) >= rows.len() {
+            }
+        };
+        let target_pos = if selector.by_track_id {
+            rows.iter().position(|row| row.id == selector.number)
+        } else {
+            usize::try_from(selector.number).ok()
+        };
+        let Some(pos) = target_pos.filter(|&p| p < rows.len()) else {
             item.status = "missing".to_string();
             items.push(item);
             continue;
-        }
-        item.track = Some(wire::track(&rows[usize::try_from(index).unwrap_or(0)]));
+        };
+        let index = i64::try_from(pos).unwrap_or(0);
+        item.track = Some(wire::track(&rows[pos]));
         if let Err(err) = store.remove_at_index(qid, index) {
             let wire = db_error(err);
             item.track = None;
@@ -441,6 +432,7 @@ fn queue_remove_batch(daemon: &Daemon, selectors: &[String]) -> Dispatch {
             items.push(item);
             continue;
         }
+        rows.remove(pos);
         item.status = "removed".to_string();
         changed = true;
         items.push(item);
@@ -699,7 +691,7 @@ pub(crate) fn playback_order(playback: &Playback, rows: &[TrackRow]) -> Vec<Trac
 
 /// The track ids already in a queue, in listing order. `QueueAdd` dedupes against this list and
 /// keeps it updated as it goes, so one batch cannot add the same track twice.
-fn queued_ids(store: &Store, qid: i64) -> Vec<i64> {
+fn queued_ids(store: &Store, qid: i64) -> HashSet<i64> {
     store
         .list_queue_items(qid)
         .map(|items| items.iter().map(|item| item.track_id).collect())

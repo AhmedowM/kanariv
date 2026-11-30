@@ -436,9 +436,11 @@ std::int64_t CoreHost::legacy_device_index(rust::Str key) const {
 }
 
 Outcome CoreHost::test_device(rust::Str id, bool tone) const {
-    std::scoped_lock guard{mutex_};
-    if (const auto blocked = violation("test_device")) {
-        return make(k_code_state, *blocked);
+    {
+        std::scoped_lock guard{mutex_};
+        if (const auto blocked = violation("test_device")) {
+            return make(k_code_state, *blocked);
+        }
     }
     if (!tone) {
         return success();
@@ -495,11 +497,13 @@ Outcome CoreHost::test_device(rust::Str id, bool tone) const {
 }
 
 Reregistered CoreHost::probe_row(RowMeasure measure) const {
-    std::scoped_lock guard{mutex_};
     auto out = Reregistered{};
-    if (const auto blocked = violation("probe_row")) {
-        refuse(out, k_code_state, *blocked);
-        return out;
+    {
+        std::scoped_lock guard{mutex_};
+        if (const auto blocked = violation("probe_row")) {
+            refuse(out, k_code_state, *blocked);
+            return out;
+        }
     }
 
     const auto text = as_string(measure.path);

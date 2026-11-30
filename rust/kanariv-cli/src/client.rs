@@ -1,7 +1,7 @@
 //! Request/response client with the daemon's framing and timeout policy.
 
-use std::sync::mpsc;
-use std::time::Duration;
+use std::io::ErrorKind;
+use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result, StatusCode};
 use crate::ipc::{encode, encode_request, parse_reply, Command, Connection, Payload};
@@ -40,42 +40,28 @@ pub fn probe(socket_path: &str) -> bool {
 /// Sends one command and waits for its reply.
 ///
 /// A failed connect is reported as `State/"daemon not running"` (the
-/// transport detail is uninteresting to users and would break parity). The
-/// exchange runs on a worker thread so a wedged peer surfaces `Io/"timeout"`
-/// instead of blocking forever, mirroring `Client::send`.
+/// transport detail is uninteresting to users and would break parity). Uses
+/// nonblocking I/O bounded by `timeout` without spawning a per-RPC thread.
 pub fn send(socket_path: &str, command: &Command, timeout: Duration) -> Result<Payload> {
-    let (sender, receiver) = mpsc::channel();
-    let socket = socket_path.to_string();
-    let command = command.clone();
-    std::thread::spawn(move || {
-        let result = transact(&socket, &command);
-        let _ = sender.send(result);
-    });
-
-    match receiver.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
-            Err(Error::new(StatusCode::Timeout, "timeout"))
-        }
-    }
-}
-
-fn transact(socket_path: &str, command: &Command) -> Result<Payload> {
-    let mut connection = Connection::connect(socket_path)
+    let started = Instant::now();
+    let mut connection = Connection::connect_timeout(socket_path, timeout)
         .map_err(|_| Error::new(StatusCode::State, "daemon not running"))?;
-    transfer(&mut connection, command)
+    let remaining = timeout.saturating_sub(started.elapsed());
+    transfer(&mut connection, command, remaining)
 }
 
-fn transfer(connection: &mut Connection, command: &Command) -> Result<Payload> {
+fn transfer(connection: &mut Connection, command: &Command, timeout: Duration) -> Result<Payload> {
     let request = encode_request(1, command)?;
     let payload = serde_json::to_vec(&request)
         .map_err(|err| Error::new(StatusCode::Corrupt, err.to_string()))?;
-    connection
-        .send_bytes(&encode(&payload)?)
-        .map_err(|err| Error::io(format!("send failed: {err}")))?;
-    let reply = connection
-        .recv_bytes()
-        .map_err(|err| Error::io(format!("recv failed: {err}")))?;
+    let framed = encode(&payload)?;
+    let reply = connection.transact_until(&framed, timeout).map_err(|err| {
+        if err.kind() == ErrorKind::TimedOut {
+            Error::new(StatusCode::Timeout, "timeout")
+        } else {
+            Error::io(format!("ipc transfer failed: {err}"))
+        }
+    })?;
     parse_reply(&reply).map_err(Error::from)
 }
 
@@ -100,32 +86,18 @@ impl Session {
     /// so the next call reconnects; the command itself is never retried, because
     /// it may already have run.
     pub fn send(&mut self, command: &Command, timeout: Duration) -> Result<Payload> {
+        let started = Instant::now();
         let mut connection = match self.connection.take() {
             Some(connection) => connection,
-            None => match Connection::connect(&self.socket_path) {
+            None => match Connection::connect_timeout(&self.socket_path, timeout) {
                 Ok(connection) => connection,
                 Err(_) => return Err(Error::new(StatusCode::State, "daemon not running")),
             },
         };
-        let command = command.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let result = transfer(&mut connection, &command);
-            // The connection travels back with the result so a healthy stream is
-            // kept; on any error the caller discards the pair it receives.
-            let _ = sender.send((result, connection));
-        });
-
-        match receiver.recv_timeout(timeout) {
-            Ok((Ok(payload), connection)) => {
-                self.connection = Some(connection);
-                Ok(payload)
-            }
-            Ok((Err(err), _)) => Err(err),
-            Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
-                Err(Error::new(StatusCode::Timeout, "timeout"))
-            }
-        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        let payload = transfer(&mut connection, command, remaining)?;
+        self.connection = Some(connection);
+        Ok(payload)
     }
 
     /// `Session::waitForStatus`: blocks until the status changes or `timeout`

@@ -774,32 +774,37 @@ impl App {
                 }
             }
         }
-        for &pid in playlists {
-            let response = self.send(&Command::PlaylistTracks { pid })?;
-            let Reply::PlaylistData { tracks, .. } = &response.reply else {
-                report.out_block(&crate::output::render_payload(&response, 0, false));
-                continue;
+        if !playlists.is_empty() {
+            let playlist_names: Vec<(i64, String)> = match self.send(&Command::PlaylistList) {
+                Ok(Payload {
+                    reply: Reply::Playlists(entries),
+                    ..
+                }) => entries.into_iter().map(|p| (p.id, p.name)).collect(),
+                _ => Vec::new(),
             };
-            let mut name = String::new();
-            if let Ok(list) = self.send(&Command::PlaylistList) {
-                if let Reply::Playlists(playlists) = &list.reply {
-                    if let Some(found) = playlists.iter().find(|found| found.id == pid) {
-                        name.clone_from(&found.name);
-                    }
+            for &pid in playlists {
+                let response = self.send(&Command::PlaylistTracks { pid })?;
+                let Reply::PlaylistData { tracks, .. } = &response.reply else {
+                    report.out_block(&crate::output::render_payload(&response, 0, false));
+                    continue;
+                };
+                let name = playlist_names
+                    .iter()
+                    .find(|(id, _)| *id == pid)
+                    .map_or("", |(_, name)| name.as_str());
+                if name.is_empty() {
+                    return Ok(BatchReport::fail(format!(
+                        "library stats: no such playlist: {pid}"
+                    )));
                 }
-            }
-            if name.is_empty() {
-                return Ok(BatchReport::fail(format!(
-                    "library stats: no such playlist: {pid}"
-                )));
-            }
-            if !report.out.is_empty() {
-                report.out.push('\n');
-            }
-            if tracks.len() == 1 {
-                let _ = write!(report.out, "Playlist '{name}': 1 track");
-            } else {
-                let _ = write!(report.out, "Playlist '{name}': {} tracks", tracks.len());
+                if !report.out.is_empty() {
+                    report.out.push('\n');
+                }
+                if tracks.len() == 1 {
+                    let _ = write!(report.out, "Playlist '{name}': 1 track");
+                } else {
+                    let _ = write!(report.out, "Playlist '{name}': {} tracks", tracks.len());
+                }
             }
         }
         Ok(report)

@@ -92,9 +92,11 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
     if !daemon.has_probe() {
         return Err(unported());
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
-    let row = store.get_track(id).map_err(missing)?;
+    let row = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.get_track(id).map_err(missing)?
+    };
     let merged = merge(row.clone(), field, value)?;
     let request = request_for(&merged);
 
@@ -118,7 +120,12 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
     let measured = write(daemon, &request, field, loaded, position, was_paused, id)?;
     let mut updated = merged;
     apply(&mut updated, measured);
-    if let Err(error) = store.update_track(&updated) {
+    let store_err = {
+        let guard = daemon.store()?;
+        let store = guard.as_ref().expect("store() rejects an absent database");
+        store.update_track(&updated).err()
+    };
+    if let Some(error) = store_err {
         if loaded {
             let _ = daemon.tag_resume(id, position, was_paused);
         }

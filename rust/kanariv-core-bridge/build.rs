@@ -77,12 +77,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         require(&path, &format!("{library}_static"), &build_dir)?;
     }
     for library in VENDOR_LIBRARIES {
-        require(
-            &build_dir.join(format!("{library}.lib")),
-            library,
-            &build_dir,
-        )?;
+        let path = build_dir.join(format!("{library}.lib"));
+        println!("cargo:rerun-if-changed={}", clean(&path).display());
+        require(&path, library, &build_dir)?;
     }
+    let cmake_cache_path = build_dir.join("CMakeCache.txt");
+    println!(
+        "cargo:rerun-if-changed={}",
+        clean(&cmake_cache_path).display()
+    );
+    let cmake_cache = std::fs::read_to_string(&cmake_cache_path).ok();
 
     let mut build = cxx_build::bridge("src/bridge.rs");
     build
@@ -102,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flag_if_supported("-Wpedantic")
         // cxx names its generated symbols with '$', which clang warns about.
         .flag_if_supported("-Wno-dollar-in-identifier-extension");
-    if let Some(compiler) = cxx_compiler(&build_dir) {
+    if let Some(compiler) = cxx_compiler(&build_dir, cmake_cache.as_deref()) {
         build.compiler(compiler);
     }
     build.compile("kanariv_core_host");
@@ -117,7 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The decoder path binds to FFmpeg where the tree found it. `CMake` may have
     // picked the GNU-shaped import libs, so the MSVC ones are requested by the
     // directory it recorded plus their plain names.
-    for dir in ffmpeg_dirs(&build_dir) {
+    for dir in ffmpeg_dirs(cmake_cache.as_deref()) {
         println!("cargo:rustc-link-search=native={dir}");
     }
     for library in FFMPEG_LIBRARIES {
@@ -130,8 +134,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The directories holding the `FFmpeg` imports the tree links against.
-fn ffmpeg_dirs(build_dir: &Path) -> Vec<String> {
-    let Ok(cache) = std::fs::read_to_string(build_dir.join("CMakeCache.txt")) else {
+fn ffmpeg_dirs(cache: Option<&str>) -> Vec<String> {
+    let Some(cache) = cache else {
         return Vec::new();
     };
     let mut dirs = Vec::new();
@@ -229,11 +233,11 @@ fn require(path: &Path, library: &str, build_dir: &Path) -> Result<(), Box<dyn s
 /// Matching `CMake` matters on Windows. Left alone, `cc` selects `cl.exe`, and
 /// this tree's headers do not survive `cl -std:c++23`: it rejects nested
 /// namespace definitions because MSVC has no C++23 mode yet.
-fn cxx_compiler(build_dir: &Path) -> Option<String> {
+fn cxx_compiler(build_dir: &Path, cmake_cache: Option<&str>) -> Option<String> {
     if let Some(cxx) = std::env::var("CXX").ok().filter(|value| !value.is_empty()) {
         return Some(cxx);
     }
-    if let Some(found) = compiler_from_cache(build_dir) {
+    if let Some(found) = cmake_cache.and_then(compiler_from_cache) {
         return Some(found);
     }
     if let Some(found) = compiler_from_record(build_dir) {
@@ -244,8 +248,7 @@ fn cxx_compiler(build_dir: &Path) -> Option<String> {
 }
 
 /// The compiler as the tree's own `CMakeCache.txt` records it.
-fn compiler_from_cache(build_dir: &Path) -> Option<String> {
-    let cache = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
+fn compiler_from_cache(cache: &str) -> Option<String> {
     for key in ["CMAKE_CXX_COMPILER", "_kanariv_win_clangxx"] {
         let prefix = format!("{key}:FILEPATH=");
         let found = cache

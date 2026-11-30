@@ -1,62 +1,19 @@
 //! Connection setup for Unix domain sockets and Windows named pipes.
 
 use std::io::{self, Read, Write};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
 
-#[cfg(unix)]
-mod imp {
-    use std::io;
+use kanariv_platform::{read_exact_until, write_all_until, Deadline, Endpoint, Stream};
 
-    pub type Raw = std::os::unix::net::UnixStream;
-
-    pub fn connect(path: &str) -> io::Result<Raw> {
-        std::os::unix::net::UnixStream::connect(path)
-    }
-}
-
-#[cfg(windows)]
-mod imp {
-    use std::fs::OpenOptions;
-    use std::io;
-    use std::time::{Duration, Instant};
-
-    pub type Raw = std::fs::File;
-
-    // ERROR_PIPE_BUSY: a live listener whose instances are all momentarily taken
-    // (a burst of clients, or the daemon between consuming one instance and
-    // creating the next). `IpcClient::connect` waits in slices rather than
-    // giving up, because one fixed wait can outlast the caller's deadline. A
-    // dead daemon answers ERROR_FILE_NOT_FOUND, so waiting never slows the
-    // "not running" case.
-    const ERROR_PIPE_BUSY: i32 = 231;
-    const BUSY_SLICE: Duration = Duration::from_millis(50);
-    // Bounded by the daemon's own request timeout: past it, the reply this
-    // connection would carry is already doomed.
-    const BUSY_BUDGET: Duration = Duration::from_millis(5000);
-
-    pub fn connect(path: &str) -> io::Result<Raw> {
-        let until = Instant::now() + BUSY_BUDGET;
-        loop {
-            match open(path) {
-                Ok(file) => return Ok(file),
-                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                    if Instant::now() >= until {
-                        return Err(err);
-                    }
-                    std::thread::sleep(BUSY_SLICE);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-    }
-
-    fn open(path: &str) -> io::Result<Raw> {
-        OpenOptions::new().read(true).write(true).open(path)
-    }
-}
+/// Default client connect budget when waiting for `ERROR_PIPE_BUSY` to drain.
+const DEFAULT_CONNECT_BUDGET: Duration = Duration::from_millis(5000);
 
 /// A durably connected IPC endpoint.
 pub struct Connection {
-    stream: imp::Raw,
+    stream: Stream,
+    nonblocking: bool,
 }
 
 impl Connection {
@@ -65,8 +22,17 @@ impl Connection {
     /// # Errors
     /// Propagates the platform connect error.
     pub fn connect(path: &str) -> io::Result<Self> {
+        Self::connect_timeout(path, DEFAULT_CONNECT_BUDGET)
+    }
+
+    /// Connects with an explicit retry budget for busy Windows pipe endpoints.
+    ///
+    /// # Errors
+    /// Propagates the platform connect error.
+    pub fn connect_timeout(path: &str, timeout: Duration) -> io::Result<Self> {
         Ok(Self {
-            stream: imp::connect(path)?,
+            stream: Stream::connect(&Endpoint::new(path), timeout)?,
+            nonblocking: false,
         })
     }
 
@@ -86,6 +52,39 @@ impl Connection {
     /// [`crate::frame::MAX_FRAME`].
     pub fn recv_bytes(&mut self) -> io::Result<Vec<u8>> {
         super::frame::decode_from(&mut self.stream)
+    }
+
+    /// Sends a pre-framed request and reads one framed reply within `timeout`,
+    /// using nonblocking I/O and [`Deadline`] without spawning a helper thread.
+    ///
+    /// # Errors
+    /// Returns `TimedOut` when `timeout` expires, or the underlying I/O error.
+    pub fn transact_until(
+        &mut self,
+        framed_request: &[u8],
+        timeout: Duration,
+    ) -> io::Result<Vec<u8>> {
+        if !self.nonblocking {
+            self.stream.set_nonblocking()?;
+            self.nonblocking = true;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let budget = Deadline::after(timeout, &stop);
+        write_all_until(&mut self.stream, framed_request, &budget)?;
+        let mut header = [0u8; 4];
+        read_exact_until(&mut self.stream, &mut header, &budget)?;
+        let len = u32::from_be_bytes(header) as usize;
+        if len > super::frame::MAX_FRAME {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("frame too large: {len} bytes"),
+            ));
+        }
+        let mut payload = vec![0u8; len];
+        if !payload.is_empty() {
+            read_exact_until(&mut self.stream, &mut payload, &budget)?;
+        }
+        Ok(payload)
     }
 }
 

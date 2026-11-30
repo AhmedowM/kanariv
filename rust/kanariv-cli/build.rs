@@ -37,6 +37,7 @@ fn main() {
     println!("cargo:rustc-env=KANARIV_GIT_HASH={commit}");
     println!("cargo:rustc-env=KANARIV_RUSTC={rustc}");
     println!("cargo:rerun-if-changed=../../VERSION");
+    println!("cargo:rerun-if-changed=../../.git/HEAD");
 }
 
 fn git(dir: &PathBuf, args: &[&str]) -> Option<String> {

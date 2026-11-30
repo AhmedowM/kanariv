@@ -55,8 +55,9 @@ use kanariv_platform::{pid_alive, Endpoint, FileLock};
 pub use dispatch::Daemon;
 pub use state::Playback;
 
-/// The poll interval of `Service::run`'s wait loop.
-const RUN_POLL: Duration = Duration::from_millis(50);
+/// Poll slice while checking the caller-owned external `stop: &AtomicBool` signal;
+/// IPC `Shutdown` commands wake the loop immediately via `State::shutdown_cv`.
+const RUN_POLL: Duration = Duration::from_millis(100);
 
 /// Everything the daemon needs that the CLI has already resolved.
 #[derive(Clone, Debug)]
@@ -147,11 +148,22 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
         daemon.options().socket_path
     ));
 
+    let mut shutdown_guard = daemon
+        .state()
+        .shutdown_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     while !stop.load(Ordering::Acquire)
         && !daemon.state().shutdown_requested.load(Ordering::Acquire)
     {
-        std::thread::sleep(RUN_POLL);
+        let (next, _) = daemon
+            .state()
+            .shutdown_cv
+            .wait_timeout(shutdown_guard, RUN_POLL)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        shutdown_guard = next;
     }
+    drop(shutdown_guard);
     let _ = warmup.join();
     daemon.log().info("daemon stopping");
     // Everything a racing starter observes must already be released by the time this

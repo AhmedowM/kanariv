@@ -63,11 +63,120 @@ pub struct TrackFilter<'a> {
 }
 
 /// Canonical track column order (`internal::selectTracksCols`).
-const TRACK_FIELDS: &str = "id, fingerprint, path, size, mtime, duration, \
-     sample_rate, channels, bitrate, title, artist, album, album_artist, genre, year, \
-     track_num, disc_num, cover_art_path, rating, play_count, last_played, date_added, \
-     last_scanned, dirty, library_id, source_kind, source_key, source_available, \
-     source_display_name, replay_gain_track, replay_gain_album";
+macro_rules! track_cols {
+    ($prefix:expr) => {
+        concat!(
+            $prefix,
+            "id, ",
+            $prefix,
+            "fingerprint, ",
+            $prefix,
+            "path, ",
+            $prefix,
+            "size, ",
+            $prefix,
+            "mtime, ",
+            $prefix,
+            "duration, ",
+            $prefix,
+            "sample_rate, ",
+            $prefix,
+            "channels, ",
+            $prefix,
+            "bitrate, ",
+            $prefix,
+            "title, ",
+            $prefix,
+            "artist, ",
+            $prefix,
+            "album, ",
+            $prefix,
+            "album_artist, ",
+            $prefix,
+            "genre, ",
+            $prefix,
+            "year, ",
+            $prefix,
+            "track_num, ",
+            $prefix,
+            "disc_num, ",
+            $prefix,
+            "cover_art_path, ",
+            $prefix,
+            "rating, ",
+            $prefix,
+            "play_count, ",
+            $prefix,
+            "last_played, ",
+            $prefix,
+            "date_added, ",
+            $prefix,
+            "last_scanned, ",
+            $prefix,
+            "dirty, ",
+            $prefix,
+            "library_id, ",
+            $prefix,
+            "source_kind, ",
+            $prefix,
+            "source_key, ",
+            $prefix,
+            "source_available, ",
+            $prefix,
+            "source_display_name, ",
+            $prefix,
+            "replay_gain_track, ",
+            $prefix,
+            "replay_gain_album"
+        )
+    };
+}
+
+const TRACK_FIELDS: &str = track_cols!("");
+const QUALIFIED_TRACK_FIELDS: &str = track_cols!("t.");
+const GET_TRACK_SQL: &str = concat!("SELECT ", track_cols!(""), " FROM tracks WHERE id=?");
+const FIND_BY_PATH_SQL: &str = concat!("SELECT ", track_cols!(""), " FROM tracks WHERE path=?");
+const FIND_BY_FINGERPRINT_SQL: &str = concat!(
+    "SELECT ",
+    track_cols!(""),
+    " FROM tracks WHERE fingerprint=?"
+);
+const FIND_BY_SOURCE_SQL: &str = concat!(
+    "SELECT ",
+    track_cols!(""),
+    " FROM tracks WHERE source_kind=? AND source_key=?"
+);
+const QUEUE_TRACKS_SQL: &str = concat!(
+    "WITH ordered AS (SELECT track_id, position FROM queue WHERE queue_id=? ORDER BY position) ",
+    "SELECT ",
+    track_cols!(""),
+    " FROM tracks JOIN ordered ON tracks.id = ordered.track_id ORDER BY ordered.position"
+);
+const PLAYLIST_TRACKS_SQL: &str = concat!(
+    "SELECT ",
+    track_cols!(""),
+    " FROM tracks JOIN playlist_items pi ON pi.track_id=tracks.id WHERE pi.playlist_id=? ORDER BY pi.position"
+);
+const FTS_QUERY_SQL: &str = concat!(
+    "SELECT ",
+    track_cols!("t."),
+    " FROM tracks t JOIN tracks_fts f ON t.id = f.rowid WHERE tracks_fts MATCH ? ORDER BY rank LIMIT ?"
+);
+const LIKE_QUERY_SQL: &str = concat!(
+    "SELECT ",
+    track_cols!(""),
+    " FROM tracks WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE \
+     OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE \
+     OR album LIKE ? ESCAPE '\\' COLLATE NOCASE \
+     OR album_artist LIKE ? ESCAPE '\\' COLLATE NOCASE \
+     OR genre LIKE ? ESCAPE '\\' COLLATE NOCASE \
+     OR path LIKE ? ESCAPE '\\' COLLATE NOCASE LIMIT ?"
+);
+const CONNECTION_PRAGMAS: &str = "PRAGMA synchronous=NORMAL;\
+    PRAGMA cache_size=-8000;\
+    PRAGMA busy_timeout=5000;\
+    PRAGMA foreign_keys=ON;";
+const SCHEMA_VERSION: i64 = 10;
 
 /// SQLite store.
 pub struct Store {
@@ -94,7 +203,12 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Self> {
-        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(CONNECTION_PRAGMAS)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(SCHEMA)?;
+            conn.execute_batch("PRAGMA user_version=10;")?;
+        }
         Ok(Self { conn })
     }
 
@@ -102,6 +216,14 @@ impl Store {
     #[must_use]
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Runs `f` inside an explicit SQLite transaction on this store's connection.
+    pub fn transaction<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let out = f()?;
+        tx.commit()?;
+        Ok(out)
     }
 
     // ---------------------------------------------------------------- tracks
@@ -118,11 +240,8 @@ impl Store {
 
     /// Loads a track by id.
     pub fn get_track(&self, id: i64) -> Result<TrackRow> {
-        self.one_track(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE id=?"),
-            [id],
-        )?
-        .ok_or_else(|| DbError::not_found(format!("track {id}")))
+        self.one_track(GET_TRACK_SQL, [id])?
+            .ok_or_else(|| DbError::not_found(format!("track {id}")))
     }
 
     /// Finds a track by filesystem path (first row, as the C++ lookup does).
@@ -141,11 +260,8 @@ impl Store {
         if source.key.is_empty() {
             return Err(DbError::invalid_arg(String::new()));
         }
-        self.one_track(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE source_kind=? AND source_key=?"),
-            params![source.kind as i64, source.key],
-        )?
-        .ok_or_else(|| DbError::not_found("source"))
+        self.one_track(FIND_BY_SOURCE_SQL, params![source.kind as i64, source.key])?
+            .ok_or_else(|| DbError::not_found("source"))
     }
 
     /// Deletes a track row (cascades to queue, playlist, history and lyrics).
@@ -304,10 +420,8 @@ impl Store {
     }
 
     fn one_track<P: rusqlite::Params>(&self, sql: &str, params: P) -> Result<Option<TrackRow>> {
-        Ok(self
-            .conn
-            .query_row(sql, params, track_from_row)
-            .optional()?)
+        let mut stmt = self.conn.prepare_cached(sql)?;
+        Ok(stmt.query_row(params, track_from_row).optional()?)
     }
 
     // ---------------------------------------------------------------- search
@@ -337,35 +451,15 @@ impl Store {
     }
 
     fn fts_query(&self, query: &str, limit: i64) -> Result<Vec<TrackRow>> {
-        // `tracks_fts` mirrors column names, so the shared field list must be
-        // qualified to avoid "ambiguous column name" errors that would
-        // otherwise force every FTS hit through the LIKE fallback.
-        let fields = TRACK_FIELDS
-            .split(',')
-            .map(str::trim)
-            .map(|name| format!("t.{name}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT {fields} FROM tracks t JOIN tracks_fts f ON t.id = f.rowid \
-             WHERE tracks_fts MATCH ? ORDER BY rank LIMIT ?"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let _ = QUALIFIED_TRACK_FIELDS;
+        let mut stmt = self.conn.prepare_cached(FTS_QUERY_SQL)?;
         let rows = stmt.query_map(params![query, limit], track_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     fn like_query(&self, escaped: &str, limit: i64) -> Result<Vec<TrackRow>> {
-        let sql = format!(
-            "SELECT {TRACK_FIELDS} FROM tracks WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE \
-             OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE \
-             OR album LIKE ? ESCAPE '\\' COLLATE NOCASE \
-             OR album_artist LIKE ? ESCAPE '\\' COLLATE NOCASE \
-             OR genre LIKE ? ESCAPE '\\' COLLATE NOCASE \
-             OR path LIKE ? ESCAPE '\\' COLLATE NOCASE LIMIT ?"
-        );
         let pattern = format!("%{escaped}%");
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(LIKE_QUERY_SQL)?;
         let rows = stmt.query_map(
             params![pattern, pattern, pattern, pattern, pattern, pattern, limit],
             track_from_row,
@@ -398,9 +492,9 @@ impl Store {
 
     /// Lists queue containers ordered by id.
     pub fn list_queues(&self) -> Result<Vec<Queue>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name, repeat_mode, temp, library_id FROM queues ORDER BY id")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, name, repeat_mode, temp, library_id FROM queues ORDER BY id",
+        )?;
         let rows = stmt.query_map([], |row| {
             Ok(Queue {
                 id: int_at(row, 0)?,
@@ -409,6 +503,27 @@ impl Store {
                 temp: int_at(row, 3)? != 0,
                 library_id: int_at(row, 4)?,
             })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Lists queue containers with their item counts in a single query.
+    pub fn list_queues_with_counts(&self) -> Result<Vec<(Queue, usize)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT qs.id, qs.name, qs.repeat_mode, qs.temp, qs.library_id, COUNT(q.id) \
+             FROM queues qs LEFT JOIN queue q ON q.queue_id = qs.id \
+             GROUP BY qs.id ORDER BY qs.id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let queue = Queue {
+                id: int_at(row, 0)?,
+                name: text_at(row, 1)?,
+                repeat_mode: i32::try_from(int_at(row, 2)?).unwrap_or(0),
+                temp: int_at(row, 3)? != 0,
+                library_id: int_at(row, 4)?,
+            };
+            let count = usize::try_from(int_at(row, 5)?).unwrap_or(0);
+            Ok((queue, count))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -480,12 +595,7 @@ impl Store {
     /// unambiguous.
     pub fn queue_tracks(&self, qid: i64) -> Result<Vec<TrackRow>> {
         let qid = normalize_queue_id(qid);
-        let sql = format!(
-            "WITH ordered AS (SELECT track_id, position FROM queue WHERE queue_id=? \
-             ORDER BY position) SELECT {TRACK_FIELDS} FROM tracks \
-             JOIN ordered ON tracks.id = ordered.track_id ORDER BY ordered.position"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(QUEUE_TRACKS_SQL)?;
         let rows = stmt.query_map([qid], track_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -715,6 +825,17 @@ impl Store {
         Ok(())
     }
 
+    /// Returns true if `track_id` is already in playlist `pid`.
+    pub fn playlist_has_track(&self, pid: i64, track_id: i64) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT 1 FROM playlist_items WHERE playlist_id=? AND track_id=? LIMIT 1",
+        )?;
+        Ok(stmt
+            .query_row(params![pid, track_id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
     /// Lists the tracks of a manual playlist in position order.
     pub fn playlist_tracks(&self, pid: i64) -> Result<Vec<TrackRow>> {
         if pid == 0 {
@@ -726,11 +847,7 @@ impl Store {
         // ported; no command on this host can create one, so only a hand-written row reaches
         // this difference.
         self.get_playlist(pid)?;
-        let sql = format!(
-            "SELECT {TRACK_FIELDS} FROM tracks JOIN playlist_items pi ON pi.track_id=tracks.id \
-             WHERE pi.playlist_id=? ORDER BY pi.position"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(PLAYLIST_TRACKS_SQL)?;
         let rows = stmt.query_map([pid], track_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -1147,26 +1264,30 @@ impl Store {
 
     // ----------------------------------------------------------------- stats
 
-    /// Returns aggregate database statistics.
+    /// Returns aggregate database statistics in a single query.
     pub fn stats(&self) -> Result<PlaybackStats> {
-        let count =
-            |sql: &str| -> Result<i64> { Ok(self.conn.query_row(sql, [], |row| row.get(0))?) };
-        Ok(PlaybackStats {
-            num_tracks: count("SELECT COUNT(*) FROM tracks")?,
-            num_playlists: count("SELECT COUNT(*) FROM playlists")?,
-            num_queue_items: count("SELECT COUNT(*) FROM queue")?,
-            num_history: count("SELECT COUNT(*) FROM history")?,
-            num_bookmarks: count("SELECT COUNT(*) FROM bookmarks")?,
-            num_libraries: count("SELECT COUNT(*) FROM libraries")?,
-            total_duration_ms: {
-                let seconds: f64 = self.conn.query_row(
-                    "SELECT COALESCE(SUM(duration),0) FROM tracks",
-                    [],
-                    |row| row.get(0),
-                )?;
-                (seconds * 1000.0) as i64
-            },
-        })
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT \
+                (SELECT COUNT(*) FROM tracks), \
+                (SELECT COUNT(*) FROM playlists), \
+                (SELECT COUNT(*) FROM queue), \
+                (SELECT COUNT(*) FROM history), \
+                (SELECT COUNT(*) FROM bookmarks), \
+                (SELECT COUNT(*) FROM libraries), \
+                (SELECT COALESCE(SUM(duration), 0) FROM tracks)",
+        )?;
+        Ok(stmt.query_row([], |row| {
+            let seconds: f64 = row.get(6)?;
+            Ok(PlaybackStats {
+                num_tracks: row.get(0)?,
+                num_playlists: row.get(1)?,
+                num_queue_items: row.get(2)?,
+                num_history: row.get(3)?,
+                num_bookmarks: row.get(4)?,
+                num_libraries: row.get(5)?,
+                total_duration_ms: (seconds * 1000.0) as i64,
+            })
+        })?)
     }
     /// `Database::libraryStats`: the five counts plus the top-N groups that were
     /// asked for. A group is engaged only when requested, and `top_tracks` is
@@ -1307,39 +1428,36 @@ impl Store {
 fn insert_track_in(conn: &Connection, t: &TrackRow) -> Result<i64> {
     let source = t.source.normalized(&t.path);
     let date_added = (t.date_added != 0).then_some(t.date_added);
-    let stored = conn.execute(
-        INSERT_TRACK,
-        params![
-            &t.fingerprint[..],
-            t.path,
-            t.size,
-            t.mtime,
-            t.duration,
-            i64::from(t.sample_rate),
-            i64::from(t.channels),
-            i64::from(t.bitrate),
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.genre,
-            i64::from(t.year),
-            i64::from(t.track_num),
-            i64::from(t.disc_num),
-            t.cover_art_path,
-            i64::from(t.rating),
-            t.play_count,
-            t.last_played,
-            date_added,
-            t.last_scanned,
-            i64::from(t.dirty),
-            t.normalized_library_id(),
-            source.kind as i64,
-            source.key,
-            i64::from(source.available),
-            source.display_name,
-        ],
-    );
+    let stored = conn.prepare_cached(INSERT_TRACK)?.execute(params![
+        &t.fingerprint[..],
+        t.path,
+        t.size,
+        t.mtime,
+        t.duration,
+        i64::from(t.sample_rate),
+        i64::from(t.channels),
+        i64::from(t.bitrate),
+        t.title,
+        t.artist,
+        t.album,
+        t.album_artist,
+        t.genre,
+        i64::from(t.year),
+        i64::from(t.track_num),
+        i64::from(t.disc_num),
+        t.cover_art_path,
+        i64::from(t.rating),
+        t.play_count,
+        t.last_played,
+        date_added,
+        t.last_scanned,
+        i64::from(t.dirty),
+        t.normalized_library_id(),
+        source.kind as i64,
+        source.key,
+        i64::from(source.available),
+        source.display_name,
+    ]);
     match stored {
         Ok(_) => Ok(conn.last_insert_rowid()),
         Err(err) if is_unique_violation(&err) => Err(DbError::AlreadyExists(err.to_string())),
@@ -1352,40 +1470,37 @@ fn update_track_in(conn: &Connection, t: &TrackRow) -> Result<()> {
         return Err(DbError::invalid_arg(String::new()));
     }
     let source = t.source.normalized(&t.path);
-    let changed = conn.execute(
-        UPDATE_TRACK,
-        params![
-            &t.fingerprint[..],
-            t.path,
-            t.size,
-            t.mtime,
-            t.duration,
-            i64::from(t.sample_rate),
-            i64::from(t.channels),
-            i64::from(t.bitrate),
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.genre,
-            i64::from(t.year),
-            i64::from(t.track_num),
-            i64::from(t.disc_num),
-            t.cover_art_path,
-            i64::from(t.rating),
-            t.play_count,
-            t.last_played,
-            t.date_added,
-            t.last_scanned,
-            i64::from(t.dirty),
-            t.normalized_library_id(),
-            source.kind as i64,
-            source.key,
-            i64::from(source.available),
-            source.display_name,
-            t.id,
-        ],
-    )?;
+    let changed = conn.prepare_cached(UPDATE_TRACK)?.execute(params![
+        &t.fingerprint[..],
+        t.path,
+        t.size,
+        t.mtime,
+        t.duration,
+        i64::from(t.sample_rate),
+        i64::from(t.channels),
+        i64::from(t.bitrate),
+        t.title,
+        t.artist,
+        t.album,
+        t.album_artist,
+        t.genre,
+        i64::from(t.year),
+        i64::from(t.track_num),
+        i64::from(t.disc_num),
+        t.cover_art_path,
+        i64::from(t.rating),
+        t.play_count,
+        t.last_played,
+        t.date_added,
+        t.last_scanned,
+        i64::from(t.dirty),
+        t.normalized_library_id(),
+        source.kind as i64,
+        source.key,
+        i64::from(source.available),
+        source.display_name,
+        t.id,
+    ])?;
     if changed == 0 {
         return Err(DbError::not_found(format!("track {}", t.id)));
     }
@@ -1393,22 +1508,14 @@ fn update_track_in(conn: &Connection, t: &TrackRow) -> Result<()> {
 }
 
 fn find_by_path_in(conn: &Connection, path: &str) -> Result<Option<TrackRow>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE path=?"),
-            [path],
-            track_from_row,
-        )
-        .optional()?)
+    let mut stmt = conn.prepare_cached(FIND_BY_PATH_SQL)?;
+    Ok(stmt.query_row([path], track_from_row).optional()?)
 }
 
 fn find_by_fingerprint_in(conn: &Connection, fingerprint: &[u8; 32]) -> Result<Option<TrackRow>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {TRACK_FIELDS} FROM tracks WHERE fingerprint=?"),
-            [&fingerprint[..]],
-            track_from_row,
-        )
+    let mut stmt = conn.prepare_cached(FIND_BY_FINGERPRINT_SQL)?;
+    Ok(stmt
+        .query_row([&fingerprint[..]], track_from_row)
         .optional()?)
 }
 
@@ -1673,17 +1780,17 @@ fn playlist_add_track_in(conn: &Connection, pid: i64, track_id: i64, index: i64)
 }
 
 fn position_at_index(conn: &Connection, qid: i64, index: i64) -> Result<Option<i64>> {
-    Ok(conn
-        .query_row(
-            "SELECT position FROM queue WHERE queue_id=? ORDER BY position LIMIT 1 OFFSET ?",
-            params![qid, index],
-            |row| row.get(0),
-        )
+    let mut stmt = conn.prepare_cached(
+        "SELECT position FROM queue WHERE queue_id=? ORDER BY position LIMIT 1 OFFSET ?",
+    )?;
+    Ok(stmt
+        .query_row(params![qid, index], |row| row.get(0))
         .optional()?)
 }
 
 fn queue_row_ids(conn: &Connection, qid: i64) -> Result<Vec<i64>> {
-    let mut stmt = conn.prepare("SELECT id FROM queue WHERE queue_id=? ORDER BY position")?;
+    let mut stmt =
+        conn.prepare_cached("SELECT id FROM queue WHERE queue_id=? ORDER BY position")?;
     let ids = stmt
         .query_map([qid], |row| row.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1692,7 +1799,7 @@ fn queue_row_ids(conn: &Connection, qid: i64) -> Result<Vec<i64>> {
 
 /// `assignQueuePositions`: rewrites the listed row ids with `base + i * POSITION_GAP`.
 fn assign_queue_positions(conn: &Connection, ids: &[i64], base: i64) -> Result<()> {
-    let mut stmt = conn.prepare("UPDATE queue SET position=? WHERE id=?")?;
+    let mut stmt = conn.prepare_cached("UPDATE queue SET position=? WHERE id=?")?;
     for (index, id) in ids.iter().enumerate() {
         let idx = i64::try_from(index).map_err(|_| DbError::invalid_arg("queue index overflow"))?;
         let pos = idx

@@ -239,9 +239,9 @@ fn serve(mut stream: Stream, config: Config, service: &Arc<dyn Service>, stop: &
 }
 
 /// The over-cap path: answer with `Busy`, then drop. Configuring nonblocking
-/// mode first is what keeps a client that never reads from stalling the accept
-/// loop's refusal.
-fn refuse(mut stream: Stream, config: Config, stop: &Arc<AtomicBool>) {
+/// mode first with a short budget keeps a non-reading peer from stalling the
+/// accept loop's refusal.
+fn refuse(mut stream: Stream, _config: Config, stop: &Arc<AtomicBool>) {
     if stream.set_nonblocking().is_err() {
         return;
     }
@@ -249,7 +249,7 @@ fn refuse(mut stream: Stream, config: Config, stop: &Arc<AtomicBool>) {
     let Ok(framed) = frame::encode(&reply_frame(0, &outcome)) else {
         return;
     };
-    let budget = Deadline::after(config.reply_timeout, stop);
+    let budget = Deadline::after(Duration::from_millis(50), stop);
     let _ = write_all_until(&mut stream, &framed, &budget);
 }
 

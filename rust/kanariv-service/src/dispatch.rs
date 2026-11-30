@@ -564,11 +564,12 @@ impl Daemon {
         match command {
             Command::StatusReq => self.status(""),
             Command::Shutdown => {
-                // Teardown happens in the run loop, which observes this flag; the
-                // reply itself is a plain acknowledgement.
+                // Teardown happens in the run loop, which observes this flag; notify its
+                // condvar so IPC shutdown wakes without waiting for the poll slice.
                 self.state
                     .shutdown_requested
                     .store(true, std::sync::atomic::Ordering::Release);
+                self.state.shutdown_cv.notify_all();
                 reply(&kanariv_ipc::Reply::Empty)
             }
             Command::ConfigGet { .. }
