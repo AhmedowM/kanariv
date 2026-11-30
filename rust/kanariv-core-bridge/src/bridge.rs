@@ -251,7 +251,7 @@ pub(crate) mod ffi {
         type RustStorage;
 
         fn get_track(self: &RustStorage, id: i64) -> DbTrackResult;
-        fn find_by_path(self: &RustStorage, path: &str) -> DbTrackResult;
+        fn find_by_path(self: &RustStorage, path: &[u8]) -> DbTrackResult;
         fn get_queue(self: &RustStorage, qid: i64) -> DbQueueResult;
         fn queue_exists(self: &RustStorage, qid: i64) -> DbBoolResult;
         fn list_queues(self: &RustStorage) -> DbQueueListResult;

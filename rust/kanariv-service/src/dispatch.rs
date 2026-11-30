@@ -101,7 +101,7 @@ impl Daemon {
     ///
     /// Without a core this is the whole playback story, and `Playback::position` is the
     /// clock the daemon runs.
-    fn sync_playback(&self) {
+    pub(crate) fn sync_playback(&self) {
         let Some(snapshot) = self.core.snapshot() else {
             return;
         };
@@ -243,7 +243,11 @@ impl Daemon {
         answered(self.core.play_track(bookmark.track_id))?;
         #[allow(clippy::cast_precision_loss)] // a position in ms is far inside f64 range
         let seconds = bookmark.position_ms as f64 / 1000.0;
-        answered(self.core.seek(seconds))?;
+        if let Err(err) = answered(self.core.seek(seconds)) {
+            self.sync_playback();
+            self.state.note_changed();
+            return Err(err);
+        }
         self.after_transport("")
     }
 
@@ -842,12 +846,14 @@ impl Daemon {
     /// the wire widens it to a double; doing it in `f64` would answer `0.4` where the
     /// C++ answers `0.4000000059604645`.
     fn volume(&self, level: Option<f32>, mute: Option<bool>, delta_pct: Option<i32>) -> Dispatch {
-        let mut playback = self
-            .state
-            .playback
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cur = playback.volume;
+        let (cur, mut pre_mute) = {
+            let playback = self
+                .state
+                .playback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (playback.volume, playback.pre_mute_volume)
+        };
         let mut target = cur;
         let mut has_target = false;
         if let Some(percent) = level {
@@ -858,7 +864,7 @@ impl Daemon {
                 ));
             }
             let fraction = percent.clamp(0.0, 100.0) / 100.0;
-            target = Self::apply_mute_bookkeeping(&mut playback, cur, fraction);
+            target = Self::next_mute_bookkeeping(&mut pre_mute, cur, fraction);
             has_target = true;
         }
         if let Some(delta) = delta_pct {
@@ -867,32 +873,32 @@ impl Daemon {
             // unreachable for anything the CLI accepts.
             #[allow(clippy::cast_precision_loss)]
             let percent = (cur * 100.0 + delta as f32).clamp(0.0, 100.0) / 100.0;
-            target = Self::apply_mute_bookkeeping(&mut playback, cur, percent);
+            target = Self::next_mute_bookkeeping(&mut pre_mute, cur, percent);
             has_target = true;
         }
         if let Some(muted) = mute {
             if muted {
-                target = Self::apply_mute_bookkeeping(&mut playback, cur, 0.0);
+                target = Self::next_mute_bookkeeping(&mut pre_mute, cur, 0.0);
                 has_target = true;
             } else if cur == 0.0 && !has_target {
-                target = playback.pre_mute_volume;
+                target = pre_mute;
                 has_target = true;
             }
         }
         if has_target {
-            playback.volume = target;
-        }
-        drop(playback);
-        if has_target {
-            // With a core the engine holds the real level, and `sync_playback` would
-            // put the old one straight back into the next reply.
+            // Apply core updates before committing the mirror so engine failures never
+            // leave the in-memory `Playback` mirror out of sync.
             applied(self.core.set_volume(target))?;
-            // The restore level travels with it. It is engine state in the C++
-            // (`EngineAccess::setPreMuteVolume`), and in core mode the engine is the one
-            // that writes the record a restart reads -- a level only the mirror knew
-            // would be lost at the next start.
-            let level = self.state.snapshot().pre_mute_volume;
-            applied(self.core.set_pre_mute_volume(level))?;
+            applied(self.core.set_pre_mute_volume(pre_mute))?;
+            {
+                let mut playback = self
+                    .state
+                    .playback
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                playback.volume = target;
+                playback.pre_mute_volume = pre_mute;
+            }
             self.sync_playback();
             self.state.note_changed();
         }
@@ -919,14 +925,14 @@ impl Daemon {
 
     /// The C++'s restore-level rule for one candidate target: zero mutes and keeps
     /// the level it displaced, anything else is worth restoring later.
-    fn apply_mute_bookkeeping(playback: &mut Playback, cur: f32, target: f32) -> f32 {
+    fn next_mute_bookkeeping(pre_mute_volume: &mut f32, cur: f32, target: f32) -> f32 {
         if target <= 0.0 {
             if cur > 0.0 {
-                playback.pre_mute_volume = cur;
+                *pre_mute_volume = cur;
             }
             return 0.0;
         }
-        playback.pre_mute_volume = target;
+        *pre_mute_volume = target;
         target
     }
 }

@@ -43,9 +43,12 @@ impl RustStorage {
         }
     }
 
-    pub(crate) fn find_by_path(&self, path: &str) -> ffi::DbTrackResult {
+    pub(crate) fn find_by_path(&self, path: &[u8]) -> ffi::DbTrackResult {
+        let Ok(path_str) = std::str::from_utf8(path) else {
+            return err_track(DbError::invalid_arg("find_by_path: invalid UTF-8 path"));
+        };
         let store = self.lock_store();
-        match store.find_by_path(path) {
+        match store.find_by_path(path_str) {
             Ok(row) => ok_track(row),
             Err(err) => err_track(err),
         }

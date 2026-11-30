@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -173,9 +174,24 @@ HostStatus CoreHost::status() const {
         return out;
     }
 
+    const auto to_millis = [](double seconds) -> std::int64_t {
+        if (!std::isfinite(seconds)) {
+            return 0;
+        }
+        const double scaled = seconds * 1000.0;
+        constexpr double kMax = 9223372036854774784.0; // largest double < INT64_MAX
+        if (scaled >= kMax) {
+            return std::numeric_limits<std::int64_t>::max();
+        }
+        if (scaled <= -kMax) {
+            return std::numeric_limits<std::int64_t>::min();
+        }
+        return static_cast<std::int64_t>(scaled);
+    };
+
     out.state = std::to_underlying(engine_->state());
-    out.position_ms = static_cast<std::int64_t>(engine_->position() * 1000.0);
-    out.duration_ms = static_cast<std::int64_t>(engine_->duration() * 1000.0);
+    out.position_ms = to_millis(engine_->position());
+    out.duration_ms = to_millis(engine_->duration());
     out.volume = engine_->volume();
     out.current_track_id = engine_->currentTrackId();
     out.queue_id = engine_->activeQueueId();
@@ -524,8 +540,8 @@ Reregistered CoreHost::probe_row(RowMeasure measure) const {
         if (meta->duration > 0) {
             out.duration = meta->duration;
         }
-        out.sample_rate = static_cast<std::uint32_t>(meta->sample_rate);
-        out.channels = static_cast<std::uint32_t>(meta->channels);
+        out.sample_rate = static_cast<std::uint32_t>(std::max(0, meta->sample_rate));
+        out.channels = static_cast<std::uint32_t>(std::max(0, meta->channels));
         out.bitrate = meta->bitrate;
     }
     return out;

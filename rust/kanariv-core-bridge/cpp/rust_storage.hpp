@@ -49,8 +49,9 @@ template <typename T>
     return std::string(s.data(), s.size());
 }
 
-[[nodiscard]] inline rust::Str to_rust(std::string_view sv) {
-    return rust::Str(sv.data(), sv.size());
+[[nodiscard]] inline rust::Slice<const std::uint8_t> to_rust_bytes(std::string_view sv) {
+    return rust::Slice<const std::uint8_t>(
+        reinterpret_cast<const std::uint8_t*>(sv.data()), sv.size());
 }
 
 [[nodiscard]] inline kanariv::types::TrackRow convert_track(const DbTrack& t) {
@@ -117,7 +118,7 @@ public:
 
     kanariv::utils::Expected<kanariv::types::TrackRow>
     findByPath(std::string_view path) override {
-        const auto res = rs_.find_by_path(to_rust(path));
+        const auto res = rs_.find_by_path(to_rust_bytes(path));
         if (res.code != 0)
             return std::unexpected{make_bridge_error(res.code, res.message)};
         return convert_track(res.track);

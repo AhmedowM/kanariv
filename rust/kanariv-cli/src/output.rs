@@ -32,13 +32,19 @@ pub fn truncate_field(text: &str, max_len: usize) -> String {
     if text.len() <= max_len {
         return text.to_string();
     }
+    let slice_before_ellipsis = |limit: usize| -> &str {
+        let end = text
+            .char_indices()
+            .take_while(|(idx, ch)| idx + ch.len_utf8() <= limit)
+            .map(|(idx, ch)| idx + ch.len_utf8())
+            .last()
+            .unwrap_or(0);
+        &text[..end]
+    };
     if max_len <= 3 {
-        return String::from_utf8_lossy(&text.as_bytes()[..max_len]).into_owned();
+        return slice_before_ellipsis(max_len).to_string();
     }
-    format!(
-        "{}...",
-        String::from_utf8_lossy(&text.as_bytes()[..max_len - 3])
-    )
+    format!("{}...", slice_before_ellipsis(max_len - 3))
 }
 
 fn pad_right(text: &str, width: usize) -> String {
@@ -1451,5 +1457,13 @@ mod tests {
             track_count,
             total_plays,
         }
+    }
+
+    #[test]
+    fn truncate_field_preserves_utf8_boundaries() {
+        let s = "ab\u{00E9}cdef"; // 'é' occupies bytes 2..4; total 8 bytes
+        assert_eq!(truncate_field(s, 6), "ab...");
+        assert_eq!(truncate_field(s, 7), "ab\u{00E9}...");
+        assert_eq!(truncate_field("\u{1F600}abc", 3), "");
     }
 }

@@ -121,7 +121,7 @@ pub fn run() -> i32 {
     // the raw config store accumulated while it served.
     if daemon {
         let outcome = daemon::host(&cfg);
-        save_first_run_defaults(config_missing, &cfg);
+        save_first_run_defaults(config_missing && !cfg.config_path.exists(), &cfg);
         return render_outcome(&outcome, false);
     }
     let persist_defaults = config_missing

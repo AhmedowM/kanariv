@@ -119,8 +119,14 @@ fn play_files(daemon: &Daemon, paths: &[String], save: bool) -> Dispatch {
     // Stop first: `Engine::play` while playing restarts the current track instead of starting
     // the newly created queue.
     daemon.engine_stop()?;
-    daemon.engine_switch_queue(qid)?;
-    daemon.engine_play(qid)?;
+    if let Err(err) = daemon
+        .engine_switch_queue(qid)
+        .and_then(|()| daemon.engine_play(qid))
+    {
+        daemon.sync_playback();
+        daemon.state().note_changed();
+        return Err(err);
+    }
     daemon.state().note_changed();
     daemon.status("")
 }

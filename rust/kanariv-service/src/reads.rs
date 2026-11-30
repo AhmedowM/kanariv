@@ -334,20 +334,33 @@ pub(crate) fn tag_get(
     };
 
     let (cover_mime, cover_data) = if cover {
+        const MAX_COVER_B64_BYTES: usize = kanariv_ipc::MAX_FRAME - 256 * 1024;
+        let encode_cover = |bytes: &[u8]| -> Result<String, WireError> {
+            let encoded_len = bytes.len().div_ceil(3).saturating_mul(4);
+            if encoded_len > MAX_COVER_B64_BYTES {
+                return Err(WireError::new(
+                    StatusCode::NoMem,
+                    format!(
+                        "tag get: cover art too large ({encoded_len} encoded bytes exceeds IPC frame limit)"
+                    ),
+                ));
+            }
+            Ok(base64_encode(bytes))
+        };
         let mut mime = None;
         let mut data = None;
         if !row.cover_art_path.is_empty() {
             if let Ok(bytes) = std::fs::read(&row.cover_art_path) {
                 if !bytes.is_empty() {
                     mime = Some(mime_type_from_path(&row.cover_art_path).to_string());
-                    data = Some(base64_encode(&bytes));
+                    data = Some(encode_cover(&bytes)?);
                 }
             }
         }
         if data.is_none() && !row.path.is_empty() {
             if let Some(art) = kanariv_tag::read_cover(std::path::Path::new(&row.path)) {
                 mime = Some(art.mime);
-                data = Some(base64_encode(&art.data));
+                data = Some(encode_cover(&art.data)?);
             }
         }
         if data.is_none() {

@@ -8,7 +8,7 @@
 //! indistinguishable from a C++ one on disk.
 
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde_json::Value;
@@ -137,8 +137,8 @@ fn missing_key(key: &str) -> WireError {
     WireError::new(StatusCode::NotFound, format!("key not found: {key}"))
 }
 
-/// `configSetRaw`'s and `configDeleteRaw`'s shared write: parent directories first, then the
-/// dump.
+/// `configSetRaw`'s and `configDeleteRaw`'s shared write: parent directories first, then an
+/// atomic write via `.tmp` + rename (with copy fallback on filesystems that refuse overwrite).
 fn write(path: &Path, root: &Value) -> Result<(), WireError> {
     if let Some(parent) = path
         .parent()
@@ -146,12 +146,29 @@ fn write(path: &Path, root: &Value) -> Result<(), WireError> {
     {
         let _ = fs::create_dir_all(parent);
     }
-    let mut file = fs::File::create(path)
-        .map_err(|err| WireError::new(StatusCode::Io, format!("cannot write config: {err}")))?;
     // `dump(2)`, and no trailing newline: the C++ streams the dump and stops.
     let rendered = serde_json::to_string_pretty(root).unwrap_or_else(|_| "{}".to_string());
-    file.write_all(rendered.as_bytes())
-        .map_err(|err| WireError::new(StatusCode::Io, format!("cannot write config: {err}")))
+    let mut tmp_name = path.as_os_str().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp_name);
+    if let Err(err) = fs::write(&tmp, rendered.as_bytes()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(WireError::new(
+            StatusCode::Io,
+            format!("cannot write config: {err}"),
+        ));
+    }
+    if let Err(rename_err) = fs::rename(&tmp, path) {
+        let copied = fs::copy(&tmp, path).is_ok();
+        let _ = fs::remove_file(&tmp);
+        if !copied {
+            return Err(WireError::new(
+                StatusCode::Io,
+                format!("cannot write config: {rename_err}"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read(path: &Path) -> Result<String, WireError> {
