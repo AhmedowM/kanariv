@@ -363,7 +363,7 @@ impl Daemon {
         self.core.analyze_loudness(path).unwrap_or_else(|| {
             Err(WireError::new(
                 StatusCode::Unsupported,
-                "not ported yet: this command needs the media layer",
+                "audio engine unavailable: loudness analysis requires the media layer",
             ))
         })
     }
@@ -775,7 +775,7 @@ impl Daemon {
             }
             other => Err(WireError::new(
                 StatusCode::Unsupported,
-                format!("not ported yet: {other:?}"),
+                format!("unsupported command: {other:?}"),
             )),
         }
     }
@@ -991,7 +991,7 @@ fn match_device<'a>(
 pub(crate) fn unsupported_device() -> WireError {
     WireError::new(
         StatusCode::Unsupported,
-        "not ported yet: device control needs the core bridge",
+        "audio engine unavailable: device control requires the core bridge",
     )
 }
 
@@ -1001,7 +1001,7 @@ pub(crate) fn unsupported_device() -> WireError {
 pub(crate) fn unsupported_engine() -> WireError {
     WireError::new(
         StatusCode::Unsupported,
-        "not ported yet: this daemon answers without the engine",
+        "audio engine unavailable: daemon started without the engine",
     )
 }
 

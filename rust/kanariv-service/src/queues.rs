@@ -89,7 +89,7 @@ fn play_files(daemon: &Daemon, paths: &[String], save: bool) -> Dispatch {
     if !daemon.has_engine() || !daemon.has_probe() {
         return Err(WireError::new(
             StatusCode::Unsupported,
-            "not ported yet: this daemon answers without the engine",
+            "audio engine unavailable: daemon started without the engine",
         ));
     }
 
@@ -740,7 +740,7 @@ fn resolve_add_query(
         if !daemon.has_probe() {
             return Err(WireError::new(
                 StatusCode::Unsupported,
-                "not ported yet: this command needs the audio core's file probe",
+                "audio engine unavailable: this command requires the audio core's file probe",
             ));
         }
         return crate::media::ensure_track(daemon, store, &generic).map(|row| vec![row]);

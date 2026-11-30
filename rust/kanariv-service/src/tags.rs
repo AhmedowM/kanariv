@@ -427,7 +427,7 @@ fn invalid(message: impl Into<String>) -> WireError {
 fn unported() -> WireError {
     WireError::new(
         StatusCode::Unsupported,
-        "not ported yet: this command needs the audio core's file probe",
+        "audio engine unavailable: this command requires the audio core's file probe",
     )
 }
 

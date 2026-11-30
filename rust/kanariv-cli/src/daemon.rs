@@ -162,16 +162,22 @@ pub fn host(config: &Config) -> Outcome {
     }
 }
 
-/// Which engine backs the transport commands. `KANARIV_RUST_CORE=simulated` is the
-/// parity harness's switch: the C++ engine's `allowSimulatedPlayback` gives a
-/// wall-clock position and a silent backend, so a device-less host exercises the
-/// whole transport path. `live` plays through a device. Unset keeps the state-only
-/// mirror, which is also what a build without `--features core` does whatever this says.
+/// Which engine backs the transport commands. When built with `--features core`,
+/// unset `KANARIV_RUST_CORE` defaults to `Live` (the real C++ audio core).
+/// `KANARIV_RUST_CORE=simulated` selects the silent wall-clock engine for headless
+/// parity tests, `live` forces live audio, and `off` runs without attaching an
+/// engine. Without `--features core`, all transport commands answer `Unsupported`.
 fn core_mode() -> kanariv_service::CoreMode {
+    let default_mode = if cfg!(feature = "core") {
+        kanariv_service::CoreMode::Live
+    } else {
+        kanariv_service::CoreMode::Off
+    };
     let requested = match std::env::var("KANARIV_RUST_CORE").ok().as_deref() {
         Some("live") => kanariv_service::CoreMode::Live,
         Some("simulated") => kanariv_service::CoreMode::Simulated,
-        _ => kanariv_service::CoreMode::Off,
+        Some("off") => kanariv_service::CoreMode::Off,
+        _ => default_mode,
     };
     if requested != kanariv_service::CoreMode::Off && !cfg!(feature = "core") {
         eprintln!(
