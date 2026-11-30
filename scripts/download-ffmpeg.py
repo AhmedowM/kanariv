@@ -11,15 +11,33 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full-shared.7z"
 
 
 def download(url, output):
-    print(f"Downloading FFmpeg from {url} ...", file=sys.stderr)
-    urllib.request.urlretrieve(url, output)
-    print(f"Downloaded {output}", file=sys.stderr)
+    max_attempts = 4
+    for attempt in range(1, max_attempts + 1):
+        print(
+            f"Downloading FFmpeg from {url} (attempt {attempt}/{max_attempts}) ...",
+            file=sys.stderr,
+        )
+        try:
+            urllib.request.urlretrieve(url, output)
+            print(f"Downloaded {output}", file=sys.stderr)
+            return
+        except (urllib.error.URLError, OSError) as exc:
+            if attempt == max_attempts:
+                raise
+            delay = attempt * 3
+            print(
+                f"Download failed ({exc}); retrying in {delay}s ...",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
 
 def extract(archive, dest):

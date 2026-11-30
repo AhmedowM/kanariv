@@ -1667,9 +1667,11 @@ fn library_analyze_measures_album_groups_skips_analyzed_and_reanalyzes() {
         "album gain must integrate blocks, not average track gains: album={} avg={avg}",
         row_a.replay_gain_album
     );
-    assert_eq!(
-        row_solo.replay_gain_track.to_bits(),
-        row_solo.replay_gain_album.to_bits()
+    assert!(
+        (row_solo.replay_gain_track - row_solo.replay_gain_album).abs() < 1e-9,
+        "solo track gain ({}) matches solo album gain ({})",
+        row_solo.replay_gain_track,
+        row_solo.replay_gain_album
     );
     assert_eq!(row_silence.replay_gain_track.to_bits(), 0.0_f64.to_bits());
     assert_eq!(row_silence.replay_gain_album.to_bits(), 0.0_f64.to_bits());

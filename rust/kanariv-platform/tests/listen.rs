@@ -138,11 +138,16 @@ fn a_vanished_client_leaves_the_listener_listening() {
 
     drop(client(&path).expect("probe connects"));
 
-    let served = std::thread::spawn(move || {
+    let served = std::thread::spawn(move || loop {
         let mut stream = listener.accept().expect("accept");
         let mut request = [0_u8; 4];
-        stream.read_exact(&mut request).expect("read");
-        &request == b"ping"
+        match stream.read_exact(&mut request) {
+            Ok(()) => return &request == b"ping",
+            // On Unix, the vanished client is still in the listen backlog, so
+            // the first accept yields EOF before the later client arrives.
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => continue,
+            Err(err) => panic!("read: {err:?}"),
+        }
     });
     // Long enough for the accept thread to hit the dead instance and replace it.
     std::thread::sleep(Duration::from_millis(200));
