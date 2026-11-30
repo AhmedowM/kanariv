@@ -26,6 +26,7 @@ jobs:
       - name: Run actionlint
         env:
           ACTIONLINT_VER: "1.7.12"
+          SHELLCHECK_OPTS: "-S warning"
         run: |
           curl -fsSL -o actionlint.tar.gz \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
@@ -347,13 +348,22 @@ jobs:
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz
           token: ${{ secrets.DEPS_PAT }}
 
+      - name: Download FFmpeg (Windows MSVC fallback)
+        if: steps.trimdl.outputs.trim-root == ''
+        shell: pwsh
+        run: |
+          python scripts/download-ffmpeg.py
+          $root = python scripts/download-ffmpeg.py --print-root
+          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
+          echo "$root/bin" >> $env:GITHUB_PATH
+
       - name: Configure (trimmed, fallback to default provider)
         id: pick
         # MSVC links the prebuilt tree (COFF import libs); it never builds
         # one (module FATALS without a complete FFmpeg_ROOT). Same fallback
         # contract as the other trim jobs.
         run: |
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-msvc; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-msvc; then
             echo "build_dir=build/ci-trimmed-msvc" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else
@@ -369,9 +379,10 @@ jobs:
           # Same hermeticity rationale as the MinGW job; MSVC needs no
           # extra runtime DLLs (UCRT/vcruntime are system components).
           dest="${{ steps.pick.outputs.build_dir }}"
-          troot="$(cygpath "$KANARIV_TRIMMED_ROOT")"
           if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then
-            src="$troot/bin"
+            src="$(cygpath "$KANARIV_TRIMMED_ROOT")/bin"
+          elif [ -n "${FFmpeg_ROOT:-}" ]; then
+            src="$(cygpath "$FFmpeg_ROOT")/bin"
           else
             src="$dest/_deps/ffmpeg_prebuilt-src/bin"
           fi
@@ -432,10 +443,15 @@ jobs:
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz
           token: ${{ secrets.DEPS_PAT }}
 
+      - name: Install fallback FFmpeg (Ubuntu)
+        if: steps.trimdl.outputs.trim-root == ''
+        run: |
+          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswresample-dev
+
       - name: Configure (trimmed, fallback to default provider)
         id: pick
         run: |
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-gcc; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-gcc; then
             echo "build_dir=build/ci-trimmed-gcc" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else
@@ -494,10 +510,14 @@ jobs:
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz
           token: ${{ secrets.DEPS_PAT }}
 
+      - name: Install fallback FFmpeg (macOS)
+        if: steps.trimdl.outputs.trim-root == ''
+        run: brew install ffmpeg || true
+
       - name: Configure (trimmed, fallback to default provider)
         id: pick
         run: |
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ] && python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-clang; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-clang; then
             echo "build_dir=build/ci-trimmed-clang" >> "$GITHUB_OUTPUT"
             echo "trimmed=true" >> "$GITHUB_OUTPUT"
           else

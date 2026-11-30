@@ -137,9 +137,9 @@ jobs:
           BUILD_DIR="build/${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
           TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ]; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
             echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim_root }}"
+            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
           else
             echo "provider=system" >> "$GITHUB_OUTPUT"
           fi
@@ -255,9 +255,9 @@ jobs:
           BUILD_DIR="build/${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
           TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ]; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
             echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim_root }}"
+            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
           else
             echo "provider=system" >> "$GITHUB_OUTPUT"
           fi
@@ -383,9 +383,9 @@ jobs:
           BUILD_DIR="build/${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
           TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim_root }}" ]; then
+          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
             echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim_root }}"
+            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
           else
             echo "provider=system" >> "$GITHUB_OUTPUT"
           fi

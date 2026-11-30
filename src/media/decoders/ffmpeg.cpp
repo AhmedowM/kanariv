@@ -448,8 +448,8 @@ kanariv::utils::Expected<void> Decoder::Impl::seek(double seconds) {
     avcodec_flush_buffers(dec_);
     // flush resampler as well
     if (swr_) {
-        if (const int ret = swr_init(swr_); ret < 0 && logger_)
-            logger_->warn("swr_init after seek failed: {}", ffErrorString(ret));
+        if (const int swrRet = swr_init(swr_); swrRet < 0 && logger_)
+            logger_->warn("swr_init after seek failed: {}", ffErrorString(swrRet));
     }
     // Drop converted-but-undelivered residue: positions before the seek
     // target must never surface after it. Also forget any packet the codec

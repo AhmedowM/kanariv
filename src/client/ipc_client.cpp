@@ -40,14 +40,18 @@ namespace kanariv::client {
 
 namespace {
 
+#ifdef _WIN32
 /// @brief Poll interval while a transfer waits for the peer.
 constexpr std::chrono::milliseconds pollInterval{2};
+#endif
 
 /// @brief Longest single wait for a free named-pipe instance (Windows connect).
 constexpr std::chrono::milliseconds connectPollSlice{20};
 
+#ifdef _WIN32
 /// @brief Largest write request per syscall (a full pipe buffer may be smaller).
 constexpr std::size_t writeChunk = 4096;
+#endif
 
 /// @brief Handle value that means "not connected" on both platforms.
 constexpr std::intptr_t noHandle = -1;
