@@ -253,6 +253,10 @@ impl Daemon {
         self.core.shutdown();
     }
 
+    pub(crate) fn warm_core(&self) {
+        self.core.warm();
+    }
+
     /// The permutation `queue list --order playback` orders by. With a core it is the
     /// engine's -- `EngineAccess::shufflePermFor`, which is what the C++ service orders by
     /// and what will actually play -- and an empty one from the engine means shuffle does

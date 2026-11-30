@@ -133,6 +133,10 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     )
     .map_err(|err| io_wire("listen", err))?;
     write_pid(&daemon.options().pid_path)?;
+    // Attach the C++ audio core off the listen path so `Server::start` answers
+    // `StatusReq` immediately without waiting for `Engine::create`.
+    let warmup_daemon = Arc::clone(&daemon);
+    let warmup = std::thread::spawn(move || warmup_daemon.warm_core());
     // `Service::create` logs once the service exists, so a log reader can tell which
     // process served a window. The version is the same string `status` reports.
     daemon.log().info(&format!(
@@ -148,6 +152,7 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     {
         std::thread::sleep(RUN_POLL);
     }
+    let _ = warmup.join();
     daemon.log().info("daemon stopping");
     // Everything a racing starter observes must already be released by the time this
     // returns, which is why teardown runs here rather than in a destructor.

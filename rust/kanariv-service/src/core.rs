@@ -48,12 +48,21 @@ pub(crate) struct LoudnessMeasurement {
 pub(crate) struct Core {
     #[cfg(feature = "core")]
     inner: std::sync::Mutex<Holder>,
+    #[cfg(feature = "core")]
+    ready: std::sync::Condvar,
 }
 
 #[cfg(feature = "core")]
 enum Holder {
     /// `CoreMode::Off`: the transport commands answer as they did before the bridge.
     Absent,
+    /// Configured to attach, deferred off the daemon listen path.
+    Pending {
+        db_path: String,
+        simulated: bool,
+    },
+    /// Currently attaching on the background warmup thread.
+    Attaching,
     Live(kanariv_core_bridge::CoreHost),
     /// The attach failed. Every transport call reports that, because a daemon that
     /// pretends to have an engine is worse than one that says it does not.
@@ -66,20 +75,45 @@ impl Core {
         if matches!(options.core, crate::CoreMode::Off) {
             return Self::holding(Holder::Absent);
         }
+        Self::holding(Holder::Pending {
+            db_path: options.db_path.to_string_lossy().into_owned(),
+            simulated: matches!(options.core, crate::CoreMode::Simulated),
+        })
+    }
+
+    /// Attaches the C++ engine if still `Pending`, without holding `inner` during
+    /// `CoreHost::attach` so `snapshot()` never blocks behind engine startup.
+    pub(crate) fn warm(&self) {
+        let target = {
+            let mut guard = self.lock_mut();
+            match &*guard {
+                Holder::Pending { db_path, simulated } => {
+                    let taken = (db_path.clone(), *simulated);
+                    *guard = Holder::Attaching;
+                    Some(taken)
+                }
+                _ => None,
+            }
+        };
+        let Some((db_path, simulated)) = target else {
+            return;
+        };
         let mut host = kanariv_core_bridge::CoreHost::create();
-        let path = options.db_path.to_string_lossy();
-        let simulated = matches!(options.core, crate::CoreMode::Simulated);
-        let holder = match host.attach(&path, simulated) {
+        let next = match host.attach(&db_path, simulated) {
             Ok(()) => Holder::Live(host),
             Err(error) => Holder::Failed(wire(error)),
         };
-        Self::holding(holder)
+        *self.lock_mut() = next;
+        self.ready.notify_all();
     }
 
     /// True when the engine owns the playback state, which is also the case in which
     /// it persists the engine-state sidecar itself.
     pub(crate) fn owns_state(&self) -> bool {
-        matches!(&*self.lock(), Holder::Live(_))
+        matches!(
+            &*self.lock(),
+            Holder::Live(_) | Holder::Pending { .. } | Holder::Attaching
+        )
     }
 
     pub(crate) fn snapshot(&self) -> Option<Snapshot> {
@@ -278,11 +312,12 @@ impl Core {
         path: &str,
     ) -> Option<Result<LoudnessMeasurement, WireError>> {
         let check = {
-            let guard = self.lock();
+            let guard = self.wait_ready();
             match &*guard {
                 Holder::Absent => return None,
-                Holder::Failed(error) => return Some(Err(error.clone())),
+                Holder::Failed(error) => return Some(Err(same(error))),
                 Holder::Live(host) => host.check_realtime("analyze_loudness").map_err(wire),
+                Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
             }
         };
         if let Err(error) = check {
@@ -317,10 +352,11 @@ impl Core {
     where
         F: FnOnce(&mut kanariv_core_bridge::CoreHost) -> R,
     {
-        let mut guard = self.lock_mut();
+        let mut guard = self.wait_ready();
         match &mut *guard {
             Holder::Absent | Holder::Failed(_) => None,
             Holder::Live(host) => Some(call(host)),
+            Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
         }
     }
 
@@ -329,7 +365,7 @@ impl Core {
     /// daemon reports itself gone; dropping the handle runs it too, but on a join the
     /// caller cannot order against it.
     pub(crate) fn shutdown(&self) {
-        let mut guard = self.lock_mut();
+        let mut guard = self.wait_ready();
         if let Holder::Live(host) = &mut *guard {
             host.shutdown();
         }
@@ -343,11 +379,12 @@ impl Core {
             &mut kanariv_core_bridge::CoreHost,
         ) -> Result<R, kanariv_core_bridge::BridgeError>,
     {
-        let mut guard = self.lock_mut();
+        let mut guard = self.wait_ready();
         match &mut *guard {
             Holder::Absent => None,
             Holder::Failed(error) => Some(Err(same(error))),
             Holder::Live(host) => Some(call(host).map_err(wire)),
+            Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
         }
     }
 
@@ -358,11 +395,12 @@ impl Core {
     where
         F: FnOnce(&mut kanariv_core_bridge::CoreHost) -> kanariv_core_bridge::Verdict,
     {
-        let mut guard = self.lock_mut();
+        let mut guard = self.wait_ready();
         match &mut *guard {
             Holder::Absent => None,
             Holder::Failed(error) => Some(Err(same(error))),
             Holder::Live(host) => Some(call(host).map_err(wire)),
+            Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
         }
     }
 
@@ -376,6 +414,27 @@ impl Core {
     fn holding(inner: Holder) -> Self {
         Self {
             inner: std::sync::Mutex::new(inner),
+            ready: std::sync::Condvar::new(),
+        }
+    }
+
+    fn wait_ready(&self) -> std::sync::MutexGuard<'_, Holder> {
+        loop {
+            let guard = self.lock_mut();
+            match &*guard {
+                Holder::Pending { .. } => {
+                    drop(guard);
+                    self.warm();
+                }
+                Holder::Attaching => {
+                    drop(
+                        self.ready
+                            .wait(guard)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                }
+                Holder::Absent | Holder::Live(_) | Holder::Failed(_) => return guard,
+            }
         }
     }
 
@@ -400,6 +459,8 @@ impl Core {
     pub(crate) fn start(_options: &Options) -> Self {
         Self {}
     }
+
+    pub(crate) fn warm(&self) {}
 
     pub(crate) fn owns_state(&self) -> bool {
         false
@@ -536,6 +597,7 @@ impl std::fmt::Debug for Core {
             Holder::Absent => "off",
             Holder::Live(_) => "attached",
             Holder::Failed(_) => "attach failed",
+            Holder::Pending { .. } | Holder::Attaching => "attaching",
         };
         write!(f, "Core({kind})")
     }
