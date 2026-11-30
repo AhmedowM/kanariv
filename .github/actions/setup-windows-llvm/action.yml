@@ -5,7 +5,7 @@ inputs:
   version:
     description: Full LLVM version to download
     required: false
-    default: "21.1.0"
+    default: "23.1.6"
   arch:
     description: Target architecture (x86_64 or arm64)
     required: false

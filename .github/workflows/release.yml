@@ -50,7 +50,7 @@ jobs:
           xcrun clang --version
           xcrun clang++ --version
 
-      - name: Setup LLVM Clang 21 (Windows)
+      - name: Setup LLVM (Windows)
         if: runner.os == 'Windows'
         uses: ./.github/actions/setup-windows-llvm
         with:

@@ -6,6 +6,11 @@ use crate::{EventHandler, MediaEvent, Metadata, PlaybackState, RepeatMode};
 
 pub(crate) struct Backend;
 
+#[allow(
+    clippy::unnecessary_wraps,
+    clippy::unused_self,
+    clippy::needless_pass_by_value
+)]
 impl Backend {
     pub(crate) fn start(_app_name: &str, handler: EventHandler) -> Result<Self, String> {
         let _: Arc<dyn Fn(MediaEvent) + Send + Sync> = handler;

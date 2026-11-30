@@ -11,11 +11,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// `IpcServer::shutdown`'s wake budget, mirrored so both platforms bound the
 /// same way.
 const WAKE_ATTEMPTS: usize = 40;
-const WAKE_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+const WAKE_PAUSE: Duration = Duration::from_millis(5);
 
 use crate::Endpoint;
 

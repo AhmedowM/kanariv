@@ -352,7 +352,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup LLVM 21
+      - name: Setup LLVM (Windows)
         if: matrix.compiler == 'llvm'
         uses: ./.github/actions/setup-windows-llvm
         with:

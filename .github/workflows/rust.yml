@@ -97,7 +97,7 @@ jobs:
           xcode-select -p
           xcrun clang --version
 
-      - name: Setup LLVM 21.1.0 (Windows)
+      - name: Setup LLVM (Windows)
         if: runner.os == 'Windows'
         uses: ./.github/actions/setup-windows-llvm
 

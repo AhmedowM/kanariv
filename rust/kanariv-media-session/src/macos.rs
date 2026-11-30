@@ -32,6 +32,7 @@ pub(crate) struct Backend {
 }
 
 impl Backend {
+    #[allow(clippy::unnecessary_wraps, clippy::too_many_lines)]
     pub(crate) fn start(_app_name: &str, handler: EventHandler) -> Result<Self, String> {
         let mut tokens = Vec::new();
         unsafe {
@@ -201,8 +202,10 @@ impl Backend {
         self.publish();
     }
 
+    #[allow(clippy::unused_self)]
     pub(crate) fn set_playback_mode(&self, _shuffle: bool, _repeat: RepeatMode) {}
 
+    #[allow(clippy::unused_self)]
     pub(crate) fn set_volume(&self, _volume: f32, _muted: bool) {}
 
     pub(crate) fn shutdown(&self) {

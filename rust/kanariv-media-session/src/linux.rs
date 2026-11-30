@@ -6,7 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use zbus::blocking::{Connection, InterfaceRef};
+use zbus::blocking::object_server::InterfaceRef;
+use zbus::blocking::Connection;
 use zbus::interface;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -63,6 +64,12 @@ impl SharedState {
     }
 
     fn metadata_map(&self) -> HashMap<String, OwnedValue> {
+        fn insert_val(map: &mut HashMap<String, OwnedValue>, key: &str, value: Value<'_>) {
+            if let Ok(owned) = OwnedValue::try_from(value) {
+                map.insert(key.to_string(), owned);
+            }
+        }
+
         let mut map = HashMap::new();
         let track_path = if self.metadata.track_id > 0 {
             format!("/org/kanariv/track/{}", self.metadata.track_id)
@@ -70,29 +77,28 @@ impl SharedState {
             "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_string()
         };
         if let Ok(path) = OwnedObjectPath::try_from(track_path) {
-            map.insert("mpris:trackid".to_string(), OwnedValue::from(path));
+            insert_val(&mut map, "mpris:trackid", Value::from(path));
         }
         if self.duration_secs > 0.0 {
             let len_us = (self.duration_secs * 1_000_000.0) as i64;
             map.insert("mpris:length".to_string(), OwnedValue::from(len_us));
         }
         if !self.metadata.title.is_empty() {
-            map.insert(
-                "xesam:title".to_string(),
-                OwnedValue::from(Value::from(self.metadata.title.as_str())),
+            insert_val(
+                &mut map,
+                "xesam:title",
+                Value::from(self.metadata.title.as_str()),
             );
         }
         if !self.metadata.artist.is_empty() {
-            map.insert(
-                "xesam:artist".to_string(),
-                OwnedValue::from(Value::from(vec![self.metadata.artist.as_str()])),
+            insert_val(
+                &mut map,
+                "xesam:artist",
+                Value::from(vec![self.metadata.artist.as_str()]),
             );
         }
         if let Some(album) = &self.metadata.album {
-            map.insert(
-                "xesam:album".to_string(),
-                OwnedValue::from(Value::from(album.as_str())),
-            );
+            insert_val(&mut map, "xesam:album", Value::from(album.as_str()));
         }
         if let Some(art_path) = &self.metadata.artwork_path {
             if !art_path.is_empty() {
@@ -101,10 +107,7 @@ impl SharedState {
                 } else {
                     format!("file://{art_path}")
                 };
-                map.insert(
-                    "mpris:artUrl".to_string(),
-                    OwnedValue::from(Value::from(uri)),
-                );
+                insert_val(&mut map, "mpris:artUrl", Value::from(uri));
             }
         }
         map
@@ -116,6 +119,7 @@ struct RootIface {
 }
 
 #[interface(name = "org.mpris.MediaPlayer2")]
+#[allow(clippy::unused_self)]
 impl RootIface {
     fn raise(&self) {}
 
@@ -164,6 +168,11 @@ struct PlayerIface {
 }
 
 #[interface(name = "org.mpris.MediaPlayer2.Player")]
+#[allow(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    clippy::used_underscore_binding
+)]
 impl PlayerIface {
     fn next(&self) {
         (self.handler)(MediaEvent::Next);
@@ -203,7 +212,8 @@ impl PlayerIface {
         (self.handler)(MediaEvent::SeekBy(offset_us as f64 / 1_000_000.0));
     }
 
-    fn set_position(&self, _track_id: OwnedObjectPath, position_us: i64) {
+    fn set_position(&self, track_id: OwnedObjectPath, position_us: i64) {
+        let _ = track_id;
         if position_us >= 0 {
             (self.handler)(MediaEvent::SeekTo(position_us as f64 / 1_000_000.0));
         }
@@ -304,7 +314,9 @@ impl PlayerIface {
     }
 
     #[zbus(property)]
-    fn set_rate(&self, _value: f64) {}
+    fn set_rate(&self, value: f64) {
+        let _ = value;
+    }
 
     #[zbus(property)]
     fn can_go_next(&self) -> bool {
@@ -359,7 +371,7 @@ impl Backend {
         let t_stop = Arc::clone(&stop);
         let handle = thread::Builder::new()
             .name("kanariv-mpris".to_string())
-            .spawn(move || run_mpris(t_shared, t_cv, t_stop, handler, ready_tx))
+            .spawn(move || run_mpris(&t_shared, &t_cv, &t_stop, handler, &ready_tx))
             .map_err(|err| format!("spawn MPRIS thread: {err}"))?;
 
         match ready_rx.recv() {
@@ -437,11 +449,11 @@ impl Backend {
 }
 
 fn run_mpris(
-    shared: Arc<Mutex<SharedState>>,
-    cv: Arc<Condvar>,
-    stop: Arc<AtomicBool>,
+    shared: &Arc<Mutex<SharedState>>,
+    cv: &Arc<Condvar>,
+    stop: &Arc<AtomicBool>,
     handler: EventHandler,
-    ready: std::sync::mpsc::SyncSender<Result<(), String>>,
+    ready: &std::sync::mpsc::SyncSender<Result<(), String>>,
 ) {
     let conn = match Connection::session() {
         Ok(c) => c,
@@ -463,7 +475,7 @@ fn run_mpris(
         },
     };
     let player = PlayerIface {
-        shared: Arc::clone(&shared),
+        shared: Arc::clone(shared),
         handler,
     };
     if let Err(err) = conn
@@ -510,11 +522,13 @@ fn run_mpris(
         if let Some(iref) = &iface_ref {
             let ctxt = iref.signal_emitter();
             let iface = iref.get();
-            let _ = iface.playback_status_changed(ctxt);
-            let _ = iface.loop_status_changed(ctxt);
-            let _ = iface.shuffle_changed(ctxt);
-            let _ = iface.metadata_changed(ctxt);
-            let _ = iface.volume_changed(ctxt);
+            zbus::block_on(async {
+                let _ = iface.playback_status_changed(ctxt).await;
+                let _ = iface.loop_status_changed(ctxt).await;
+                let _ = iface.shuffle_changed(ctxt).await;
+                let _ = iface.metadata_changed(ctxt).await;
+                let _ = iface.volume_changed(ctxt).await;
+            });
         }
     }
 }
