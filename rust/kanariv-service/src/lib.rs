@@ -33,6 +33,7 @@ pub mod dispatch;
 mod engine_state;
 mod log;
 mod media;
+mod media_session;
 mod playlists;
 mod queues;
 mod reads;
@@ -139,6 +140,11 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     // `StatusReq` immediately without waiting for `Engine::create`.
     let warmup_daemon = Arc::clone(&daemon);
     let warmup = std::thread::spawn(move || warmup_daemon.warm_core());
+    let media_worker = if daemon.options().core == CoreMode::Live {
+        media_session::MediaSessionWorker::start(Arc::clone(&daemon))
+    } else {
+        None
+    };
     // `Service::create` logs once the service exists, so a log reader can tell which
     // process served a window. The version is the same string `status` reports.
     daemon.log().info(&format!(
@@ -165,6 +171,9 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
         shutdown_guard = next;
     }
     drop(shutdown_guard);
+    if let Some(worker) = media_worker {
+        worker.stop();
+    }
     let _ = warmup.join();
     daemon.log().info("daemon stopping");
     // Everything a racing starter observes must already be released by the time this

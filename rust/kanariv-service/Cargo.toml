@@ -18,6 +18,7 @@ kanariv-core-bridge = { path = "../kanariv-core-bridge", optional = true }
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
+kanariv-media-session = { path = "../kanariv-media-session" }
 kanariv-platform = { path = "../kanariv-platform" }
 kanariv-tag = { path = "../kanariv-tag" }
 serde_json.workspace = true

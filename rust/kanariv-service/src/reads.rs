@@ -370,7 +370,7 @@ pub(crate) fn tag_get(
     })
 }
 
-fn mime_type_from_path(path: &str) -> &'static str {
+pub(crate) fn mime_type_from_path(path: &str) -> &'static str {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
