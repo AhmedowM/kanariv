@@ -64,6 +64,9 @@ option(KANARIV_ENABLE_RUST_CLI "build the experimental Rust CLI (kanariv-rs, opt
 # not linked into the daemon; it exists to measure parity with the C++ SQLite
 # layer. Enabling it only adds a `kanariv_db_check` quality-gate target.
 option(KANARIV_ENABLE_RUST_DB "build/check the experimental Rust DB crate (optional)" OFF)
+# Unified Rust backend: produces `kanariv` executable and `kanariv.dll`/`.so`/`.dylib`
+# via Cargo while linking only the C++ audio/media core (`utils..engine`).
+option(KANARIV_USE_RUST_BACKEND "build kanariv executable and shared library with the Rust backend" OFF)
 # Shared mode builds per-component DLLs/import libraries by default.
 # KANARIV_BUILD_STATIC can be enabled to build the static component libraries too.
 option(KANARIV_BUILD_SHARED "build per-component shared libraries" ON)
@@ -256,6 +259,17 @@ if(KANARIV_ENABLE_SANITIZERS)
   else()
     message(STATUS "Sanitizers enabled: ASan+UBSan")
   endif()
+endif()
+
+if(KANARIV_USE_RUST_BACKEND)
+  set(KANARIV_BUILD_BACKEND "rust")
+else()
+  set(KANARIV_BUILD_BACKEND "cpp")
+endif()
+if(KANARIV_BUILD_SHARED)
+  set(KANARIV_BUILD_LINKAGE "dynamic")
+else()
+  set(KANARIV_BUILD_LINKAGE "static")
 endif()
 
 # Configure version header (template lives in cmake/ -- canonical for CMake @ONLY files)

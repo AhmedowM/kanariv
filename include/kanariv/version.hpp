@@ -10,9 +10,18 @@
  * version_config.hpp for version constants.
  */
 
+#include <kanariv/fwd.hpp>
 #include <kanariv/version_config.hpp>
 #include <string>
 #include <string_view>
+
+extern "C" {
+/**
+ * @brief Returns a static NUL-terminated JSON string with build provenance.
+ * @ingroup kanariv_version
+ */
+KANARIV_API const char* kanariv_build_info_json() noexcept;
+}
 
 namespace kanariv::version {
 
@@ -77,6 +86,22 @@ constexpr int versionMinor() noexcept {
  */
 constexpr int versionPatch() noexcept {
     return kanariv::detail::versionPatch;
+}
+
+/**
+ * @brief Backend implementation ("cpp" or "rust").
+ * @ingroup kanariv_version
+ */
+inline std::string_view versionBackend() noexcept {
+    return kanariv::detail::versionBackend;
+}
+
+/**
+ * @brief Target linkage ("dynamic" or "static").
+ * @ingroup kanariv_version
+ */
+inline std::string_view versionLinkage() noexcept {
+    return kanariv::detail::versionLinkage;
 }
 
 } // namespace kanariv::version

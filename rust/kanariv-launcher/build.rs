@@ -11,8 +11,13 @@ fn main() {
         .expect("target profile dir");
     println!("cargo:rustc-link-search=native={}", profile_dir.display());
     if cfg!(windows) {
-        println!("cargo:rustc-link-lib=dylib=kanariv_rs.dll");
+        println!("cargo:rustc-link-lib=dylib=kanariv.dll");
     } else {
-        println!("cargo:rustc-link-lib=dylib=kanariv_rs");
+        println!("cargo:rustc-link-lib=dylib=kanariv");
+    }
+    if cfg!(target_os = "linux") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    } else if cfg!(target_os = "macos") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@loader_path");
     }
 }

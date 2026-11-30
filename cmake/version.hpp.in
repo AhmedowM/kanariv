@@ -32,6 +32,16 @@ inline constexpr std::string_view versionFull = "@KANARIV_VERSION_FULL@";
  * @ingroup kanariv
  */
 inline constexpr std::string_view versionCommit = "@KANARIV_GIT_HASH@";
+/**
+ * @brief Backend implementation ("cpp" or "rust").
+ * @ingroup kanariv
+ */
+inline constexpr std::string_view versionBackend = "@KANARIV_BUILD_BACKEND@";
+/**
+ * @brief Target linkage ("dynamic" or "static").
+ * @ingroup kanariv
+ */
+inline constexpr std::string_view versionLinkage = "@KANARIV_BUILD_LINKAGE@";
 inline constexpr int versionMajor = @PROJECT_VERSION_MAJOR@;
 inline constexpr int versionMinor = @PROJECT_VERSION_MINOR@;
 inline constexpr int versionPatch = @PROJECT_VERSION_PATCH@;

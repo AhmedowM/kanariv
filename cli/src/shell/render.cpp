@@ -190,11 +190,13 @@ int renderVersion(bool asJson) {
     const std::string full(kanariv::version::version());
     const std::string shortv(kanariv::version::shortVersion());
     const std::string commit(kanariv::version::versionCommit());
+    const std::string backend(kanariv::version::versionBackend());
+    const std::string linkage(kanariv::version::versionLinkage());
     const std::string stdv = std::to_string(__cplusplus);
     if (asJson) {
         kanariv::println(
-            R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","build":"{}","os":"{}","arch":"{}"}})",
-            full, shortv, commit, compiler, stdv, runtime, build, platform, arch);
+            R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","backend":"{}","linkage":"{}","build":"{}","os":"{}","arch":"{}"}})",
+            full, shortv, commit, compiler, stdv, runtime, backend, linkage, build, platform, arch);
         return 0;
     }
     kanariv::println("kanariv {}", full);
@@ -203,6 +205,8 @@ int renderVersion(bool asJson) {
     kanariv::println("  compiler: {}", compiler);
     kanariv::println("  std:      {}", stdv);
     kanariv::println("  runtime:  {}", runtime);
+    kanariv::println("  backend:  {}", backend);
+    kanariv::println("  linkage:  {}", linkage);
     kanariv::println("  build:    {}", build);
     kanariv::println("  os:       {}", platform);
     kanariv::println("  arch:     {}", arch);

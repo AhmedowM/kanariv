@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Single cdylib (kanariv_rs.dll) bundling the entire Rust stack + C++ audio core"
+description = "Single cdylib (kanariv.dll / libkanariv.so) bundling the Rust stack + C++ audio core"
 
 [lib]
-name = "kanariv_rs"
+name = "kanariv"
 crate-type = ["cdylib"]
 
 [dependencies]

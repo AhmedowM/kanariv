@@ -1,13 +1,13 @@
-//! Single dynamic library (`kanariv_rs.dll`) bundling the Rust CLI, IPC, service, DB, tag,
-//! media, and C++ audio core bridge.
+//! Single dynamic library (`kanariv.dll` / `libkanariv.so` / `libkanariv.dylib`)
+//! bundling the Rust CLI, IPC, service, DB, tag, media, and C++ audio core bridge.
 
 #[allow(unsafe_code)]
 mod ffi {
-    use std::ffi::{c_char, CStr};
+    use std::ffi::{c_char, CStr, CString};
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
-    use std::sync::Arc;
+    use std::sync::{Arc, OnceLock};
 
     use kanariv_db::Store;
     use kanariv_ipc::model::RepeatMode;
@@ -15,9 +15,23 @@ mod ffi {
 
     const _: () = assert!(std::mem::size_of::<AtomicBool>() == 1);
 
-    /// Runs the full `kanariv-rs` CLI / daemon entry point using process `std::env::args()`.
+    /// Returns a static, NUL-terminated JSON string describing this shared library's build
+    /// provenance (version, commit, compiler, backend, linkage, build profile, OS, arch).
+    #[no_mangle]
+    pub extern "C" fn kanariv_build_info_json() -> *const c_char {
+        static INFO: OnceLock<CString> = OnceLock::new();
+        INFO.get_or_init(|| {
+            kanariv_cli::set_dynamic_linkage();
+            CString::new(kanariv_cli::build_info_json())
+                .unwrap_or_else(|_| CString::new("{}").expect("empty object has no interior NUL"))
+        })
+        .as_ptr()
+    }
+
+    /// Runs the full `kanariv` CLI / daemon entry point using process `std::env::args()`.
     #[no_mangle]
     pub extern "C" fn kanariv_rs_main() -> i32 {
+        kanariv_cli::set_dynamic_linkage();
         if let Ok(code) = catch_unwind(kanariv_cli::run) {
             code
         } else {

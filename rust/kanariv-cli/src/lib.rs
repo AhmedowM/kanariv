@@ -20,6 +20,8 @@ mod parse;
 mod paths;
 mod version;
 
+pub use version::{build_info_json, set_dynamic_linkage};
+
 use std::io::IsTerminal;
 use std::time::Duration;
 

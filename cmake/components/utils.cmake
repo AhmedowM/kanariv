@@ -24,6 +24,7 @@ set(KANARIV_UTILS_SOURCES
   # header-only kanariv::types records, so no extra link dependency is added.
   src/utils/record_json.cpp
   src/utils/thread.cpp
+  src/utils/version_info.cpp
 )
 # vendor/ is scoped to this component: src/utils/json.cpp is the only TU that
 # includes <nlohmann/json.hpp> (KANARIV_NLOHMANN_PRIVATE_INCLUDE, see the root
