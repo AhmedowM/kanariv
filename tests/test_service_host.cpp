@@ -830,7 +830,7 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
 }
 
 TEST_CASE("explicit sockets give daemons independent pid and lock files", "[service][s9]") {
-    auto dir = tempDirPath("service_explicit_socket");
+    auto dir = tempDirPath("svc_sock");
     auto dbPath = dir / "library.db";
 
     auto cfg1 = inProcessConfig(dbPath, dir / "logs");
