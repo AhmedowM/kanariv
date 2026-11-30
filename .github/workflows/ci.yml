@@ -15,6 +15,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  workflow-lint:
+    name: workflow lint (actionlint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run actionlint
+        env:
+          ACTIONLINT_VER: "1.7.12"
+        run: |
+          curl -fsSL -o actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER}_linux_amd64.tar.gz"
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint
+
   build:
     name: build (${{ matrix.os }} / ${{ matrix.compiler }})
     runs-on: ${{ matrix.os }}
@@ -43,7 +60,7 @@ jobs:
             pkg_ext: zip
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -53,7 +70,7 @@ jobs:
 
       - name: Setup ccache (Linux/macOS)
         if: runner.os != 'Windows'
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
           key: ci-build-${{ matrix.os }}-${{ matrix.compiler }}
 
@@ -267,7 +284,7 @@ jobs:
           /tmp/kanariv-smoke/build/smoke
 
       - name: Upload artifact - package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kanariv-package-${{ matrix.os }}-${{ matrix.compiler }}
           path: build/ci-${{ matrix.toolchain }}/*.${{ matrix.pkg_ext }}
@@ -279,7 +296,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -297,7 +314,7 @@ jobs:
           python scripts/configure.py docs --build
 
       - name: Upload artifact - docs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kanariv-docs
           path: |
@@ -318,7 +335,7 @@ jobs:
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -393,7 +410,7 @@ jobs:
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -454,7 +471,7 @@ jobs:
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -518,7 +535,7 @@ jobs:
       KANARIV_TEST_NOAUDIO: 1
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -526,7 +543,7 @@ jobs:
         uses: ./.github/actions/setup-linux-gcc
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
           key: ci-sanitizers
 
@@ -570,7 +587,7 @@ jobs:
       KANARIV_TEST_NOAUDIO: 1
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -578,7 +595,7 @@ jobs:
         uses: ./.github/actions/setup-linux-gcc
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
           key: ci-modules-smoke
 
