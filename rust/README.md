@@ -85,7 +85,7 @@ rust/
     src/core.rs       # the attached engine, or the reason there is not one (feature `core`)
     src/config.rs     # src/config/raw.cpp: the daemon-side raw key/value store
     src/wire.rs       # kanariv-db rows to the wire's records
-    tests/core.rs     # the daemon with a real engine behind the transport
+    tests/core_bridge.rs # the daemon with a real engine behind the transport
   kanariv-media/      # the audio-extension contract (src/media/audio_ext.hpp)
   kanariv-tag/        # lofty tag reader/writer (no FFI; pure Rust)
   kanariv-core-bridge/ # cxx control plane over the C++ audio region (facade + glue, static)

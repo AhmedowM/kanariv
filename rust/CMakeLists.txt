@@ -173,7 +173,7 @@ if(KANARIV_USE_RUST_BACKEND)
     )
     add_test(
       NAME rust_core_tests
-      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test --features core -p kanariv-service --test core
+      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test --features core -p kanariv-service --test core_bridge
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(rust_workspace_tests rust_core_tests PROPERTIES

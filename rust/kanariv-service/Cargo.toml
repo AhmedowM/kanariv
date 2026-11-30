@@ -23,7 +23,7 @@ kanariv-tag = { path = "../kanariv-tag" }
 serde_json.workspace = true
 
 [[test]]
-name = "core"
+name = "core_bridge"
 required-features = ["core"]
 
 [lints]

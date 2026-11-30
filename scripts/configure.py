@@ -385,6 +385,8 @@ def build_env(args: argparse.Namespace, vcvars: Path | None,
         env["CC"] = args.cc
     if args.cxx:
         env["CXX"] = args.cxx
+    if args.backend == "rust":
+        env.setdefault("CARGO_BUILD_JOBS", str(args.jobs))
     return env
 
 

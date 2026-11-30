@@ -9,6 +9,7 @@ description = "Thin executable dynamically linked against kanariv_rs.dll"
 [[bin]]
 name = "kanariv-rs-dyn"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 

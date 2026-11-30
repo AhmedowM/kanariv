@@ -359,7 +359,7 @@ fn a_path_already_in_the_library_adds_the_row_the_cpp_would_return() {
 
     // A file the library does not know is built here -- fingerprint, duration, tags -- so a
     // daemon with no core attached is the only thing that can refuse it. `with_a_core_a_new_file
-    // _joins_the_library_and_the_queue` in `tests/core.rs` is the same command answered.
+    // _joins_the_library_and_the_queue` in `tests/core_bridge.rs` is the same command answered.
     let root = root_for("add-new-file");
     fs::create_dir_all(&root).expect("root");
     let file = root.join("new.flac");
