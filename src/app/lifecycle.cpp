@@ -261,7 +261,9 @@ std::expected<void, std::uint32_t> App::Impl::spawnDaemon(const kanariv::config:
     // child: async-signal-safe calls only until execv() replaces the image.
     if (setsid() < 0)
         _exit(1);
-    (void)chdir("/");
+    if (chdir("/") != 0) {
+        // Best effort: daemon spawn still proceeds if chdir("/") fails.
+    }
     close(STDIN_FILENO);
     close(STDOUT_FILENO);
     close(STDERR_FILENO);

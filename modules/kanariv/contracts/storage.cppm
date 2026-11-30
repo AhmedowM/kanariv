@@ -1,4 +1,5 @@
 module;
+#include <compare>
 #include <kanariv/contracts/storage.hpp>
 
 export module kanariv.contracts:storage;
