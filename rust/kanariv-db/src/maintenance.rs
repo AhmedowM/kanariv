@@ -225,8 +225,15 @@ mod tests {
     #[test]
     fn a_dry_run_deletes_nothing_and_a_prune_keeps_what_it_cannot_check() {
         let root = std::env::temp_dir().join(format!("kanariv-db-prune-{}", std::process::id()));
-        let absent = "C:/kanariv-prune-here.wav".to_string();
-        let gone = "C:/kanariv-prune-gone.wav".to_string();
+        fs::create_dir_all(&root).expect("temp dir");
+        let absent = root
+            .join("kanariv-prune-here.wav")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let gone = root
+            .join("kanariv-prune-gone.wav")
+            .to_string_lossy()
+            .replace('\\', "/");
         let store = seeded(&root, &[absent.clone(), gone.clone()]);
         let report = store.apply_maintenance(1, true).expect("dry run");
         assert_eq!(report.missing_tracks.len(), 2);

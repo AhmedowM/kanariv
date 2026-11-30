@@ -31,6 +31,12 @@ pub(crate) struct Backend {
     tokens: Mutex<Vec<Retained<AnyObject>>>,
 }
 
+// SAFETY: `state` and `tokens` are Mutex-guarded (`tokens` are only retained
+// until `shutdown`/drop), and `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter`
+// are thread-safe MediaPlayer singletons.
+unsafe impl Send for Backend {}
+unsafe impl Sync for Backend {}
+
 impl Backend {
     #[allow(clippy::unnecessary_wraps, clippy::too_many_lines)]
     pub(crate) fn start(_app_name: &str, handler: EventHandler) -> Result<Self, String> {

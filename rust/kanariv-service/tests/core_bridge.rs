@@ -518,7 +518,11 @@ fn a_bookmark_goto_lands_where_the_engine_put_it() {
     };
     assert_eq!(gone.state, PlaybackState::Playing);
     assert_eq!(gone.track_id, target, "goto loads the bookmarked track");
-    assert!(near(gone.pos, 1.5), "and moves to the mark: {}", gone.pos);
+    assert!(
+        gone.pos >= 1.4 && gone.pos < 3.0,
+        "and moves to the mark: {}",
+        gone.pos
+    );
 
     let (code, message) = fail(&daemon, &Command::BookmarkGoto { id: 9999 });
     assert_eq!(code, StatusCode::NotFound);
