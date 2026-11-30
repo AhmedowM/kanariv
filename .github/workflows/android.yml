@@ -25,6 +25,14 @@ name: Android (manual)
         description: "FFmpeg version to build"
         required: false
         default: "8.1.2"
+      run_cpp:
+        description: "Run C++ backend Android legs"
+        type: boolean
+        default: true
+      run_rust:
+        description: "Run Rust backend Android legs (experimental observatory)"
+        type: boolean
+        default: true
       strict:
         description: "Fail the workflow if any matrix leg fails"
         type: boolean
@@ -40,6 +48,7 @@ permissions:
 jobs:
   build:
     name: NDK ${{ matrix.ndk }} / ${{ matrix.abi }}
+    if: inputs.run_cpp
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: ${{ inputs.strict == false }}
@@ -109,5 +118,96 @@ jobs:
           path: |
             ffmpeg-${{ matrix.ndk }}-${{ matrix.abi }}.log
             kanariv-${{ matrix.ndk }}-${{ matrix.abi }}.log
+            ${{ env.BUILD_DIR }}/CMakeCache.txt
+          if-no-files-found: warn
+
+  build-rust:
+    name: Rust NDK ${{ matrix.ndk }} / ${{ matrix.abi }}
+    if: inputs.run_rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    continue-on-error: ${{ inputs.strict == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ndk: ${{ fromJSON(inputs.ndk_versions) }}
+        abi: ${{ fromJSON(inputs.abis) }}
+    env:
+      BUILD_DIR: build/android-rust-${{ matrix.ndk }}-${{ matrix.abi }}
+      FFMPEG_ROOT: ${{ github.workspace }}/build/ffmpeg-android-${{ matrix.abi }}
+      ANDROID_API: ${{ inputs.android_api }}
+      FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Android NDK ${{ matrix.ndk }}
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: ${{ matrix.ndk }}
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build make perl nasm pkg-config zlib1g-dev
+          cmake --version
+          ninja --version
+
+      - name: Setup Rust (Android target)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: >-
+            ${{ matrix.abi == 'arm64-v8a' && 'aarch64-linux-android' ||
+                matrix.abi == 'armeabi-v7a' && 'armv7-linux-androideabi' ||
+                matrix.abi == 'x86_64' && 'x86_64-linux-android' ||
+                'i686-linux-android' }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust
+
+      - name: Build trimmed Android FFmpeg
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -o pipefail
+          python3 scripts/build-ffmpeg.py \
+            --android-ndk "$ANDROID_NDK_HOME" \
+            --android-abi "${{ matrix.abi }}" \
+            --android-api "$ANDROID_API" \
+            --ffmpeg-version "$FFMPEG_VERSION" \
+            --prefix "$FFMPEG_ROOT" \
+            --jobs "$(nproc)" \
+            2>&1 | tee "ffmpeg-rust-${{ matrix.ndk }}-${{ matrix.abi }}.log"
+
+      - name: Configure and build kanariv (Rust backend)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -o pipefail
+          python3 scripts/configure.py android \
+            --backend rust \
+            --ndk "$ANDROID_NDK_HOME" \
+            --android-abi "${{ matrix.abi }}" \
+            --android-api "$ANDROID_API" \
+            --ffmpeg-root "$FFMPEG_ROOT" \
+            --build-dir "$BUILD_DIR" \
+            --jobs "$(nproc)" \
+            --build \
+            2>&1 | tee "kanariv-rust-${{ matrix.ndk }}-${{ matrix.abi }}.log"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-rust-${{ matrix.ndk }}-${{ matrix.abi }}-logs
+          path: |
+            ffmpeg-rust-${{ matrix.ndk }}-${{ matrix.abi }}.log
+            kanariv-rust-${{ matrix.ndk }}-${{ matrix.abi }}.log
             ${{ env.BUILD_DIR }}/CMakeCache.txt
           if-no-files-found: warn
