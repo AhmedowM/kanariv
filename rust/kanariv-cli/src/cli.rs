@@ -15,7 +15,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "kanariv",
     bin_name = "kanariv",
-    about = "kanariv - terminal player (Rust experimental CLI)",
+    about = "kanariv - terminal player",
     disable_version_flag = true,
     subcommand_help_heading = "SUBCOMMANDS",
     trailing_var_arg = true

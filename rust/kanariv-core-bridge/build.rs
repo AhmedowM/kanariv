@@ -68,11 +68,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=KANARIV_CPP_BUILD_DIR");
     println!("cargo:rerun-if-env-changed=CXX");
 
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let repo = clean(&manifest.join("..").join("..").canonicalize()?);
     let build_dir = select_tree(&repo)?;
     for library in CPP_LIBRARIES {
-        let path = build_dir.join(format!("{library}_static.lib"));
+        let path = build_dir.join(archive_name(&target_os, &format!("{library}_static")));
         // The archives are inputs, not just prerequisites: a C++ rebuild in this tree
         // must relink the bridge, or Rust answers from the engine it was first built
         // against. `require` only proves the file exists.
@@ -80,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         require(&path, &format!("{library}_static"), &build_dir)?;
     }
     for library in VENDOR_LIBRARIES {
-        let path = build_dir.join(format!("{library}.lib"));
+        let path = build_dir.join(archive_name(&target_os, library));
         println!("cargo:rerun-if-changed={}", clean(&path).display());
         require(&path, library, &build_dir)?;
     }
@@ -100,15 +103,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .include(repo.join("src"))
         .include(build_dir.join("include"))
         .std("c++23")
-        // Dynamic CRT, the one rustc links. Without these, clang emits objects
-        // that pull the static CRT and the link disagrees with libstd.
-        .define("_MT", None)
-        .define("_DLL", None)
         .flag_if_supported("-Wall")
         .flag_if_supported("-Wextra")
         .flag_if_supported("-Wpedantic")
         // cxx names its generated symbols with '$', which clang warns about.
         .flag_if_supported("-Wno-dollar-in-identifier-extension");
+    if target_env == "msvc" {
+        // Dynamic CRT, the one rustc links. Without these, clang emits objects
+        // that pull the static CRT and the link disagrees with libstd.
+        build.define("_MT", None).define("_DLL", None);
+    }
     if let Some(compiler) = cxx_compiler(&build_dir, cmake_cache.as_deref()) {
         build.compiler(compiler);
     }
@@ -130,10 +134,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for library in FFMPEG_LIBRARIES {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
-    for library in ["kernel32", "user32", "advapi32", "ole32", "winmm"] {
-        println!("cargo:rustc-link-lib=dylib={library}");
+    match target_os.as_str() {
+        "windows" => {
+            for library in ["kernel32", "user32", "advapi32", "ole32", "winmm"] {
+                println!("cargo:rustc-link-lib=dylib={library}");
+            }
+        }
+        "macos" => {
+            for framework in ["CoreAudio", "AudioToolbox", "CoreFoundation"] {
+                println!("cargo:rustc-link-lib=framework={framework}");
+            }
+        }
+        _ => {
+            for library in ["pthread", "dl", "m"] {
+                println!("cargo:rustc-link-lib=dylib={library}");
+            }
+        }
     }
     Ok(())
+}
+
+fn archive_name(target_os: &str, stem: &str) -> String {
+    if target_os == "windows" {
+        format!("{stem}.lib")
+    } else {
+        format!("lib{stem}.a")
+    }
 }
 
 /// The directories holding the `FFmpeg` imports the tree links against.

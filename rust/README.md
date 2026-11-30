@@ -1,51 +1,33 @@
-# kanariv-rs (Rust rewrite, in progress)
+# kanariv Rust Backend
 
-**Destination:** one Rust binary that owns everything except the realtime audio
-region — CLI, daemon, IPC server and client, file tags and persistence. Miniaudio,
-the FFmpeg decode paths, the SPSC ring and the realtime callback remain one C++
-region attached through `cxx`; the C++ tree remains the reference implementation
-for that region and for every parity gate.
+**Architecture:** the Rust workspace owns everything except the C++ audio/decode
+core (`types..engine` — FFmpeg decode, miniaudio output, DSP/loudness, SPSC ring,
+and core `Engine`). CMake orchestrates both backends behind a single toggle
+(`KANARIV_USE_RUST_BACKEND=ON`, or `--backend rust` via `scripts/configure.py`),
+producing unified `kanariv.exe`/`kanariv` and `kanariv.dll`/`libkanariv.so`/`libkanariv.dylib`
+artifacts with build provenance (`backend`, `linkage`, `compiler`, `std`).
 
-Work is sequenced from the edges inward so each step has a live oracle. The
-workspace now has these layers:
+Workspace crates:
 
-1. `kanariv-ipc` — a reusable, FFI-free codec and transport for the existing
-   IPC wire. It models all 69 commands and all 28 result kinds key-for-key
-   against `src/ipc/command_json.cpp` / `src/ipc/result_json.cpp`, with a
-   hardened frame parser and mutation tests.
-2. `kanariv-platform` — the OS half of that transport: named pipes and Unix
-   sockets, file locks, pid liveness, deadline-aware transfers.
-3. `kanariv-cli` (binary `kanariv-rs`) — the Rust frontend at CLI parity with the
-   C++ shell, and the host of the Rust daemon (`--daemon --foreground`).
-4. `kanariv-service` — the daemon: the single-instance rule, the lifecycle files,
-   and 50 of 69 wire commands without a core, 67 with one attached.
-5. `kanariv-media` — the audio-extension contract shared by library add, queue
-   and playlist file resolution, and library scan.
-6. `kanariv-db` — the daemon's SQLite persistence layer (schema, FTS5 search,
-   queue positioning, playlists, history, bookmarks, lyrics and scan batches),
-   using bundled SQLite so the bridge and daemon share one engine.
-7. `kanariv-tag` — the file tag reader and writer over `lofty`, used by library
-   add/scan and the `src/service/tag_writer.cpp` half of `tag edit` and `tag batch`.
-   Whole-row writes, so an empty field or a non-positive number removes its item
-   and a cleared title re-reads empty; the container's `ID3v2`/Xiph/APE/MP4 keys
-   come from `lofty`'s universal `ItemKey`s. A WAV and an AIFF carry two tag chunks
-   and `TagLib` writes them as a union, so a write edits both — an `ID3v2`-only
-   write loses album artist and disc, which `RIFF INFO` has no key for.
-   `.wma`/`.asf` are refused: `lofty` 0.22 has no ASF type.
-8. `kanariv-core-bridge` — the `cxx` control plane for the C++ audio region. A
-   Rust binary opens the daemon's database through `kanariv::db::Database`,
-   attaches a real `kanariv::engine::Engine`, plays the queue that `kanariv-db`
-   wrote, and reads the position clock back across the boundary. Device
-   enumeration and the one-call output test, file measurement, full-file BLAKE3,
-   and track release/reopen also cross here; no call crosses the decode loop or
-   audio callback. `kanariv-service` consumes it behind `--features core`, which
-   raises daemon coverage to 67 of 69 commands. The feature stays opt-in because
-   it needs the release-CRT tree below, and every other gate runs without one.
-
-Nothing except this bridge links C++ or uses FFI, and no Rust code runs on a decode
-or audio thread: the isolation rule is that Rust enters the media path last, with a
-benchmark and a latency spike behind it. Until then the C++ `kanariv` binary is
-the one built by default, and every Rust target is opt-in.
+1. `kanariv-ipc` — FFI-free wire codec and transport covering all 69 commands
+   and 28 result shapes with a hardened frame parser.
+2. `kanariv-platform` — OS named pipes, Unix sockets, file locks, pid liveness,
+   and deadline-aware transfers.
+3. `kanariv-media` — audio-extension contract shared across `library add`, queue,
+   playlist resolution, and scans.
+4. `kanariv-media-session` — native OS media-session integration (Windows SMTC,
+   Linux MPRIS2 via `zbus`, macOS `MPNowPlayingInfoCenter` /
+   `MPRemoteCommandCenter`) plus bounded LRU `ArtCache`.
+5. `kanariv-db` — SQLite persistence (schema, FTS5 search, queue positioning,
+   playlists, history, bookmarks, lyrics, scan batches, and engine state).
+6. `kanariv-tag` — `lofty`-based tag and cover art reader/writer.
+7. `kanariv-core-bridge` — `cxx` control-plane bridge to the C++ audio core
+   (`CoreHost`, `PreviewPlayer`, device enumeration, FFmpeg/BLAKE3 probing, and
+   loudness analysis).
+8. `kanariv-service` — daemon service (`50/69` commands without `--features core`,
+   all `69/69` with `--features core` and `MediaSessionWorker` in `Live` mode).
+9. `kanariv-cli` / `kanariv-backend` / `kanariv-launcher` — full CLI parity
+   (including `preview`), single shared cdylib (`kanariv`), and thin launcher.
 
 ## Workspace layout
 
@@ -113,22 +95,16 @@ Implemented (parity with the C++ shell's slice):
 | Config | `config get`, `config set`, `config list`, `config export`, `config import`, `config reset` |
 | Device | `device list`, `device set`, `device test` (core-backed) |
 | Playlist | `playlist list`, `playlist tracks`, `playlist create`, `playlist add`, `playlist load`, `playlist save`, `playlist delete`, `playlist rename`, `playlist export`, `playlist import` |
-| Library | `library scan` (core-backed), `library search`, `library stats`, `library add` (core-backed), `library remove`, `library list`, `library favorites`, `library maintenance`; `library analyze` pending |
+| Library | `library scan` (core-backed), `library search`, `library stats`, `library add` (core-backed), `library remove`, `library list`, `library favorites`, `library maintenance`, `library analyze` (core-backed) |
 | Tags | `tag edit`, `tag get` (record, single field, cover art to a file), `tag batch`, `track rate` |
 | History | `history list`, `history clear`, `bookmark list`, `bookmark add`, `bookmark remove`, `bookmark goto` |
 | Lyrics | `lyrics set` (text or `--file`), `lyrics get` (record, `--out` to a file, `--live` streamed), `lyrics remove` |
+| Audition | `preview <file> [--keep-playing]` (core-backed ephemeral local player) |
 
-`--daemon --foreground` hosting is implemented: `kanariv-rs` spawns itself the way
-`shell.cpp` does and runs the Service in-process. What is not is `preview`'s local
-player — `App::previewFile` opens a `player::Player` and blocks on it
-(`src/app/preview.cpp`), so the media phase owns it; the daemon's half, a bare
-acknowledgement, already answers. The command keeps working through the C++ binary until then.
-
-Daemon coverage is **50 of 69** commands in the plain build and **67 of 69** with
-`--features core` and `KANARIV_RUST_CORE=live|simulated`. Only `library analyze`
-and `play files` remain `Unsupported`. Device control, playback, `bookmark goto`,
-tag writes, `library add` and `library scan` need the attached core; without it
-they keep the phase-specific `Unsupported` reply rather than gaining a C++ dependency.
+`--daemon --foreground` hosting and all **69 of 69** daemon commands are implemented
+when built with `--features core` (plus OS `MediaSession` integration in `Live`
+mode). Unset `KANARIV_RUST_CORE` defaults to `live` on core-enabled builds (and
+still supports `simulated` for headless parity tests or `off` for state-only mode).
 
 ## Streams
 
@@ -147,31 +123,29 @@ the closing `]` at index 9 or later, so a bare `[mm:ss]` line is dropped and onl
 
 ## Build
 
+Unified CMake + Cargo build (supports `dev` debug and `release`, `shared` and `static` linkage):
+
 ```sh
-cargo build --release            # from rust/
+python scripts/configure.py dev --backend rust --build --test --jobs 2
+python scripts/configure.py release --backend rust --linkage static --build
+```
+
+Standalone Cargo checks from `rust/`:
+
+```sh
 cargo test --workspace
-cargo fmt --all --check
-cargo clippy -p kanariv-cli -p kanariv-ipc -p kanariv-db --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-`kanariv-core-bridge` is the exception to those four lines: its build script
-compiles C++ and links the C++ core statically, so it needs a **release-CRT** tree
-— a Debug one fails `link.exe` with LNK2038 on `_ITERATOR_DEBUG_LEVEL`. That is the
-same tree §15.5 asks Phase D to add for benchmarks, and it is cheap: about 54
-targets and 50 MB.
+For core-enabled standalone Cargo checks (`cargo test -p kanariv-service --features core`):
 
 ```sh
-python scripts/configure.py release --toolchain clang \
-  --define KANARIV_BUILD_STATIC=ON
+python scripts/configure.py dev --backend rust --toolchain clang --build
 cargo test -p kanariv-core-bridge
-cargo test -p kanariv-service --features core    # the daemon with an engine attached
-KANARIV_RUST_CORE=simulated kanariv-rs start     # the same daemon as a client sees it
+cargo test -p kanariv-service --features core
+KANARIV_RUST_CORE=simulated kanariv start
 ```
-
-`KANARIV_RUST_CORE=live|simulated` picks the engine's backend: `simulated` is the parity
-harness's mode, a wall-clock position and a silent output, so a device-less host still
-exercises the whole transport. A core-backed binary imports FFmpeg's DLLs, which have to
-be reachable on `PATH`.
 
 The tree comes from `KANARIV_CPP_BUILD_DIR`, else the release candidates under
 `build/`, and the bridge takes its compiler from that tree so the C++ build stays
