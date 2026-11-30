@@ -747,12 +747,12 @@ fn switching_a_queue_switches_what_plays() {
 
 /// The listing a client reads has to be the order the engine will play, which in core mode
 /// means it comes from `shufflePermFor` rather than the mirror's own permutation. A
-/// six-row queue makes an identity permutation a one-in-720 coincidence, so the assertion
+/// ten-row queue makes an identity permutation a one-in-3.6M coincidence, so the assertion
 /// below is a real one: with shuffle on, the listing is reordered, and every row still
 /// appears exactly once.
 #[test]
 fn the_playback_listing_follows_the_engine() {
-    let (_root, daemon, ids) = world_n("listing", CoreMode::Simulated, 6);
+    let (_root, daemon, ids) = world_n("listing", CoreMode::Simulated, 10);
     let plain = listed(&daemon, &ids);
     assert_eq!(
         plain, ids,

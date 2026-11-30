@@ -137,14 +137,17 @@ fn query_tracks_filters_paginates_and_escapes() {
             .len(),
         3
     );
-    assert!(store
-        .query_tracks(&TrackFilter {
-            artist: Some("Bee"),
-            rating: Some(5),
-            ..TrackFilter::default()
-        })
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        store
+            .query_tracks(&TrackFilter {
+                artist: Some("Bee"),
+                rating: Some(5),
+                ..TrackFilter::default()
+            })
+            .unwrap()
+            .len(),
+        0
+    );
 
     // `TrackQuery`'s LIKE has no `COLLATE NOCASE`, unlike the search command's, and
     // it covers title/artist/album/genre only.
