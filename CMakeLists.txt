@@ -77,6 +77,20 @@ else()
 endif()
 option(KANARIV_BUILD_STATIC "build static component libraries" ${_kanariv_build_static_default})
 unset(_kanariv_build_static_default)
+if(KANARIV_USE_RUST_BACKEND)
+  # The Rust backend links the C++ core components (`utils..engine`) statically
+  # into `kanariv.dll` (or directly into `kanariv` in static builds).
+  if(NOT KANARIV_BUILD_STATIC)
+    set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
+    message(STATUS "Rust backend enabled: KANARIV_BUILD_STATIC forced ON (core libs linked into Rust)")
+  endif()
+  if(WIN32)
+    # `rustc` links prebuilt libstd against the release MSVC CRT (/MD) in all
+    # profiles. Using MultiThreadedDLL here keeps full Debug flags (-O0 -g) on
+    # C++ core objects while avoiding LNK2038 (_ITERATOR_DEBUG_LEVEL) mismatches.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+  endif()
+endif()
 # The `combined` umbrella (libkanariv): every component in one shared library.
 # Default ON keeps the shipped SDK shape; OFF builds only the per-component
 # shared libraries.
@@ -313,6 +327,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(KANARIV_BUILD_LIBRARIES)
 
+if(NOT KANARIV_USE_RUST_BACKEND)
 # Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Built STATIC
 # for static builds; in shared mode it is a DLL so the process has exactly one
 # SQLite copy (two static copies -- one per component DLL -- corrupt handles:
@@ -358,11 +373,12 @@ target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_GET_TABLE=1
   SQLITE_OMIT_JSON=1
 )
+endif() # NOT KANARIV_USE_RUST_BACKEND
 
 # Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Shared alongside
-# the components in shared mode; vendor/blake3.h already carries the
-# BLAKE3_DLL/BLAKE3_DLL_EXPORTS switch for the DLL boundary.
-if(KANARIV_BUILD_SHARED)
+# the components in C++ shared mode; always STATIC when linking into Rust.
+# vendor/blake3.h already carries the BLAKE3_DLL/BLAKE3_DLL_EXPORTS switch.
+if(KANARIV_BUILD_SHARED AND NOT KANARIV_USE_RUST_BACKEND)
   add_library(blake3 SHARED vendor/blake3.c vendor/blake3_portable.c)
   if(WIN32)
     target_compile_definitions(blake3 PRIVATE BLAKE3_DLL BLAKE3_DLL_EXPORTS)
@@ -403,7 +419,7 @@ set(KANARIV_NLOHMANN_PRIVATE_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 # cannot change what a build produces (W20). GIT_SHALLOW is incompatible with an
 # arbitrary SHA, hence the full clones. For offline builds configure once, then
 # pass -DFETCHCONTENT_FULLY_DISCONNECTED=ON to reuse _deps without network.
-if(KANARIV_BUILD_CLI)
+if(KANARIV_BUILD_CLI AND NOT KANARIV_USE_RUST_BACKEND)
   find_package(CLI11 QUIET)
   if(NOT CLI11_FOUND)
     FetchContent_Declare(
@@ -417,6 +433,7 @@ if(KANARIV_BUILD_CLI)
   endif()
 endif()
 
+if(NOT KANARIV_USE_RUST_BACKEND)
 # DRY helpers + component split (include preserves single-BMI build)
 # TagLib is vendored like sqlite3/blake3 (always fetched, never system):
 # private file-tag implementation detail, installed as kanariv::tag next to
@@ -491,51 +508,67 @@ endforeach()
 list(REMOVE_DUPLICATES KANARIV_TAGLIB_BUILD_INCLUDES)
 unset(_taglib_hdrs)
 unset(_d)
+endif() # NOT KANARIV_USE_RUST_BACKEND
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
 # its target via kanariv_add_component; including them here builds the surface.
-set(KANARIV_COMPONENTS
-  types
-  utils
-  contracts
-  config
-  dsp
-  media
-  player
-  db
-  library
-  engine
-  ipc
-  service
-  client
-  app
-  combined
-  cli
-)
+if(KANARIV_USE_RUST_BACKEND)
+  set(KANARIV_COMPONENTS
+    types
+    utils
+    contracts
+    config
+    dsp
+    media
+    player
+    engine
+  )
+else()
+  set(KANARIV_COMPONENTS
+    types
+    utils
+    contracts
+    config
+    dsp
+    media
+    player
+    db
+    library
+    engine
+    ipc
+    service
+    client
+    app
+    combined
+    cli
+  )
+endif()
 foreach(_comp IN LISTS KANARIV_COMPONENTS)
   include(cmake/components/${_comp}.cmake)
 endforeach()
 unset(_comp)
 
-# AR-01.3: fail the configure when a component names a header of a component it
-# does not declare. Runs after every component registered its file list.
-kanariv_check_component_includes()
+if(NOT KANARIV_USE_RUST_BACKEND)
+  # AR-01.3: fail the configure when a component names a header of a component it
+  # does not declare. Runs after every component registered its file list.
+  kanariv_check_component_includes()
 
-# AR-03: the same include root also exposes every component's private src/
-# headers. Fail the configure when one component reaches into another's
-# internals without a recorded exception.
-kanariv_check_src_boundaries()
+  # AR-03: the same include root also exposes every component's private src/
+  # headers. Fail the configure when one component reaches into another's
+  # internals without a recorded exception.
+  kanariv_check_src_boundaries()
+endif()
 
 # D-4 header self-containment gate: compiles every public header as a
 # standalone TU (compile-only, nothing is linked, no Catch2 involved). It is
 # gated on its own option and deliberately lives outside cmake/Tests.cmake so
 # it also runs with KANARIV_ENABLE_TESTS=OFF; the `ci` preset turns it on.
-if(KANARIV_ENABLE_HEADER_SELF_CONTAINMENT)
+if(KANARIV_ENABLE_HEADER_SELF_CONTAINMENT AND NOT KANARIV_USE_RUST_BACKEND)
   kanariv_add_header_self_containment()
 endif()
 
 # Umbrella module (optional, headers are canonical)
-if(KANARIV_ENABLE_MODULES)
+if(KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
   add_library(kanariv_umbrella STATIC)
   target_sources(kanariv_umbrella PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules FILES modules/kanariv.cppm)
   target_include_directories(kanariv_umbrella PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
@@ -581,7 +614,7 @@ include(cmake/BundleFFmpeg.cmake)
 include(cmake/Packaging.cmake)
 
 # Examples (C parity: mini + player_db_demo + engine_demo)
-if(KANARIV_ENABLE_EXAMPLES)
+if(KANARIV_ENABLE_EXAMPLES AND NOT KANARIV_USE_RUST_BACKEND)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
   kanariv_add_example(kanariv_player_db_demo examples/player_db_demo.cpp LIBS kanariv::player kanariv::db kanariv::utils)
   kanariv_add_example(kanariv_engine_demo examples/engine_demo.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils)
@@ -589,7 +622,7 @@ endif()
 
 # Modules-only consumer check: same program as mini_cpp, but importing
 # modules instead of including headers. Modules build only.
-if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES)
+if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
   add_executable(kanariv_mini_mod examples/mini_mod.cpp)
   target_link_libraries(kanariv_mini_mod PRIVATE kanariv::player kanariv::utils)
   target_compile_features(kanariv_mini_mod PRIVATE cxx_std_23)
@@ -599,12 +632,13 @@ if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES)
   endif()
 endif()
 
-# Optional experimental Rust components. Isolated under rust/ so the C++ component
-# graph and the kanariv/kanariv_cli targets are unaffected when disabled.
-if(KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB)
+include(cmake/Tests.cmake)
+
+# Unified Rust backend or optional experimental Rust components. Isolated under
+# rust/ so the C++ component graph is unaffected when disabled. Placed after
+# Tests.cmake so `enable_testing()` is active for Rust CTest entries.
+if(KANARIV_USE_RUST_BACKEND OR KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB)
   add_subdirectory(rust)
 endif()
-
-include(cmake/Tests.cmake)
 
 endif() # KANARIV_BUILD_LIBRARIES

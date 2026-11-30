@@ -31,6 +31,8 @@ from pathlib import Path
 
 TOOLCHAINS = ("auto", "gcc", "clang", "msvc", "apple", "android")
 GENERATORS = ("ninja", "vs")
+BACKENDS = ("cpp", "rust")
+LINKAGES = ("shared", "static")
 INTENTS = (
     "dev",
     "docs",
@@ -58,6 +60,7 @@ DEFAULT_CACHE = {
     "KANARIV_ALLOW_UNSUPPORTED_COMPILER": "OFF",
     "KANARIV_LINK_SECTION_GC": "OFF",
     "KANARIV_BUILD_SHARED": "ON",
+    "KANARIV_USE_RUST_BACKEND": "OFF",
     "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
 }
 
@@ -422,7 +425,9 @@ def build_cache(args: argparse.Namespace, intent: str,
         cache["KANARIV_ENABLE_MODULES"] = "ON"
     if args.trimmed_ffmpeg:
         cache["KANARIV_USE_TRIMMED_FFMPEG"] = "ON"
-    if args.static:
+    cache["KANARIV_USE_RUST_BACKEND"] = "ON" if args.backend == "rust" else "OFF"
+    cache["KANARIV_BUILD_SHARED"] = "ON" if args.linkage == "shared" else "OFF"
+    if args.linkage == "static" or args.static:
         cache["KANARIV_BUILD_STATIC"] = "ON"
     if args.require_git_version:
         cache["KANARIV_REQUIRE_GIT_VERSION"] = "ON"
@@ -610,6 +615,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="KANARIV_ENABLE_MODULES=ON (does not disable the CLI)")
     parser.add_argument("--trimmed-ffmpeg", action="store_true",
                         help="KANARIV_USE_TRIMMED_FFMPEG=ON")
+    parser.add_argument("--backend", choices=BACKENDS, default="cpp",
+                        help="execution backend: cpp (default) or rust (KANARIV_USE_RUST_BACKEND=ON)")
+    parser.add_argument("--linkage", choices=LINKAGES, default="shared",
+                        help="binary linkage: shared (default) or static (KANARIV_BUILD_SHARED=OFF)")
     parser.add_argument("--static", action="store_true",
                         help="KANARIV_BUILD_STATIC=ON (build static libs alongside shared)")
     parser.add_argument("--require-git-version", action="store_true",
@@ -685,9 +694,14 @@ def main(argv: list[str] | None = None) -> int:
             build_dir = repo_root() / build_dir
     else:
         build_arch = args.android_abi if toolchain == "android" else arch
+        suffix_parts = []
+        if args.backend == "rust":
+            suffix_parts.append("rust")
+        if args.linkage == "static":
+            suffix_parts.append("static")
+        name_parts = [args.intent, *suffix_parts, toolchain, args.generator, build_arch]
         build_dir = repo_root() / "build" / (
-            "docs" if args.intent == "docs" else
-            f"{args.intent}-{toolchain}-{args.generator}-{build_arch}")
+            "docs" if args.intent == "docs" else "-".join(name_parts))
     build_dir = build_dir.resolve()
 
     cache = build_cache(args, args.intent, toolchain)

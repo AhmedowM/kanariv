@@ -96,7 +96,7 @@ function(kanariv_add_component NAME)
     if(ARG_INCLUDES)
       target_include_directories(${NAME}_objects SYSTEM PRIVATE ${ARG_INCLUDES})
     endif()
-    if(KANARIV_BUILD_SHARED)
+    if(KANARIV_BUILD_SHARED AND NOT KANARIV_USE_RUST_BACKEND)
       target_compile_definitions(${NAME}_objects PRIVATE KANARIV_BUILDING_DLL)
       # Same explicit ABI boundary the Windows build gets from
       # __declspec(dllexport): only KANARIV_API entities leave the shared object.
@@ -550,9 +550,10 @@ function(_kanariv_map_shared_deps out)
 endfunction()
 
 function(kanariv_add_shared_variant NAME)
-  if(NOT KANARIV_BUILD_STATIC)
+  if(NOT KANARIV_BUILD_STATIC OR KANARIV_USE_RUST_BACKEND)
     # kanariv_add_component already created <name>_shared as the primary
-    # flavour of a shared-only build; there is nothing to add here.
+    # flavour of a shared-only build (or the Rust backend links the static
+    # core archives directly into kanariv.dll); there is nothing to add here.
     return()
   endif()
   add_library(${NAME}_shared SHARED)

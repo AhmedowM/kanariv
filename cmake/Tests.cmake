@@ -73,14 +73,8 @@ if(KANARIV_ENABLE_TESTS)
   kanariv_add_catch_test(test_decoder tests/test_decoder.cpp LIBS kanariv::player kanariv::media kanariv::utils WITH_TEST_DATA)
   kanariv_add_catch_test(test_ffmpeg tests/test_ffmpeg.cpp LIBS kanariv::player kanariv::media kanariv::utils WITH_TEST_DATA)
 
-  kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_output tests/test_output.cpp LIBS kanariv::player kanariv::utils)
 
-  kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_events tests/test_engine_events.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_state tests/test_engine_state.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
   # Transition decisions (pure header): the crossfade/gap/gapless precedence at
   # near-end and at EOF, exercised without an engine or an audio device.
   kanariv_add_catch_test(test_engine_transition_policy tests/test_engine_transition_policy.cpp LIBS kanariv::utils)
@@ -88,53 +82,61 @@ if(KANARIV_ENABLE_TESTS)
   # that times out mid-line, without a database or an audio device.
   kanariv_add_catch_test(test_engine_queue_lock tests/test_engine_queue_lock.cpp LIBS kanariv::utils)
 
-  kanariv_add_catch_test(test_db_scan tests/test_db_scan.cpp LIBS kanariv::library kanariv::db kanariv::media kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-  kanariv_add_catch_test(test_db_search tests/test_db_search.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_db_json tests/test_db_json.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
-
-  kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-
-  kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::client kanariv::ipc kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
-  kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::client kanariv::ipc kanariv::config kanariv::utils)
   kanariv_add_catch_test(test_config tests/test_config.cpp LIBS kanariv::config kanariv::utils)
-  kanariv_add_catch_test(test_app_render tests/test_app_render.cpp LIBS kanariv::app kanariv::ipc kanariv::utils)
-
-  # CLI policy helpers (exit-code table, retry backoff, ANSI gate, stop-flag
-  # polling): pure logic from cli/src/shell/cli_helpers.hpp, exercised without
-  # spawning the CLI or a daemon.
-  kanariv_add_catch_test(test_cli_logic tests/test_cli_logic.cpp LIBS kanariv::utils)
-  target_include_directories(test_cli_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cli/src/shell)
-
-  # Declaration-vocabulary tripwire: the hand-written dispatch chain must stay
-  # in sync with the declared leaf subcommands (roadmap L6). Links the same
-  # shell library the binary ships.
-  if(TARGET kanariv_cli_shell)
-    kanariv_add_catch_test(test_cli_commands tests/test_cli_commands.cpp LIBS kanariv_cli_shell)
-  endif()
-
   kanariv_add_catch_test(test_media_source tests/test_media_source.cpp LIBS kanariv::media kanariv::player kanariv::utils)
-  kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::db kanariv::utils kanariv::sqlite3)
-
-  # macOS media-session backend: drives the public MediaSession API against the
-  # real MediaPlayer/AppKit objects and reads the published now-playing info,
-  # playback state and remote-command modes back. Verifies behaviour rather
-  # than just linkage (the .mm only compiles on macOS).
   kanariv_add_catch_test(test_fft tests/test_fft.cpp LIBS kanariv::dsp kanariv::utils)
   kanariv_add_catch_test(test_loudness tests/test_loudness.cpp LIBS kanariv::dsp kanariv::utils)
-  # ReplayGain producer: real decode through the library pass, plus the
-  # playback-side mode selection (white-box header from src/engine).
-  kanariv_add_catch_test(test_library_analyze tests/test_library_analyze.cpp LIBS kanariv::library kanariv::db kanariv::media kanariv::dsp kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_engine_replay_gain tests/test_engine_replay_gain.cpp LIBS kanariv::types kanariv::utils)
-
   # M8/M10: scan-walker skip/issue reporting and the swr spill-loop helper.
   kanariv_add_catch_test(test_media_scan tests/test_media_scan.cpp LIBS kanariv::media kanariv::utils)
 
-  if(APPLE)
-    kanariv_add_catch_test(test_media_session_mac tests/test_media_session_mac.mm
-      LIBS kanariv::service kanariv::utils
-           "-framework MediaPlayer" "-framework Foundation" "-framework AppKit")
+  # Tests below require the C++ sqlite3/db/library/ipc/service/client/app/cli layers,
+  # which are skipped when KANARIV_USE_RUST_BACKEND=ON (Rust replaces those layers).
+  if(NOT KANARIV_USE_RUST_BACKEND)
+    kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
+
+    kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_engine_events tests/test_engine_events.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_engine_state tests/test_engine_state.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3)
+
+    kanariv_add_catch_test(test_db_scan tests/test_db_scan.cpp LIBS kanariv::library kanariv::db kanariv::media kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
+    kanariv_add_catch_test(test_db_search tests/test_db_search.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_db_json tests/test_db_json.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
+
+    kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
+
+    kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::client kanariv::ipc kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
+    kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::client kanariv::ipc kanariv::config kanariv::utils)
+    kanariv_add_catch_test(test_app_render tests/test_app_render.cpp LIBS kanariv::app kanariv::ipc kanariv::utils)
+
+    # CLI policy helpers (exit-code table, retry backoff, ANSI gate, stop-flag
+    # polling): pure logic from cli/src/shell/cli_helpers.hpp, exercised without
+    # spawning the CLI or a daemon.
+    kanariv_add_catch_test(test_cli_logic tests/test_cli_logic.cpp LIBS kanariv::utils)
+    target_include_directories(test_cli_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cli/src/shell)
+
+    # Declaration-vocabulary tripwire: the hand-written dispatch chain must stay
+    # in sync with the declared leaf subcommands (roadmap L6). Links the same
+    # shell library the binary ships.
+    if(TARGET kanariv_cli_shell)
+      kanariv_add_catch_test(test_cli_commands tests/test_cli_commands.cpp LIBS kanariv_cli_shell)
+    endif()
+
+    kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::db kanariv::utils kanariv::sqlite3)
+    kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::db kanariv::utils kanariv::sqlite3)
+
+    # ReplayGain producer: real decode through the library pass, plus the
+    # playback-side mode selection (white-box header from src/engine).
+    kanariv_add_catch_test(test_library_analyze tests/test_library_analyze.cpp LIBS kanariv::library kanariv::db kanariv::media kanariv::dsp kanariv::utils kanariv::sqlite3)
+
+    if(APPLE)
+      kanariv_add_catch_test(test_media_session_mac tests/test_media_session_mac.mm
+        LIBS kanariv::service kanariv::utils
+             "-framework MediaPlayer" "-framework Foundation" "-framework AppKit")
+    endif()
   endif()
 
   # CLI golden tests: spawn the real executable with hermetic temp configs

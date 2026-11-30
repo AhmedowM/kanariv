@@ -53,9 +53,12 @@ const FFMPEG_LIBRARIES: &[&str] = &["avformat", "avcodec", "avutil", "swresample
 /// `kanariv-rs.exe`.
 const TREE_CANDIDATES: &[&str] = &[
     "build/release-static-clang-ninja-x64",
+    "build/release-rust-static-clang-ninja-x64",
+    "build/release-rust-clang-ninja-x64",
     "build/release-clang-ninja-x64",
     "build/release-lto-clang-ninja-x64",
     "build/release",
+    "build/dev-rust-clang-ninja-x64",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -157,11 +160,14 @@ fn ffmpeg_dirs(cache: Option<&str>) -> Vec<String> {
     dirs
 }
 
-/// Chooses the C++ tree to link, and refuses a Debug one.
+/// Chooses the C++ tree to link, rejecting incompatible Windows `/MDd` Debug trees.
 ///
-/// The refusal is the point: the bridge links the core statically, so the
-/// archive's CRT has to be the one rustc links, and that is only true of a
-/// release-CRT tree.
+/// The bridge links the core statically, so the C++ archives' CRT has to match the
+/// release `/MD` CRT that `rustc` links into `libstd`:
+/// - any non-Debug tree (`Release`, `RelWithDebInfo`, `MinSizeRel`),
+/// - any non-Windows tree, or
+/// - a Windows `Debug` tree configured with `KANARIV_USE_RUST_BACKEND=ON` (or
+///   `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL`), which forces `/MD` alongside `-O0 -g`.
 fn select_tree(repo: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let requested = std::env::var("KANARIV_CPP_BUILD_DIR")
         .ok()
@@ -177,24 +183,40 @@ fn select_tree(repo: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
         if !cache.exists() {
             continue;
         }
-        if build_type(&cache).is_some_and(|kind| kind != "Debug") {
+        if !cfg!(windows)
+            || is_rust_compatible_tree(&cache)
+            || build_type(&cache).is_some_and(|kind| kind != "Debug")
+        {
             return Ok(clean(&dir));
         }
         debug.get_or_insert(dir.clone());
     }
     Err(Box::from(match debug {
         Some(dir) => format!(
-            "{} is a Debug tree; its CRT cannot link into a Rust binary (LNK2038 on \
-             _ITERATOR_DEBUG_LEVEL). Configure a release tree:\n  \
+            "{} is a Debug tree built with /MDd; its CRT cannot link into a Rust binary \
+             (LNK2038 on _ITERATOR_DEBUG_LEVEL). Configure either a Rust-backend Debug tree \
+             or a release tree:\n  \
+             python scripts/configure.py dev --backend rust --toolchain clang\n  \
              python scripts/configure.py release --toolchain clang \
              --define KANARIV_BUILD_STATIC=ON",
             dir.display()
         ),
-        None => "no release-CRT C++ build tree found; configure one:\n  \
-                python scripts/configure.py release --toolchain clang \
-                --define KANARIV_BUILD_STATIC=ON"
+        None => "no compatible C++ build tree found; configure one:\n  \
+                python scripts/configure.py dev --backend rust --toolchain clang"
             .to_string(),
     }))
+}
+
+/// Returns true when the `CMake` cache opted into the Rust backend or `MultiThreadedDLL`.
+fn is_rust_compatible_tree(cache: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(cache) else {
+        return false;
+    };
+    text.lines().any(|line| {
+        line == "KANARIV_USE_RUST_BACKEND:BOOL=ON"
+            || (line.starts_with("CMAKE_MSVC_RUNTIME_LIBRARY:")
+                && line.contains("MultiThreadedDLL"))
+    })
 }
 
 /// The `CMAKE_BUILD_TYPE` recorded in a `CMake` cache.

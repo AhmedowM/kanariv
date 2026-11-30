@@ -33,7 +33,7 @@ kanariv_add_component(utils SOURCES ${KANARIV_UTILS_SOURCES} MODULE_SOURCES ${KA
 ca_set_module_warnings(utils)
 kanariv_component_target(utils KANARIV_UTILS_TARGET)
 target_include_directories(${KANARIV_UTILS_TARGET} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
-if(KANARIV_BUILD_SHARED)
+if(KANARIV_BUILD_SHARED AND NOT KANARIV_USE_RUST_BACKEND)
   kanariv_add_shared_variant(utils)
   if(KANARIV_BUILD_STATIC)
     target_include_directories(utils_shared PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
