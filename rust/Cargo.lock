@@ -462,6 +462,7 @@ dependencies = [
  "kanariv-db",
  "kanariv-ipc",
  "kanariv-media",
+ "kanariv-platform",
  "kanariv-service",
  "serde_json",
 ]

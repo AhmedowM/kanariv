@@ -242,27 +242,18 @@ fn wait_for_teardown(config: &Config) {
 }
 
 /// Conservative liveness check: unreadable or garbage files count as live so
-/// a running daemon is never declared dead. Linux uses /proc; other hosts
-/// keep the full wait rather than risk a wrong fast path.
+/// a running daemon is never declared dead.
 fn pid_file_alive(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return true;
     };
-    let Ok(pid) = text.trim().parse::<i64>() else {
+    let Ok(pid) = text.trim().parse::<u32>() else {
         return true;
     };
-    if pid <= 0 {
+    if pid == 0 {
         return true;
     }
-    #[cfg(target_os = "linux")]
-    {
-        Path::new(&format!("/proc/{pid}")).exists()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pid;
-        true
-    }
+    kanariv_platform::pid_alive(pid)
 }
 
 #[cfg(unix)]

@@ -17,6 +17,7 @@ ctrlc = "3.5.3"
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
+kanariv-platform = { path = "../kanariv-platform" }
 kanariv-service = { path = "../kanariv-service" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 

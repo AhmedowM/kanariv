@@ -161,7 +161,16 @@ fn is_regular_file(entry: &std::fs::DirEntry) -> bool {
         .map_or_else(|_| entry.path().is_file(), |kind| kind.is_file())
 }
 
+const MAX_WALK_DEPTH: usize = 32;
+
 fn walk_audio(root: &Path, hits: &mut Vec<String>) {
+    walk_audio_depth(root, hits, 0);
+}
+
+fn walk_audio_depth(root: &Path, hits: &mut Vec<String>, depth: usize) {
+    if depth >= MAX_WALK_DEPTH {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -171,7 +180,7 @@ fn walk_audio(root: &Path, hits: &mut Vec<String>) {
             continue;
         };
         if kind.is_dir() {
-            walk_audio(&path, hits);
+            walk_audio_depth(&path, hits, depth + 1);
         } else if kind.is_file() && has_audio_extension(&path) {
             hits.push(absolute_generic(&path));
         }

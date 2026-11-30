@@ -70,6 +70,29 @@ enum Holder {
 }
 
 #[cfg(feature = "core")]
+struct WarmGuard<'a> {
+    core: &'a Core,
+    done: bool,
+}
+
+#[cfg(feature = "core")]
+impl Drop for WarmGuard<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let mut guard = self.core.lock_mut();
+            if matches!(&*guard, Holder::Attaching) {
+                *guard = Holder::Failed(WireError::new(
+                    kanariv_ipc::StatusCode::Internal,
+                    "core warmup panicked",
+                ));
+            }
+            drop(guard);
+            self.core.ready.notify_all();
+        }
+    }
+}
+
+#[cfg(feature = "core")]
 impl Core {
     pub(crate) fn start(options: &Options) -> Self {
         if matches!(options.core, crate::CoreMode::Off) {
@@ -98,12 +121,17 @@ impl Core {
         let Some((db_path, simulated)) = target else {
             return;
         };
+        let mut guard_exit = WarmGuard {
+            core: self,
+            done: false,
+        };
         let mut host = kanariv_core_bridge::CoreHost::create();
         let next = match host.attach(&db_path, simulated) {
             Ok(()) => Holder::Live(host),
             Err(error) => Holder::Failed(wire(error)),
         };
         *self.lock_mut() = next;
+        guard_exit.done = true;
         self.ready.notify_all();
     }
 

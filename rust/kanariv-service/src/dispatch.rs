@@ -512,7 +512,9 @@ impl kanariv_ipc::Service for Daemon {
         // outside `dispatchMtx_` so a long poll cannot serialize every other client
         // behind it, and the snapshot is then taken under the lock (S2, S5).
         if let Command::StatusWait { timeout_ms } = command {
-            let budget = std::time::Duration::from_millis(u64::try_from(*timeout_ms).unwrap_or(0));
+            const MAX_STATUS_WAIT_MS: i32 = 60_000;
+            let clamped = (*timeout_ms).clamp(0, MAX_STATUS_WAIT_MS);
+            let budget = std::time::Duration::from_millis(u64::try_from(clamped).unwrap_or(0));
             // A wake and an expiry answer identically; the C++ does not tell the
             // client which one happened.
             let _ = self.state.wait_for_change(budget);

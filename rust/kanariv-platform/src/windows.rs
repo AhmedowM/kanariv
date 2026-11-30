@@ -41,6 +41,9 @@ const PIPE_SDDL: &str = "D:(A;;GA;;;OW)(A;;GA;;;BA)(A;;GA;;;SY)";
 const SDDL_REVISION_1: u32 = 1;
 /// The C++ passes 16384 for both pipe buffers and 0 for the default time-out.
 const BUFFER_SIZE: u32 = 16384;
+/// Win32 `ERROR_NO_DATA` ("The pipe is being closed"): a client connected and
+/// vanished before `ConnectNamedPipe`.
+const ERROR_NO_DATA_CODE: u32 = 232;
 /// The accept loop's retry pause for an unexpected `ConnectNamedPipe` failure.
 const LISTEN_RETRY: Duration = Duration::from_millis(50);
 /// `shutdown`'s wake budget: up to 40 attempts of 5 ms each.
@@ -163,7 +166,7 @@ impl Listener {
                 // Deaf listener: re-create and keep going instead of staying
                 // unavailable with no listener.
                 if let Ok(handle) = create_instance(&self.path, &self.security) {
-                    self.handle.store(handle as isize, Ordering::Release);
+                    self.install_handle(handle);
                 } else {
                     std::thread::sleep(LISTEN_RETRY);
                 }
@@ -182,7 +185,10 @@ impl Listener {
                     // the C++ calls D-10: a client connected and vanished
                     // before this call, so the instance reads as "being closed"
                     // for as long as it is retried -- a live but deaf daemon.
-                    ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_PIPE_BUSY | 232 => {
+                    ERROR_BROKEN_PIPE
+                    | ERROR_PIPE_NOT_CONNECTED
+                    | ERROR_PIPE_BUSY
+                    | ERROR_NO_DATA_CODE => {
                         if self.closed.load(Ordering::Acquire) {
                             return Err(crate::interrupted_error());
                         }
@@ -199,18 +205,24 @@ impl Listener {
                     }
                 }
             }
-            // Take the connected instance out of the slot so a concurrent `close`
-            // cannot close a handle the new stream owns, then queue the
-            // replacement instance the next client needs.
-            self.handle.store(-1, Ordering::Release);
+            // Atomically claim the connected instance out of the slot so neither
+            // a concurrent `accept` nor `close` can double-own or close a handle
+            // the new stream owns, then queue the replacement instance.
+            if self
+                .handle
+                .compare_exchange(listening, -1, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                continue;
+            }
             let stream = Stream {
                 // SAFETY: this handle came from `create_instance` and was owned
-                // only by the listener; the store above released it.
+                // only by the listener; the CAS above uniquely transferred ownership.
                 file: unsafe { std::fs::File::from_raw_handle(listening as *mut _) },
                 polled: false,
             };
             if let Ok(handle) = create_instance(&self.path, &self.security) {
-                self.handle.store(handle as isize, Ordering::Release);
+                self.install_handle(handle);
             }
             // A connection that arrived because of `close` is the wake probe,
             // not a client: drop it and report the interruption, as the C++
@@ -231,15 +243,24 @@ impl Listener {
             return;
         }
         for _ in 0..WAKE_ATTEMPTS {
-            if self.handle.load(Ordering::Acquire) == -1 {
-                break;
-            }
             match OpenOptions::new().read(true).write(true).open(&self.path) {
                 // The accept loop sees the connection, reads the wake attempt as
                 // a client, and then observes the flag. Either way it unblocks.
                 Ok(_wake) => break,
                 Err(_) => std::thread::sleep(WAKE_PAUSE),
             }
+        }
+    }
+
+    fn install_handle(&self, handle: HANDLE) {
+        if self.closed.load(Ordering::Acquire)
+            || self
+                .handle
+                .compare_exchange(-1, handle as isize, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            // SAFETY: `handle` came from `create_instance` and was never exposed.
+            unsafe { CloseHandle(handle) };
         }
     }
 
@@ -259,7 +280,7 @@ impl Listener {
         }
         if !self.closed.load(Ordering::Acquire) {
             if let Ok(handle) = create_instance(&self.path, &self.security) {
-                self.handle.store(handle as isize, Ordering::Release);
+                self.install_handle(handle);
             }
         }
     }

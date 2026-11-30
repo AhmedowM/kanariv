@@ -191,6 +191,13 @@ impl Drop for FileLock {
 /// `checkPidAlive`: signal 0 tests existence and permission without delivering.
 #[must_use]
 pub fn pid_alive(pid: u32) -> bool {
-    // SAFETY: signal 0 sends nothing; the return value is the only effect read.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    if pid == 0 {
+        return false;
+    }
+    let Ok(raw) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing; `raw > 0` targets a single process.
+    let rc = unsafe { libc::kill(raw, 0) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }

@@ -593,3 +593,18 @@ fn queue_exists_and_queue_track_at_match_cpp() {
         Err(DbError::NotFound(_))
     ));
 }
+
+#[test]
+fn enqueue_at_index_zero_prepends_into_non_empty_queue() {
+    let store = Store::open_in_memory().unwrap();
+    let a = insert(&store, "C:/a.mp3", "A");
+    let b = insert(&store, "C:/b.mp3", "B");
+    let c = insert(&store, "C:/c.mp3", "C");
+    store.enqueue(1, b, -1).unwrap();
+    store.enqueue(1, c, -1).unwrap();
+    store.enqueue(1, a, 0).unwrap();
+
+    let tracks = store.queue_tracks(1).unwrap();
+    let ids: Vec<i64> = tracks.into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![a, b, c]);
+}

@@ -558,7 +558,10 @@ impl Store {
 
     /// Appends a track, or inserts it at a zero-based index when `index >= 0`.
     pub fn enqueue(&self, qid: i64, track_id: i64, index: i64) -> Result<()> {
-        enqueue_in(&self.conn, normalize_queue_id(qid), track_id, index)
+        let tx = self.conn.unchecked_transaction()?;
+        enqueue_in(&tx, normalize_queue_id(qid), track_id, index)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Enqueues track ids atomically.
@@ -624,8 +627,25 @@ impl Store {
             [qid],
             |row| row.get(0),
         )?;
-        let temp_base =
-            max_position.max(0) + (i64::try_from(ids.len()).unwrap_or(i64::MAX) + 1) * POSITION_GAP;
+        let span = i64::try_from(ids.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .and_then(|n| n.checked_mul(POSITION_GAP))
+            .ok_or_else(|| DbError::invalid_arg("queue move: size overflow"))?;
+        let temp_base = match max_position.max(0).checked_add(span) {
+            Some(base) if base.checked_add(span).is_some() => base,
+            _ => {
+                let min_position: i64 = tx.query_row(
+                    "SELECT COALESCE(MIN(position), 0) FROM queue WHERE queue_id=?",
+                    [qid],
+                    |row| row.get(0),
+                )?;
+                min_position
+                    .min(0)
+                    .checked_sub(span)
+                    .ok_or_else(|| DbError::invalid_arg("queue move: position overflow"))?
+            }
+        };
         assign_queue_positions(&tx, &ids, temp_base)?;
         assign_queue_positions(&tx, &ids, 0)?;
         tx.commit()?;
@@ -1674,10 +1694,12 @@ fn queue_row_ids(conn: &Connection, qid: i64) -> Result<Vec<i64>> {
 fn assign_queue_positions(conn: &Connection, ids: &[i64], base: i64) -> Result<()> {
     let mut stmt = conn.prepare("UPDATE queue SET position=? WHERE id=?")?;
     for (index, id) in ids.iter().enumerate() {
-        stmt.execute(params![
-            base + i64::try_from(index).unwrap_or(i64::MAX) * POSITION_GAP,
-            id
-        ])?;
+        let idx = i64::try_from(index).map_err(|_| DbError::invalid_arg("queue index overflow"))?;
+        let pos = idx
+            .checked_mul(POSITION_GAP)
+            .and_then(|offset| base.checked_add(offset))
+            .ok_or_else(|| DbError::invalid_arg("queue position overflow"))?;
+        stmt.execute(params![pos, id])?;
     }
     Ok(())
 }
@@ -1700,20 +1722,33 @@ fn enqueue_in(conn: &Connection, qid: i64, track_id: i64, index: i64) -> Result<
         if max < 0 {
             0
         } else {
-            max + POSITION_GAP
+            max.checked_add(POSITION_GAP)
+                .ok_or_else(|| DbError::invalid_arg("queue position overflow"))?
         }
     } else {
-        let mut prev = position_at_index(conn, qid, index - 1)?;
+        let mut prev = if index > 0 {
+            position_at_index(conn, qid, index - 1)?
+        } else {
+            None
+        };
         let mut next = position_at_index(conn, qid, index)?;
         if matches!((prev, next), (Some(a), Some(b)) if b - a <= 1) {
             renormalize_queue(conn, qid)?;
-            prev = position_at_index(conn, qid, index - 1)?;
+            prev = if index > 0 {
+                position_at_index(conn, qid, index - 1)?
+            } else {
+                None
+            };
             next = position_at_index(conn, qid, index)?;
         }
         match (prev, next) {
             (Some(prev), Some(next)) => i64::midpoint(prev, next),
-            (Some(prev), None) => prev + POSITION_GAP,
-            (None, Some(next)) => next - POSITION_GAP,
+            (Some(prev), None) => prev
+                .checked_add(POSITION_GAP)
+                .ok_or_else(|| DbError::invalid_arg("queue position overflow"))?,
+            (None, Some(next)) => next
+                .checked_sub(POSITION_GAP)
+                .ok_or_else(|| DbError::invalid_arg("queue position overflow"))?,
             (None, None) => 0,
         }
     };

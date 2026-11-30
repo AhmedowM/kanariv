@@ -116,7 +116,7 @@ pub enum CoreMode {
 /// `AlreadyExists` when another daemon holds the endpoint, `State`/`Io` when the
 /// listener cannot start.
 pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<(), WireError> {
-    acquire_single_instance(&options)?;
+    let instance_lock = acquire_single_instance(&options)?;
     let daemon = Arc::new(Daemon::new(options, store));
     if let Some(parent) = daemon
         .options()
@@ -157,6 +157,7 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     // Everything a racing starter observes must already be released by the time this
     // returns, which is why teardown runs here rather than in a destructor.
     teardown(daemon.options(), daemon.state(), server, &daemon);
+    drop(instance_lock);
     Ok(())
 }
 
@@ -172,8 +173,9 @@ fn generic_path(path: &Path) -> String {
 }
 
 /// `Service::create`'s three gates, in order: the lock is the real one, then a live
-/// pid, then a live endpoint.
-fn acquire_single_instance(options: &Options) -> Result<(), WireError> {
+/// pid, then a live endpoint. Returns the acquired `FileLock` so the caller releases it
+/// cleanly on startup error or daemon teardown.
+fn acquire_single_instance(options: &Options) -> Result<FileLock, WireError> {
     let taken = |reason: &str| {
         WireError::new(
             StatusCode::AlreadyExists,
@@ -181,9 +183,6 @@ fn acquire_single_instance(options: &Options) -> Result<(), WireError> {
         )
     };
     let lock = FileLock::acquire(&options.lock_path).map_err(|_| taken("lock held"))?;
-    // The lock must outlive this function, and nothing else may hold it, so the
-    // only way to keep it is to leak it into the process lifetime.
-    std::mem::forget(lock);
 
     if let Some(pid) = read_pid(&options.pid_path) {
         if pid_alive(pid) {
@@ -204,7 +203,7 @@ fn acquire_single_instance(options: &Options) -> Result<(), WireError> {
     if !options.socket_path.starts_with(r"\\") {
         let _ = fs::remove_file(&options.socket_path);
     }
-    Ok(())
+    Ok(lock)
 }
 
 fn write_pid(path: &Path) -> Result<(), WireError> {
@@ -231,6 +230,7 @@ fn teardown(options: &Options, state: &state::State, mut server: Server, daemon:
     state
         .shutting_down
         .store(true, std::sync::atomic::Ordering::Release);
+    state.changed.notify_all();
     server.shutdown();
     // With a core attached this is the write that persists the engine record; the
     // daemon's own save below is gated on the same question.
@@ -548,5 +548,31 @@ mod tests {
             rolled.contains("\"volume\": 0.4000000059604645,"),
             "the throttled window's write is the previous generation: {rolled}"
         );
+    }
+
+    #[test]
+    fn shutdown_wakes_parked_status_wait_immediately() {
+        let opts = options("wait-shutdown");
+        let daemon = Arc::new(Daemon::new(opts.clone(), None));
+        let waiter = Arc::clone(&daemon);
+        let started = std::time::Instant::now();
+        let handle =
+            std::thread::spawn(move || waiter.dispatch(&Command::StatusWait { timeout_ms: 5_000 }));
+        std::thread::sleep(Duration::from_millis(40));
+        daemon
+            .state()
+            .shutting_down
+            .store(true, std::sync::atomic::Ordering::Release);
+        daemon.state().changed.notify_all();
+        let reply = handle
+            .join()
+            .expect("wait thread finishes")
+            .expect("wait answers cleanly on shutdown");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "StatusWait hung for {:?}",
+            started.elapsed()
+        );
+        assert_eq!(reply["type"], serde_json::json!("Status"));
     }
 }

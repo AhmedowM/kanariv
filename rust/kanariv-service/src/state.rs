@@ -146,6 +146,9 @@ impl State {
             if self.sequence.load(Ordering::Acquire) != seen {
                 return true;
             }
+            if self.shutting_down.load(Ordering::Acquire) {
+                return false;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return false;
