@@ -8,6 +8,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Unified Rust backend build & packaging: `KANARIV_USE_RUST_BACKEND` CMake
+  option (with orthogonal `KANARIV_BUILD_SHARED`), `scripts/configure.py`
+  `--backend {cpp,rust}` and `--linkage {shared,static}` flags with
+  backend/linkage-scoped build directories and `CARGO_BUILD_JOBS`
+  propagation, single `kanariv` cdylib (`kanariv-backend`) + thin
+  `kanariv-launcher` binary, and cross-platform `kanariv-core-bridge`
+  linking (`ca48688`, `1d24173`, `7fb169e`, `de0ca23`, `a5f6e95`).
+- Build provenance in both C++ and Rust: `version [--json]` now reports
+  `backend` (`cpp`/`rust`) and `linkage` (`dynamic`/`static`), backed by
+  `kanariv::version::versionBackend()`, `kanariv::version::versionLinkage()`,
+  and C ABI `kanariv_build_info_json()` (`1d24173`).
+- Full 69/69 CLI and daemon parity in the Rust workspace:
+  - `kanariv-ipc` wire codec updated to all 69 commands and 28 result kinds
+    plus byte-exact result serialization and an IPC server transport
+    isolated behind `kanariv-platform` (owner-only named pipes / 0700 Unix
+    sockets, 32-client cap, 16 MiB frame ceiling, 5 s idle close)
+    (`bc6f774`, `ec42f07`, `1b8cfa9`).
+  - `kanariv-cli` reaches full parity across `config`, `device`, `playlist`,
+    `library`, `tag`, `track`, `history`, `bookmark`, `lyrics`, `queue
+    add|remove|move`, `status --watch`/`--follow` (persistent streaming
+    session), direct-path play (`kanariv PATH... [--save]`), and `kanariv
+    preview` (`369d2d8`, `0840e88`, `97608c5`, `1374833`, `10db605`,
+    `ff013cd`, `23ed816`, `201f64b`, `2037a88`).
+  - `kanariv-service` daemon hosts full command dispatch with `kanariv-db`
+    storage, `.state.json` engine-state sidecar, rotating `kanariv.log`,
+    `kanariv-media` extension gating, and filesystem library reconciliation
+    (`d523573`, `bb5cdc9`, `e20b906`, `f834261`, `b21b78e`, `edaa7c8`,
+    `082091c`, `0d1947a`, `5c18a61`).
+  - `kanariv-core-bridge` (`cxx` FFI) connects the Rust daemon and CLI to
+    the C++ audio/media core (`types`..`engine`) for playback, queue/engine
+    sync, `preview`, device enumeration/test, metadata/fingerprint probing,
+    `library add`/`scan`/`analyze`, and `play files`, with `kanariv-db`
+    promoted as sole SQLite owner behind `CoreHost` via `RustStorage`
+    adapters and live audio core enabled by default (`40ee507`, `f643971`,
+    `8757604`, `a8193df`, `2f971b2`, `65273c0`, `c700d07`, `a574294`,
+    `50303d9`, `dc032b8`, `518e075`, `fe4f32f`, `dc6bf34`).
+- Native Rust `kanariv-tag` crate (`lofty`-backed) for in-place tag editing
+  (rejecting `.wma`/`.asf` rather than dropping unsupported fields) and
+  embedded front cover art extraction for `tag get cover` (`75b2182`,
+  `6f0915a`, `983e67f`).
+- Native Rust `kanariv-media-session` crate wiring OS media controls into
+  the Rust daemon with a bounded LRU artwork cache: Windows SMTC + media
+  hotkeys, target-gated Linux MPRIS2 (`zbus`), and macOS
+  `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter` (`objc2-media-player`)
+  (`0ae86bc`).
+- Phase D release benchmark harness (`scripts/bench/`) comparing C++ and
+  Rust binaries across artifact closure size, cold start, daemon readiness,
+  command latency tails, batch throughput, working set, search, and tag
+  writes (`a73e8eb`, `0f9f2f4`).
 - Lyrics ingest/display (`lyrics set|get|remove`): per-track LRC/plain-text
   lyrics stored in the `lyrics` table, exposed via IPC (`LyricsGet`/`LyricsSet`/
   `LyricsRemove`) and CLI (`kanariv lyrics set <text>`, `lyrics get`, `lyrics
@@ -29,6 +78,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   audio callback (ReplayGain uses it), so the two never overwrite each other.
 
 ### Changed
+- `Engine` now drives the shared `player::Pipeline` (`EngineSource`) instead
+  of maintaining a duplicate ring, sink, decode thread, and clock;
+  `Pipeline`/`Source` are exported for split-DLL builds and
+  `Engine::shutdown()` is idempotent so destructor teardown cannot overwrite
+  the saved resume position (`51176ff`).
+- Rust daemon startup defers `CoreHost::attach` to a background warmup
+  thread behind a `Condvar` barrier after starting the IPC listener and PID
+  file, cutting daemon readiness latency (`1e0a9a0`).
+- Rust workspace performance and architecture hardening: optimized SQLite
+  open/queries, removed N+1 loops, reduced lock contention, stripped release
+  symbols, aligned workspace dependencies/MSRV, introduced `StoreGuard` and
+  typed errors, and deduplicated shared helpers (`20f64d6`, `f0dd188`).
 - **BREAKING** `PlayerOptions` no longer carries `sampleRate`/`channels`: they
   were never honoured (the decoder's rate and layout configure the device).
 - One playback-state vocabulary: `player::State` is now an alias for
@@ -46,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state at defaults instead of importing the retired row.
 
 ### Removed
+- Experimental raw C ABI pilot `kanariv-db-ffi`, its CMake option
+  `KANARIV_ENABLE_RUST_DB_FFI`, and `test_rust_db_ffi` — superseded by the
+  `cxx`-based `kanariv-core-bridge` (`08f807b`).
 - The shared-memory status channel (`ShmStatusReader`/`ShmStatusWriter`,
   `AtomicShmStatus`, the daemon-side writer and the per-endpoint segment).
   No shipped client read it; clients use `StatusReq` for a snapshot and
@@ -61,6 +125,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   history adapter now lives in the tests' support headers.
 
 ### Fixed
+- Crossfade preloading checks the incoming track's sample rate and channel
+  count before committing; on a layout mismatch, the overlap is refused and
+  playback falls back to a normal track advance so the audio graph reopens
+  at the incoming format (`a5b35e3`).
+- `ipc::LibraryList` now serializes and parses `sort` and `order` on the
+  wire (tolerating older clients that omit them), fixing `library list
+  --sort`/`--order` previously returning rows in ID order (`b5e89c7`).
+- `library maintenance prune` now deletes missing-file rows by default in
+  both C++ and Rust CLIs instead of forcing `dryRun = true`; `--dry-run`
+  previews without deleting (`520589b`, `1cff5c9`).
+- Replaced the engine's unfair `std::timed_mutex` queue lock with a fair
+  `QueueLock` so rapid seek loops cannot starve control calls into `Busy`
+  timeouts, and batched seek sidecar writes into the 1 s checkpoint window
+  (`0096beb`).
+- Rust backend correctness, safety, and build fixes: aligned `kanariv-db`
+  DDL and unix-millisecond timestamps with the v10 C++ schema (`1e44b11`),
+  defaulted `SourceRef::available` to `true` (`8599b2c`), fixed queue
+  index-0 handling, daemon shutdown hang, `FileLock` handle leak, vanished
+  named-pipe client recycling, FFI/cover-art bounds, atomic config writes,
+  and UTF-8 truncation (`cc4987a`, `e6318b4`, `2235e09`), relinked
+  `kanariv-core-bridge` when C++ archives rebuild (`555f399`), and renamed
+  `tests/core.rs` to `tests/core_bridge.rs` to avoid shadowing Rust's `core`
+  crate (`de0ca23`).
+- `scripts/soak_daemon.py` no longer hangs on Windows daemon restart due to
+  inherited stdout/stderr pipe handles (`3df4648`).
 - `Player::position()` advances at the decoded sample rate rather than the
   ignored `PlayerOptions::sampleRate`, so 44.1 kHz files no longer drift
   against a 48 kHz default.
