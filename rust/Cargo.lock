@@ -592,6 +592,7 @@ dependencies = [
  "chrono",
  "clap",
  "ctrlc",
+ "kanariv-core-bridge",
  "kanariv-db",
  "kanariv-ipc",
  "kanariv-media",
