@@ -54,13 +54,16 @@ pub const WRITABLE: [&str; 13] = [
 ];
 
 /// Why a write did not happen, with the status code the daemon should answer with.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A container this writer refuses. The daemon's text names the extension or the whole path.
+    #[error("{0}")]
     Unsupported(String),
     /// The file could not be parsed as audio with a writable tag (`Io` on the wire).
+    #[error("{0}")]
     Unreadable(String),
     /// The tag was built but the file could not be rewritten (`Io` on the wire).
+    #[error("{0}")]
     SaveFailed(String),
 }
 
@@ -68,11 +71,7 @@ impl Error {
     /// The message the daemon puts on the wire.
     #[must_use]
     pub fn message(&self) -> String {
-        match self {
-            Self::Unsupported(text) | Self::Unreadable(text) | Self::SaveFailed(text) => {
-                text.clone()
-            }
-        }
+        self.to_string()
     }
 }
 

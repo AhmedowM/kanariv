@@ -77,14 +77,29 @@ const WRITE_CHUNK: usize = 4096;
 pub struct Deadline {
     at: Instant,
     stop: Arc<AtomicBool>,
+    stop_grace: Duration,
+    stopped_at: std::sync::OnceLock<Instant>,
 }
 
 impl Deadline {
     #[must_use]
     pub fn after(timeout: Duration, stop: &Arc<AtomicBool>) -> Self {
+        Self::after_with_grace(timeout, stop, Duration::ZERO)
+    }
+
+    /// Creates a deadline that grants `stop_grace` after `stop` becomes true before
+    /// interrupting an in-flight transfer (so final replies can flush).
+    #[must_use]
+    pub fn after_with_grace(
+        timeout: Duration,
+        stop: &Arc<AtomicBool>,
+        stop_grace: Duration,
+    ) -> Self {
         Self {
             at: Instant::now() + timeout,
             stop: Arc::clone(stop),
+            stop_grace,
+            stopped_at: std::sync::OnceLock::new(),
         }
     }
 
@@ -94,6 +109,8 @@ impl Deadline {
         Self {
             at,
             stop: Arc::clone(stop),
+            stop_grace: Duration::ZERO,
+            stopped_at: std::sync::OnceLock::new(),
         }
     }
 
@@ -102,7 +119,14 @@ impl Deadline {
     }
 
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        if !self.stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        if self.stop_grace.is_zero() {
+            return true;
+        }
+        let first = *self.stopped_at.get_or_init(Instant::now);
+        first.elapsed() >= self.stop_grace
     }
 
     /// The error for a transfer that the budget ended: `TimedOut`, `Interrupted`

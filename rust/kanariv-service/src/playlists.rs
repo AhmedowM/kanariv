@@ -47,8 +47,7 @@ fn playlist_create(daemon: &Daemon, name: &str, smart_query: &str) -> Dispatch {
             "playlist create: missing name",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let kind = i32::from(!smart_query.is_empty());
     let id = store
         .create_playlist(name, kind, smart_query)
@@ -61,8 +60,7 @@ fn playlist_create(daemon: &Daemon, name: &str, smart_query: &str) -> Dispatch {
 
 /// `PlaylistAdd`: both rows have to exist, and a playlist holds a track at most once.
 fn playlist_add(daemon: &Daemon, pid: i64, track_id: i64) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.get_playlist(pid).map_err(missing)?;
     store.get_track(track_id).map_err(missing)?;
     if store.playlist_has_track(pid, track_id).map_err(missing)? {
@@ -79,8 +77,7 @@ fn playlist_add(daemon: &Daemon, pid: i64, track_id: i64) -> Dispatch {
 
 /// `PlaylistDelete`.
 fn playlist_delete(daemon: &Daemon, pid: i64) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.delete_playlist(pid).map_err(missing)?;
     reply(&kanariv_ipc::Reply::Empty)
 }
@@ -93,8 +90,7 @@ fn playlist_rename(daemon: &Daemon, pid: i64, new_name: &str) -> Dispatch {
             "empty playlist name",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.rename_playlist(pid, new_name).map_err(missing)?;
     reply(&kanariv_ipc::Reply::Empty)
 }
@@ -108,8 +104,7 @@ fn playlist_save(daemon: &Daemon, name: &str, queue_id: Option<i64>) -> Dispatch
             "empty playlist name",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let pid = store.create_playlist(name, 0, "").map_err(db_error)?;
     let qid = queue_id.unwrap_or(1);
     let items = store.list_queue_items(qid).map_err(missing)?;
@@ -128,8 +123,7 @@ fn playlist_save(daemon: &Daemon, name: &str, queue_id: Option<i64>) -> Dispatch
 /// `PlaylistExport`: the daemon supplies the rows and echoes the requested format; the CLI writes
 /// the file, which is why the command's `path` never reaches this side.
 fn playlist_export(daemon: &Daemon, pid: i64, format: &str) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store.playlist_tracks(pid).map_err(missing)?;
     reply(&kanariv_ipc::Reply::PlaylistData {
         tracks: wire::tracks(&rows),
@@ -141,8 +135,7 @@ fn playlist_export(daemon: &Daemon, pid: i64, format: &str) -> Dispatch {
 /// `playlist: <name>` queue otherwise -- and report the queue id with the status.
 fn playlist_load(daemon: &Daemon, pid: i64, play: bool, replace: bool) -> Dispatch {
     let qid = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         let rows = store.playlist_tracks(pid).map_err(missing)?;
         let playlist = store.get_playlist(pid).map_err(missing)?;
         // The switch and the start belong to the engine. Refusing once the playlist has
@@ -162,8 +155,8 @@ fn playlist_load(daemon: &Daemon, pid: i64, play: bool, replace: bool) -> Dispat
                 .map_err(missing)?
         };
         let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
-        crate::queues::enqueue_in_chunks(store, qid, &ids).map_err(missing)?;
-        note_enqueued(daemon, store, qid, ids.len());
+        crate::queues::enqueue_in_chunks(&store, qid, &ids).map_err(missing)?;
+        note_enqueued(daemon, &store, qid, ids.len());
         qid
     };
     // The engine half of `--play`, in the C++'s order and with its unclassified status:
@@ -202,14 +195,13 @@ fn playlist_import(daemon: &Daemon, path: &str, name: Option<&str>) -> Dispatch 
         playlist_lines(&body, &extension)
     };
 
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let mut seen: HashSet<i64> = HashSet::new();
     let mut ids: Vec<i64> = Vec::new();
     let mut skipped = 0_u64;
     let mut duplicates = 0_u64;
     for entry in &entries {
-        let Some(row) = find_track(store, entry) else {
+        let Some(row) = find_track(&store, entry) else {
             skipped += 1;
             continue;
         };
@@ -284,35 +276,21 @@ fn json_entries(body: &str) -> Result<Vec<String>, WireError> {
         .collect())
 }
 
+use crate::util::trim_ascii;
+
 /// `findByPath`, then the same query with its separators swapped -- stored rows mix native and
 /// generic spellings depending on which command added them.
 fn find_track(store: &Store, query: &str) -> Option<kanariv_db::TrackRow> {
     if let Ok(row) = store.find_by_path(query) {
         return Some(row);
     }
-    let (from, to): (&str, &str) = if cfg!(windows) {
-        ("/", "\\")
-    } else {
-        ("\\", "/")
-    };
-    if query.contains(from) {
-        if let Ok(row) = store.find_by_path(&query.replace(from, to)) {
-            return Some(row);
-        }
-    }
-    None
+    crate::util::separators(query).and_then(|swapped| store.find_by_path(&swapped).ok())
 }
 
 /// `pathToUtf8(path.stem())`, the name an import uses when the client did not give one.
 fn file_stem(file: &std::path::Path) -> String {
     file.file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
-}
-
-/// The C++'s `find_first_not_of(" \t\r\n")`/`find_last_not_of` pair.
-fn trim_ascii(text: &str) -> &str {
-    let is_space = |c: char| c == ' ' || c == '\t' || c == '\r' || c == '\n';
-    text.trim_matches(is_space)
 }
 
 #[cfg(test)]

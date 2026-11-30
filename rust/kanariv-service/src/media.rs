@@ -53,8 +53,7 @@ fn library_scan(daemon: &Daemon, path: Option<&str>, full_hash: bool) -> Dispatc
         parent.join("music")
     };
     let library = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.list_libraries().ok().and_then(|libraries| {
             libraries
                 .into_iter()
@@ -82,8 +81,7 @@ fn configured_scan(
         mode_name(full_hash)
     ));
     let before = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.count_tracks().unwrap_or(0)
     };
     let mut totals = kanariv_db::ScanTotals::default();
@@ -118,8 +116,7 @@ fn configured_scan(
     }
     totals.failed += files.skipped;
     let after = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.count_tracks().unwrap_or(before)
     };
     daemon.log().info(&format!(
@@ -127,8 +124,7 @@ fn configured_scan(
         totals.scanned, totals.added, totals.updated, totals.failed
     ));
     {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         if let Err(error) = store.touch_library(library.id) {
             daemon
                 .log()
@@ -156,8 +152,7 @@ fn direct_scan(daemon: &Daemon, root: &Path, full_hash: bool) -> Dispatch {
         if pending.is_empty() {
             return Ok(());
         }
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store
             .transaction(|| {
                 for (generic, row) in pending.drain(..) {
@@ -203,8 +198,7 @@ fn persist_batch(
     library_id: i64,
     batch: &[kanariv_db::TrackRow],
 ) -> Result<kanariv_db::ScanTotals, WireError> {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.apply_scan_batch(batch, library_id).map_err(db_error)
 }
 
@@ -412,9 +406,8 @@ fn add_file(daemon: &Daemon, generic_path: &str) -> Result<(), WireError> {
             format!("unsupported file type: {generic_path}"),
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
-    ensure_track(daemon, store, generic_path).map(|_| ())
+    let store = daemon.store()?;
+    ensure_track(daemon, &store, generic_path).map(|_| ())
 }
 
 /// `ensureLibraryTrack`: measure the file, read its tags, insert the row, and hand back what
@@ -505,16 +498,7 @@ fn collect(dir: &Path, recursive: bool, depth: usize, files: &mut Vec<PathBuf>) 
     }
 }
 
-/// The stored spelling: `pathToUtf8` is `generic_u8string`, so a row is recorded with forward
-/// slashes even on Windows, where `read_dir` yields backslashes and a client may pass either.
-pub(crate) fn generic_of(path: &Path) -> String {
-    let rendered = path.to_string_lossy();
-    if cfg!(windows) {
-        rendered.replace('\\', "/")
-    } else {
-        rendered.into_owned()
-    }
-}
+pub(crate) use crate::util::generic_path as generic_of;
 
 fn invalid(message: impl Into<String>) -> WireError {
     WireError::new(StatusCode::InvalidArg, message)
@@ -535,8 +519,7 @@ fn library_analyze(daemon: &Daemon, library_id: Option<i64>, reanalyze: bool) ->
     }
     let filter = library_id.filter(|&id| id != 0);
     let listed = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.list_tracks(filter).map_err(db_error)?
     };
 
@@ -592,8 +575,7 @@ fn library_analyze(daemon: &Daemon, library_id: Option<i64>, reanalyze: bool) ->
             0.0
         };
 
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store
             .transaction(|| {
                 for (track, track_gain_db) in measured {

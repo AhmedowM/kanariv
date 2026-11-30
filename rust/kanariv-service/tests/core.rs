@@ -1656,7 +1656,7 @@ fn library_analyze_measures_album_groups_skips_analyzed_and_reanalyzes() {
         row_a.replay_gain_album.to_bits(),
         row_b.replay_gain_album.to_bits()
     );
-    let avg = 0.5 * (row_a.replay_gain_track + row_b.replay_gain_track);
+    let avg = f64::midpoint(row_a.replay_gain_track, row_b.replay_gain_track);
     assert!(
         (row_a.replay_gain_album - avg).abs() > 0.1,
         "album gain must integrate blocks, not average track gains: album={} avg={avg}",

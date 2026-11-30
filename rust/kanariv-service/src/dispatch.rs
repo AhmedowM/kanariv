@@ -18,6 +18,7 @@
 //! storage-less branch stays reachable because the C++ one is: an embedded host can
 //! build a `Daemon` without one, and then the library commands answer `S4`.
 
+use std::ops::Deref;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -38,6 +39,19 @@ pub(crate) fn reply(value: &kanariv_ipc::Reply) -> Dispatch {
 }
 
 use kanariv_ipc::serialize::result as serialize_reply;
+
+/// Guard around an attached `Store` (guarantees `Some(Store)` on construction).
+pub(crate) struct StoreGuard<'a>(MutexGuard<'a, Option<Store>>);
+
+impl Deref for StoreGuard<'_> {
+    type Target = Store;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+            .as_ref()
+            .expect("StoreGuard constructed only when store is Some")
+    }
+}
 
 /// The daemon: resolved paths, the transport state every reply is built from, and
 /// the library it reads.
@@ -236,8 +250,7 @@ impl Daemon {
             return Err(unsupported_engine());
         }
         let bookmark = {
-            let guard = self.store()?;
-            let store = guard.as_ref().expect("store() rejects an absent database");
+            let store = self.store()?;
             store.bookmark_get(id).map_err(crate::reads::missing)?
         };
         answered(self.core.play_track(bookmark.track_id))?;
@@ -448,7 +461,7 @@ impl Daemon {
     }
 
     /// The attached store, or the C++'s storage-less `S4` answer.
-    pub(crate) fn store(&self) -> Result<MutexGuard<'_, Option<Store>>, WireError> {
+    pub(crate) fn store(&self) -> Result<StoreGuard<'_>, WireError> {
         let guard = self
             .store
             .lock()
@@ -459,7 +472,7 @@ impl Daemon {
                 "database unavailable: command requires a database",
             ));
         }
-        Ok(guard)
+        Ok(StoreGuard(guard))
     }
 
     /// `buildStatus`, with the transition word the producing command attaches.

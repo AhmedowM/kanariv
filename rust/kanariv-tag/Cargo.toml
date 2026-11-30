@@ -6,7 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-lofty = "0.22.2"
+lofty.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

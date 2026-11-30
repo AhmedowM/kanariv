@@ -38,6 +38,7 @@ mod queues;
 mod reads;
 pub mod state;
 mod tags;
+mod util;
 pub mod wire;
 mod writes;
 
@@ -144,7 +145,7 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
         "daemon started version={} pid={} db={} socket={}",
         daemon.options().version,
         std::process::id(),
-        generic_path(&daemon.options().db_path),
+        util::generic_path(&daemon.options().db_path),
         daemon.options().socket_path
     ));
 
@@ -171,17 +172,6 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     teardown(daemon.options(), daemon.state(), server, &daemon);
     drop(instance_lock);
     Ok(())
-}
-
-/// `std::filesystem::path::generic_string`: the C++ log line carries the forward-slashed
-/// db path, not the native one.
-fn generic_path(path: &Path) -> String {
-    let rendered = path.to_string_lossy().into_owned();
-    if cfg!(windows) {
-        rendered.replace('\\', "/")
-    } else {
-        rendered
-    }
 }
 
 /// `Service::create`'s three gates, in order: the lock is the real one, then a live
@@ -272,6 +262,7 @@ fn io_wire(what: &str, err: impl std::fmt::Display) -> WireError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::generic_path;
     use kanariv_ipc::{parse_reply, Command, Dispatch, Reply, Service};
 
     fn options(tag: &str) -> Options {

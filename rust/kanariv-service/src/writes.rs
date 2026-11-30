@@ -50,8 +50,7 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
 
 /// `HistoryClear` -> `IHistoryStore::clearHistory`.
 fn history_clear(daemon: &Daemon) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.history_clear().map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Empty)
 }
@@ -67,8 +66,7 @@ fn bookmark_add(daemon: &Daemon, position_ms: i64, note: &str, track_id: Option<
     }
     let playback = daemon.state().snapshot();
     let track = current_track(&playback, track_id)?;
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.get_track(track).map_err(missing)?;
     store
         .bookmark_add(track, position_ms, note)
@@ -78,8 +76,7 @@ fn bookmark_add(daemon: &Daemon, position_ms: i64, note: &str, track_id: Option<
 
 /// `BookmarkRemove`: no track resolution, and an unknown id is the db layer's `NotFound`.
 fn bookmark_remove(daemon: &Daemon, id: i64) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.bookmark_remove(id).map_err(missing)?;
     reply(&kanariv_ipc::Reply::Empty)
 }
@@ -97,8 +94,7 @@ fn lyrics_set(
     }
     let playback = daemon.state().snapshot();
     let track = current_track(&playback, track_id)?;
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.get_track(track).map_err(missing)?;
     store
         .lyrics_set(track, lrc_text, is_synced, source)
@@ -110,8 +106,7 @@ fn lyrics_set(
 fn lyrics_remove(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     let playback = daemon.state().snapshot();
     let track = current_track(&playback, track_id)?;
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.lyrics_remove(track).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Empty)
 }
@@ -129,8 +124,7 @@ fn library_maintenance(daemon: &Daemon, action: &str, dry_run: bool, library_id:
             ),
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     // Both errors the pass raises carry their own text in the C++ -- "invalid library id" and
     // "library not found" -- so they forward whole rather than through `missing`.
     if action == "report" {
@@ -171,8 +165,7 @@ fn track_rate(daemon: &Daemon, track_id: i64, rating: i32) -> Dispatch {
             "track rate: rating must be 0..5",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     if store.get_track(track_id).is_err() {
         return Err(WireError::new(
             StatusCode::NotFound,
@@ -193,8 +186,7 @@ fn library_remove(daemon: &Daemon, query: &str) -> Dispatch {
         ));
     }
     let trimmed = trim_ascii(query);
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     if let Some(id) = parse_id(trimmed) {
         if id != 0 {
             match store.delete_track(id) {
@@ -226,34 +218,7 @@ fn library_remove(daemon: &Daemon, query: &str) -> Dispatch {
     ))
 }
 
-/// The C++'s in-place separator swap: `/` to `\` on Windows, `\` to `/` elsewhere. `None` when
-/// nothing would change, because then the lookup was already tried.
-fn separators(path: &str) -> Option<String> {
-    let (from, to): (&str, &str) = if cfg!(windows) {
-        ("/", "\\")
-    } else {
-        ("\\", "/")
-    };
-    if path.contains(from) {
-        Some(path.replace(from, to))
-    } else {
-        None
-    }
-}
-
-/// `utils::parseId`: digits only.
-fn parse_id(text: &str) -> Option<i64> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<i64>().ok()
-}
-
-/// `detail::trimAscii` from `dispatch_queue.cpp`, which the library handler repeats inline.
-fn trim_ascii(text: &str) -> &str {
-    let is_space = |c: char| c == ' ' || c == '\t' || c == '\n' || c == '\r';
-    text.trim_matches(is_space)
-}
+use crate::util::{parse_id, separators, trim_ascii};
 
 #[cfg(test)]
 mod tests {

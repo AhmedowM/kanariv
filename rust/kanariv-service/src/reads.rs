@@ -94,8 +94,7 @@ pub(crate) fn queue_list(daemon: &Daemon, order: &str) -> Dispatch {
             "queue list: invalid order (added|playback)",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let playback = daemon.state().snapshot();
     // Validation first: a queue that does not exist is the error the client hears.
     store.get_queue(playback.queue_id).map_err(missing)?;
@@ -118,8 +117,7 @@ pub(crate) fn queue_list(daemon: &Daemon, order: &str) -> Dispatch {
 
 /// `QueueQueues`: every queue with its count, active flag and temp flag.
 pub(crate) fn queue_queues(daemon: &Daemon) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let playback = daemon.state().snapshot();
     let entries = store
         .list_queues_with_counts()
@@ -192,16 +190,14 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &kanariv_ipc::Command) -> Dispa
 
 /// `LibraryList`: the `TrackFilter` the command carries.
 pub(crate) fn library_list(daemon: &Daemon, filter: &TrackFilter) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store.query_tracks(filter).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Tracks(wire::tracks(&rows)))
 }
 
 /// `LibrarySearch`: FTS, prefix, then LIKE -- and no match is still a success.
 pub(crate) fn library_search(daemon: &Daemon, query: &str, limit: i32) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store
         .search_tracks(query, i64::from(limit))
         .map_err(db_error)?;
@@ -219,8 +215,7 @@ pub(crate) fn library_stats(
     top_genres: Option<i32>,
     top_artists: Option<i32>,
 ) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let report = store
         .library_stats(top_tracks, top_albums, top_genres, top_artists)
         .map_err(db_error)?;
@@ -244,8 +239,7 @@ fn into_stats(report: &LibraryReport) -> kanariv_ipc::model::LibraryStats {
 
 /// `PlaylistList`.
 pub(crate) fn playlist_list(daemon: &Daemon) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store.list_playlists().map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Playlists(
         rows.iter().map(wire::playlist).collect(),
@@ -258,8 +252,7 @@ pub(crate) fn playlist_tracks(daemon: &Daemon, pid: i64) -> Dispatch {
     if pid == 0 {
         return Err(WireError::new(StatusCode::InvalidArg, String::new()));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.get_playlist(pid).map_err(missing)?;
     let rows = store.playlist_tracks(pid).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::PlaylistData {
@@ -270,8 +263,7 @@ pub(crate) fn playlist_tracks(daemon: &Daemon, pid: i64) -> Dispatch {
 
 /// `HistoryList`: `value_or(50)`, and a non-positive limit means the default.
 pub(crate) fn history_list(daemon: &Daemon, limit: Option<i32>) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store
         .history_list(i64::from(limit.filter(|n| *n > 0).unwrap_or(50)))
         .map_err(db_error)?;
@@ -284,8 +276,7 @@ pub(crate) fn history_list(daemon: &Daemon, limit: Option<i32>) -> Dispatch {
 pub(crate) fn bookmark_list(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     let playback = daemon.state().snapshot();
     let track = current_track(&playback, track_id)?;
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let rows = store.list_bookmarks(track).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Bookmarks(
         rows.iter().map(wire::bookmark).collect(),
@@ -296,8 +287,7 @@ pub(crate) fn bookmark_list(daemon: &Daemon, track_id: Option<i64>) -> Dispatch 
 pub(crate) fn lyrics_get(daemon: &Daemon, track_id: Option<i64>) -> Dispatch {
     let playback = daemon.state().snapshot();
     let track = current_track(&playback, track_id)?;
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let row = store.lyrics_get(track).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Lyrics(wire::lyrics(&row)))
 }
@@ -313,8 +303,7 @@ pub(crate) fn tag_get(
     cover: bool,
 ) -> Dispatch {
     let row = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         let track = match (id, path) {
             (Some(id), _) => id,
             (None, Some(path)) => store
@@ -430,8 +419,7 @@ pub(crate) fn info(daemon: &Daemon) -> Dispatch {
             "no track currently playing",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let row: TrackRow = store
         .get_track(playback.track_id)
         .map_err(|err| track_missing(err, playback.track_id))?;

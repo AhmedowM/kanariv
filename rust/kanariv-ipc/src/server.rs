@@ -231,7 +231,8 @@ fn serve(mut stream: Stream, config: Config, service: &Arc<dyn Service>, stop: &
         let Ok(framed) = frame::encode(&reply) else {
             return;
         };
-        let write_budget = Deadline::after(config.reply_timeout, stop);
+        let write_budget =
+            Deadline::after_with_grace(config.reply_timeout, stop, Duration::from_millis(100));
         if write_all_until(&mut stream, &framed, &write_budget).is_err() {
             return;
         }

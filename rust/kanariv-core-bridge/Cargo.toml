@@ -2,18 +2,18 @@
 name = "kanariv-core-bridge"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.89"
+rust-version.workspace = true
 publish.workspace = true
 description = "cxx control plane between the Rust daemon and the C++ audio core (plan 15.1, Phase C8 spike)"
 
 [dependencies]
 # cxx and cxx-build must stay on the same version: the generated C++ glue and
 # the runtime are only compatible pair-for-pair (§15.1 pins the bridge).
-cxx = "=1.0.205"
+cxx.workspace = true
 kanariv-db = { path = "../kanariv-db" }
 
 [build-dependencies]
-cxx-build = "=1.0.205"
+cxx-build.workspace = true
 
 [dev-dependencies]
 # The tag tests rewrite a file with the Rust writer, then ask the core what it became, which

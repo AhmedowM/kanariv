@@ -74,7 +74,7 @@ impl PipeSecurity {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl.as_ptr(),
                 SDDL_REVISION_1,
-                &mut descriptor,
+                &raw mut descriptor,
                 std::ptr::null_mut(),
             )
         };
@@ -334,7 +334,7 @@ impl Stream {
         let ok = unsafe {
             SetNamedPipeHandleState(
                 self.file.as_raw_handle() as HANDLE,
-                &mode,
+                &raw const mode,
                 std::ptr::null(),
                 std::ptr::null(),
             )
@@ -361,7 +361,7 @@ impl Stream {
                 std::ptr::null_mut(),
                 0,
                 std::ptr::null_mut(),
-                &mut available,
+                &raw mut available,
                 std::ptr::null_mut(),
             )
         };

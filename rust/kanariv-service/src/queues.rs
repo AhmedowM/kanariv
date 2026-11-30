@@ -94,12 +94,11 @@ fn play_files(daemon: &Daemon, paths: &[String], save: bool) -> Dispatch {
     }
 
     let qid = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         let mut ids = Vec::with_capacity(paths.len());
         for raw in paths {
             let generic = crate::media::generic_of(std::path::Path::new(raw));
-            let row = crate::media::ensure_track(daemon, store, &generic)?;
+            let row = crate::media::ensure_track(daemon, &store, &generic)?;
             ids.push(row.id);
         }
         let first = std::path::Path::new(&paths[0])
@@ -112,8 +111,8 @@ fn play_files(daemon: &Daemon, paths: &[String], save: bool) -> Dispatch {
         if !save {
             store.set_queue_temp(qid, true).map_err(db_error)?;
         }
-        enqueue_in_chunks(store, qid, &ids).map_err(db_error)?;
-        note_enqueued(daemon, store, qid, ids.len());
+        enqueue_in_chunks(&store, qid, &ids).map_err(db_error)?;
+        note_enqueued(daemon, &store, qid, ids.len());
         qid
     };
 
@@ -142,8 +141,7 @@ fn queue_create(daemon: &Daemon, name: &str) -> Dispatch {
             "queue create: missing name",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     // `createQueue(name)` takes library 1 by default; the command names no library.
     let id = store.create_queue(name, 1).map_err(db_error)?;
     let repeat = daemon.options().repeat_default;
@@ -167,8 +165,7 @@ fn queue_delete(daemon: &Daemon, qid: i64) -> Dispatch {
             "cannot delete the active queue",
         ));
     }
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     store.get_queue(qid).map_err(missing)?;
     store.delete_queue(qid).map_err(db_error)?;
     reply(&kanariv_ipc::Reply::Empty)
@@ -187,8 +184,7 @@ fn queue_switch(daemon: &Daemon, requested: i64) -> Dispatch {
     // store lock is not reentrant -- exactly as the C++ releases `queueMutex_` before
     // `buildStatus` takes `dbMutex_`.
     {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         let target = store.get_queue(qid).map_err(|err| match err {
             // The db layer's NotFound carries no wire message, so the handler supplies this
             // one. It names the id the client sent, not the normalized queue.
@@ -228,7 +224,7 @@ fn queue_switch(daemon: &Daemon, requested: i64) -> Dispatch {
         };
         let after = daemon.state().snapshot();
         if changed {
-            if let Err(err) = daemon.save_engine_state(store, &after, frozen_position_ms(&after)) {
+            if let Err(err) = daemon.save_engine_state(&store, &after, frozen_position_ms(&after)) {
                 let mut playback = daemon
                     .state()
                     .playback
@@ -250,12 +246,11 @@ fn queue_switch(daemon: &Daemon, requested: i64) -> Dispatch {
 /// outcome -- an unresolvable query is a command-level error, where the batch form reports it
 /// per item because one bad entry must not hide the others.
 fn queue_add(daemon: &Daemon, query: &str, search: bool) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
-    let resolved = resolve_add_query(daemon, store, query, search)?;
-    let mut have = queued_ids(store, qid);
+    let resolved = resolve_add_query(daemon, &store, query, search)?;
+    let mut have = queued_ids(&store, qid);
     let mut fresh: Vec<i64> = Vec::new();
     let mut items = Vec::with_capacity(resolved.len());
     for row in &resolved {
@@ -271,9 +266,9 @@ fn queue_add(daemon: &Daemon, query: &str, search: bool) -> Dispatch {
         });
     }
     if !fresh.is_empty() {
-        enqueue_in_chunks(store, qid, &fresh).map_err(db_error)?;
+        enqueue_in_chunks(&store, qid, &fresh).map_err(db_error)?;
         let count = fresh.len();
-        note_enqueued(daemon, store, qid, count);
+        note_enqueued(daemon, &store, qid, count);
         daemon.state().note_changed();
     }
     reply(&kanariv_ipc::Reply::QueueAddReport { items })
@@ -282,15 +277,14 @@ fn queue_add(daemon: &Daemon, query: &str, search: bool) -> Dispatch {
 /// `QueueAddBatch`: per-query outcomes, and the K5 re-read -- chunks committed before a failure
 /// stay in the queue, so each item reports what actually landed.
 fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
-    let mut have = queued_ids(store, qid);
+    let mut have = queued_ids(&store, qid);
     let mut fresh: Vec<i64> = Vec::new();
     let mut items: Vec<QueueAddItem> = Vec::new();
     for query in queries {
-        let resolved = match resolve_add_query(daemon, store, query, search) {
+        let resolved = match resolve_add_query(daemon, &store, query, search) {
             Ok(rows) => rows,
             Err(err) => {
                 items.push(QueueAddItem {
@@ -322,7 +316,7 @@ fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatc
         }
     }
     if !fresh.is_empty() {
-        let enqueued = enqueue_in_chunks(store, qid, &fresh);
+        let enqueued = enqueue_in_chunks(&store, qid, &fresh);
         let landed = match enqueued {
             Ok(()) => fresh.len(),
             Err(err) => {
@@ -351,7 +345,7 @@ fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatc
                 landed_count
             }
         };
-        note_enqueued(daemon, store, qid, landed);
+        note_enqueued(daemon, &store, qid, landed);
         daemon.state().note_changed();
     }
     reply(&kanariv_ipc::Reply::QueueAddReport { items })
@@ -359,8 +353,7 @@ fn queue_add_batch(daemon: &Daemon, queries: &[String], search: bool) -> Dispatc
 
 /// `QueueRemove`: one `#pos:`/`#id:` selector, and the queue as it is afterwards.
 fn queue_remove(daemon: &Daemon, id_or_index: &str) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
     let selector = parse_selector(id_or_index).map_err(|message| {
@@ -385,8 +378,7 @@ fn queue_remove(daemon: &Daemon, id_or_index: &str) -> Dispatch {
 /// `QueueRemoveBatch`: selectors apply in request order against the queue the previous one
 /// left, so positions shift between entries.
 fn queue_remove_batch(daemon: &Daemon, selectors: &[String]) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
     let mut rows = store.queue_tracks(qid).map_err(db_error)?;
@@ -447,12 +439,11 @@ fn queue_remove_batch(daemon: &Daemon, selectors: &[String]) -> Dispatch {
 /// translation is what keeps `--order playback` answering the sequence the user was already
 /// hearing -- a move reorders the listing, not the play order.
 fn queue_move(daemon: &Daemon, from: usize, to: usize) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
     store.queue_move(qid, from, to).map_err(db_error)?;
-    note_queue_moved(daemon, store, qid, from, to);
+    note_queue_moved(daemon, &store, qid, from, to);
     let rows = store.queue_tracks(qid).map_err(db_error)?;
     daemon.state().note_changed();
     reply(&kanariv_ipc::Reply::QueueTracks(wire::tracks(&rows)))
@@ -461,8 +452,7 @@ fn queue_move(daemon: &Daemon, from: usize, to: usize) -> Dispatch {
 /// `QueueClear`: the queue empties. `clearStopsPlayback` would also stop the transport with it,
 /// which today means nothing -- see the note in the body.
 fn queue_clear(daemon: &Daemon) -> Dispatch {
-    let guard = daemon.store()?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store()?;
     let qid = daemon.state().snapshot().queue_id;
     store.get_queue(qid).map_err(missing)?;
     store.clear_queue(qid).map_err(db_error)?;
@@ -492,9 +482,8 @@ fn queue_shuffle(daemon: &Daemon, on: Option<bool>) -> Dispatch {
         daemon.engine_toggle_shuffle()?;
     }
     {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
-        set_shuffle(daemon, store, want)?;
+        let store = daemon.store()?;
+        set_shuffle(daemon, &store, want)?;
     }
     daemon.state().note_changed();
     daemon.status("")
@@ -558,9 +547,8 @@ fn queue_repeat(daemon: &Daemon, mode: Option<RepeatMode>) -> Dispatch {
         // Same shape as shuffle: the C++ hands the mode to the engine, which persists it.
         daemon.engine_set_repeat(mode)?;
         {
-            let guard = daemon.store()?;
-            let store = guard.as_ref().expect("store() rejects an absent database");
-            set_repeat(daemon, store, mode)?;
+            let store = daemon.store()?;
+            set_repeat(daemon, &store, mode)?;
         }
         daemon.state().note_changed();
         return daemon.status("");
@@ -802,20 +790,7 @@ fn parse_selector(raw: &str) -> Result<Selector, &'static str> {
         .ok_or("invalid idOrIndex (use #pos:<n> or #id:<n>)")
 }
 
-/// `utils::parseId`: digits only -- a leading sign is rejected even though `i64` would take it,
-/// because ids and positions are never negative.
-fn parse_id(text: &str) -> Option<i64> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<i64>().ok()
-}
-
-/// `detail::trimAscii`: ASCII space, tab, newline and carriage return only.
-fn trim_ascii(text: &str) -> &str {
-    let is_space = |c: char| c == ' ' || c == '\t' || c == '\n' || c == '\r';
-    text.trim_matches(is_space)
-}
+use crate::util::{parse_id, trim_ascii};
 
 /// `detail::shufflePerm`: a permutation of `[0, n)`, reordered.
 ///

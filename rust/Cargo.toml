@@ -5,8 +5,30 @@ members = ["kanariv-ipc", "kanariv-platform", "kanariv-db", "kanariv-media", "ka
 [workspace.package]
 version = "2.0.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.89"
 publish = false
+
+[workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive"] }
+ctrlc = "3.5.3"
+cxx = "=1.0.205"
+cxx-build = "=1.0.205"
+libc = "0.2"
+lofty = "0.22.2"
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+thiserror = "2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

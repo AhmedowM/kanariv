@@ -93,8 +93,7 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
         return Err(unported());
     }
     let row = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.get_track(id).map_err(missing)?
     };
     let merged = merge(row.clone(), field, value)?;
@@ -121,8 +120,7 @@ fn tag_edit(daemon: &Daemon, id: i64, field: &str, value: &str) -> Dispatch {
     let mut updated = merged;
     apply(&mut updated, measured);
     let store_err = {
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
+        let store = daemon.store()?;
         store.update_track(&updated).err()
     };
     if let Some(error) = store_err {
@@ -186,9 +184,8 @@ fn tag_batch_edit(
             succeeded += 1;
             continue;
         }
-        let guard = daemon.store()?;
-        let store = guard.as_ref().expect("store() rejects an absent database");
-        match commit_entry(daemon, store, entry, resolved) {
+        let store = daemon.store()?;
+        match commit_entry(daemon, &store, entry, resolved) {
             Ok(()) => {
                 outcome.ok = true;
                 succeeded += 1;
@@ -270,8 +267,7 @@ fn resolve(daemon: &Daemon, entry: &kanariv_ipc::TagBatchEditEntry) -> Result<i6
     let Some(path) = entry.path.as_deref() else {
         return Err("no id or path specified".to_string());
     };
-    let guard = daemon.store().map_err(|error| error.message)?;
-    let store = guard.as_ref().expect("store() rejects an absent database");
+    let store = daemon.store().map_err(|error| error.message)?;
     store
         .find_by_path(path)
         .map(|row| row.id)
@@ -361,13 +357,12 @@ fn write(
     daemon
         .tag_probe(request)
         .expect("has_probe() answered for the core")
-        .map_err(|error| {
+        .inspect_err(|_| {
             // The service logs nothing on a failed re-registration and writes no row: the
             // file is ahead of the database until the next scan, which is what resumes.
             if loaded {
                 daemon.tag_resume(id, position, was_paused);
             }
-            error
         })
 }
 

@@ -1235,26 +1235,16 @@ impl App {
             };
             resolved.push(id);
         }
-        let mut files = Vec::new();
-        let mut unmatched = Vec::new();
-        for token in paths {
-            crate::paths::expand_add_token(token, recursive, &mut files, &mut unmatched);
-        }
         let mut report = BatchReport::default();
         let mut hard_fail = false;
-        for token in &unmatched {
-            if crate::paths::is_numeric(token) {
-                report.err_line(format!(
-                    "playlist add: '{token}' is not a file (use --id for ids)"
-                ));
-                hard_fail = true;
-            } else if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
-                report.err_line(format!("No files matched: {token}"));
-            } else {
-                report.err_line(format!("playlist add: no such file: {token}"));
-                hard_fail = true;
-            }
-        }
+        let files = expand_paths_with_report(
+            paths,
+            recursive,
+            "playlist add",
+            "--id for ids",
+            &mut report,
+            &mut hard_fail,
+        );
         for file in &files {
             self.ensure_library_track(file, &mut report, &mut resolved, &mut hard_fail);
         }
@@ -1579,14 +1569,14 @@ fn queue_remove_refusal(id: &str, pos: &str, paths: &[String]) -> Option<String>
 /// The PATH form of `queue remove`: expand each token client-side, then match the results
 /// against the snapshot by `pathKey`, taking each queue row at most once so a repeated path
 /// cannot remove the same row twice.
-fn queue_remove_paths(
+fn expand_paths_with_report(
     paths: &[String],
     recursive: bool,
-    all: &[(usize, &kanariv_ipc::Track)],
+    command_prefix: &str,
+    id_hint: &str,
     report: &mut BatchReport,
-    targets: &mut Vec<(usize, i64)>,
     hard_fail: &mut bool,
-) {
+) -> Vec<String> {
     let mut files = Vec::new();
     let mut unmatched = Vec::new();
     for token in paths {
@@ -1595,16 +1585,35 @@ fn queue_remove_paths(
     for token in &unmatched {
         if crate::paths::is_numeric(token) {
             report.err_line(format!(
-                "queue remove: '{token}' is not a file (use --id/--pos for ids)"
+                "{command_prefix}: '{token}' is not a file (use {id_hint})"
             ));
             *hard_fail = true;
         } else if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
             report.err_line(format!("No files matched: {token}"));
         } else {
-            report.err_line(format!("queue remove: no such file: {token}"));
+            report.err_line(format!("{command_prefix}: no such file: {token}"));
             *hard_fail = true;
         }
     }
+    files
+}
+
+fn queue_remove_paths(
+    paths: &[String],
+    recursive: bool,
+    all: &[(usize, &kanariv_ipc::Track)],
+    report: &mut BatchReport,
+    targets: &mut Vec<(usize, i64)>,
+    hard_fail: &mut bool,
+) {
+    let files = expand_paths_with_report(
+        paths,
+        recursive,
+        "queue remove",
+        "--id/--pos for ids",
+        report,
+        hard_fail,
+    );
     let mut taken = vec![false; all.len()];
     for file in &files {
         let key = crate::paths::path_key(file);
@@ -1631,25 +1640,14 @@ fn queue_add_expand(
     report: &mut BatchReport,
     hard_fail: &mut bool,
 ) -> Vec<String> {
-    let mut files = Vec::new();
-    let mut unmatched = Vec::new();
-    for token in paths {
-        crate::paths::expand_add_token(token, recursive, &mut files, &mut unmatched);
-    }
-    for token in &unmatched {
-        if crate::paths::is_numeric(token) {
-            report.err_line(format!(
-                "queue add: '{token}' is not a file (use --id for library ids)"
-            ));
-            *hard_fail = true;
-        } else if crate::paths::has_glob_chars(token) || std::path::Path::new(token).is_dir() {
-            report.err_line(format!("No files matched: {token}"));
-        } else {
-            report.err_line(format!("queue add: no such file: {token}"));
-            *hard_fail = true;
-        }
-    }
-    files
+    expand_paths_with_report(
+        paths,
+        recursive,
+        "queue add",
+        "--id for library ids",
+        report,
+        hard_fail,
+    )
 }
 
 pub fn added_label(track: &Track) -> String {
@@ -1776,11 +1774,5 @@ pub fn track_who(status: &Status) -> String {
 /// `kanariv::utils::formatClock` (mm:ss, or hh:mm:ss past an hour).
 #[must_use]
 pub fn format_clock(seconds: f64) -> String {
-    let total = if seconds < 0.0 { 0 } else { seconds as i64 };
-    let hours = total / 3600;
-    if hours > 0 {
-        format!("{hours:02}:{:02}:{:02}", (total % 3600) / 60, total % 60)
-    } else {
-        format!("{:02}:{:02}", (total % 3600) / 60, total % 60)
-    }
+    crate::output::format_time(seconds)
 }

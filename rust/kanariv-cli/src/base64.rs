@@ -39,7 +39,7 @@ pub fn decode(encoded: &str) -> Result<Vec<u8>> {
     if clean.is_empty() {
         return Ok(Vec::new());
     }
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return Err(Error::invalid_arg("base64: invalid encoded length"));
     }
     let mut pad_count = 0_usize;
