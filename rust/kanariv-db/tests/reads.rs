@@ -197,7 +197,7 @@ fn queue_tracks_follow_position_and_keep_duplicates() {
         "the same track twice in a queue stays twice"
     );
     // Queue id 0 is the default queue here, as everywhere in the store.
-    assert!(store.queue_tracks(0).unwrap().is_empty());
+    assert_eq!(store.queue_tracks(0).unwrap().len(), 0);
 }
 
 #[test]

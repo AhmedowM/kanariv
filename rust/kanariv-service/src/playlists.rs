@@ -313,15 +313,24 @@ mod tests {
         assert_eq!(playlist_lines(body, "pls"), vec!["C:/a.wav", "C:/b.wav"]);
         // A `File` key with nothing after the '=' contributes nothing, as in the C++'s bounds
         // check, and so does a line without '=' at all.
-        assert!(playlist_lines("File1=\nFile2\nFile3 x", "pls").is_empty());
+        assert_eq!(
+            playlist_lines("File1=\nFile2\nFile3 x", "pls"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn json_import_takes_paths_and_ignores_the_rest() {
         let body = r#"{"tracks":[{"path":"C:/a.wav"},{"title":"no path"},"junk"]}"#;
         assert_eq!(json_entries(body).expect("json"), vec!["C:/a.wav"]);
-        assert!(json_entries("{}").expect("no tracks key").is_empty());
-        assert!(json_entries("[]").expect("not an object").is_empty());
+        assert_eq!(
+            json_entries("{}").expect("no tracks key"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            json_entries("[]").expect("not an object"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

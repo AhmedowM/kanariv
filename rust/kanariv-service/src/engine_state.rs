@@ -416,7 +416,7 @@ mod tests {
         let playback = Playback::default();
         let state = snapshot(&playback, None, 0);
         assert_eq!(state.current_track_id, None);
-        assert!(state.current_path.is_empty());
+        assert_eq!(state.current_path, "");
         assert!(!state.shuffle_enabled);
         assert_eq!(state.volume, 1.0);
         assert_eq!(state.pre_mute_volume, 0.5);

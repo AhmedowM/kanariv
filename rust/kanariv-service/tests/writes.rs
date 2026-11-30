@@ -328,15 +328,20 @@ fn a_library_row_leaves_by_id_or_by_either_path_spelling() {
     );
     assert!(store.get_track(ids[1]).is_err());
 
-    // The C++'s flip is one-directional per platform: it rewrites `/` to `\` on Windows, so a
-    // query written with slashes finds a row stored with backslashes and nothing else does.
+    // The C++'s flip is one-directional per platform: `/` -> `\` on Windows,
+    // `\` -> `/` on Unix.
+    let (stored_d, query_d) = if cfg!(windows) {
+        (r"C:\d.flac", "C:/d.flac")
+    } else {
+        ("C:/d.flac", r"C:\d.flac")
+    };
     let mut fingerprint = [0_u8; 32];
-    for (slot, byte) in fingerprint.iter_mut().zip(r"C:\d.flac".bytes()) {
+    for (slot, byte) in fingerprint.iter_mut().zip(stored_d.bytes()) {
         *slot = byte;
     }
     let d = store
         .insert_track(&TrackRow {
-            path: r"C:\d.flac".to_string(),
+            path: stored_d.to_string(),
             title: "d".to_string(),
             duration: 10.0,
             fingerprint,
@@ -346,7 +351,7 @@ fn a_library_row_leaves_by_id_or_by_either_path_spelling() {
     ok(
         &daemon,
         &Command::LibraryRemove {
-            query: "C:/d.flac".to_string(),
+            query: query_d.to_string(),
         },
     );
     assert!(
@@ -730,16 +735,20 @@ fn import_reads_m3u_and_pls_and_counts_every_outcome() {
     for (slot, byte) in native_bytes.iter_mut().zip(r"C:\z.flac".bytes()) {
         *slot = byte;
     }
+    let (stored_z, native) = if cfg!(windows) {
+        (r"C:\z.flac", "C:/z.flac")
+    } else {
+        ("C:/z.flac", r"C:\z.flac")
+    };
     store
         .insert_track(&TrackRow {
-            path: r"C:\z.flac".to_string(),
+            path: stored_z.to_string(),
             title: "z".to_string(),
             duration: 10.0,
             fingerprint: native_bytes,
             ..TrackRow::default()
         })
         .expect("native row");
-    let native = "C:/z.flac";
     let pls = root.join("set.pls");
     fs::write(
         &pls,

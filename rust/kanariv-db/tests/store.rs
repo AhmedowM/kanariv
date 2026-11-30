@@ -195,8 +195,8 @@ fn search_uses_fts_then_prefix_then_like() {
     let operators = store.search_tracks("Hello OR AND NOT", 10).unwrap();
     assert_eq!(operators.len(), 1, "operator words are stripped");
 
-    assert!(store.search_tracks("", 10).unwrap().is_empty());
-    assert!(store.search_tracks("   ", 10).unwrap().is_empty());
+    assert_eq!(store.search_tracks("", 10).unwrap().len(), 0);
+    assert_eq!(store.search_tracks("   ", 10).unwrap().len(), 0);
 }
 
 #[test]
@@ -227,11 +227,11 @@ fn fts_triggers_follow_update_and_delete() {
     let mut updated = store.get_track(id).unwrap();
     updated.title = "Newname".to_owned();
     store.update_track(&updated).unwrap();
-    assert!(store.search_tracks("Oldname", 10).unwrap().is_empty());
+    assert_eq!(store.search_tracks("Oldname", 10).unwrap().len(), 0);
     assert_eq!(store.search_tracks("Newname", 10).unwrap().len(), 1);
 
     store.delete_track(id).unwrap();
-    assert!(store.search_tracks("Newname", 10).unwrap().is_empty());
+    assert_eq!(store.search_tracks("Newname", 10).unwrap().len(), 0);
 }
 
 #[test]
@@ -536,8 +536,8 @@ fn deleting_a_track_cascades() {
 
     store.delete_track(id).unwrap();
     assert_eq!(store.queue_count(qid).unwrap(), 0);
-    assert!(store.list_bookmarks(id).unwrap().is_empty());
-    assert!(store.playlist_tracks(pid).unwrap().is_empty());
+    assert_eq!(store.list_bookmarks(id).unwrap().len(), 0);
+    assert_eq!(store.playlist_tracks(pid).unwrap().len(), 0);
     assert_eq!(store.stats().unwrap().num_history, 0);
 }
 

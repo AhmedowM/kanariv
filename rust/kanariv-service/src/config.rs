@@ -287,7 +287,7 @@ mod tests {
             get(&path, "volume").expect_err("array").code,
             StatusCode::Corrupt
         );
-        assert!(list(&path).expect("list").is_empty());
+        assert_eq!(list(&path).expect("list"), Vec::<(String, String)>::new());
 
         set(&path, "theme", "\"dark\"").expect("set");
         let rewritten = fs::read_to_string(&path).expect("read");
@@ -319,8 +319,9 @@ mod tests {
 
     #[test]
     fn listing_a_missing_file_is_empty() {
-        assert!(list(Path::new("Z:/definitely-absent/kanariv.json"))
-            .expect("list")
-            .is_empty());
+        assert_eq!(
+            list(Path::new("Z:/definitely-absent/kanariv.json")).expect("list"),
+            Vec::<(String, String)>::new()
+        );
     }
 }

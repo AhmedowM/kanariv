@@ -171,7 +171,7 @@ fn a_probe_of_a_missing_file_reports_the_cores_own_error() {
         Code::Io,
         "the fingerprint pass reports a read failure"
     );
-    assert!(!error.message.is_empty());
+    assert_ne!(error.message, "");
 }
 
 #[test]
