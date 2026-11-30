@@ -345,7 +345,9 @@ std::string uniqueTestSocket(const std::filesystem::path& dir, const std::string
     (void)dir;
     return "\\\\.\\pipe\\kanariv-test-" + id;
 #else
-    return (dir / ("kanariv-test-" + id + ".sock")).generic_string();
+    (void)id;
+    // Keep socket paths short for macOS's 104-byte sockaddr_un::sun_path limit.
+    return (dir / ("ks-" + std::to_string(counter.fetch_add(1)) + ".sock")).generic_string();
 #endif
 }
 

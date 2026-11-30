@@ -44,12 +44,6 @@ function(kanariv_setup_trimmed_ffmpeg trim_root)
   unset(FFmpeg_FOUND)
   unset(FFmpeg_FOUND CACHE)
 
-  if(MSVC)
-    message(FATAL_ERROR "KANARIV_USE_TRIMMED_FFMPEG needs a prebuilt trimmed tree "
-      "under FFmpeg_ROOT with MSVC (upstream FFmpeg has no native MSVC build) -- "
-      "use MinGW or the default provider")
-  endif()
-
   # Function-local variable: FindFFmpeg prefers it over its default search.
   set(FFmpeg_ROOT "${trim_root}")
   find_package(FFmpeg QUIET)
@@ -57,6 +51,12 @@ function(kanariv_setup_trimmed_ffmpeg trim_root)
     message(STATUS "Trimmed FFmpeg found: ${FFmpeg_AVCODEC_LIBRARY}")
     set(FFmpeg_FOUND TRUE PARENT_SCOPE)
     return()
+  endif()
+
+  if(MSVC)
+    message(FATAL_ERROR "KANARIV_USE_TRIMMED_FFMPEG needs a prebuilt trimmed tree "
+      "under FFmpeg_ROOT with MSVC (upstream FFmpeg has no native MSVC build) -- "
+      "use MinGW or the default provider")
   endif()
 
   message(FATAL_ERROR "Trimmed FFmpeg not found under '${trim_root}'. Build it first with "
