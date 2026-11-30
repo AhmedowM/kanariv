@@ -796,7 +796,7 @@ mod tests {
 
         let cli = Cli::try_parse_from(["kanariv", "play"]).expect("parse");
         assert!(!cli.save);
-        assert!(cli.paths.is_empty());
+        assert_eq!(cli.paths, Vec::<std::path::PathBuf>::new());
         assert!(matches!(cli.command, Some(Command::Play { .. })));
     }
 

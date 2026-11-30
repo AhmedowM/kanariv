@@ -61,7 +61,10 @@ mod tests {
     fn round_trips_empty_payload() {
         let framed = encode(b"").unwrap();
         assert_eq!(framed, [0, 0, 0, 0]);
-        assert!(decode_from(&mut Cursor::new(framed)).unwrap().is_empty());
+        assert_eq!(
+            decode_from(&mut Cursor::new(framed)).unwrap(),
+            Vec::<u8>::new()
+        );
     }
 
     #[test]

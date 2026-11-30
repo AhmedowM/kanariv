@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool};
-use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSString};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2_foundation::{NSMutableDictionary, NSNumber, NSString};
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPChangeRepeatModeCommandEvent,
     MPChangeShuffleModeCommandEvent, MPMediaItemPropertyAlbumTitle, MPMediaItemPropertyArtist,
@@ -145,28 +145,41 @@ impl Backend {
             let info: Retained<NSMutableDictionary<NSString, AnyObject>> =
                 NSMutableDictionary::new();
             let title = NSString::from_str(&guard.metadata.title);
-            info.setObject_forKey(&*title, MPMediaItemPropertyTitle);
+            info.setObject_forKey(&*title, ProtocolObject::from_ref(MPMediaItemPropertyTitle));
             let artist = NSString::from_str(&guard.metadata.artist);
-            info.setObject_forKey(&*artist, MPMediaItemPropertyArtist);
+            info.setObject_forKey(
+                &*artist,
+                ProtocolObject::from_ref(MPMediaItemPropertyArtist),
+            );
             if let Some(album) = &guard.metadata.album {
                 let ns_album = NSString::from_str(album);
-                info.setObject_forKey(&*ns_album, MPMediaItemPropertyAlbumTitle);
+                info.setObject_forKey(
+                    &*ns_album,
+                    ProtocolObject::from_ref(MPMediaItemPropertyAlbumTitle),
+                );
             }
             if guard.duration_secs > 0.0 {
                 let dur = NSNumber::new_f64(guard.duration_secs);
-                info.setObject_forKey(&*dur, MPMediaItemPropertyPlaybackDuration);
+                info.setObject_forKey(
+                    &*dur,
+                    ProtocolObject::from_ref(MPMediaItemPropertyPlaybackDuration),
+                );
             }
             let elapsed = NSNumber::new_f64(guard.position_secs.max(0.0));
-            info.setObject_forKey(&*elapsed, MPNowPlayingInfoPropertyElapsedPlaybackTime);
+            info.setObject_forKey(
+                &*elapsed,
+                ProtocolObject::from_ref(MPNowPlayingInfoPropertyElapsedPlaybackTime),
+            );
             let rate = NSNumber::new_f64(if guard.state == PlaybackState::Playing {
                 1.0
             } else {
                 0.0
             });
-            info.setObject_forKey(&*rate, MPNowPlayingInfoPropertyPlaybackRate);
+            info.setObject_forKey(
+                &*rate,
+                ProtocolObject::from_ref(MPNowPlayingInfoPropertyPlaybackRate),
+            );
             let _ = &guard.metadata.artwork_bytes as &Option<Vec<u8>>;
-            let _ = Bool::YES;
-            let _ = NSData::new();
             center.setNowPlayingInfo(Some(&*Retained::cast_unchecked(info)));
             center.setPlaybackState(match guard.state {
                 PlaybackState::Playing => MPNowPlayingPlaybackState::Playing,

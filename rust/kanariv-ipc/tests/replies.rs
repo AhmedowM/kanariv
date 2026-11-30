@@ -124,7 +124,7 @@ fn volume_and_stats_replies_parse() {
     assert_eq!(stats.tracks, 10);
     assert_eq!(stats.top_tracks.as_ref().map(Vec::len), Some(1));
     assert_eq!(stats.top_albums.as_ref().unwrap()[0].total_plays, 6);
-    assert!(stats.top_genres.as_ref().unwrap().is_empty());
+    assert_eq!(stats.top_genres.as_ref().map(Vec::len), Some(0));
 }
 
 #[test]
@@ -406,11 +406,11 @@ fn tolerant_containers_match_cpp() {
     else {
         panic!("expected QueueTracks");
     };
-    assert!(tracks.is_empty());
+    assert_eq!(tracks, []);
     let Reply::Tracks(tracks) = parse(json!({"type": "Tracks"})) else {
         panic!("expected Tracks");
     };
-    assert!(tracks.is_empty());
+    assert_eq!(tracks, []);
 }
 
 #[test]

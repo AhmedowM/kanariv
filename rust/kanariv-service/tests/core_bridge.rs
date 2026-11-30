@@ -1106,8 +1106,9 @@ fn library_add_records_what_the_core_measured_and_lofty_read() {
         row.size,
         i64::try_from(fs::metadata(&file).expect("stat").len()).expect("size")
     );
-    assert!(
-        row.mtime > 0,
+    // Linux libstdc++ file_time_type uses a 2174-01-01 epoch, so current files have negative mtime.
+    assert_ne!(
+        row.mtime, 0,
         "the stat's write time, not a clock the daemon made up"
     );
     assert!(near(row.duration, 2.0), "duration {}", row.duration);

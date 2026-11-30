@@ -365,7 +365,7 @@ mod tests {
                 assert_eq!(status.state, kanariv_ipc::PlaybackState::Stopped);
                 assert_eq!(status.version, "2.0.0");
                 assert!(status.pos.abs() < f64::EPSILON);
-                assert!(status.title.is_empty());
+                assert_eq!(status.title, "");
                 assert_eq!(status.transition, "");
             }
             other => panic!("expected a status, got {other:?}"),

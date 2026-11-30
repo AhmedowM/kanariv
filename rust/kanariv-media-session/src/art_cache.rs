@@ -223,7 +223,7 @@ mod tests {
             },
         );
         assert!(cache.get(1, &path, t(11), 100).is_none());
-        assert!(cache.is_empty());
+        assert_eq!(cache.len(), 0);
         assert_eq!(cache.bytes(), 0);
     }
 

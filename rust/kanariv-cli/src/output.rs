@@ -1233,7 +1233,7 @@ mod tests {
 
     #[test]
     fn column_allowlist_parsing_trims_and_drops_blanks() {
-        assert!(parse_columns("").is_empty());
+        assert_eq!(parse_columns(""), Vec::<String>::new());
         assert_eq!(parse_columns("a,, b ,\tc "), ["a", "b", "c"]);
     }
 
