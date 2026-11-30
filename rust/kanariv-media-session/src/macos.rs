@@ -44,7 +44,7 @@ impl Backend {
         unsafe {
             let center = MPRemoteCommandCenter::sharedCommandCenter();
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_play = RcBlock::new(move |_: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 (h)(MediaEvent::Play);
                 MPRemoteCommandHandlerStatus::Success
@@ -52,7 +52,7 @@ impl Backend {
             center.playCommand().setEnabled(true);
             tokens.push(center.playCommand().addTargetWithHandler(&b_play));
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_pause = RcBlock::new(move |_: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 (h)(MediaEvent::Pause);
                 MPRemoteCommandHandlerStatus::Success
@@ -60,7 +60,7 @@ impl Backend {
             center.pauseCommand().setEnabled(true);
             tokens.push(center.pauseCommand().addTargetWithHandler(&b_pause));
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_stop = RcBlock::new(move |_: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 (h)(MediaEvent::Stop);
                 MPRemoteCommandHandlerStatus::Success
@@ -68,7 +68,7 @@ impl Backend {
             center.stopCommand().setEnabled(true);
             tokens.push(center.stopCommand().addTargetWithHandler(&b_stop));
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_next = RcBlock::new(move |_: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 (h)(MediaEvent::Next);
                 MPRemoteCommandHandlerStatus::Success
@@ -76,7 +76,7 @@ impl Backend {
             center.nextTrackCommand().setEnabled(true);
             tokens.push(center.nextTrackCommand().addTargetWithHandler(&b_next));
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_prev = RcBlock::new(move |_: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 (h)(MediaEvent::Prev);
                 MPRemoteCommandHandlerStatus::Success
@@ -84,7 +84,7 @@ impl Backend {
             center.previousTrackCommand().setEnabled(true);
             tokens.push(center.previousTrackCommand().addTargetWithHandler(&b_prev));
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_seek = RcBlock::new(move |ev: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 let pos_ev = &*(ev.as_ptr().cast::<MPChangePlaybackPositionCommandEvent>());
                 (h)(MediaEvent::SeekTo(pos_ev.positionTime()));
@@ -97,7 +97,7 @@ impl Backend {
                     .addTargetWithHandler(&b_seek),
             );
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_rep = RcBlock::new(move |ev: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 let rep_ev = &*(ev.as_ptr().cast::<MPChangeRepeatModeCommandEvent>());
                 let mode = match rep_ev.repeatType() {
@@ -115,7 +115,7 @@ impl Backend {
                     .addTargetWithHandler(&b_rep),
             );
 
-            let h = Arc::clone(&handler);
+            let h = handler;
             let b_shuf = RcBlock::new(move |ev: std::ptr::NonNull<MPRemoteCommandEvent>| {
                 let shuf_ev = &*(ev.as_ptr().cast::<MPChangeShuffleModeCommandEvent>());
                 let enabled = shuf_ev.shuffleType() != MPShuffleType::Off;
