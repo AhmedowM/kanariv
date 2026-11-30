@@ -145,6 +145,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }
+        "android" => {
+            for library in ["log", "android", "dl", "m"] {
+                println!("cargo:rustc-link-lib=dylib={library}");
+            }
+        }
         _ => {
             for library in ["pthread", "dl", "m"] {
                 println!("cargo:rustc-link-lib=dylib={library}");
@@ -282,6 +287,12 @@ fn require(path: &Path, library: &str, build_dir: &Path) -> Result<(), Box<dyn s
 /// this tree's headers do not survive `cl -std:c++23`: it rejects nested
 /// namespace definitions because MSVC has no C++23 mode yet.
 fn cxx_compiler(build_dir: &Path, cmake_cache: Option<&str>) -> Option<String> {
+    if let Some(target) = std::env::var("TARGET").ok().filter(|v| !v.is_empty()) {
+        let key = format!("CXX_{}", target.replace('-', "_"));
+        if let Some(cxx) = std::env::var(&key).ok().filter(|value| !value.is_empty()) {
+            return Some(cxx);
+        }
+    }
     if let Some(cxx) = std::env::var("CXX").ok().filter(|value| !value.is_empty()) {
         return Some(cxx);
     }

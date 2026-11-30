@@ -34,10 +34,48 @@ if(KANARIV_USE_RUST_BACKEND)
     set(_kanariv_cargo_profile_flags "--release")
   endif()
 
+  set(_kanariv_cargo_target_flags)
+  set(_kanariv_cargo_target_env)
+  set(_kanariv_cargo_profile_root "${KANARIV_RUST_TARGET_DIR}/${_kanariv_cargo_profile_dir}")
+  if(ANDROID)
+    if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+      set(_kanariv_rust_target "aarch64-linux-android")
+      set(_kanariv_ndk_triple "aarch64-linux-android")
+    elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
+      set(_kanariv_rust_target "armv7-linux-androideabi")
+      set(_kanariv_ndk_triple "armv7a-linux-androideabi")
+    elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+      set(_kanariv_rust_target "x86_64-linux-android")
+      set(_kanariv_ndk_triple "x86_64-linux-android")
+    elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86")
+      set(_kanariv_rust_target "i686-linux-android")
+      set(_kanariv_ndk_triple "i686-linux-android")
+    else()
+      message(FATAL_ERROR "Unsupported Android ABI for Rust backend: ${CMAKE_ANDROID_ARCH_ABI}")
+    endif()
+    get_filename_component(_kanariv_ndk_bin "${CMAKE_C_COMPILER}" DIRECTORY)
+    set(_kanariv_ndk_ext "")
+    if(CMAKE_HOST_WIN32)
+      set(_kanariv_ndk_ext ".cmd")
+    endif()
+    set(_kanariv_ndk_cc "${_kanariv_ndk_bin}/${_kanariv_ndk_triple}${CMAKE_SYSTEM_VERSION}-clang${_kanariv_ndk_ext}")
+    set(_kanariv_ndk_cxx "${_kanariv_ndk_bin}/${_kanariv_ndk_triple}${CMAKE_SYSTEM_VERSION}-clang++${_kanariv_ndk_ext}")
+    string(REPLACE "-" "_" _kanariv_rust_target_lower "${_kanariv_rust_target}")
+    string(TOUPPER "${_kanariv_rust_target_lower}" _kanariv_rust_target_upper)
+    set(_kanariv_cargo_target_flags "--target" "${_kanariv_rust_target}")
+    set(_kanariv_cargo_profile_root "${KANARIV_RUST_TARGET_DIR}/${_kanariv_rust_target}/${_kanariv_cargo_profile_dir}")
+    set(_kanariv_cargo_target_env
+      "CC_${_kanariv_rust_target_lower}=${_kanariv_ndk_cc}"
+      "CXX_${_kanariv_rust_target_lower}=${_kanariv_ndk_cxx}"
+      "AR_${_kanariv_rust_target_lower}=${CMAKE_AR}"
+      "CARGO_TARGET_${_kanariv_rust_target_upper}_LINKER=${_kanariv_ndk_cc}")
+  endif()
+
   set(_kanariv_rust_backend_env
     ${CMAKE_COMMAND} -E env
       "CARGO_TARGET_DIR=${KANARIV_RUST_TARGET_DIR}"
-      "KANARIV_CPP_BUILD_DIR=${CMAKE_BINARY_DIR}")
+      "KANARIV_CPP_BUILD_DIR=${CMAKE_BINARY_DIR}"
+      ${_kanariv_cargo_target_env})
 
   set(_kanariv_core_deps
     utils_static
@@ -49,6 +87,24 @@ if(KANARIV_USE_RUST_BACKEND)
     blake3
     kissfft)
 
+  # Rust's linker (cc/ld.bfd/link.exe/Apple ld64) cannot consume cross-compiler
+  # LTO bitcode/GIMPLE/MSVC-/GL objects stored in C++ static archives, so keep
+  # the static C++ component archives as native object files.
+  foreach(_comp IN LISTS KANARIV_COMPONENTS)
+    foreach(_suffix IN ITEMS objects static)
+      if(TARGET "${_comp}_${_suffix}")
+        set_target_properties("${_comp}_${_suffix}" PROPERTIES
+          INTERPROCEDURAL_OPTIMIZATION OFF)
+      endif()
+    endforeach()
+  endforeach()
+  foreach(_vend IN ITEMS blake3 kissfft)
+    if(TARGET "${_vend}")
+      set_target_properties("${_vend}" PROPERTIES
+        INTERPROCEDURAL_OPTIMIZATION OFF)
+    endif()
+  endforeach()
+
   file(GLOB_RECURSE KANARIV_RUST_BACKEND_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-*/Cargo.toml"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-*/build.rs"
@@ -56,7 +112,6 @@ if(KANARIV_USE_RUST_BACKEND)
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-*/cpp/*"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-*/include/*")
 
-  set(_kanariv_cargo_profile_root "${KANARIV_RUST_TARGET_DIR}/${_kanariv_cargo_profile_dir}")
   set(_kanariv_staged_exe "${CMAKE_BINARY_DIR}/kanariv${CMAKE_EXECUTABLE_SUFFIX}")
 
   if(KANARIV_BUILD_SHARED)
@@ -90,14 +145,14 @@ if(KANARIV_USE_RUST_BACKEND)
       list(APPEND _kanariv_rust_outputs "${_kanariv_staged_exe}")
       set(_kanariv_launcher_cmds
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} -p kanariv-launcher
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-launcher
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_exe}" "${_kanariv_staged_exe}")
     endif()
 
     add_custom_command(
       OUTPUT ${_kanariv_rust_outputs}
       COMMAND ${_kanariv_rust_backend_env}
-              "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} -p kanariv-backend
+              "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-backend
       ${_kanariv_shlib_copy_cmds}
       ${_kanariv_launcher_cmds}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -131,7 +186,7 @@ if(KANARIV_USE_RUST_BACKEND)
       add_custom_command(
         OUTPUT "${_kanariv_staged_exe}"
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} -p kanariv-cli --features core
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features core
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_exe}" "${_kanariv_staged_exe}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
@@ -150,7 +205,7 @@ if(KANARIV_USE_RUST_BACKEND)
       add_custom_command(
         OUTPUT "${_kanariv_rust_stamp}"
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} -p kanariv-service --features core
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-service --features core
         COMMAND ${CMAKE_COMMAND} -E touch "${_kanariv_rust_stamp}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS

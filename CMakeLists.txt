@@ -606,13 +606,6 @@ install(FILES
 # Install targets, exports, docs, man page, license, systemd service.
 include(cmake/Install.cmake)
 
-# Bundle FFmpeg runtime DLLs/dylibs and run Apple fixups after the CLI install
-# rule so the executable exists in the staged install tree.
-include(cmake/BundleFFmpeg.cmake)
-
-# CPack packaging configuration.
-include(cmake/Packaging.cmake)
-
 # Examples (C parity: mini + player_db_demo + engine_demo)
 if(KANARIV_ENABLE_EXAMPLES AND NOT KANARIV_USE_RUST_BACKEND)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
@@ -640,5 +633,13 @@ include(cmake/Tests.cmake)
 if(KANARIV_USE_RUST_BACKEND OR KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB)
   add_subdirectory(rust)
 endif()
+
+# Bundle FFmpeg runtime DLLs/dylibs and run Apple fixups after all install
+# rules (including rust/ when KANARIV_USE_RUST_BACKEND=ON) so the executable
+# and shared library exist in the staged install tree.
+include(cmake/BundleFFmpeg.cmake)
+
+# CPack packaging configuration.
+include(cmake/Packaging.cmake)
 
 endif() # KANARIV_BUILD_LIBRARIES

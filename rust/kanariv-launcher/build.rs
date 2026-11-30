@@ -12,10 +12,11 @@ fn main() {
         .expect("target profile dir");
     println!("cargo:rustc-link-search=native={}", profile_dir.display());
     println!("cargo:rerun-if-env-changed=KANARIV_CPP_BUILD_DIR");
-    if let Ok(cpp_dir) = env::var("KANARIV_CPP_BUILD_DIR") {
-        if !cpp_dir.is_empty() {
-            println!("cargo:rustc-link-search=native={cpp_dir}");
-        }
+    let cpp_dir = env::var("KANARIV_CPP_BUILD_DIR")
+        .ok()
+        .filter(|v| !v.is_empty());
+    if let Some(ref cpp_dir) = cpp_dir {
+        println!("cargo:rustc-link-search=native={cpp_dir}");
     }
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -26,6 +27,11 @@ fn main() {
     }
     match target_os.as_str() {
         "linux" | "freebsd" => {
+            if let Some(ref cpp_dir) = cpp_dir {
+                for dir in ffmpeg_dirs(Path::new(cpp_dir)) {
+                    println!("cargo:rustc-link-arg=-Wl,-rpath-link,{dir}");
+                }
+            }
             println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
             println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib");
         }
@@ -35,4 +41,27 @@ fn main() {
         }
         _ => {}
     }
+}
+
+fn ffmpeg_dirs(build_dir: &Path) -> Vec<String> {
+    let Ok(cache) = std::fs::read_to_string(build_dir.join("CMakeCache.txt")) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    for line in cache
+        .lines()
+        .filter(|line| line.starts_with("FFmpeg_") && line.contains("_LIBRARY:FILEPATH="))
+    {
+        let Some(path) = line.split('=').nth(1) else {
+            continue;
+        };
+        let Some(parent) = Path::new(path).parent() else {
+            continue;
+        };
+        let text = parent.display().to_string();
+        if !dirs.contains(&text) {
+            dirs.push(text);
+        }
+    }
+    dirs
 }
