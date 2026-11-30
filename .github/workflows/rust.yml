@@ -1,0 +1,199 @@
+name: Rust Backend CI
+
+"on":
+  push:
+    branches: [master, refactor/rust-integration]
+  pull_request:
+    branches: [master, refactor/rust-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-lint:
+    name: rust lint & workspace tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Format check
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (default features)
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace unit tests
+        working-directory: rust
+        run: cargo test --workspace
+
+  rust-backend:
+    name: rust backend (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      KANARIV_TEST_NOAUDIO: 1
+      CARGO_BUILD_JOBS: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: linux-shared
+            toolchain: clang
+            linkage: shared
+          - os: ubuntu-24.04
+            label: linux-static
+            toolchain: clang
+            linkage: static
+          - os: macos-15
+            label: macos-shared
+            toolchain: apple
+            linkage: shared
+          - os: windows-latest
+            label: windows-shared
+            toolchain: clang
+            linkage: shared
+          - os: windows-latest
+            label: windows-static
+            toolchain: clang
+            linkage: static
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup LLVM Clang 21 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lsb-release wget gnupg ca-certificates
+          CODENAME="$(lsb_release -cs)"
+          sudo install -d -m 0755 /usr/share/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
+          sudo apt-get install -y clang-21 lld-21
+          sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-21 /usr/local/bin/clang++
+          hash -r; clang --version; clang++ --version
+
+      - name: Select Xcode 26 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          XC="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcode-select -p
+          xcrun clang --version
+
+      - name: Setup LLVM 21.1.0 (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          LLVM_VER=21.1.0
+          curl -fsSL -o llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VER}/clang+llvm-${LLVM_VER}-x86_64-pc-windows-msvc.tar.xz"
+          LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/llvm"
+          mkdir -p "$LLVM_ROOT"
+          tar -xJf llvm.tar.xz -C "$LLVM_ROOT" --strip-components=1
+          echo "$(cygpath -w "$LLVM_ROOT/bin")" >> "$GITHUB_PATH"
+          "$LLVM_ROOT/bin/clang++.exe" --version
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev pkg-config
+          cmake --version; ninja --version
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja ffmpeg || brew upgrade ninja ffmpeg || true
+          cmake --version; ninja --version
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install ninja -y --no-progress || echo "ninja choco install failed"
+          cmake --version; ninja --version
+
+      - name: Download FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python scripts/download-ffmpeg.py
+          $root = python scripts/download-ffmpeg.py --print-root
+          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
+          echo "$root/bin" >> $env:GITHUB_PATH
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Configure, build & test (Rust backend)
+        shell: bash
+        run: |
+          EXTRA=""
+          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
+          if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="$EXTRA --allow-unsupported-compiler"; fi
+          python scripts/configure.py ci \
+            --backend rust \
+            --linkage "${{ matrix.linkage }}" \
+            --toolchain "${{ matrix.toolchain }}" \
+            --build-dir "build/ci-rust-${{ matrix.label }}" \
+            $EXTRA \
+            --jobs 2 \
+            --build \
+            --test
+
+      - name: Clippy with core bridge enabled
+        if: matrix.linkage == 'shared'
+        shell: bash
+        working-directory: rust
+        env:
+          KANARIV_CPP_BUILD_DIR: ${{ github.workspace }}/build/ci-rust-${{ matrix.label }}
+        run: |
+          cargo clippy --workspace --all-targets --features kanariv-service/core -- -D warnings
+
+      - name: Provenance smoke check
+        shell: bash
+        run: |
+          BUILD_DIR="build/ci-rust-${{ matrix.label }}"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            export LD_LIBRARY_PATH="$PWD/$BUILD_DIR:${LD_LIBRARY_PATH:-}"
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            export DYLD_LIBRARY_PATH="$PWD/$BUILD_DIR:${DYLD_LIBRARY_PATH:-}"
+          fi
+          INFO="$("$BUILD_DIR/kanariv" version --json)"
+          echo "$INFO"
+          python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["backend"] == "rust", d; assert d["linkage"] == sys.argv[2], d' "$INFO" "$([ "${{ matrix.linkage }}" = "shared" ] && echo dynamic || echo static)"
