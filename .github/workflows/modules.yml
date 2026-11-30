@@ -40,6 +40,9 @@ name: Modules (manual)
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -48,6 +51,7 @@ jobs:
   gcc:
     name: modules gcc-${{ matrix.version }} (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -55,6 +59,7 @@ jobs:
         version: ${{ fromJSON(inputs.gcc_versions) }}
     env:
       KANARIV_TEST_NOAUDIO: 1
+      RUN_TESTS: ${{ inputs.run_tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -80,14 +85,14 @@ jobs:
       - name: Configure (modules, GCC)
         run: |
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc $TESTS
 
       - name: Build
         run: |
           set -o pipefail
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc $TESTS --build 2>&1 | tee build-mgcc-${{ matrix.version }}.log
 
       - name: Test
@@ -109,6 +114,7 @@ jobs:
   clang:
     name: modules clang-${{ matrix.version }} (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -116,6 +122,7 @@ jobs:
         version: ${{ fromJSON(inputs.clang_versions) }}
     env:
       KANARIV_TEST_NOAUDIO: 1
+      RUN_TESTS: ${{ inputs.run_tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -126,11 +133,12 @@ jobs:
         run: |
           # Same hardened installer as compilers.yml.
           sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg
+          sudo apt-get install -y lsb-release wget gnupg ca-certificates
           CODENAME="$(lsb_release -cs)"
           echo "codename: $CODENAME"
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt-llvm-org.asc > /dev/null
-          echo "deb http://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-${{ matrix.version }} main" | sudo tee /etc/apt/sources.list.d/llvm-${{ matrix.version }}.list
+          sudo install -d -m 0755 /usr/share/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-${{ matrix.version }} main" | sudo tee /etc/apt/sources.list.d/llvm-${{ matrix.version }}.list
           for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
           sudo apt-get install -y clang-${{ matrix.version }}
           /usr/bin/clang-${{ matrix.version }} --version
@@ -148,14 +156,14 @@ jobs:
       - name: Configure (modules, Clang)
         run: |
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS
 
       - name: Build
         run: |
           set -o pipefail
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-mclang-${{ matrix.version }}.log
 
       - name: Test
@@ -178,6 +186,7 @@ jobs:
     name: modules msvc (${{ matrix.os }})
     if: inputs.run_msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -185,6 +194,7 @@ jobs:
         os: [windows-2022, windows-latest]
     env:
       KANARIV_TEST_NOAUDIO: 1
+      RUN_TESTS: ${{ inputs.run_tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -218,7 +228,7 @@ jobs:
         # Ninja + vcvars handles both images; no VS-generator fallback.
         run: |
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain msvc --build-dir build/modules-msvc $TESTS
         shell: bash
 
@@ -237,7 +247,7 @@ jobs:
         run: |
           set -o pipefail
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain msvc --build-dir build/modules-msvc $TESTS --build 2>&1 | tee build-msvc-${{ matrix.os }}.log
         shell: bash
 
@@ -262,9 +272,11 @@ jobs:
     name: modules clang++ on Windows (MSVC ABI)
     if: inputs.run_winclang
     runs-on: windows-latest
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     env:
       KANARIV_TEST_NOAUDIO: 1
+      RUN_TESTS: ${{ inputs.run_tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -298,7 +310,7 @@ jobs:
       - name: Configure (modules, Windows Clang)
         run: |
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS
         shell: bash
 
@@ -317,7 +329,7 @@ jobs:
         run: |
           set -o pipefail
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-winclang-modules.log
         shell: bash
 
@@ -341,9 +353,11 @@ jobs:
   mingw:
     name: modules mingw (windows-latest / MinGW UCRT64)
     runs-on: windows-latest
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     env:
       KANARIV_TEST_NOAUDIO: 1
+      RUN_TESTS: ${{ inputs.run_tests }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -393,7 +407,7 @@ jobs:
       - name: Configure (modules, MinGW)
         run: |
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw $TESTS
         shell: bash
 
@@ -411,8 +425,9 @@ jobs:
 
       - name: Build
         run: |
+          set -o pipefail
           TESTS=""
-          if [ "${{ inputs.run_tests }}" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
+          if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
           python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw $TESTS --build 2>&1 | tee build-mingw.log
         shell: bash
 
@@ -421,6 +436,7 @@ jobs:
         env:
           KANARIV_TEST_NOAUDIO: 1
         run: |
+          set -o pipefail
           python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mingw.log
         shell: bash
 
@@ -439,6 +455,7 @@ jobs:
     needs: [gcc, clang, msvc, winclang, mingw]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Summarize
         run: |
@@ -451,6 +468,7 @@ jobs:
             echo "| clang matrix | ${{ needs.clang.result }} |"
             echo "| msvc | ${{ needs.msvc.result }} |"
             echo "| winclang | ${{ needs.winclang.result }} |"
+            echo "| mingw | ${{ needs.mingw.result }} |"
             echo ""
             echo "Per-version logs are in the run artifacts. Expected shape:"
             echo "gcc-13 red (named modules need 14+) while green in the"

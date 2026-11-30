@@ -51,6 +51,8 @@ jobs:
     env:
       BUILD_DIR: build/android-${{ matrix.ndk }}-${{ matrix.abi }}
       FFMPEG_ROOT: ${{ github.workspace }}/build/ffmpeg-android-${{ matrix.abi }}
+      ANDROID_API: ${{ inputs.android_api }}
+      FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -78,8 +80,8 @@ jobs:
           python3 scripts/build-ffmpeg.py \
             --android-ndk "$ANDROID_NDK_HOME" \
             --android-abi "${{ matrix.abi }}" \
-            --android-api "${{ inputs.android_api }}" \
-            --ffmpeg-version "${{ inputs.ffmpeg_version }}" \
+            --android-api "$ANDROID_API" \
+            --ffmpeg-version "$FFMPEG_VERSION" \
             --prefix "$FFMPEG_ROOT" \
             --jobs "$(nproc)" \
             2>&1 | tee "ffmpeg-${{ matrix.ndk }}-${{ matrix.abi }}.log"
@@ -92,7 +94,7 @@ jobs:
           python3 scripts/configure.py android \
             --ndk "$ANDROID_NDK_HOME" \
             --android-abi "${{ matrix.abi }}" \
-            --android-api "${{ inputs.android_api }}" \
+            --android-api "$ANDROID_API" \
             --ffmpeg-root "$FFMPEG_ROOT" \
             --build-dir "$BUILD_DIR" \
             --jobs "$(nproc)" \

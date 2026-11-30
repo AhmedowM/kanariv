@@ -103,10 +103,11 @@ jobs:
         run: |
           # Same installer as release.yml / the bake-off.
           sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg
+          sudo apt-get install -y lsb-release wget gnupg ca-certificates
           CODENAME="$(lsb_release -cs)"
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt-llvm-org.asc > /dev/null
-          echo "deb http://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo install -d -m 0755 /usr/share/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
           sudo apt-get install -y clang-21 lld-21
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
@@ -144,7 +145,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev binutils patchelf
+          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev binutils patchelf pkg-config libdbus-1-dev
           ffmpeg -version | head -n 1 || true
           cmake --version | head -n 1
           ninja --version
@@ -197,7 +198,7 @@ jobs:
           failed=0
           # Components plus the combined libkanariv. Vendor libs are checked
           # below: they are separate shared objects that keep their own ABI.
-          for name in utils config dsp media player db engine ipc client service app kanariv; do
+          for name in utils config dsp media library player db engine ipc client service app kanariv; do
             lib="$BUILD_DIR/lib${name}.${ext}"
             if [ ! -e "$lib" ]; then
               echo "::error::missing shared library: $lib"
@@ -445,7 +446,7 @@ jobs:
           # targets into the runtime component), the vendor libs it links and
           # the bundled FFmpeg.
           missing=""
-          for name in utils config dsp media player db engine ipc client service app kanariv sqlite3 blake3 tag; do
+          for name in utils config dsp media library player db engine ipc client service app kanariv sqlite3 blake3 tag; do
             if ! grep -qE "lib${name}\.(so|dylib|[0-9])" "$rtlist"; then
               missing="$missing $name"
             fi

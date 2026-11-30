@@ -14,12 +14,16 @@ on:
       rebuild_counter:
         description: "Rebuild counter for same version (e.g., 1, 2)"
         required: true
-        default: "1"
+        default: "2"
   schedule:
     - cron: "0 6 1 * *"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -40,9 +44,11 @@ jobs:
     env:
       DEPS_REPO: "AhmedowM/deps-private"
       FFMPEG_VERSION: ${{ inputs.ffmpeg_version || '8.1.2' }}
-      REBUILD: ${{ inputs.rebuild_counter || '1' }}
-      RELEASE_TAG: "ffmpeg-trimmed-${{ inputs.ffmpeg_version || '8.1.2' }}-${{ inputs.rebuild_counter || '1' }}"
+      REBUILD: ${{ inputs.rebuild_counter || '2' }}
+      RELEASE_TAG: "ffmpeg-trimmed-${{ inputs.ffmpeg_version || '8.1.2' }}-${{ inputs.rebuild_counter || '2' }}"
       ARTIFACT_NAME: "ffmpeg-trimmed-${{ inputs.ffmpeg_version || '8.1.2' }}-${{ matrix.asset }}.tar.gz"
+      EXTRA_ARGS: ${{ matrix.extra_args }}
+      FILE_TAG: ${{ matrix.file_tag }}
     steps:
       - name: Checkout (for the script + flags)
         uses: actions/checkout@v4
@@ -84,14 +90,14 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
         run: |
-          python3 scripts/build-ffmpeg.py --extra-configure-args="${{ matrix.extra_args }}" --prefix "$PWD/ffmpeg-trimmed" --ffmpeg-version "${{ env.FFMPEG_VERSION }}" --pack "$PWD/${{ env.ARTIFACT_NAME }}"
+          python3 scripts/build-ffmpeg.py --extra-configure-args="$EXTRA_ARGS" --prefix "$PWD/ffmpeg-trimmed" --ffmpeg-version "$FFMPEG_VERSION" --pack "$PWD/$ARTIFACT_NAME"
 
       - name: Build trimmed FFmpeg (Windows)
         if: matrix.os == 'windows'
         env:
           CC: ${{ matrix.cc }}
         run: |
-          python3 scripts/build-ffmpeg.py --bash "$(cygpath -w "$(command -v bash)")" --prefix "$PWD/ffmpeg-trimmed" --ffmpeg-version "${{ env.FFMPEG_VERSION }}" --pack "$PWD/${{ env.ARTIFACT_NAME }}"
+          python3 scripts/build-ffmpeg.py --bash "$(cygpath -w "$(command -v bash)")" --prefix "$PWD/ffmpeg-trimmed" --ffmpeg-version "$FFMPEG_VERSION" --pack "$PWD/$ARTIFACT_NAME"
         shell: msys2 {0}
 
       - name: Assert output arch
@@ -99,14 +105,14 @@ jobs:
         run: |
           ls ffmpeg-trimmed/lib/
           file ffmpeg-trimmed/lib/* | tee arch.txt
-          grep -q "${{ matrix.file_tag }}" arch.txt
+          grep -q "$FILE_TAG" arch.txt
 
       - name: Assert output arch (Windows)
         if: matrix.os == 'windows'
         run: |
           ls ffmpeg-trimmed/bin/
           file ffmpeg-trimmed/bin/*.dll | tee arch.txt
-          grep -q "${{ matrix.file_tag }}" arch.txt
+          grep -q "$FILE_TAG" arch.txt
         shell: msys2 {0}
 
       - name: Upload artifact
@@ -124,8 +130,8 @@ jobs:
     env:
       DEPS_REPO: "AhmedowM/deps-private"
       FFMPEG_VERSION: ${{ inputs.ffmpeg_version || '8.1.2' }}
-      REBUILD: ${{ inputs.rebuild_counter || '1' }}
-      RELEASE_TAG: "ffmpeg-trimmed-${{ inputs.ffmpeg_version || '8.1.2' }}-${{ inputs.rebuild_counter || '1' }}"
+      REBUILD: ${{ inputs.rebuild_counter || '2' }}
+      RELEASE_TAG: "ffmpeg-trimmed-${{ inputs.ffmpeg_version || '8.1.2' }}-${{ inputs.rebuild_counter || '2' }}"
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -140,42 +146,42 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
         run: |
-          if gh release view "${{ env.RELEASE_TAG }}" --repo "${{ env.DEPS_REPO }}" >/dev/null 2>&1; then
+          if gh release view "$RELEASE_TAG" --repo "$DEPS_REPO" >/dev/null 2>&1; then
             echo "Release exists, uploading assets..."
           else
             echo "Creating new release..."
-            gh release create "${{ env.RELEASE_TAG }}" \
-              --repo "${{ env.DEPS_REPO }}" \
-              --title "Trimmed FFmpeg ${{ env.FFMPEG_VERSION }} (rebuild ${{ github.event.inputs.rebuild_counter || '1' }})" \
+            gh release create "$RELEASE_TAG" \
+              --repo "$DEPS_REPO" \
+              --title "Trimmed FFmpeg $FFMPEG_VERSION (rebuild $REBUILD)" \
               --notes "Decode-only whitelist, built from cmake/FFmpegTrimmed.cmake flags."
           fi
 
       - name: Upload Windows assets
-        if: always() && hashFiles('artifacts/ffmpeg-trimmed-*-windows-*.tar.gz') != ''
+        if: success() && hashFiles('artifacts/ffmpeg-trimmed-*-windows-*.tar.gz') != ''
         env:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
         run: |
-          gh release upload "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
+          gh release upload "$RELEASE_TAG" \
+            --repo "$DEPS_REPO" \
             --clobber \
             artifacts/ffmpeg-trimmed-*-windows-*.tar.gz
 
       - name: Upload Linux assets
-        if: always() && hashFiles('artifacts/ffmpeg-trimmed-*-linux-*.tar.gz') != ''
+        if: success() && hashFiles('artifacts/ffmpeg-trimmed-*-linux-*.tar.gz') != ''
         env:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
         run: |
-          gh release upload "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
+          gh release upload "$RELEASE_TAG" \
+            --repo "$DEPS_REPO" \
             --clobber \
             artifacts/ffmpeg-trimmed-*-linux-*.tar.gz
 
       - name: Upload macOS assets
-        if: always() && hashFiles('artifacts/ffmpeg-trimmed-*-macos-*.tar.gz') != ''
+        if: success() && hashFiles('artifacts/ffmpeg-trimmed-*-macos-*.tar.gz') != ''
         env:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
         run: |
-          gh release upload "${{ env.RELEASE_TAG }}" \
-            --repo "${{ env.DEPS_REPO }}" \
+          gh release upload "$RELEASE_TAG" \
+            --repo "$DEPS_REPO" \
             --clobber \
             artifacts/ffmpeg-trimmed-*-macos-*.tar.gz

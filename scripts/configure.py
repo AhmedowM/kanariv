@@ -72,6 +72,7 @@ INTENT_CACHE = {
     },
     "docs": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "KANARIV_BUILD_LIBRARIES": "OFF",
         "KANARIV_BUILD_DOCS": "ON",
         "KANARIV_BUILD_CLI": "OFF",
         "KANARIV_ENABLE_TESTS": "OFF",

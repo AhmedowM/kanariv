@@ -57,6 +57,9 @@ name: Release bake-off (manual)
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -66,6 +69,7 @@ jobs:
     name: mac ${{ matrix.compiler }} / ${{ matrix.family }} / ${{ matrix.arch }}
     if: inputs.run_macos
     runs-on: ${{ matrix.arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -81,6 +85,8 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_TAG: ${{ inputs.deps_tag }}
+      SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -121,13 +127,13 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
           KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
         run: |
-          if gh release download "${{ inputs.deps_tag }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-8.1.2-macos-${{ matrix.arch }}.tar.gz" \
+          if gh release download "$DEPS_TAG" \
+            --repo "$DEPS_REPO" \
+            --pattern "ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz" \
             --dir . \
             --clobber; then
             mkdir -p "$KANARIV_TRIMMED_ROOT"
-            tar -xzf ffmpeg-trimmed-8.1.2-macos-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
+            tar -xzf ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
             echo "KANARIV_TRIMMED_ROOT=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_ENV"
             echo "trim_root=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_OUTPUT"
           else
@@ -210,6 +216,7 @@ jobs:
     name: linux ${{ matrix.compiler }} / ${{ matrix.family }} / ${{ matrix.arch }}
     if: inputs.run_linux
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -220,6 +227,8 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_TAG: ${{ inputs.deps_tag }}
+      SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -241,10 +250,11 @@ jobs:
         run: |
           # Same hardened installer as compilers.yml / release.yml.
           sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg
+          sudo apt-get install -y lsb-release wget gnupg ca-certificates
           CODENAME="$(lsb_release -cs)"
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt-llvm-org.asc > /dev/null
-          echo "deb http://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo install -d -m 0755 /usr/share/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
           sudo apt-get install -y clang-21 lld-21
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
@@ -265,13 +275,13 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
           KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
         run: |
-          if gh release download "${{ inputs.deps_tag }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-8.1.2-linux-${{ matrix.arch }}.tar.gz" \
+          if gh release download "$DEPS_TAG" \
+            --repo "$DEPS_REPO" \
+            --pattern "ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz" \
             --dir . \
             --clobber; then
             mkdir -p "$KANARIV_TRIMMED_ROOT"
-            tar -xzf ffmpeg-trimmed-8.1.2-linux-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
+            tar -xzf ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz -C "$KANARIV_TRIMMED_ROOT"
             echo "KANARIV_TRIMMED_ROOT=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_ENV"
             echo "trim_root=$KANARIV_TRIMMED_ROOT" >> "$GITHUB_OUTPUT"
           else
@@ -294,7 +304,7 @@ jobs:
           else
             echo "provider=system" >> "$GITHUB_OUTPUT"
           fi
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" $TRIMMED --build-dir "$BUILD_DIR" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON 2>&1 | tee configure.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" $TRIMMED --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
           echo "build_dir=$BUILD_DIR" >> "$GITHUB_OUTPUT"
           echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
 
@@ -302,7 +312,7 @@ jobs:
         run: |
           set -o pipefail
           START=$SECONDS
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON --build 2>&1 | tee build.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
           echo "build_seconds=$((SECONDS - START))" | tee -a build.log
 
       - name: Install + smoke + measure
@@ -318,7 +328,7 @@ jobs:
           SMOKE_RC=0
           PORT_RC=0
           "$BIN" --version || SMOKE_RC=$?
-          if [ "$SMOKE_RC" -ne 0 ] && [ "${{ inputs.smoke_debug }}" = "true" ]; then
+          if [ "$SMOKE_RC" -ne 0 ] && [ "$SMOKE_DEBUG" = "true" ]; then
             echo "=== smoke failed ($SMOKE_RC): loader + init diagnostics ==="
             readelf -d "$BIN" | grep -E "NEEDED|RUNPATH|RPATH" || true
             ldd "$BIN" || true
@@ -363,6 +373,7 @@ jobs:
     name: win ${{ matrix.compiler }} / ${{ matrix.family }} / ${{ matrix.arch }}
     if: inputs.run_windows
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 60
     continue-on-error: ${{ inputs.strict == false }}
     strategy:
       fail-fast: false
@@ -376,6 +387,8 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_TAG: ${{ inputs.deps_tag }}
+      SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -411,9 +424,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
         run: |
-          if gh release download "${{ inputs.deps_tag }}" \
-            --repo "${{ env.DEPS_REPO }}" \
-            --pattern "ffmpeg-trimmed-8.1.2-windows-${{ matrix.arch }}.tar.gz" \
+          if gh release download "$DEPS_TAG" \
+            --repo "$DEPS_REPO" \
+            --pattern "ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz" \
             --dir . \
             --clobber; then
             # Git-Bash (not MSYS2): no automatic path conversion, so
@@ -425,7 +438,7 @@ jobs:
               TROOT="${{ github.workspace }}/ffmpeg-trimmed"
             fi
             mkdir -p "$TROOT"
-            tar -xzf ffmpeg-trimmed-8.1.2-windows-${{ matrix.arch }}.tar.gz -C "$TROOT"
+            tar -xzf ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz -C "$TROOT"
             echo "KANARIV_TRIMMED_ROOT=$TROOT" >> "$GITHUB_ENV"
             echo "trim_root=$TROOT" >> "$GITHUB_OUTPUT"
           else
@@ -449,7 +462,7 @@ jobs:
           else
             echo "provider=system" >> "$GITHUB_OUTPUT"
           fi
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" --arch "${{ matrix.arch }}" $TRIMMED --build-dir "$BUILD_DIR" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON 2>&1 | tee configure.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "$TOOLCHAIN" --arch "${{ matrix.arch }}" $TRIMMED --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
           echo "build_dir=$BUILD_DIR" >> "$GITHUB_OUTPUT"
           echo "toolchain=$TOOLCHAIN" >> "$GITHUB_OUTPUT"
         shell: bash
@@ -458,7 +471,7 @@ jobs:
         run: |
           set -o pipefail
           START=$SECONDS
-          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --define KANARIV_BUNDLE_FFMPEG_MACOS=ON --build 2>&1 | tee build.log
+          python scripts/configure.py "${{ matrix.family }}" --toolchain "${{ steps.cfg.outputs.toolchain }}" --arch "${{ matrix.arch }}" --build-dir "${{ steps.cfg.outputs.build_dir }}" --build 2>&1 | tee build.log
           echo "build_seconds=$((SECONDS - START))" | tee -a build.log
         shell: bash
 
@@ -497,6 +510,7 @@ jobs:
     needs: [bake-macos, bake-linux, bake-windows]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Summarize
         run: |

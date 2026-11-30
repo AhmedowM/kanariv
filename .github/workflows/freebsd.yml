@@ -18,10 +18,14 @@ name: FreeBSD builds (manual)
         description: 'deps-private trimmed FFmpeg release tag'
         default: 'ffmpeg-trimmed-8.1.2-2'
 
+permissions:
+  contents: read
+
 jobs:
   freebsd:
     name: freebsd ${{ matrix.compiler }} / ${{ matrix.arch }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -36,6 +40,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Validate inputs
+        env:
+          DEPS_TAG: ${{ inputs.deps_tag }}
+        run: |
+          case "$DEPS_TAG" in
+            ""|*[!A-Za-z0-9._-]*)
+              echo "::error::Invalid deps_tag: $DEPS_TAG"
+              exit 1
+              ;;
+          esac
+          printf '%s' "$DEPS_TAG" > .deps-tag
 
       - name: Build inside FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -72,7 +88,8 @@ jobs:
 
             # Try downloading trimmed FFmpeg; fall back to system FFmpeg.
             TRIMMED=""
-            DEPS_TAG="${{ inputs.deps_tag }}"
+            DEPS_TAG="$(cat .deps-tag)"
+            rm -f .deps-tag
             if curl -fsSL -o /tmp/ffmpeg-trimmed.tar.gz \
               "https://github.com/${{ env.DEPS_REPO }}/releases/download/${DEPS_TAG}/ffmpeg-trimmed-8.1.2-freebsd-${{ matrix.arch }}.tar.gz"; then
               mkdir -p /tmp/ffmpeg-trimmed

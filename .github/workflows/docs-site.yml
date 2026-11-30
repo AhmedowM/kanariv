@@ -3,14 +3,26 @@ name: Deploy docs to GitHub Pages
 on:
   push:
     branches: [master]
+    paths:
+      - "docs-site/**"
+      - "include/**"
+      - "src/**"
+      - "docs/**"
+      - "cmake/Docs.cmake"
+      - ".github/workflows/docs-site.yml"
   pull_request:
     branches: [master]
+    paths:
+      - "docs-site/**"
+      - "include/**"
+      - "src/**"
+      - "docs/**"
+      - "cmake/Docs.cmake"
+      - ".github/workflows/docs-site.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
@@ -19,6 +31,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,9 +43,7 @@ jobs:
       - name: Install docs toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build doxygen graphviz \
-            ffmpeg libavcodec-dev libavformat-dev libavutil-dev \
-            libswresample-dev libswscale-dev
+          sudo apt-get install -y ninja-build doxygen graphviz
           cmake --version
           doxygen --version
 
@@ -40,6 +51,7 @@ jobs:
         run: |
           cmake -S . -B build/docs -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DKANARIV_BUILD_LIBRARIES=OFF \
             -DKANARIV_BUILD_DOCS=ON \
             -DKANARIV_BUILD_CLI=OFF \
             -DKANARIV_ENABLE_TESTS=OFF \
@@ -69,10 +81,15 @@ jobs:
   deploy:
     # Pull requests only build the site; publishing happens from master.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: build
     steps:
       - name: Deploy to GitHub Pages

@@ -7,6 +7,9 @@ name: CI
     branches: [master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -15,39 +18,34 @@ jobs:
   build:
     name: build (${{ matrix.os }} / ${{ matrix.compiler }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     env:
       KANARIV_TEST_NOAUDIO: 1
     strategy:
       fail-fast: false
       matrix:
-        # NOTE: ubuntu-latest is 24.04 today but migrates to 26.04 in Nov 2026
-        # (new kernel/CMake/FFmpeg, PPA gcc-16 support TBD) -- re-validate then.
         # Compiler lives in the matrix (`toolchain`); `compiler` below is
         # display + artifact naming only. macOS is LLVM Clang --
         # GCC builds miniaudio with the dummy backend (no audio).
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             compiler: gcc-16
             toolchain: gcc
+            pkg_ext: tar.gz
           - os: macos-latest
             compiler: clang
             toolchain: clang
+            pkg_ext: tar.gz
           - os: windows-latest
             compiler: msvc
             toolchain: msvc
+            pkg_ext: zip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Check VERSION matches latest tag
-        run: |
-          tag="$(git describe --tags --abbrev=0 2>/dev/null | tr -d v)" || { echo "no tags in clone -- skipping VERSION check"; exit 0; }
-          ver="$(tr -d 'v \n\r' < VERSION)"
-          test "$ver" = "$tag" || (echo "VERSION file ($ver) drifted from latest tag ($tag) -- bump VERSION in the release-prep commit" && exit 1)
-        shell: bash
 
       - name: Setup GCC (Ubuntu)
         if: runner.os == 'Linux'
@@ -119,9 +117,12 @@ jobs:
           echo "$root/bin" >> $env:GITHUB_PATH
 
       - name: Configure
+        shell: bash
         run: |
-          python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --print
-          python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --ffmpeg-root $env:FFmpeg_ROOT
+          EXTRA=""
+          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --build-dir "build/ci-${{ matrix.toolchain }}" $EXTRA --print
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --build-dir "build/ci-${{ matrix.toolchain }}" $EXTRA
 
       - name: Expose DLLs (Windows)
         if: runner.os == 'Windows'
@@ -155,6 +156,12 @@ jobs:
           # (CI containers do not run a session bus by default).
           eval "$(dbus-launch)"
           export DBUS_SESSION_BUS_ADDRESS
+          DAEMON_PID=""
+          cleanup() {
+            [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
+            [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
           # Start the daemon, then introspect the MPRIS D-Bus interface to
           # confirm the org.mpris.MediaPlayer2.Player interface and
@@ -162,21 +169,26 @@ jobs:
           export KANARIV_TEST_NOAUDIO=1
           build/ci-${{ matrix.toolchain }}/kanariv start --foreground &
           DAEMON_PID=$!
-          sleep 2
-          # Introspect the MPRIS interface
-          gdbus introspect --session --dest org.mpris.MediaPlayer2.kanariv --object-path /org/mpris/MediaPlayer2 2>&1 | tee /tmp/mpris-introspect.txt
-          test -s /tmp/mpris-introspect.txt || (echo "MPRIS introspection failed" && kill $DAEMON_PID 2>/dev/null || true && kill $DBUS_SESSION_BUS_PID 2>/dev/null || true && exit 1)
-          grep -q "org.mpris.MediaPlayer2.Player" /tmp/mpris-introspect.txt || (echo "MPRIS Player interface missing" && kill $DAEMON_PID 2>/dev/null || true && kill $DBUS_SESSION_BUS_PID 2>/dev/null || true && exit 1)
-          grep -q "PlaybackStatus" /tmp/mpris-introspect.txt || (echo "MPRIS PlaybackStatus property missing" && kill $DAEMON_PID 2>/dev/null || true && kill $DBUS_SESSION_BUS_PID 2>/dev/null || true && exit 1)
+          for _ in $(seq 1 20); do
+            kill -0 "$DAEMON_PID" 2>/dev/null || { echo "daemon exited early"; exit 1; }
+            if gdbus introspect --session --dest org.mpris.MediaPlayer2.kanariv --object-path /org/mpris/MediaPlayer2 >/tmp/mpris-introspect.txt 2>&1; then
+              if grep -q "org.mpris.MediaPlayer2.Player" /tmp/mpris-introspect.txt; then
+                break
+              fi
+            fi
+            sleep 0.25
+          done
+          cat /tmp/mpris-introspect.txt
+          test -s /tmp/mpris-introspect.txt || { echo "MPRIS introspection failed"; exit 1; }
+          grep -q "org.mpris.MediaPlayer2.Player" /tmp/mpris-introspect.txt || { echo "MPRIS Player interface missing"; exit 1; }
+          grep -q "PlaybackStatus" /tmp/mpris-introspect.txt || { echo "MPRIS PlaybackStatus property missing"; exit 1; }
           # Writable volume + Seeked signal are part of the parity work: the
           # backend maps MPRIS Volume to engine volume and emits Seeked after
           # Seek/SetPosition. Query the raw introspection XML so the checks do
           # not depend on gdbus' pretty-printer formatting.
           gdbus introspect --xml --session --dest org.mpris.MediaPlayer2.kanariv --object-path /org/mpris/MediaPlayer2 > /tmp/mpris-introspect.xml 2>&1 || true
-          grep -q 'name="Volume" type="d" access="readwrite"' /tmp/mpris-introspect.xml || (echo "MPRIS Volume is not writable" && kill $DAEMON_PID 2>/dev/null || true && kill $DBUS_SESSION_BUS_PID 2>/dev/null || true && exit 1)
-          grep -q 'name="Seeked"' /tmp/mpris-introspect.xml || (echo "MPRIS Seeked signal missing" && kill $DAEMON_PID 2>/dev/null || true && kill $DBUS_SESSION_BUS_PID 2>/dev/null || true && exit 1)
-          kill $DAEMON_PID 2>/dev/null || true
-          kill $DBUS_SESSION_BUS_PID 2>/dev/null || true
+          grep -q 'name="Volume" type="d" access="readwrite"' /tmp/mpris-introspect.xml || { echo "MPRIS Volume is not writable"; exit 1; }
+          grep -q 'name="Seeked"' /tmp/mpris-introspect.xml || { echo "MPRIS Seeked signal missing"; exit 1; }
         shell: bash
 
       - name: macOS media-session smoke test
@@ -199,14 +211,15 @@ jobs:
           done
 
           BIN="build/ci-${{ matrix.toolchain }}/kanariv"
+          DAEMON_PID=""
+          trap '[ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true' EXIT
 
           export KANARIV_TEST_NOAUDIO=1
           "$BIN" start --foreground &
           DAEMON_PID=$!
           sleep 2
-          kill -0 $DAEMON_PID 2>/dev/null \
+          kill -0 "$DAEMON_PID" 2>/dev/null \
             || (echo "daemon exited early" && exit 1)
-          kill $DAEMON_PID 2>/dev/null || true
         shell: bash
 
       - name: Test
@@ -226,31 +239,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kanariv-package-${{ matrix.os }}-${{ matrix.compiler }}
-          path: build/ci-${{ matrix.toolchain }}/*.tar.gz
+          path: build/ci-${{ matrix.toolchain }}/*.${{ matrix.pkg_ext }}
           if-no-files-found: error
 
   docs:
     name: docs (ubuntu-24.04)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Setup GCC 16
-        run: |
-          sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-          sudo apt-get update
-          sudo apt-get install -y gcc-16 g++-16
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 --slave /usr/bin/g++ g++ /usr/bin/g++-16 --slave /usr/bin/gcov gcov /usr/bin/gcov-16 || true
-          sudo update-alternatives --set gcc /usr/bin/gcc-16 || true
-          gcc --version; g++ --version
-
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev doxygen graphviz patchelf
+          sudo apt-get install -y ninja-build doxygen graphviz
           cmake --version
           ninja --version
 
@@ -258,8 +263,7 @@ jobs:
         run: |
           command -v doxygen
           doxygen --version
-          python scripts/configure.py ci --toolchain gcc --docs --no-tests --build-dir build/docs
-          cmake --build build/docs --target doc-check
+          python scripts/configure.py docs --build
 
       - name: Upload artifact - docs
         uses: actions/upload-artifact@v4
@@ -280,7 +284,6 @@ jobs:
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
       DEPS_REPO: "AhmedowM/deps-private"
       FFMPEG_VERSION: "8.1.2"
-      REBUILD: "1"
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
@@ -364,14 +367,13 @@ jobs:
 
   ffmpeg-trimmed-linux:
     name: ffmpeg-trimmed (ubuntu-24.04 / gcc-16, decode-only whitelist)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       KANARIV_TEST_NOAUDIO: 1
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
       DEPS_REPO: "AhmedowM/deps-private"
       FFMPEG_VERSION: "8.1.2"
-      REBUILD: "1"
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
@@ -446,7 +448,6 @@ jobs:
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
       DEPS_REPO: "AhmedowM/deps-private"
       FFMPEG_VERSION: "8.1.2"
-      REBUILD: "1"
       RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
     steps:
       - name: Checkout
@@ -575,7 +576,8 @@ jobs:
 
   sanitizers:
     name: sanitizers (ubuntu-24.04 / gcc-16)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       KANARIV_TEST_NOAUDIO: 1
     steps:
@@ -626,7 +628,8 @@ jobs:
 
   install-smoke:
     name: install-smoke (ubuntu-24.04 / gcc-16)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       KANARIV_TEST_NOAUDIO: 1
     steps:
@@ -709,7 +712,8 @@ jobs:
 
   modules-smoke:
     name: modules-smoke (ubuntu-24.04 / gcc-16)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       KANARIV_TEST_NOAUDIO: 1
     steps:

@@ -30,6 +30,9 @@ name: Portability gate (manual)
         description: 'deps-private trimmed FFmpeg release tag'
         default: 'ffmpeg-trimmed-8.1.2-2'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -38,9 +41,13 @@ jobs:
   linux-bare:
     name: bare ubuntu-24.04 / ${{ inputs.family }} / ${{ inputs.toolchain }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     env:
       KANARIV_TEST_NOAUDIO: 1
       DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_TAG: ${{ inputs.deps_tag }}
+      FAMILY: ${{ inputs.family }}
+      TOOLCHAIN: ${{ inputs.toolchain }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,10 +57,11 @@ jobs:
       - name: Setup LLVM 21
         run: |
           sudo apt-get update
-          sudo apt-get install -y lsb-release wget gnupg
+          sudo apt-get install -y lsb-release wget gnupg ca-certificates
           CODENAME="$(lsb_release -cs)"
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt-llvm-org.asc > /dev/null
-          echo "deb http://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo install -d -m 0755 /usr/share/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/apt-llvm-org.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm-org.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
           sudo apt-get install -y clang-21 lld-21
           sudo ln -sf /usr/bin/clang-21 /usr/local/bin/clang
@@ -67,8 +75,8 @@ jobs:
           GH_TOKEN: ${{ secrets.DEPS_PAT }}
           KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
         run: |
-          gh release download "${{ inputs.deps_tag }}" \
-            --repo "${{ env.DEPS_REPO }}" \
+          gh release download "$DEPS_TAG" \
+            --repo "$DEPS_REPO" \
             --pattern "ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz" \
             --dir . \
             --clobber
@@ -79,9 +87,9 @@ jobs:
       - name: Configure + build + install
         run: |
           set -o pipefail
-          BUILD_DIR="build/${{ inputs.family }}-${{ inputs.toolchain }}"
-          python scripts/configure.py "${{ inputs.family }}" --toolchain "${{ inputs.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
-          python scripts/configure.py "${{ inputs.family }}" --toolchain "${{ inputs.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "$BUILD_DIR" --build 2>&1 | tee build.log
+          BUILD_DIR="build/${FAMILY}-${TOOLCHAIN}"
+          python scripts/configure.py "$FAMILY" --toolchain "$TOOLCHAIN" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "$BUILD_DIR" 2>&1 | tee configure.log
+          python scripts/configure.py "$FAMILY" --toolchain "$TOOLCHAIN" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "$BUILD_DIR" --build 2>&1 | tee build.log
           cmake --install "$BUILD_DIR" --prefix "$PWD/stage" 2>&1 | tee install.log
 
       - name: Bare-metal run (no FFmpeg in the container)
