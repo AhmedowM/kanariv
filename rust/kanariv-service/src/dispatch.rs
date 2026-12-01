@@ -75,6 +75,7 @@ pub struct Daemon {
 }
 
 impl Daemon {
+    /// Creates a new [`Daemon`] with the given resolved options and optional database store.
     #[must_use]
     pub fn new(options: Options, store: Option<Store>) -> Self {
         let sidecar = StateStore::for_db(&options.db_path);
@@ -450,11 +451,13 @@ impl Daemon {
         self.sidecar.save(&state).map_err(crate::reads::db_error)
     }
 
+    /// Returns the daemon's shared transport state and shutdown flags.
     #[must_use]
     pub fn state(&self) -> &State {
         &self.state
     }
 
+    /// Returns the resolved daemon startup options.
     #[must_use]
     pub fn options(&self) -> &Options {
         &self.options

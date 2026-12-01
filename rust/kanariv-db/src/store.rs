@@ -51,14 +51,23 @@ const SORT_COLUMNS: &[(&str, &str)] = &[
 /// whitelist and against `"desc"` respectively; anything else means ascending.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TrackFilter<'a> {
+    /// Optional FTS5/substring search query.
     pub search: Option<&'a str>,
+    /// Optional artist filter.
     pub artist: Option<&'a str>,
+    /// Optional album filter.
     pub album: Option<&'a str>,
+    /// Optional genre filter.
     pub genre: Option<&'a str>,
+    /// Optional minimum rating filter.
     pub rating: Option<i32>,
+    /// Maximum rows to return.
     pub limit: i32,
+    /// Pagination offset.
     pub offset: i32,
+    /// Sort column name (checked against `SORT_COLUMNS`).
     pub sort: &'a str,
+    /// Sort direction (`"desc"` for descending; anything else is ascending).
     pub order: &'a str,
 }
 

@@ -136,6 +136,9 @@ python scripts/configure.py modules --toolchain clang --build-dir build/modules-
 # Configure a release-oriented tree with a specific FFmpeg installation.
 python scripts/configure.py release --toolchain clang \
   --ffmpeg-root /opt/ffmpeg --build-dir build/release-clang
+
+# Configure and build with the Rust backend (requires Rust >= 1.89 / Cargo).
+python scripts/configure.py dev --backend rust --toolchain clang --build --test
 ```
 
 The wrapper accepts intents including `dev`, `ci`, `release`, `release-lto`,
@@ -253,6 +256,7 @@ Important cache options:
 | `KANARIV_BUILD_DOCS` | `OFF` | Build public API documentation (HTML and XML) with Doxygen |
 | `KANARIV_TEST_NOAUDIO` | `OFF` | Skip tests that require an audio device |
 | `KANARIV_ENABLE_CLANG_TIDY` | `OFF` | Run clang-tidy during the build |
+| `KANARIV_USE_RUST_BACKEND` | `OFF` | Build `kanariv` and `libkanariv` with the Rust backend (`--backend rust`) |
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use a decode-only trimmed FFmpeg build |
 | `FFmpeg_ROOT` | unset | Override the FFmpeg installation |
 
@@ -420,6 +424,9 @@ cmake --build build/docs --target doc-check --parallel 4
 
 cmake --install build/dev --prefix "$PWD/stage"
 cmake --build build/dev --target package
+
+# Generate Rust workspace API documentation (HTML under rust/target/doc/)
+cargo doc --manifest-path rust/Cargo.toml --workspace --no-deps
 ```
 
 The generated API documentation is under the build documentation directory.

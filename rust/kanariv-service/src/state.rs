@@ -24,18 +24,25 @@ pub const RESUME_EPSILON: f64 = 0.5;
 /// The transport, as far as the daemon's replies are concerned.
 #[derive(Clone, Debug)]
 pub struct Playback {
+    /// Current playback state.
     pub state: PlaybackState,
     /// Seconds into the track when the clock was last frozen.
     pub offset: f64,
     /// When `offset` became live; only meaningful while playing.
     pub running_since: Option<Instant>,
+    /// Current track duration in seconds.
     pub duration: f64,
+    /// Current track database ID (`0` if none).
     pub track_id: i64,
+    /// Active queue database ID.
     pub queue_id: i64,
+    /// Current output volume scalar (`0.0..=1.0+`).
     pub volume: f32,
     /// `EngineAccess::preMuteVolume`, restored when an unmute has no level.
     pub pre_mute_volume: f32,
+    /// Whether shuffle is enabled.
     pub shuffle: bool,
+    /// Active repeat mode.
     pub repeat: RepeatMode,
     /// `queue_.cursor`: the next position index in the active queue. Part of the
     /// persisted engine state, so it lives here rather than in the queue commands.
@@ -88,6 +95,7 @@ impl Playback {
         }
     }
 
+    /// Returns `true` when the output volume is muted (`0.0`).
     #[must_use]
     pub fn muted(&self) -> bool {
         self.volume == 0.0
@@ -101,19 +109,27 @@ impl Playback {
 /// handler under `dispatchMtx_`, so a reply never observes a half-applied command.
 #[derive(Debug, Default)]
 pub struct State {
+    /// Transport state guarded by the state mutex.
     pub playback: Mutex<Playback>,
     /// `dispatchMtx_` (S2): one handler at a time, so the status sequence is a
     /// single ordered stream and no reply sees a half-applied mutation.
     pub dispatch: Mutex<()>,
+    /// Condvar notified whenever [`State::note_changed`] advances `sequence`.
     pub changed: Condvar,
+    /// Monotonic status sequence counter incremented on state-changing commands.
     pub sequence: AtomicU64,
+    /// Set once shutdown begins so new commands are rejected immediately.
     pub shutting_down: AtomicBool,
+    /// Set by `Shutdown` to ask the service run loop to exit.
     pub shutdown_requested: AtomicBool,
+    /// Mutex paired with `shutdown_cv` for waking the service run loop.
     pub shutdown_lock: Mutex<()>,
+    /// Condvar notified when `shutdown_requested` becomes `true`.
     pub shutdown_cv: Condvar,
 }
 
 impl State {
+    /// Creates a new [`State`] initialized with the given [`Playback`] snapshot.
     #[must_use]
     pub fn new(playback: Playback) -> Self {
         Self {

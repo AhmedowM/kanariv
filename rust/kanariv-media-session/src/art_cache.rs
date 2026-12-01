@@ -9,7 +9,9 @@ use std::time::SystemTime;
 /// so a track without cover art is only demuxed/read once until its file changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtCacheEntry {
+    /// Raw encoded image bytes, or `None` when the file had no front cover.
     pub bytes: Option<Vec<u8>>,
+    /// MIME type of `bytes` (empty when `bytes` is `None`).
     pub mime: String,
 }
 
@@ -43,6 +45,7 @@ impl Default for ArtCache {
 }
 
 impl ArtCache {
+    /// Creates an LRU artwork cache bounded by `max_entries` and `max_bytes`.
     #[must_use]
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
         Self {
@@ -54,6 +57,7 @@ impl ArtCache {
         }
     }
 
+    /// Looks up cached artwork for `track_id`, invalidating the entry if `source`, `mtime`, or `size` changed.
     pub fn get(
         &mut self,
         track_id: i64,
@@ -73,6 +77,7 @@ impl ArtCache {
         self.nodes.get(&track_id).map(|node| node.entry.clone())
     }
 
+    /// Inserts or replaces cached artwork for `track_id`, evicting least-recently-used entries as needed.
     pub fn put(
         &mut self,
         track_id: i64,
@@ -104,22 +109,26 @@ impl ArtCache {
         self.insert_evicting(track_id, node);
     }
 
+    /// Removes all cached entries and resets the byte counter.
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.order.clear();
         self.bytes = 0;
     }
 
+    /// Returns the number of cached track entries.
     #[must_use]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Returns `true` when the cache contains no entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 
+    /// Returns the total size in bytes of all cached artwork payloads.
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.bytes

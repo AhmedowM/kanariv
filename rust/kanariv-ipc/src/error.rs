@@ -5,27 +5,43 @@
 
 use std::fmt;
 
+/// Symbolic status code carried in IPC error replies, mirroring `kanariv::types::StatusCode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusCode {
+    /// Operation succeeded.
     Ok,
+    /// Caller supplied an invalid argument or malformed request.
     InvalidArg,
+    /// Requested track, queue, playlist, bookmark, or device was not found.
     NotFound,
+    /// Operation or file format is not supported.
     Unsupported,
+    /// Filesystem, socket, pipe, or network I/O failure.
     Io,
+    /// Audio output device error.
     Device,
+    /// Operation is invalid in the current playback or daemon state.
     State,
+    /// Memory allocation failed.
     NoMem,
+    /// Unexpected internal error.
     Internal,
+    /// Resource with the requested name or identity already exists.
     AlreadyExists,
+    /// Server or database is busy.
     Busy,
+    /// Corrupt data, framing, or database state.
     Corrupt,
+    /// Insufficient disk space.
     NoSpace,
+    /// Operation timed out.
     Timeout,
     /// Rust-side catch-all for codes newer than this crate.
     Unknown,
 }
 
 impl StatusCode {
+    /// Returns the canonical PascalCase wire name for this status code.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -70,6 +86,7 @@ impl StatusCode {
         }
     }
 
+    /// Parses a symbolic wire status name, returning [`StatusCode::Unknown`] if unrecognized.
     #[must_use]
     pub fn from_wire(name: &str) -> Self {
         match name {
@@ -91,6 +108,7 @@ impl StatusCode {
         }
     }
 
+    /// Converts a numeric status value from the wire, returning [`StatusCode::Unknown`] if out of range.
     #[must_use]
     pub fn from_value(value: u8) -> Self {
         match value {
@@ -122,11 +140,14 @@ impl fmt::Display for StatusCode {
 /// A wire error: the daemon reply's `error` object or a codec failure.
 #[derive(Clone, Debug)]
 pub struct WireError {
+    /// Symbolic status code.
     pub code: StatusCode,
+    /// Human-readable error message.
     pub message: String,
 }
 
 impl WireError {
+    /// Creates a [`WireError`] with the given status code and message.
     #[must_use]
     pub fn new(code: StatusCode, message: impl Into<String>) -> Self {
         Self {
@@ -135,16 +156,19 @@ impl WireError {
         }
     }
 
+    /// Creates an [`StatusCode::InvalidArg`] error.
     #[must_use]
     pub fn invalid_arg(message: impl Into<String>) -> Self {
         Self::new(StatusCode::InvalidArg, message)
     }
 
+    /// Creates a [`StatusCode::Corrupt`] error.
     #[must_use]
     pub fn corrupt(message: impl Into<String>) -> Self {
         Self::new(StatusCode::Corrupt, message)
     }
 
+    /// Creates an [`StatusCode::Io`] error.
     #[must_use]
     pub fn io(message: impl Into<String>) -> Self {
         Self::new(StatusCode::Io, message)
@@ -159,4 +183,5 @@ impl fmt::Display for WireError {
 
 impl std::error::Error for WireError {}
 
+/// Convenience result alias for IPC operations.
 pub type Result<T> = std::result::Result<T, WireError>;

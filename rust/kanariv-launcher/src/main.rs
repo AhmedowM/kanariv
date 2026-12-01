@@ -1,3 +1,5 @@
+//! Thin dynamic-linked CLI launcher that delegates to `libkanariv` (`kanariv_rs_main`).
+
 use std::process::ExitCode;
 
 #[allow(unsafe_code)]

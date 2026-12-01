@@ -68,8 +68,11 @@ pub struct Options {
     pub db_path: PathBuf,
     /// `\\.\pipe\kanariv-<endpoint>` on Windows, a socket path elsewhere.
     pub socket_path: String,
+    /// Path to the daemon PID file.
     pub pid_path: PathBuf,
+    /// Path to the exclusive daemon lock file.
     pub lock_path: PathBuf,
+    /// Path to the INI configuration file.
     pub config_path: PathBuf,
     /// The same string `kanariv::version::version()` reports, because `status`
     /// prints it and a transcript diff notices.

@@ -17,19 +17,33 @@ use crate::model::{
 /// Current playback status (`ipc::Status`).
 #[derive(Clone, Debug)]
 pub struct Status {
+    /// Current playback state.
     pub state: PlaybackState,
+    /// Current playback position in seconds.
     pub pos: f64,
+    /// Current track duration in seconds.
     pub dur: f64,
+    /// Output volume scalar (`0.0..=1.0+`).
     pub vol: f32,
+    /// Whether output audio is muted.
     pub muted: bool,
+    /// Whether shuffle mode is enabled.
     pub shuffle: bool,
+    /// Active repeat mode.
     pub repeat: RepeatMode,
+    /// Currently loaded track identifier (`0` if none).
     pub track_id: i64,
+    /// Currently loaded track title.
     pub title: String,
+    /// Currently loaded track artist.
     pub artist: String,
+    /// Currently loaded track path.
     pub path: String,
+    /// Number of tracks in the active queue.
     pub q_size: u64,
+    /// Zero-based index of the current track in the active queue.
     pub q_idx: u64,
+    /// Daemon version string.
     pub version: String,
     /// `"resumed"|"started"|"already_playing"`, empty when the daemon did not
     /// transition anything; the wire omits the key entirely when empty.
@@ -59,16 +73,19 @@ impl Default for Status {
 }
 
 impl Status {
+    /// Returns `true` when playback is paused.
     #[must_use]
     pub fn is_paused(&self) -> bool {
         self.state == PlaybackState::Paused
     }
 
+    /// Returns `true` when playback is stopped.
     #[must_use]
     pub fn is_stopped(&self) -> bool {
         self.state == PlaybackState::Stopped
     }
 
+    /// Returns `true` when audio is actively playing.
     #[must_use]
     pub fn is_playing(&self) -> bool {
         self.state == PlaybackState::Playing
@@ -124,108 +141,182 @@ impl Status {
 /// One `QueueAddBatch` outcome (`ipc::QueueAddItem`).
 #[derive(Clone, Debug)]
 pub struct QueueAddItem {
+    /// Input path or query string submitted in the batch.
     pub query: String,
     /// Absent when the query resolved to nothing.
     pub track: Option<Track>,
+    /// Outcome status label (for example `"added"` or `"skipped"`).
     pub status: String,
+    /// Optional diagnostic detail when an item failed or was skipped.
     pub detail: Option<String>,
 }
 
 /// One `QueueRemoveBatch` outcome (`ipc::QueueRemoveItem`).
 #[derive(Clone, Debug)]
 pub struct QueueRemoveItem {
+    /// Selector string submitted in the batch.
     pub selector: String,
     /// Absent when the selector did not match.
     pub track: Option<Track>,
+    /// Outcome status label.
     pub status: String,
+    /// Optional diagnostic detail when an item failed or did not match.
     pub detail: Option<String>,
 }
 
 /// A typed daemon result. `Other` preserves replies this crate does not model.
 #[derive(Clone, Debug)]
 pub enum Reply {
+    /// Playback status snapshot.
     Status(Status),
+    /// Tracks belonging to a queue.
     QueueTracks(Vec<Track>),
+    /// Per-item report for `QueueAddBatch`.
     QueueAddReport {
+        /// Per-query outcomes in submission order.
         items: Vec<QueueAddItem>,
     },
+    /// Per-item report for `QueueRemoveBatch`.
     QueueRemoveReport {
+        /// Per-selector outcomes in submission order.
         items: Vec<QueueRemoveItem>,
     },
+    /// List of known queues.
     Queues(Vec<QueueEntry>),
+    /// Newly created or resolved queue metadata.
     QueueCreated {
+        /// Queue identifier.
         id: i64,
+        /// Queue name.
         name: String,
     },
+    /// Result of loading a playlist into a queue.
     PlaylistLoaded {
+        /// Target queue identifier.
         queue_id: i64,
+        /// Resulting playback status.
         status: Status,
     },
+    /// Current volume and mute state.
     VolumeInfo {
+        /// Volume scalar.
         vol: f32,
+        /// Whether output is muted.
         muted: bool,
     },
+    /// Library summary (and optional detailed top-N) statistics.
     LibraryStats(LibraryStats),
+    /// List of library tracks.
     Tracks(Vec<Track>),
+    /// Full-text search results.
     SearchResults {
+        /// Executed search query.
         query: String,
+        /// Matching tracks.
         tracks: Vec<Track>,
     },
+    /// Result of a library scan.
     ScanReport {
+        /// Number of tracks added or updated.
         added: u64,
     },
+    /// Result of a ReplayGain / loudness analysis pass.
     AnalyzeReport {
+        /// Total candidate tracks considered.
         tracks: i64,
+        /// Tracks newly analyzed.
         analyzed: i64,
+        /// Tracks that failed analysis.
         failed: i64,
+        /// Tracks skipped (already analyzed or unsupported).
         skipped: i64,
     },
+    /// List of playlists.
     Playlists(Vec<Playlist>),
+    /// Exported playlist contents.
     PlaylistData {
+        /// Tracks in the playlist.
         tracks: Vec<Track>,
+        /// Export format (`"json"`, `"m3u"`, `"pls"`, etc.).
         format: String,
     },
+    /// Newly created playlist metadata.
     PlaylistCreated {
+        /// Playlist identifier.
         id: i64,
+        /// Playlist name.
         name: String,
     },
+    /// Result of importing a playlist file.
     PlaylistImportReport {
+        /// Target playlist identifier.
         pid: i64,
+        /// Target playlist name.
         name: String,
+        /// Imported tracks.
         tracks: Vec<Track>,
+        /// Count of entries matched to library tracks.
         matched: u64,
+        /// Count of entries skipped.
         skipped: u64,
+        /// Count of duplicate entries ignored.
         duplicates: u64,
     },
+    /// Result of library integrity/duplicate maintenance.
     LibraryMaintenanceReport {
+        /// Total tracks checked.
         tracks_checked: u64,
+        /// Tracks whose backing files were missing.
         missing_tracks: Vec<Track>,
+        /// Number of duplicate fingerprint groups found.
         duplicate_groups: u64,
+        /// Total duplicate tracks across groups.
         duplicate_tracks: u64,
     },
+    /// Single configuration entry.
     ConfigValue(ConfigValue),
+    /// All configuration entries.
     ConfigValues(Vec<ConfigValue>),
+    /// Single track with optional base64-encoded cover art.
     SingleTrack {
+        /// Track metadata.
         track: Track,
+        /// Cover art MIME type, if present.
         cover_mime: Option<String>,
+        /// Base64-encoded cover art bytes, if present.
         cover_data: Option<String>,
     },
+    /// Track metadata with playback counters.
     TrackInfo {
+        /// Track metadata.
         track: Track,
+        /// Total play count.
         play_count: i64,
+        /// Last played timestamp (Unix seconds).
         last_played: i64,
     },
+    /// Single playback history entry.
     HistoryEntry(HistoryEntry),
+    /// Playback history list.
     History(Vec<HistoryEntry>),
+    /// List of track bookmarks.
     Bookmarks(Vec<Bookmark>),
+    /// Track lyrics payload.
     Lyrics(Lyrics),
+    /// Batch tag edit summary.
     TagBatchEditResult {
+        /// Number of entries that succeeded.
         succeeded: u64,
+        /// Number of entries that failed.
         failed: u64,
+        /// Per-entry outcomes.
         results: Vec<TagBatchEditEntryResult>,
     },
+    /// Available audio output devices.
     Devices(Vec<DeviceInfo>),
+    /// Empty acknowledgement reply.
     Empty,
+    /// Unrecognized reply `type` preserved via [`Payload::json`].
     Other,
 }
 
@@ -235,7 +326,9 @@ pub enum Reply {
 /// this crate does not model.
 #[derive(Clone, Debug)]
 pub struct Payload {
+    /// Raw JSON `result` object from the daemon envelope.
     pub json: Value,
+    /// Parsed typed reply variant.
     pub reply: Reply,
 }
 
@@ -252,6 +345,7 @@ impl Payload {
         })
     }
 
+    /// Returns the inner [`Status`] if `self.reply` is [`Reply::Status`].
     #[must_use]
     pub fn status(&self) -> Option<&Status> {
         match &self.reply {

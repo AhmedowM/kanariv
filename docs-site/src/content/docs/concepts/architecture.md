@@ -80,3 +80,13 @@ Errors are not thrown across module boundaries.
 
 Modules mirror the public headers and are opt-in. Consumers rebuild BMIs with
 their own compiler; prebuilt BMIs are not portable across compilers.
+
+## Rust backend
+
+When configured with `--backend rust` (`-DKANARIV_USE_RUST_BACKEND=ON`), the
+CLI, IPC transport, daemon service, SQLite persistence, tag writing, and OS
+media-session integration are implemented by the Rust workspace under `rust/`
+(`kanariv-cli`, `kanariv-service`, `kanariv-db`, `kanariv-ipc`,
+`kanariv-platform`, `kanariv-tag`, `kanariv-media-session`, `kanariv-backend`,
+and `kanariv-launcher`), while FFmpeg decoding, loudness analysis, and
+`miniaudio` playback remain in the C++ core bridged via `kanariv-core-bridge`.

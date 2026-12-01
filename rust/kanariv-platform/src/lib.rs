@@ -41,11 +41,13 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    /// Creates an IPC endpoint from a socket path or Windows named pipe name.
     #[must_use]
     pub fn new(path: impl Into<String>) -> Self {
         Self { path: path.into() }
     }
 
+    /// Returns the endpoint path or pipe name.
     #[must_use]
     pub fn path(&self) -> &str {
         &self.path
@@ -82,6 +84,7 @@ pub struct Deadline {
 }
 
 impl Deadline {
+    /// Creates a deadline that expires after `timeout` or when `stop` becomes `true`.
     #[must_use]
     pub fn after(timeout: Duration, stop: &Arc<AtomicBool>) -> Self {
         Self::after_with_grace(timeout, stop, Duration::ZERO)

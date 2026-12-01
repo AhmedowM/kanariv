@@ -26,16 +26,25 @@ const STATE_VERSION: i64 = 1;
 /// `types::EngineState`, with the C++'s member initializers as the defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineState {
+    /// Active queue name (defaults to `"default"`).
     pub queue_name: String,
+    /// Zero-based cursor index in the active queue.
     pub cursor_pos: i64,
+    /// Path of the current track, if any.
     pub current_path: String,
+    /// Database ID of the current track, if any.
     pub current_track_id: Option<i64>,
+    /// Shuffle permutation of queue indices.
     pub shuffle_perm: Vec<i64>,
     /// The wire value of `types::RepeatMode`: `0` off, `1` all, `2` one.
     pub repeat_mode: i32,
+    /// Whether shuffle mode is enabled.
     pub shuffle_enabled: bool,
+    /// Output volume scalar (`0.0..=1.0+`).
     pub volume: f32,
+    /// Volume level saved prior to muting.
     pub pre_mute_volume: f32,
+    /// Saved playback position in milliseconds.
     pub position_ms: i64,
 }
 
@@ -229,6 +238,7 @@ fn read_if_exists(path: &Path) -> Option<String> {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Parses a JSON state sidecar string into an [`EngineState`], returning `None` if malformed or unsupported.
 pub fn parse_text(text: &str) -> Option<EngineState> {
     serde_json::from_str(text)
         .ok()
@@ -256,6 +266,7 @@ impl StateStore {
         }
     }
 
+    /// Returns the path to the `.state.json` sidecar file, or `None` for an in-memory store.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()

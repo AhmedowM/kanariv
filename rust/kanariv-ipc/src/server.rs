@@ -44,6 +44,7 @@ pub type Dispatch = Result<Value, WireError>;
 
 /// Everything the transport needs from the daemon.
 pub trait Service: Send + Sync + 'static {
+    /// Dispatches one parsed IPC command and returns either its JSON result or a [`WireError`].
     fn dispatch(&self, command: &Command) -> Dispatch;
 }
 
@@ -59,8 +60,11 @@ where
 /// The budgets a server runs with; the defaults are the C++ constants.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
+    /// Maximum number of concurrent client connection threads before returning [`BUSY_MESSAGE`].
     pub max_clients: usize,
+    /// Timeout for reading a single framed request from a connected client.
     pub request_timeout: Duration,
+    /// Timeout for writing a single framed reply to a connected client.
     pub reply_timeout: Duration,
 }
 

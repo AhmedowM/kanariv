@@ -82,6 +82,7 @@ pub fn track(row: &db::TrackRow) -> wire::Track {
     }
 }
 
+/// Converts a slice of database [`db::TrackRow`]s into wire [`wire::Track`] records.
 #[must_use]
 pub fn tracks(rows: &[db::TrackRow]) -> Vec<wire::Track> {
     rows.iter().map(track).collect()
@@ -112,6 +113,7 @@ pub fn queue(row: &db::Queue, tracks: u64, active: bool) -> wire::QueueEntry {
     }
 }
 
+/// Converts a database [`db::Playlist`] row into a wire [`wire::Playlist`].
 #[must_use]
 pub fn playlist(row: &db::Playlist) -> wire::Playlist {
     wire::Playlist {
@@ -125,6 +127,7 @@ pub fn playlist(row: &db::Playlist) -> wire::Playlist {
     }
 }
 
+/// Converts a database [`db::HistoryEntry`] row into a wire [`wire::HistoryEntry`].
 #[must_use]
 pub fn history_entry(row: &db::HistoryEntry) -> wire::HistoryEntry {
     wire::HistoryEntry {
@@ -142,6 +145,7 @@ pub fn history_entry(row: &db::HistoryEntry) -> wire::HistoryEntry {
     }
 }
 
+/// Converts a database [`db::Bookmark`] row into a wire [`wire::Bookmark`].
 #[must_use]
 pub fn bookmark(row: &db::Bookmark) -> wire::Bookmark {
     wire::Bookmark {
@@ -153,6 +157,7 @@ pub fn bookmark(row: &db::Bookmark) -> wire::Bookmark {
     }
 }
 
+/// Converts a database [`db::Lyrics`] row into a wire [`wire::Lyrics`].
 #[must_use]
 pub fn lyrics(row: &db::Lyrics) -> wire::Lyrics {
     wire::Lyrics {

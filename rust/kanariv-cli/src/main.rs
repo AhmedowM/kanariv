@@ -1,3 +1,5 @@
+//! Static CLI binary entrypoint for `kanariv-rs`.
+
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

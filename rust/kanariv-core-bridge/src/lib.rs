@@ -117,17 +117,24 @@ pub type Verdict = Result<(), BridgeError>;
 /// One playback device reported by the C++ audio layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
+    /// Platform-specific audio device identifier.
     pub id: String,
+    /// Human-readable device name.
     pub name: String,
+    /// Whether this device is the system default output.
     pub is_default: bool,
 }
 
 /// Loudness measurement of one decoded file (`kanariv::media::analyzeLoudness`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoudnessMeasurement {
+    /// Integrated loudness in LUFS.
     pub integrated_lufs: f64,
+    /// Maximum true peak in dBTP.
     pub true_peak_dbtp: f64,
+    /// Recommended ReplayGain adjustment in dB.
     pub gain_db: f64,
+    /// Per-block short-term loudness energies for album-gain aggregation.
     pub block_energies: Vec<f64>,
 }
 
@@ -192,12 +199,19 @@ pub struct RowMeasure {
     pub path: String,
     /// Hash the whole file rather than the sampled head/tail digest.
     pub full_hash: bool,
+    /// Prior file size in bytes (kept if re-probe omits it).
     pub size: i64,
+    /// Prior modification timestamp (Unix seconds).
     pub mtime: i64,
+    /// Prior duration in seconds.
     pub duration: f64,
+    /// Prior sample rate in Hz.
     pub sample_rate: u32,
+    /// Prior channel count.
     pub channels: u32,
+    /// Prior bitrate in kbps.
     pub bitrate: i32,
+    /// Prior 32-byte BLAKE3 fingerprint.
     pub fingerprint: [u8; 32],
 }
 
@@ -206,12 +220,19 @@ pub struct RowMeasure {
 pub struct Reregistered {
     /// Whether the C++ `FFmpeg` metadata extraction succeeded.
     pub metadata_ok: bool,
+    /// Updated file size in bytes.
     pub size: i64,
+    /// Updated modification timestamp (Unix seconds).
     pub mtime: i64,
+    /// Probed duration in seconds.
     pub duration: f64,
+    /// Probed sample rate in Hz.
     pub sample_rate: u32,
+    /// Probed channel count.
     pub channels: u32,
+    /// Probed bitrate in kbps.
     pub bitrate: i32,
+    /// Recomputed 32-byte BLAKE3 fingerprint.
     pub fingerprint: [u8; 32],
 }
 

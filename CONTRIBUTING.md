@@ -124,6 +124,9 @@ cmake --build --preset docs --parallel 4
 # HTML: build/docs/docs/html/index.html
 # XML:  build/docs/docs/xml/index.xml
 # Open: build/docs/docs/html/index.html
+
+# Rust workspace API docs (HTML under rust/target/doc/)
+cargo doc --manifest-path rust/Cargo.toml --workspace --no-deps
 ```
 
 Man page is at `docs/man/kanariv.1` -- preview with `man ./docs/man/kanariv.1` or `groff -man -Tascii docs/man/kanariv.1 | less`.
@@ -227,6 +230,7 @@ kanariv/
   cmake/components/      # Per-component build files (utils/player/db/engine/cli/combined)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
   examples/              # mini_cpp, player_db_demo, engine_demo
+  rust/                  # Rust backend workspace (kanariv-cli, kanariv-service, kanariv-db, kanariv-ipc, ...)
   vendor/                # sqlite3.c, blake3.c, miniaudio.h (sources; only static archives install, headers don't)
 ```
 

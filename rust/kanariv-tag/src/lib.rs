@@ -7,7 +7,7 @@
 //! so a failed write leaves the database agreeing with the bytes on disk.
 //!
 //! The field mapping is the C++ writer's, deliberately. [`Fields`] is a whole row's writable
-//! subset and [`write`] rewrites all of it, exactly as `writeFileTags` does, so an empty string
+//! subset and [`write()`] rewrites all of it, exactly as `writeFileTags` does, so an empty string
 //! or a non-positive number *removes* the item rather than writing `"0"` -- which is what makes a
 //! cleared field re-read as empty. The per-container keys are `lofty`'s own universal
 //! [`ItemKey`]s, which resolve to the same frames the C++ names explicitly: `TPE2`/`TPOS` for
@@ -20,10 +20,10 @@
 //! playing track (the engine holds the file). Both are bridge calls the daemon makes.
 //!
 //! A WAV and an AIFF carry two tag chunks each, and the C++ writer treats them as one union, so
-//! [`write`] edits both rather than the one `lofty` happens to list first. That is not tidiness:
+//! [`write()`] edits both rather than the one `lofty` happens to list first. That is not tidiness:
 //! the product's reader merges the chunks with `ID3v2` winning, so a single-chunk write leaves a
 //! stale title in the chunk it skipped and loses album artist and disc outright, which `RIFF INFO`
-//! has no key for. [`write_targets`] is that rule.
+//! has no key for. `write_targets` is that rule.
 //!
 //! Known, accepted divergence from `TagLib`: padding. `TagLib` rewrites an `ID3v2` frame with a
 //! 4 KiB padding guess and `lofty` sizes what it writes, so a rewritten file's length differs by
@@ -78,33 +78,51 @@ impl Error {
 /// The eight fields a tag write carries, as `writeFileTags` receives them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Fields<'a> {
+    /// Track title (`""` clears the tag item).
     pub title: &'a str,
+    /// Track artist (`""` clears the tag item).
     pub artist: &'a str,
+    /// Album title (`""` clears the tag item).
     pub album: &'a str,
+    /// Album artist (`""` clears the tag item).
     pub album_artist: &'a str,
+    /// Genre name (`""` clears the tag item).
     pub genre: &'a str,
+    /// Release year (`<= 0` clears the tag item).
     pub year: i32,
+    /// Track number (`<= 0` clears the tag item).
     pub track: i32,
+    /// Disc number (`<= 0` clears the tag item).
     pub disc: i32,
 }
 
 /// The same, owned, as a read returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReadFields {
+    /// Track title, or empty if unset.
     pub title: String,
+    /// Track artist, or empty if unset.
     pub artist: String,
+    /// Album title, or empty if unset.
     pub album: String,
+    /// Album artist, or empty if unset.
     pub album_artist: String,
+    /// Genre name, or empty if unset.
     pub genre: String,
+    /// Release year, or `0` if unset.
     pub year: i32,
+    /// Track number, or `0` if unset.
     pub track: i32,
+    /// Disc number, or `0` if unset.
     pub disc: i32,
 }
 
 /// Embedded front cover art extracted from an audio file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoverArt {
+    /// Raw encoded image bytes (JPEG, PNG, etc.).
     pub data: Vec<u8>,
+    /// MIME type of the image payload (for example `"image/jpeg"`).
     pub mime: String,
 }
 
@@ -179,7 +197,7 @@ pub fn write(path: &Path, fields: &Fields<'_>) -> Result<(), Error> {
 /// tag reads as all-empty, which is the same answer the C++ re-read gives.
 ///
 /// The container's primary tag answers, not whichever chunk `lofty` happens to list first, so a
-/// read reports what [`write`] would have written.
+/// read reports what [`write()`] would have written.
 pub fn read(path: &Path) -> Result<ReadFields, Error> {
     let tagged = Probe::open(path)
         .map_err(|err| Error::Unreadable(err.to_string()))?
