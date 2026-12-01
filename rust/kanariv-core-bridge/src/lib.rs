@@ -132,7 +132,7 @@ pub struct LoudnessMeasurement {
     pub integrated_lufs: f64,
     /// Maximum true peak in dBTP.
     pub true_peak_dbtp: f64,
-    /// Recommended ReplayGain adjustment in dB.
+    /// Recommended `ReplayGain` adjustment in dB.
     pub gain_db: f64,
     /// Per-block short-term loudness energies for album-gain aggregation.
     pub block_energies: Vec<f64>,

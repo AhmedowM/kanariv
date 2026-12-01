@@ -215,9 +215,9 @@ pub enum Command {
         /// Compute full-file BLAKE3 fingerprints instead of fast partial hashes.
         full_hash: bool,
     },
-    /// Run ReplayGain 2.0 / EBU R128 loudness analysis over library tracks.
+    /// Run `ReplayGain` 2.0 / EBU R128 loudness analysis over library tracks.
     LibraryAnalyze {
-        /// Re-analyze tracks that already have stored ReplayGain values.
+        /// Re-analyze tracks that already have stored `ReplayGain` values.
         reanalyze: bool,
         /// Optional library identifier filter.
         library_id: Option<i64>,

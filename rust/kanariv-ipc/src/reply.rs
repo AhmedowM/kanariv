@@ -220,7 +220,7 @@ pub enum Reply {
         /// Number of tracks added or updated.
         added: u64,
     },
-    /// Result of a ReplayGain / loudness analysis pass.
+    /// Result of a `ReplayGain` / loudness analysis pass.
     AnalyzeReport {
         /// Total candidate tracks considered.
         tracks: i64,

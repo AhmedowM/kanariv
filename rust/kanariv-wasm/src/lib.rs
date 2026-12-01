@@ -229,12 +229,12 @@ mod tests {
         assert!(status.contains("\"Status\""), "unexpected status: {status}");
 
         let cmd = CString::new(r#"{"type":"LibraryStats"}"#).expect("cstr");
-        let stats = unsafe { CStr::from_ptr(ffi::kanariv_wasm_dispatch_json(cmd.as_ptr())) }
+        let lib_stats = unsafe { CStr::from_ptr(ffi::kanariv_wasm_dispatch_json(cmd.as_ptr())) }
             .to_string_lossy()
             .into_owned();
         assert!(
-            stats.contains("\"LibraryStats\""),
-            "unexpected stats: {stats}"
+            lib_stats.contains("\"LibraryStats\""),
+            "unexpected stats: {lib_stats}"
         );
 
         assert_eq!(ffi::kanariv_wasm_tick(), 0);

@@ -132,9 +132,9 @@ pub struct TrackRow {
     pub dirty: bool,
     /// Durable source identity.
     pub source: SourceRef,
-    /// Track ReplayGain in dB.
+    /// Track `ReplayGain` in dB.
     pub replay_gain_track: f64,
-    /// Album ReplayGain in dB.
+    /// Album `ReplayGain` in dB.
     pub replay_gain_album: f64,
 }
 

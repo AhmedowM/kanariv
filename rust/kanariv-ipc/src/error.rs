@@ -41,7 +41,7 @@ pub enum StatusCode {
 }
 
 impl StatusCode {
-    /// Returns the canonical PascalCase wire name for this status code.
+    /// Returns the canonical `PascalCase` wire name for this status code.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
