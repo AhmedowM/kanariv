@@ -215,7 +215,12 @@ impl Store {
         conn.execute_batch(CONNECTION_PRAGMAS)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version < SCHEMA_VERSION {
-            conn.execute_batch(SCHEMA)?;
+            let ddl = if cfg!(target_os = "emscripten") {
+                SCHEMA.trim_start_matches("PRAGMA journal_mode=WAL;")
+            } else {
+                SCHEMA
+            };
+            conn.execute_batch(ddl)?;
             conn.execute_batch("PRAGMA user_version=10;")?;
         }
         Ok(Self { conn })

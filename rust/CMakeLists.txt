@@ -76,6 +76,15 @@ if(KANARIV_USE_RUST_BACKEND)
       "CXX_${_kanariv_rust_target_lower}=${_kanariv_ndk_cxx}"
       "AR_${_kanariv_rust_target_lower}=${CMAKE_AR}"
       "CARGO_TARGET_${_kanariv_rust_target_upper}_LINKER=${_kanariv_ndk_cc}")
+  elseif(EMSCRIPTEN)
+    set(_kanariv_rust_target "wasm32-unknown-emscripten")
+    set(_kanariv_cargo_target_flags "--target" "${_kanariv_rust_target}")
+    set(_kanariv_cargo_profile_root "${KANARIV_RUST_TARGET_DIR}/${_kanariv_rust_target}/${_kanariv_cargo_profile_dir}")
+    set(_kanariv_cargo_target_env
+      "CC_wasm32_unknown_emscripten=${CMAKE_C_COMPILER}"
+      "CXX_wasm32_unknown_emscripten=${CMAKE_CXX_COMPILER}"
+      "AR_wasm32_unknown_emscripten=${CMAKE_AR}"
+      "CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER=${CMAKE_C_COMPILER}")
   endif()
 
   set(_kanariv_rust_backend_env
@@ -188,7 +197,46 @@ if(KANARIV_USE_RUST_BACKEND)
         DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime)
     endif()
   else()
-    if(KANARIV_BUILD_CLI)
+    if(EMSCRIPTEN)
+      set(_kanariv_rust_staticlib "${_kanariv_cargo_profile_root}/libkanariv_wasm.a")
+      set(_kanariv_wasm_js "${CMAKE_BINARY_DIR}/kanariv_rust.js")
+      set(_kanariv_wasm_wasm "${CMAKE_BINARY_DIR}/kanariv_rust.wasm")
+      add_custom_command(
+        OUTPUT "${_kanariv_wasm_js}" "${_kanariv_wasm_wasm}"
+        COMMAND ${_kanariv_rust_backend_env}
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-wasm
+        COMMAND "${CMAKE_CXX_COMPILER}"
+                -fwasm-exceptions
+                -sMODULARIZE=1
+                -sEXPORT_NAME=createKanarivRustModule
+                -sALLOW_MEMORY_GROWTH=1
+                -sEXIT_RUNTIME=0
+                "-sEXPORTED_FUNCTIONS=['_malloc','_free','_kanariv_wasm_build_info_json','_kanariv_wasm_init','_kanariv_wasm_status_json','_kanariv_wasm_dispatch_json','_kanariv_wasm_shutdown']"
+                "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString']"
+                -Wl,--whole-archive "${_kanariv_rust_staticlib}" -Wl,--no-whole-archive
+                $<TARGET_FILE:engine_static>
+                $<TARGET_FILE:media_static>
+                $<TARGET_FILE:player_static>
+                $<TARGET_FILE:dsp_static>
+                $<TARGET_FILE:utils_static>
+                $<TARGET_FILE:blake3>
+                $<TARGET_FILE:kissfft>
+                "${FFmpeg_AVFORMAT_LIBRARY}"
+                "${FFmpeg_AVCODEC_LIBRARY}"
+                "${FFmpeg_SWRESAMPLE_LIBRARY}"
+                "${FFmpeg_AVUTIL_LIBRARY}"
+                -o "${_kanariv_wasm_js}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        DEPENDS
+          ${KANARIV_RUST_WORKSPACE_FILES}
+          ${KANARIV_RUST_BACKEND_SOURCES}
+          ${_kanariv_core_deps}
+        COMMENT "Building unified Rust backend (${_kanariv_cargo_profile_dir}, wasm32-unknown-emscripten)"
+        VERBATIM
+      )
+      add_custom_target(kanariv_rust_backend ALL
+        DEPENDS "${_kanariv_wasm_js}" "${_kanariv_wasm_wasm}" ${_kanariv_core_deps})
+    elseif(KANARIV_BUILD_CLI)
       set(_kanariv_rust_exe "${_kanariv_cargo_profile_root}/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
       add_custom_command(
         OUTPUT "${_kanariv_staged_exe}"

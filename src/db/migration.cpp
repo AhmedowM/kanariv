@@ -26,12 +26,15 @@ using kanariv::utils::StatusCode;
  * @details `journal_mode` and `page_size` cannot change inside a transaction,
  * so these run once on the raw handle in `Database::open()`.
  */
-inline constexpr std::string_view connectionPragmas = "PRAGMA journal_mode=WAL;"
-                                                      "PRAGMA synchronous=NORMAL;"
-                                                      "PRAGMA cache_size=-8000;"
-                                                      "PRAGMA busy_timeout=5000;"
-                                                      "PRAGMA page_size=4096;"
-                                                      "PRAGMA foreign_keys=ON;";
+inline constexpr std::string_view connectionPragmas =
+#ifndef __EMSCRIPTEN__
+    "PRAGMA journal_mode=WAL;"
+#endif
+    "PRAGMA synchronous=NORMAL;"
+    "PRAGMA cache_size=-8000;"
+    "PRAGMA busy_timeout=5000;"
+    "PRAGMA page_size=4096;"
+    "PRAGMA foreign_keys=ON;";
 
 /**
  * @brief Base schema: every table, index and trigger that exists in version 1.

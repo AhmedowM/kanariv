@@ -25,9 +25,11 @@
 #include <utility>
 #include <vector>
 #ifndef _WIN32
+#ifndef __EMSCRIPTEN__
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#endif
 #include <unistd.h>
 
 #include <cerrno>
@@ -43,11 +45,11 @@ namespace {
 
 /// Concurrent connections served at once; beyond this the server refuses the
 /// connection instead of spawning an unbounded number of threads.
-constexpr std::size_t maxClients = 32;
+[[maybe_unused]] constexpr std::size_t maxClients = 32;
 /// Time allowed for one whole framed request to arrive.
-constexpr std::chrono::milliseconds requestTimeout{5000};
+[[maybe_unused]] constexpr std::chrono::milliseconds requestTimeout{5000};
 /// Time allowed for one whole framed reply to leave the daemon.
-constexpr std::chrono::milliseconds replyTimeout{5000};
+[[maybe_unused]] constexpr std::chrono::milliseconds replyTimeout{5000};
 
 /// Frames an out-of-band error reply (unsolicited id 0), used for refusals and
 /// last-resort handler failures. Never throws.
@@ -176,6 +178,12 @@ void IpcServer::shutdown() {
 
 kanariv::utils::Expected<void> IpcServer::Impl::listen(const std::filesystem::path& dbPath,
                                                        std::string_view socketPathOverride) {
+#ifdef __EMSCRIPTEN__
+    (void)dbPath;
+    (void)socketPathOverride;
+    return std::unexpected{kanariv::utils::makeError(
+        kanariv::utils::StatusCode::Unsupported, "IPC server is not supported on WebAssembly")};
+#else
     kanariv::utils::Expected<std::string> sp;
     if (!socketPathOverride.empty()) {
         sp = std::string(socketPathOverride.data(), socketPathOverride.size());
@@ -257,12 +265,17 @@ kanariv::utils::Expected<void> IpcServer::Impl::listen(const std::filesystem::pa
     pipeHandle_.store(fd);
     return {};
 #endif
+#endif // __EMSCRIPTEN__
 }
 
 void IpcServer::Impl::run(
     std::stop_token st,
     std::function<kanariv::utils::Expected<kanariv::ipc::Result>(const kanariv::ipc::Command&)>
         dispatch) {
+#ifdef __EMSCRIPTEN__
+    (void)st;
+    (void)dispatch;
+#else
     if (running_.exchange(true)) {
         return;
     }
@@ -606,6 +619,7 @@ void IpcServer::Impl::run(
             }
         }
     });
+#endif // __EMSCRIPTEN__
 }
 
 void IpcServer::Impl::retireClient() {

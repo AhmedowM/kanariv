@@ -29,7 +29,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-TOOLCHAINS = ("auto", "gcc", "clang", "msvc", "apple", "android")
+TOOLCHAINS = ("auto", "gcc", "clang", "msvc", "apple", "android", "emscripten")
 GENERATORS = ("ninja", "vs")
 BACKENDS = ("cpp", "rust")
 LINKAGES = ("shared", "static")
@@ -43,6 +43,7 @@ INTENTS = (
     "minsize-lto",
     "modules",
     "android",
+    "wasm",
     "default",
 )
 
@@ -114,6 +115,17 @@ INTENT_CACHE = {
         "KANARIV_ENABLE_MODULES": "OFF",
         "KANARIV_BUILD_DOCS": "OFF",
         "KANARIV_BUILD_SHARED": "ON",
+    },
+    "wasm": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "KANARIV_BUILD_CLI": "OFF",
+        "KANARIV_BUILD_STATIC": "ON",
+        "KANARIV_BUILD_SHARED": "OFF",
+        "KANARIV_BUILD_COMBINED": "OFF",
+        "KANARIV_ENABLE_TESTS": "OFF",
+        "KANARIV_ENABLE_EXAMPLES": "OFF",
+        "KANARIV_ENABLE_MODULES": "OFF",
+        "KANARIV_BUILD_DOCS": "OFF",
     },
     "default": {
         "CMAKE_BUILD_TYPE": "Debug",
@@ -429,9 +441,13 @@ def build_cache(args: argparse.Namespace, intent: str,
     if args.trimmed_ffmpeg:
         cache["KANARIV_USE_TRIMMED_FFMPEG"] = "ON"
     cache["KANARIV_USE_RUST_BACKEND"] = "ON" if args.backend == "rust" else "OFF"
-    cache["KANARIV_BUILD_SHARED"] = "ON" if args.linkage == "shared" else "OFF"
-    if args.linkage == "static" or args.static:
+    if args.intent == "wasm":
+        cache["KANARIV_BUILD_SHARED"] = "OFF"
         cache["KANARIV_BUILD_STATIC"] = "ON"
+    else:
+        cache["KANARIV_BUILD_SHARED"] = "ON" if args.linkage == "shared" else "OFF"
+        if args.linkage == "static" or args.static:
+            cache["KANARIV_BUILD_STATIC"] = "ON"
     if args.require_git_version:
         cache["KANARIV_REQUIRE_GIT_VERSION"] = "ON"
     if args.allow_unsupported_compiler:
@@ -465,6 +481,18 @@ def configure_command(args: argparse.Namespace, toolchain: str,
             cmd.append(f"-DCMAKE_ANDROID_NDK={args.ndk}")
         cmd.append(f"-DANDROID_ABI={args.android_abi}")
         cmd.append(f"-DANDROID_PLATFORM=android-{args.android_api}")
+    elif toolchain == "emscripten":
+        emsdk_root = args.emsdk or os.environ.get("EMSDK")
+        if emsdk_root:
+            em_tc = Path(emsdk_root) / "upstream" / "emscripten" / "cmake" / "Modules" / "Platform" / "Emscripten.cmake"
+        else:
+            emcc = shutil.which("emcc")
+            if not emcc:
+                fail("Emscripten not found; pass --emsdk <path> or activate emsdk", 2)
+            em_tc = Path(emcc).resolve().parent / "cmake" / "Modules" / "Platform" / "Emscripten.cmake"
+        if not em_tc.is_file():
+            fail(f"Emscripten toolchain file not found: {em_tc}", 2)
+        cmd.append(f"-DCMAKE_TOOLCHAIN_FILE={em_tc}")
     else:
         cmd += [
             f"-DCMAKE_TOOLCHAIN_FILE={root / 'cmake' / 'toolchain.cmake'}",
@@ -566,7 +594,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--intent", dest="intent_flag", metavar="INTENT",
                         help="build intent (alternative to the positional)")
     parser.add_argument("--toolchain", default="auto",
-                        help="auto|gcc|clang|msvc|apple|android (default: auto)")
+                        help="auto|gcc|clang|msvc|apple|android|emscripten (default: auto)")
     parser.add_argument("--generator", default="ninja",
                         help="ninja|vs (default: ninja)")
     parser.add_argument("--arch", default=host_arch(),
@@ -587,6 +615,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="Android ABI (default: arm64-v8a)")
     parser.add_argument("--android-api", type=int, default=24,
                         help="Android API level (default: 24)")
+    parser.add_argument("--emsdk", default=None, metavar="PATH",
+                        help="Emscripten SDK root (wasm intent; otherwise EMSDK is used)")
     parser.add_argument("--vcvars", default=None, metavar="PATH",
                         help="vcvars batch file or its directory (MSVC + Ninja)")
     parser.add_argument("--ffmpeg-root", default=None, metavar="PATH",
@@ -665,14 +695,22 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error("--toolchain android requires the android intent")
     if args.intent == "android" and args.android_api < 21:
         parser.error("--android-api must be >= 21")
+    if args.intent == "wasm" and args.toolchain not in ("auto", "emscripten"):
+        parser.error("wasm intent requires --toolchain emscripten (or auto)")
+    if args.toolchain == "emscripten" and args.intent != "wasm":
+        parser.error("--toolchain emscripten requires the wasm intent")
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
-    toolchain = "android" if args.intent == "android" else resolve_toolchain(
-        args.toolchain, args.generator)
+    if args.intent == "android":
+        toolchain = "android"
+    elif args.intent == "wasm":
+        toolchain = "emscripten"
+    else:
+        toolchain = resolve_toolchain(args.toolchain, args.generator)
     if args.generator == "vs" and toolchain != "msvc":
         fail("--generator vs requires --toolchain msvc (or auto on Windows)")
     if args.vcvars and toolchain != "msvc":
@@ -696,7 +734,12 @@ def main(argv: list[str] | None = None) -> int:
         if not build_dir.is_absolute():
             build_dir = repo_root() / build_dir
     else:
-        build_arch = args.android_abi if toolchain == "android" else arch
+        if toolchain == "android":
+            build_arch = args.android_abi
+        elif toolchain == "emscripten":
+            build_arch = "wasm32"
+        else:
+            build_arch = arch
         suffix_parts = []
         if args.backend == "rust":
             suffix_parts.append("rust")

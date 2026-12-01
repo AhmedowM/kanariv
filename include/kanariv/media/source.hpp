@@ -47,8 +47,9 @@ namespace kanariv::media {
  * `DescriptorSource`; the media layer never guesses a path for it.
  */
 enum class Transport : std::uint8_t {
-    path,      ///< Ordinary filesystem path.
-    descriptor ///< Caller-supplied native descriptor.
+    path,       ///< Ordinary filesystem path.
+    descriptor, ///< Caller-supplied native descriptor.
+    memory      ///< Caller-supplied in-memory byte buffer.
 };
 
 /**
@@ -184,6 +185,48 @@ class KANARIV_API DescriptorSource final : public Source {
     FileDescriptor descriptor_;
     std::string displayName_;
     bool consumed_{false};
+};
+
+/**
+ * @class MemorySource
+ * @brief Source backed by an in-memory byte buffer.
+ * @ingroup kanariv_media
+ *
+ * Copies or shares an in-memory byte buffer and opens seekable `MemoryReader`
+ * instances on demand. Useful for browser/WASM callers or embedded assets
+ * without filesystem paths or file descriptors.
+ */
+class KANARIV_API MemorySource final : public Source {
+  public:
+    /**
+     * @brief Constructs a memory source by copying the supplied bytes.
+     * @param data Input audio bytes.
+     * @param displayName Optional diagnostic name. Defaults to `"memory"`.
+     */
+    explicit MemorySource(std::span<const std::byte> data, std::string displayName = {});
+
+    /**
+     * @brief Constructs a memory source by taking ownership of a byte vector.
+     * @param data Input audio bytes.
+     * @param displayName Optional diagnostic name. Defaults to `"memory"`.
+     */
+    explicit MemorySource(std::vector<std::byte> data, std::string displayName = {});
+
+    /** @brief Returns Transport::memory. */
+    [[nodiscard]] Transport kind() const noexcept override;
+
+    /** @brief Returns the supplied display name. */
+    [[nodiscard]] std::string_view displayName() const noexcept override;
+
+    /** @brief Memory sources are always seekable. */
+    [[nodiscard]] bool seekable() const noexcept override;
+
+    /** @brief Opens a new MemoryReader over the stored buffer. */
+    [[nodiscard]] kanariv::utils::Expected<std::unique_ptr<Reader>> open() override;
+
+  private:
+    std::vector<std::byte> data_;
+    std::string displayName_;
 };
 
 } // namespace kanariv::media

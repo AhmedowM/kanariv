@@ -118,4 +118,28 @@ bool DescriptorSource::consumed() const noexcept {
     return consumed_;
 }
 
+MemorySource::MemorySource(std::span<const std::byte> data, std::string displayName)
+    : data_(data.begin(), data.end()),
+      displayName_(displayName.empty() ? "memory" : std::move(displayName)) {}
+
+MemorySource::MemorySource(std::vector<std::byte> data, std::string displayName)
+    : data_(std::move(data)),
+      displayName_(displayName.empty() ? "memory" : std::move(displayName)) {}
+
+Transport MemorySource::kind() const noexcept {
+    return Transport::memory;
+}
+
+std::string_view MemorySource::displayName() const noexcept {
+    return displayName_;
+}
+
+bool MemorySource::seekable() const noexcept {
+    return true;
+}
+
+kanariv::utils::Expected<std::unique_ptr<Reader>> MemorySource::open() {
+    return MemoryReader::open(data_);
+}
+
 } // namespace kanariv::media

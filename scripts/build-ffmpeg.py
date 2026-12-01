@@ -137,6 +137,68 @@ def android_tools(ndk: Path, abi: str, api: int) -> tuple[list[str], str]:
     return flags, str(tools["cc"])
 
 
+def emscripten_tools(emsdk: Path | None) -> tuple[list[str], str, dict[str, str]]:
+    """Return FFmpeg configure arguments, compiler path, and env additions for Emscripten."""
+    em_root = emsdk
+    if em_root is None:
+        env_emsdk = os.environ.get("EMSDK")
+        if env_emsdk:
+            em_root = Path(env_emsdk)
+    if em_root is None:
+        emcc_on_path = shutil.which("emcc")
+        if emcc_on_path:
+            tool_dir = Path(emcc_on_path).resolve().parent
+        else:
+            print("[ERROR] Emscripten not found -- pass --emsdk <path> or activate emsdk",
+                  file=sys.stderr)
+            sys.exit(2)
+    else:
+        tool_dir = em_root / "upstream" / "emscripten"
+
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    tools = {
+        "cc": tool_dir / f"emcc{exe_suffix}",
+        "cxx": tool_dir / f"em++{exe_suffix}",
+        "ar": tool_dir / f"emar{exe_suffix}",
+        "ranlib": tool_dir / f"emranlib{exe_suffix}",
+        "nm": tool_dir / f"emnm{exe_suffix}",
+    }
+    missing = [str(path) for path in tools.values() if not path.is_file()]
+    if missing:
+        print("[ERROR] Emscripten tools not found:\n  " + "\n  ".join(missing),
+              file=sys.stderr)
+        sys.exit(1)
+
+    flags = [
+        "--enable-cross-compile",
+        "--target-os=none",
+        "--arch=x86_32",
+        "--disable-asm",
+        "--disable-x86asm",
+        "--disable-inline-asm",
+        "--disable-stripping",
+        "--disable-pthreads",
+        "--disable-shared",
+        "--enable-static",
+        "--disable-zlib",
+        f"--cc={tools['cc'].as_posix()}",
+        f"--cxx={tools['cxx'].as_posix()}",
+        f"--ar={tools['ar'].as_posix()}",
+        f"--ranlib={tools['ranlib'].as_posix()}",
+        f"--nm={tools['nm'].as_posix()}",
+        "--extra-cflags=-pthread",
+    ]
+    env_extra: dict[str, str] = {}
+    if em_root is not None:
+        env_extra["EMSDK"] = str(em_root)
+        env_extra["PATH"] = os.pathsep.join([
+            str(em_root),
+            str(tool_dir),
+            os.environ.get("PATH", ""),
+        ])
+    return flags, str(tools["cc"]), env_extra
+
+
 def _bash_has(bash: str, prog: str) -> bool:
     """Ask msys bash itself whether prog resolves (exact build-env semantics).
 
@@ -234,6 +296,10 @@ def main() -> None:
                     help="Android ABI (default: arm64-v8a)")
     ap.add_argument("--android-api", type=int, default=24,
                     help="Android API level (default: 24)")
+    ap.add_argument("--emscripten", action="store_true",
+                    help="Cross-compile static FFmpeg for WebAssembly via Emscripten")
+    ap.add_argument("--emsdk", type=Path, default=None, metavar="PATH",
+                    help="Emscripten SDK root (EMSDK env var is used when omitted)")
     ap.add_argument("--bash", default=None,
                     help="bash binary for running configure on Windows "
                          "(default: well-known MSYS2/Cygwin roots, then PATH "
@@ -250,24 +316,36 @@ def main() -> None:
 
     if args.android_api < 21:
         ap.error("--android-api must be >= 21")
-    android_ndk = args.android_ndk
-    if android_ndk is None:
+    emscripten = args.emscripten
+    if args.android_ndk is not None and emscripten:
+        ap.error("--android-ndk and --emscripten cannot be combined")
+    android_ndk = None if emscripten else args.android_ndk
+    if not emscripten and android_ndk is None:
         ndk_env = (os.environ.get("ANDROID_NDK_ROOT")
                    or os.environ.get("ANDROID_NDK_HOME"))
         if ndk_env:
             android_ndk = Path(ndk_env)
     android = android_ndk is not None
-    if android and args.toolchain:
-        ap.error("--toolchain cannot be combined with Android options")
+    if (android or emscripten) and args.toolchain:
+        ap.error("--toolchain cannot be combined with Android or Emscripten options")
     if android:
         android_flags, android_cc = android_tools(
             android_ndk.resolve(), args.android_abi, args.android_api)
+        em_flags, em_cc, em_env = [], "", {}
+    elif emscripten:
+        android_flags, android_cc = [], ""
+        em_flags, em_cc, em_env = emscripten_tools(args.emsdk.resolve() if args.emsdk else None)
+        for k, v in em_env.items():
+            os.environ[k] = v
     else:
         android_flags, android_cc = [], ""
+        em_flags, em_cc, em_env = [], "", {}
 
     text = cmake_module().read_text(encoding="utf-8")
     pinned_version = parse_trim_version(text)
     flags = read_trim_flags()
+    if emscripten:
+        flags = [f for f in flags if f not in ("--enable-shared", "--disable-static", "--enable-zlib")]
     version = args.ffmpeg_version or pinned_version
 
     if args.print_flags:
@@ -276,7 +354,12 @@ def main() -> None:
 
     # Set default prefix
     if not args.prefix:
-        suffix = f"-android-{args.android_abi}" if android else ""
+        if android:
+            suffix = f"-android-{args.android_abi}"
+        elif emscripten:
+            suffix = "-wasm"
+        else:
+            suffix = ""
         args.prefix = Path(f"./build/ffmpeg{suffix}").resolve()
 
     # Skip rebuild if directory exists and --force is not specified
@@ -288,11 +371,11 @@ def main() -> None:
     if not args.dry_run:
         # Dry runs print commands without touching the machine, so tool
         # presence is checked only for real builds.
-        cc = android_cc or os.environ.get("CC") or "cc"
+        cc = android_cc or em_cc or os.environ.get("CC") or "cc"
         if platform.system() == "Windows":
             bash = find_bash(args.bash)
             missing = ["make"] if not _bash_has(bash, "make") else []
-            if android:
+            if android or emscripten:
                 if not Path(cc).is_file():
                     missing.append(cc)
             elif not _bash_has(bash, cc.split()[0]):
@@ -346,12 +429,13 @@ def main() -> None:
             f"--prefix={prefix.as_posix()}",
             *flags,
             *android_flags,
+            *em_flags,
         ]
         if args.toolchain:
             configure.append(f"--toolchain={args.toolchain}")
         if args.extra_configure_args:
             configure.extend(shlex.split(args.extra_configure_args))
-        cc_env = os.environ.get("CC") if not android else None
+        cc_env = os.environ.get("CC") if not (android or emscripten) else None
         if cc_env:
             # Explicit --cc: FFmpeg configure does not reliably honor a bare
             # $CC from the environment (observed: cross-target CC silently

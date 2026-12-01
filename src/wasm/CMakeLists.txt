@@ -1,0 +1,25 @@
+add_executable(kanariv_wasm exports.cpp)
+set_target_properties(kanariv_wasm PROPERTIES
+  OUTPUT_NAME "kanariv_cpp"
+  SUFFIX ".js"
+)
+target_link_libraries(kanariv_wasm PRIVATE
+  kanariv::service
+  kanariv::engine
+  kanariv::db
+  kanariv::player
+  kanariv::media
+  kanariv::dsp
+  kanariv::utils
+)
+target_compile_features(kanariv_wasm PRIVATE cxx_std_23)
+target_link_options(kanariv_wasm PRIVATE
+  "-sMODULARIZE=1"
+  "-sEXPORT_NAME=createKanarivCppModule"
+  "-sALLOW_MEMORY_GROWTH=1"
+  "-sPTHREAD_POOL_SIZE=4"
+  "-sEXIT_RUNTIME=0"
+  "-sEXPORTED_FUNCTIONS=['_malloc','_free','_kanariv_build_info_json','_kanariv_wasm_init','_kanariv_wasm_shutdown','_kanariv_wasm_probe_memory','_kanariv_wasm_status_json','_kanariv_wasm_play','_kanariv_wasm_pause','_kanariv_wasm_stop','_kanariv_wasm_set_volume']"
+  "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','stringToUTF8','HEAPU8']"
+)
+kanariv_apply_extra_flags(kanariv_wasm)

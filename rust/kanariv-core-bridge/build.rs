@@ -113,6 +113,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // that pull the static CRT and the link disagrees with libstd.
         build.define("_MT", None).define("_DLL", None);
     }
+    if target_os == "emscripten" {
+        build.flag("-fPIC");
+    }
     if let Some(compiler) = cxx_compiler(&build_dir, cmake_cache.as_deref()) {
         build.compiler(compiler);
     }
@@ -131,8 +134,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for dir in ffmpeg_dirs(cmake_cache.as_deref()) {
         println!("cargo:rustc-link-search=native={dir}");
     }
+    let ffmpeg_kind = if target_os == "emscripten" {
+        "static"
+    } else {
+        "dylib"
+    };
     for library in FFMPEG_LIBRARIES {
-        println!("cargo:rustc-link-lib=dylib={library}");
+        println!("cargo:rustc-link-lib={ffmpeg_kind}={library}");
     }
     match target_os.as_str() {
         "windows" => {
@@ -149,6 +157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for library in ["log", "android", "dl", "m"] {
                 println!("cargo:rustc-link-lib=dylib={library}");
             }
+        }
+        "emscripten" => {
+            // Emscripten links libc++/pthreads/WebAudio via emcc flags.
         }
         _ => {
             for library in ["pthread", "dl", "m"] {

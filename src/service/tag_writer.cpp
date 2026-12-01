@@ -1,5 +1,6 @@
 #include "tag_writer.hpp"
 
+#ifdef KANARIV_ENABLE_TAG_WRITER
 #include <apefile.h>
 #include <apetag.h>
 #include <asfattribute.h>
@@ -20,6 +21,7 @@
 #include <wavfile.h>
 #include <wavpackfile.h>
 #include <xiphcomment.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -33,6 +35,21 @@
 #include <system_error>
 
 namespace kanariv::service::detail {
+
+#ifndef KANARIV_ENABLE_TAG_WRITER
+
+bool canWriteFileTags(const std::filesystem::path&) {
+    return false;
+}
+
+kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path&,
+                                             const kanariv::types::TrackRow&) {
+    return std::unexpected(kanariv::utils::makeError(
+        kanariv::utils::StatusCode::Unsupported, "file tag writing is disabled in this build"));
+}
+
+#else
+
 namespace {
 
 TagLib::String toTagString(const std::string& s) {
@@ -185,6 +202,8 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
     }
     return {};
 }
+
+#endif // KANARIV_ENABLE_TAG_WRITER
 
 kanariv::utils::Expected<kanariv::types::TrackRow>
 reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::TrackRow t) {

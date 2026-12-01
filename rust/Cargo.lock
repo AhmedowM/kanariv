@@ -817,6 +817,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanariv-wasm"
+version = "2.0.0"
+dependencies = [
+ "kanariv-db",
+ "kanariv-ipc",
+ "kanariv-service",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -38,8 +38,10 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
+#ifndef __EMSCRIPTEN__
 #include <sys/socket.h>
 #include <sys/un.h>
+#endif
 #include <unistd.h>
 
 #include <cstring>
@@ -145,6 +147,9 @@ bool probeSocketAlive(const std::string& sp) {
     if (::WaitNamedPipeW(w.c_str(), 0)) {
         return true;
     }
+    return false;
+#elif defined(__EMSCRIPTEN__)
+    (void)sp;
     return false;
 #else
     if (sp.empty())

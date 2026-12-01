@@ -4,12 +4,14 @@
  * @ingroup kanariv_service
  */
 
+#ifdef KANARIV_ENABLE_TAG_WRITER
 #include <attachedpictureframe.h>
 #include <fileref.h>
 #include <flacfile.h>
 #include <id3v2tag.h>
 #include <mpegfile.h>
 #include <tstring.h>
+#endif
 
 #include <array>
 #include <cstddef>
@@ -48,6 +50,11 @@ using namespace kanariv::ipc;
 
 std::optional<std::pair<std::vector<std::byte>, std::string>>
 extractEmbeddedCoverArt(const std::filesystem::path& path, kanariv::utils::Logger* logger) {
+#ifndef KANARIV_ENABLE_TAG_WRITER
+    (void)path;
+    (void)logger;
+    return std::nullopt;
+#else
     // TagLib's FileRef takes a C-string in the local filesystem encoding, so
     // it cannot open names outside the ANSI code page. Use the UTF-8 form
     // (works for ASCII names, best effort otherwise) and never let the
@@ -120,6 +127,7 @@ extractEmbeddedCoverArt(const std::filesystem::path& path, kanariv::utils::Logge
         logger->debug("cover art: no cover art found in file {}",
                       kanariv::utils::detail::pathToUtf8(path));
     return std::nullopt;
+#endif // KANARIV_ENABLE_TAG_WRITER
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>

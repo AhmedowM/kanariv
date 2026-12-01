@@ -33,6 +33,15 @@ pub use windows::Stream;
 #[cfg(windows)]
 pub use windows::{pid_alive, FileLock};
 
+#[cfg(not(any(unix, windows)))]
+mod wasm;
+#[cfg(not(any(unix, windows)))]
+pub use wasm::Listener;
+#[cfg(not(any(unix, windows)))]
+pub use wasm::Stream;
+#[cfg(not(any(unix, windows)))]
+pub use wasm::{pid_alive, FileLock};
+
 /// A listening endpoint, named exactly as the daemon names it: a
 /// `\\.\pipe\...` path on Windows, a filesystem socket path elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,8 +63,7 @@ impl Endpoint {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-compile_error!("kanariv-platform supports Unix sockets and Windows named pipes");
+// All non-unix/non-windows targets use the `wasm` stub module above.
 
 /// The error `accept` reports once the listener has been closed.
 #[must_use]

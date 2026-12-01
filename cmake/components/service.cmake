@@ -31,8 +31,18 @@ elseif(ANDROID)
   # Android media-session and JNI bridge live under /android/ and are built
   # separately for Android targets; they are not part of the core service
   # component.
+elseif(EMSCRIPTEN)
+  # Browser WASM builds use the no-op media session (or JS navigator.mediaSession)
+  # rather than Linux D-Bus/MPRIS2.
 elseif(UNIX)
   list(APPEND KANARIV_SERVICE_SOURCES src/service/media_session_linux.cpp)
+endif()
+
+set(_kanariv_service_private_deps kanariv::engine kanariv::db kanariv::media kanariv::player)
+set(_kanariv_service_includes vendor)
+if(KANARIV_ENABLE_TAG_WRITER)
+  list(APPEND _kanariv_service_private_deps tag)
+  list(APPEND _kanariv_service_includes ${KANARIV_TAGLIB_BUILD_INCLUDES})
 endif()
 
 # INCLUDES vendor: src/service/service_status.cpp includes <blake3.h>.
@@ -40,8 +50,14 @@ endif()
 # (a private implementation detail; they never enter the installed tree).
 # PRIVATE_DEPS tag: the tag writer links TagLib, so the shared flavour derives
 # the same dependency instead of repeating it below.
-kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS kanariv::config kanariv::contracts kanariv::ipc kanariv::types kanariv::utils Threads::Threads PRIVATE_DEPS kanariv::engine kanariv::db kanariv::media kanariv::player tag INCLUDES vendor ${KANARIV_TAGLIB_BUILD_INCLUDES})
+kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS kanariv::config kanariv::contracts kanariv::ipc kanariv::types kanariv::utils Threads::Threads PRIVATE_DEPS ${_kanariv_service_private_deps} INCLUDES ${_kanariv_service_includes})
 kanariv_component_target(service KANARIV_SERVICE_TARGET)
+if(KANARIV_ENABLE_TAG_WRITER)
+  target_compile_definitions(${KANARIV_SERVICE_TARGET} PRIVATE KANARIV_ENABLE_TAG_WRITER=1)
+  target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_TAG_WRITER=1)
+endif()
+unset(_kanariv_service_private_deps)
+unset(_kanariv_service_includes)
 # The media-session backend pulls in platform libraries (WinRT/COM, MediaPlayer,
 # libdbus-1). combined links the same object files, so the list lives in one
 # helper shared by both instead of being restated per target.

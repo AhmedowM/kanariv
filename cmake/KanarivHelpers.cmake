@@ -446,7 +446,7 @@ function(kanariv_service_platform_libs target)
     # AppKit provides NSImage, used to build MPMediaItemArtwork from cover art.
     target_link_libraries(${target} PRIVATE "-framework MediaPlayer"
       "-framework Foundation" "-framework AppKit")
-  elseif(UNIX)
+  elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN)
     _kanariv_find_dbus()
     if(KANARIV_DBUS_FOUND)
       target_link_libraries(${target} PRIVATE ${KANARIV_DBUS_LIBRARIES})

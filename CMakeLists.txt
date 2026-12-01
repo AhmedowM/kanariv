@@ -296,6 +296,20 @@ configure_file(
 # CLI11 is private to the kanariv executable: skip entirely with KANARIV_BUILD_CLI=OFF.
 # Declared outside the library gate so docs-only configures validate it too.
 option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
+option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
+option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" ON)
+if(EMSCRIPTEN)
+  set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build per-component shared libraries" FORCE)
+  set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
+  set(KANARIV_BUILD_COMBINED OFF CACHE BOOL "build the combined libkanariv umbrella library" FORCE)
+  set(KANARIV_ENABLE_MODULES OFF CACHE BOOL "build/install C++23 modules" FORCE)
+  set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv executable (requires CLI11)" FORCE)
+  set(KANARIV_ENABLE_TAG_WRITER OFF CACHE BOOL "enable TagLib file-tag writing" FORCE)
+  if(KANARIV_WASM_PTHREADS AND NOT KANARIV_USE_RUST_BACKEND)
+    add_compile_options(-pthread)
+    add_link_options(-pthread)
+  endif()
+endif()
 # KANARIV_BUILD_LIBRARIES exists only for docs-only configures: any surface that
 # needs a compiled target contradicts it, and a configure that creates no target
 # at all is a mistake.
@@ -433,7 +447,7 @@ if(KANARIV_BUILD_CLI AND NOT KANARIV_USE_RUST_BACKEND)
   endif()
 endif()
 
-if(NOT KANARIV_USE_RUST_BACKEND)
+if(NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER)
 # DRY helpers + component split (include preserves single-BMI build)
 # TagLib is vendored like sqlite3/blake3 (always fetched, never system):
 # private file-tag implementation detail, installed as kanariv::tag next to
@@ -508,7 +522,7 @@ endforeach()
 list(REMOVE_DUPLICATES KANARIV_TAGLIB_BUILD_INCLUDES)
 unset(_taglib_hdrs)
 unset(_d)
-endif() # NOT KANARIV_USE_RUST_BACKEND
+endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
 # its target via kanariv_add_component; including them here builds the surface.
@@ -537,18 +551,22 @@ else()
     engine
     ipc
     service
-    client
-    app
-    combined
-    cli
   )
+  if(NOT EMSCRIPTEN)
+    list(APPEND KANARIV_COMPONENTS
+      client
+      app
+      combined
+      cli
+    )
+  endif()
 endif()
 foreach(_comp IN LISTS KANARIV_COMPONENTS)
   include(cmake/components/${_comp}.cmake)
 endforeach()
 unset(_comp)
 
-if(NOT KANARIV_USE_RUST_BACKEND)
+if(NOT KANARIV_USE_RUST_BACKEND AND NOT EMSCRIPTEN)
   # AR-01.3: fail the configure when a component names a header of a component it
   # does not declare. Runs after every component registered its file list.
   kanariv_check_component_includes()
@@ -626,6 +644,10 @@ if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_B
 endif()
 
 include(cmake/Tests.cmake)
+
+if(EMSCRIPTEN AND NOT KANARIV_USE_RUST_BACKEND)
+  add_subdirectory(src/wasm)
+endif()
 
 # Unified Rust backend or optional experimental Rust components. Isolated under
 # rust/ so the C++ component graph is unaffected when disabled. Placed after
