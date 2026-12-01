@@ -126,6 +126,7 @@ INTENT_CACHE = {
         "KANARIV_ENABLE_EXAMPLES": "OFF",
         "KANARIV_ENABLE_MODULES": "OFF",
         "KANARIV_BUILD_DOCS": "OFF",
+        "KANARIV_WASM_PTHREADS": "OFF",
     },
     "default": {
         "CMAKE_BUILD_TYPE": "Debug",

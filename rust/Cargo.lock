@@ -779,6 +779,7 @@ name = "kanariv-media-session"
 version = "2.0.0"
 dependencies = [
  "block2",
+ "cc",
  "objc2",
  "objc2-foundation",
  "objc2-media-player",

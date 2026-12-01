@@ -12,6 +12,7 @@
 #include <kanariv/media/decoder.hpp>      // extractMetadata: the FFmpeg probe
 #include <kanariv/media/fingerprint.hpp>  // computeFingerprint: the BLAKE3 pass
 #include <kanariv/media/loudness.hpp>     // analyzeLoudness: ReplayGain 2.0 decode pass
+#include <kanariv/media/reader.hpp>       // MemoryReader: in-memory source resolver
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/ring.hpp>
 #include <kanariv/utils/status_format.hpp>
@@ -134,11 +135,33 @@ Outcome CoreHost::attach(rust::Box<RustStorage> storage, bool simulated) {
 
     kanariv::types::EngineConfig config{};
     config.allowSimulatedPlayback = simulated;
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    config.enableMonitorThread = false;
+    config.enableProducerThread = false;
+#endif
     auto created = kanariv::engine::Engine::create(config);
     if (!created) {
         return make(std::to_underlying(created.error().code), created.error().message);
     }
     engine_ = std::move(created.value());
+    engine_->setSourceResolver(
+        [this](const kanariv::types::TrackRow& track)
+            -> kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>> {
+            std::shared_ptr<std::vector<std::byte>> buf;
+            {
+                std::scoped_lock mem_guard{mem_mutex_};
+                const std::string& lookup =
+                    track.source.key.empty() ? track.path : track.source.key;
+                if (auto it = mem_sources_.find(lookup); it != mem_sources_.end()) {
+                    buf = it->second;
+                }
+            }
+            if (!buf) {
+                return std::unexpected(kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::NotFound, "memory source not registered"));
+            }
+            return kanariv::media::MemoryReader::open(*buf);
+        });
 
     if (const auto attached = engine_->attachStorage(contracts_storage); !attached) {
         engine_.reset();
@@ -255,6 +278,34 @@ Outcome CoreHost::stop() {
         return make(k_code_state, *missing);
     }
     return from(engine_->stop());
+}
+
+Outcome CoreHost::tick() {
+    std::scoped_lock guard{mutex_};
+    if (const auto blocked = violation("tick")) {
+        return make(k_code_state, *blocked);
+    }
+    if (const auto missing = require_engine()) {
+        return make(k_code_state, *missing);
+    }
+    return from(engine_->tick());
+}
+
+Outcome CoreHost::register_memory_source(rust::Str key,
+                                         rust::Slice<const std::uint8_t> bytes) {
+    if (key.empty()) {
+        return make(k_code_invalid, "register_memory_source: empty key");
+    }
+    const auto* raw = reinterpret_cast<const std::byte*>(bytes.data());
+    auto buf = std::make_shared<std::vector<std::byte>>(raw, raw + bytes.size());
+    std::scoped_lock mem_guard{mem_mutex_};
+    mem_sources_[std::string(key.data(), key.size())] = std::move(buf);
+    return success();
+}
+
+void CoreHost::unregister_memory_source(rust::Str key) {
+    std::scoped_lock mem_guard{mem_mutex_};
+    mem_sources_.erase(std::string(key.data(), key.size()));
 }
 
 Outcome CoreHost::next() {

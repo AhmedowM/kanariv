@@ -147,6 +147,11 @@ class NoneImpl : public Impl {
 
 } // namespace
 
+#if defined(__EMSCRIPTEN__)
+MediaSession::ExpectedSession createWasm(std::string appName, std::string appIcon,
+                                         bool enableNotifications, bool enableMediaKeys);
+#endif
+
 MediaSession::ExpectedSession MediaSession::create(std::string appName,
                                                     std::string appIcon,
                                                     bool enableNotifications,
@@ -170,6 +175,9 @@ MediaSession::ExpectedSession MediaSession::create(std::string appName,
         return factory(std::move(appName), std::move(appIcon),
                        enableNotifications, enableMediaKeys);
     return createNone(std::move(appName), std::move(appIcon),
+                      enableNotifications, enableMediaKeys);
+#elif defined(__EMSCRIPTEN__)
+    return createWasm(std::move(appName), std::move(appIcon),
                       enableNotifications, enableMediaKeys);
 #elif defined(__linux__)
     return createLinux(std::move(appName), std::move(appIcon),

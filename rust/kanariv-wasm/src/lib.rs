@@ -42,9 +42,15 @@ mod ffi {
         .as_ptr()
     }
 
-    /// Initializes an in-process `Daemon` backed by an in-memory `Store`.
+    /// Initializes an in-process `Daemon` backed by `Store`.
+    ///
+    /// When `db_path` is null, empty, or `":memory:"`, opens an in-memory SQLite store;
+    /// otherwise opens the file at `db_path` (e.g. an Emscripten `IDBFS` or `WASMFS` path).
+    ///
+    /// # Safety
+    /// If non-null, `db_path` must be a valid NUL-terminated UTF-8 C string.
     #[no_mangle]
-    pub extern "C" fn kanariv_wasm_init() -> i32 {
+    pub unsafe extern "C" fn kanariv_wasm_init(db_path: *const c_char) -> i32 {
         let res = catch_unwind(|| {
             let Ok(mut guard) = WASM_DAEMON.lock() else {
                 return 1;
@@ -52,22 +58,40 @@ mod ffi {
             if guard.is_some() {
                 return 0;
             }
-            let store = match Store::open_in_memory() {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("kanariv_wasm_init: db open failed: {err}");
-                    return 2;
+            let path_str = if db_path.is_null() {
+                String::new()
+            } else {
+                unsafe { CStr::from_ptr(db_path) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            let (store, db_label) = if path_str.is_empty() || path_str == ":memory:" {
+                match Store::open_in_memory() {
+                    Ok(s) => (s, PathBuf::from(":memory:")),
+                    Err(err) => {
+                        eprintln!("kanariv_wasm_init: db open failed: {err}");
+                        return 2;
+                    }
+                }
+            } else {
+                let p = PathBuf::from(&path_str);
+                match Store::open(&p) {
+                    Ok(s) => (s, p),
+                    Err(err) => {
+                        eprintln!("kanariv_wasm_init: db open failed: {err}");
+                        return 2;
+                    }
                 }
             };
             let options = Options {
-                db_path: PathBuf::from(":memory:"),
+                db_path: db_label,
                 socket_path: String::new(),
                 pid_path: PathBuf::new(),
                 lock_path: PathBuf::new(),
                 config_path: PathBuf::new(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 repeat_default: RepeatMode::Off,
-                core: CoreMode::Simulated,
+                core: CoreMode::Live,
                 log_level: 2,
             };
             *guard = Some(Daemon::new(options, Some(store)));
@@ -125,11 +149,95 @@ mod ffi {
         store_json(json)
     }
 
+    /// Advances one synchronous decode-pump + monitor tick on the attached core.
+    #[no_mangle]
+    pub extern "C" fn kanariv_wasm_tick() -> i32 {
+        let res = catch_unwind(|| {
+            let Ok(guard) = WASM_DAEMON.lock() else {
+                return 1;
+            };
+            let Some(daemon) = guard.as_ref() else {
+                return 1;
+            };
+            if daemon.tick().is_ok() {
+                0
+            } else {
+                2
+            }
+        });
+        res.unwrap_or(1)
+    }
+
+    /// Registers an in-memory audio buffer for playback via the core's `SourceResolver`.
+    ///
+    /// # Safety
+    /// `ptr` must be valid for `len` bytes; `key` must be a valid NUL-terminated UTF-8 string.
+    #[no_mangle]
+    pub unsafe extern "C" fn kanariv_wasm_register_memory_source(
+        ptr: *const u8,
+        len: usize,
+        key: *const c_char,
+    ) -> i32 {
+        let res = catch_unwind(|| {
+            if key.is_null() || (ptr.is_null() && len > 0) {
+                return 1;
+            }
+            let key_str = unsafe { CStr::from_ptr(key) }.to_string_lossy();
+            let slice = if len == 0 {
+                &[]
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr, len) }
+            };
+            let Ok(guard) = WASM_DAEMON.lock() else {
+                return 1;
+            };
+            let Some(daemon) = guard.as_ref() else {
+                return 1;
+            };
+            if daemon.register_memory_source(&key_str, slice).is_ok() {
+                0
+            } else {
+                2
+            }
+        });
+        res.unwrap_or(1)
+    }
+
     /// Shuts down and drops the in-process `Daemon`.
     #[no_mangle]
     pub extern "C" fn kanariv_wasm_shutdown() {
         if let Ok(mut guard) = WASM_DAEMON.lock() {
             *guard = None;
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(unsafe_code)]
+mod tests {
+    use super::ffi;
+    use std::ffi::{CStr, CString};
+
+    #[test]
+    fn wasm_lifecycle_and_dispatch() {
+        let db = CString::new(":memory:").expect("cstr");
+        assert_eq!(unsafe { ffi::kanariv_wasm_init(db.as_ptr()) }, 0);
+
+        let status = unsafe { CStr::from_ptr(ffi::kanariv_wasm_status_json()) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(status.contains("\"Status\""), "unexpected status: {status}");
+
+        let cmd = CString::new(r#"{"type":"LibraryStats"}"#).expect("cstr");
+        let stats = unsafe { CStr::from_ptr(ffi::kanariv_wasm_dispatch_json(cmd.as_ptr())) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            stats.contains("\"LibraryStats\""),
+            "unexpected stats: {stats}"
+        );
+
+        assert_eq!(ffi::kanariv_wasm_tick(), 0);
+        ffi::kanariv_wasm_shutdown();
     }
 }

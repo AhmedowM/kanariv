@@ -29,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace kanariv::core {
@@ -126,6 +127,10 @@ public:
     [[nodiscard]] Outcome toggle_shuffle();
     [[nodiscard]] Outcome set_repeat(std::int32_t mode);
     [[nodiscard]] Outcome switch_queue(std::int64_t queue_id);
+    [[nodiscard]] Outcome tick();
+    [[nodiscard]] Outcome register_memory_source(rust::Str key,
+                                                 rust::Slice<const std::uint8_t> bytes);
+    void unregister_memory_source(rust::Str key);
 
     /**
      * @brief Names the calling thread through kanariv::utils.
@@ -212,6 +217,8 @@ private:
     std::unique_ptr<kanariv::engine::Engine> engine_;
     mutable std::mutex mutex_;
     std::vector<std::uint64_t> realtime_;
+    mutable std::mutex mem_mutex_;
+    std::unordered_map<std::string, std::shared_ptr<std::vector<std::byte>>> mem_sources_;
 };
 
 class PreviewHost;

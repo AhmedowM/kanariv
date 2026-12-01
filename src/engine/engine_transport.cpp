@@ -543,10 +543,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     double decodedDuration = 0.0;
     uint32_t sr = 0;
     uint32_t ch = 0;
-    if (!path.empty()) {
-        // TrackRow paths are stored UTF-8; decode them as UTF-8 rather than the
-        // Windows ANSI code page so non-ASCII filenames resolve.
-        auto rRes = kanariv::media::FileReader::open(kanariv::utils::detail::pathFromUtf8(path));
+    if (!path.empty() || t.source.kind != kanariv::types::SourceKind::Path) {
+        auto rRes = openTrackReader(t);
         if (rRes) {
             auto reader = std::move(rRes.value());
             auto dRes = kanariv::media::Decoder::open(*reader, cfg_.logger);

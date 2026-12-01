@@ -335,6 +335,10 @@ struct Engine::Impl {
 
     // callbacks / events
     ExpectedVoid setCallbacks(const kanariv::types::EngineCallbacks& cbs);
+    void setSourceResolver(Engine::SourceResolver resolver);
+    ExpectedVoid tick();
+    kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>>
+    openTrackReader(const kanariv::types::TrackRow& track);
     kanariv::utils::Expected<kanariv::types::EngineEvent> pollEvent();
     ExpectedVoid drainEvents(kanariv::types::EngineEvent* buf, size_t cap, size_t* n);
     std::vector<kanariv::types::EngineEvent> drainAll();
@@ -480,6 +484,8 @@ struct Engine::Impl {
     kanariv::utils::MpscQueue<kanariv::types::EngineEvent> eventQueue_{64};
     std::mutex cbMutex_{};
     kanariv::types::EngineCallbacks callbacks_{};
+    std::mutex resolverMtx_{};
+    Engine::SourceResolver sourceResolver_{};
 
     // atomics spec required
     std::atomic<uint64_t> lastProgressMs_{0};

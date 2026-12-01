@@ -43,6 +43,9 @@ objc2-media-player = { version = "0.3", features = [
     "MPRemoteCommandEvent",
 ] }
 
+[build-dependencies]
+cc = "1"
+
 [lints.rust]
 unsafe_code = "warn"
 

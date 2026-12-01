@@ -1,0 +1,62 @@
+name: WebAssembly
+
+"on":
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm:
+    name: WebAssembly (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [cpp, rust]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Setup Rust (for rust backend)
+        if: matrix.backend == 'rust'
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-emscripten
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
+
+      - name: Cache FFmpeg WASM
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-wasm
+          key: ffmpeg-wasm-8.1.2-${{ hashFiles('cmake/ffmpeg_trimmed_flags.txt', 'scripts/build-ffmpeg.py') }}
+
+      - name: Build trimmed FFmpeg for Emscripten
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        run: python3 scripts/build-ffmpeg.py --emscripten --prefix build/ffmpeg-wasm --jobs 4
+
+      - name: Configure and build (${{ matrix.backend }})
+        run: |
+          python3 scripts/configure.py wasm \
+            --backend ${{ matrix.backend }} \
+            --ffmpeg-root build/ffmpeg-wasm \
+            --jobs 4 \
+            --build

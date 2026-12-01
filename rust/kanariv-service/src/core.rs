@@ -246,6 +246,14 @@ impl Core {
         self.transport(move |host| host.switch_queue(queue_id))
     }
 
+    pub(crate) fn tick(&self) -> Option<Call> {
+        self.transport(kanariv_core_bridge::CoreHost::tick)
+    }
+
+    pub(crate) fn register_memory_source(&self, key: &str, bytes: &[u8]) -> Option<Call> {
+        self.transport(move |host| host.register_memory_source(key, bytes))
+    }
+
     /// The re-measurement of a file the daemon rewrote with `kanariv-tag`: the BLAKE3
     /// pass, the stat, and the `FFmpeg` probe behind `reregisterTrackRow`. `None` is no
     /// core to ask, which is the tag family's `Unsupported` answer.
@@ -614,6 +622,14 @@ impl Core {
     }
 
     pub(crate) fn shutdown(&self) {}
+
+    pub(crate) fn tick(&self) -> Option<Call> {
+        None
+    }
+
+    pub(crate) fn register_memory_source(&self, _key: &str, _bytes: &[u8]) -> Option<Call> {
+        None
+    }
 }
 
 impl std::fmt::Debug for Core {

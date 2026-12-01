@@ -32,8 +32,8 @@ elseif(ANDROID)
   # separately for Android targets; they are not part of the core service
   # component.
 elseif(EMSCRIPTEN)
-  # Browser WASM builds use the no-op media session (or JS navigator.mediaSession)
-  # rather than Linux D-Bus/MPRIS2.
+  # Browser WASM builds integrate with navigator.mediaSession via EM_JS.
+  list(APPEND KANARIV_SERVICE_SOURCES src/service/media_session_wasm.cpp)
 elseif(UNIX)
   list(APPEND KANARIV_SERVICE_SOURCES src/service/media_session_linux.cpp)
 endif()

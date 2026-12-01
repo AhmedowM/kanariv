@@ -321,6 +321,15 @@ pub(crate) mod ffi {
         /// Sets the master volume.
         fn set_volume(self: Pin<&mut CoreHost>, gain: f32) -> Outcome;
 
+        /// Advances one synchronous decode-pump + monitor tick (single-threaded hosts).
+        fn tick(self: Pin<&mut CoreHost>) -> Outcome;
+
+        /// Registers an in-memory audio buffer keyed by source key for `SourceResolver`.
+        fn register_memory_source(self: Pin<&mut CoreHost>, key: &str, bytes: &[u8]) -> Outcome;
+
+        /// Removes a previously registered in-memory audio buffer.
+        fn unregister_memory_source(self: Pin<&mut CoreHost>, key: &str);
+
         /// Extends the engine's shuffle permutation after an append (`EngineAccess::noteEnqueued`).
         fn note_enqueued(self: Pin<&mut CoreHost>, queue_id: i64, count: usize);
 

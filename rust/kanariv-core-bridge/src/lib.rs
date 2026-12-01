@@ -379,6 +379,29 @@ impl CoreHost {
         check(outcome.code, &outcome.message)
     }
 
+    /// Advances one synchronous decode-pump and monitor tick (`kanariv::engine::Engine::tick`).
+    ///
+    /// # Errors
+    /// Returns [`BridgeError`] when the engine or calling thread rejects the tick.
+    pub fn tick(&mut self) -> Verdict {
+        let outcome = self.inner.pin_mut().tick();
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Registers an in-memory audio buffer for `SourceResolver` playback.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError`] when `key` is empty or registration fails.
+    pub fn register_memory_source(&mut self, key: &str, bytes: &[u8]) -> Verdict {
+        let outcome = self.inner.pin_mut().register_memory_source(key, bytes);
+        check(outcome.code, &outcome.message)
+    }
+
+    /// Removes a previously registered in-memory audio buffer.
+    pub fn unregister_memory_source(&mut self, key: &str) {
+        self.inner.pin_mut().unregister_memory_source(key);
+    }
+
     /// Advances to the next queue item (`kanariv::engine::Engine::next`).
     ///
     /// Named away from `Iterator::next`, which this is not.

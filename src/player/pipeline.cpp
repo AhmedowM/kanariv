@@ -44,7 +44,9 @@ kanariv::utils::Error stateError(std::string_view message) {
 Pipeline::Pipeline(Config cfg) : cfg_(std::move(cfg)) {
     volume_ = kanariv::utils::clampVolume(cfg_.volume);
     gain_ = sanitizedGain(cfg_.gain);
-    producer_ = std::jthread([this](std::stop_token st) { producerLoop(st); });
+    if (cfg_.enableProducerThread) {
+        producer_ = std::jthread([this](std::stop_token st) { producerLoop(st); });
+    }
 }
 
 Pipeline::~Pipeline() {
@@ -461,16 +463,91 @@ void Pipeline::failLocked(std::string_view reason) {
     cv_.notify_all();
 }
 
+Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blockOnFull) {
+    std::shared_ptr<Source> source;
+    std::shared_ptr<Ring> ring;
+    std::uint32_t ch = 0;
+    SourceToken token;
+    std::uint64_t consumed = 0;
+    std::size_t freeFrames = 0;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (state_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing ||
+            !source_ || !ring_)
+            return ProduceStep::Idle;
+        source = source_;
+        ring = ring_;
+        ch = channels_;
+        consumed = ring->readSequence();
+        freeFrames = ring->availableWrite();
+        token = SourceToken{&gen_, gen_.load(std::memory_order_acquire)};
+    }
+    if (ch == 0)
+        return ProduceStep::Idle;
+    if (freeFrames == 0) {
+        if (blockOnFull) {
+            (void)ring->waitForRead(consumed, kanariv::playback::policy::ringWakeBudget);
+        }
+        return ProduceStep::RingFull;
+    }
+    if (!token.current())
+        return ProduceStep::Idle;
+    const std::size_t maxFrames = kanariv::playback::policy::chunkFrames(ch, freeFrames);
+    if (maxFrames == 0)
+        return ProduceStep::Idle;
+    if (scratch.size() < maxFrames * ch)
+        scratch.resize(maxFrames * ch);
+
+    const Source::Result r = source->produce(std::span<float>(scratch.data(), maxFrames * ch),
+                                             token, ProduceMode::Playback);
+
+    bool drained = false;
+    bool failed = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (ring_ == ring &&
+            state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Playing &&
+            token.current()) {
+            if (!r.samples.empty())
+                (void)ring->write(r.samples);
+            if (r.status == Source::Status::EndOfStream)
+                drained = ring->availableRead() == 0;
+            failed = r.status == Source::Status::Failed;
+        }
+    }
+    if (failed) {
+        finishFailed(token, *ring, r.error);
+        return ProduceStep::Idle;
+    }
+    if (r.status == Source::Status::EndOfStream) {
+        if (!drained) {
+            if (blockOnFull) {
+                (void)ring->waitForRead(consumed, kanariv::playback::policy::ringWakeBudget);
+            }
+            return ProduceStep::RingFull;
+        }
+        finishEndOfStream(token, *ring);
+        return ProduceStep::Idle;
+    }
+    if (r.samples.empty() && blockOnFull) {
+        std::this_thread::sleep_for(kanariv::playback::policy::decodeStallPoll);
+        return ProduceStep::Idle;
+    }
+    return r.samples.empty() ? ProduceStep::Idle : ProduceStep::Produced;
+}
+
+void Pipeline::pump(std::size_t maxChunks) {
+    std::vector<float> scratch;
+    for (std::size_t i = 0; i < maxChunks; ++i) {
+        if (produceOne(scratch, false) != ProduceStep::Produced)
+            break;
+    }
+}
+
 void Pipeline::producerLoop(std::stop_token st) {
     // Reusable scratch (P-2): grown only, never reallocated per chunk.
     std::vector<float> scratch;
     while (!st.stop_requested()) {
-        std::shared_ptr<Source> source;
-        std::shared_ptr<Ring> ring;
-        std::uint32_t ch = 0;
-        SourceToken token;
-        std::uint64_t consumed = 0;
-        std::size_t freeFrames = 0;
         {
             std::unique_lock<std::mutex> lk(mtx_);
             // Woken immediately by every transport change; the bound only
@@ -484,68 +561,8 @@ void Pipeline::producerLoop(std::stop_token st) {
             });
             if (st.stop_requested())
                 break;
-            if (state_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing ||
-                !source_ || !ring_)
-                continue;
-            source = source_;
-            ring = ring_;
-            ch = channels_;
-            // Sample the read counter before the space check so a drain landing
-            // in between is visible to waitForRead() (P8).
-            consumed = ring->readSequence();
-            freeFrames = ring->availableWrite();
-            token = SourceToken{&gen_, gen_.load(std::memory_order_acquire)};
         }
-        if (ch == 0)
-            continue;
-        if (freeFrames == 0) {
-            // Park until the audio callback drains instead of polling; the
-            // bound covers a stopped consumer.
-            (void)ring->waitForRead(consumed, kanariv::playback::policy::ringWakeBudget);
-            continue;
-        }
-        if (!token.current())
-            continue;
-        const std::size_t maxFrames = kanariv::playback::policy::chunkFrames(ch, freeFrames);
-        if (maxFrames == 0)
-            continue;
-        if (scratch.size() < maxFrames * ch)
-            scratch.resize(maxFrames * ch);
-
-        const Source::Result r = source->produce(std::span<float>(scratch.data(), maxFrames * ch),
-                                                 token, ProduceMode::Playback);
-
-        bool drained = false;
-        bool failed = false;
-        {
-            std::lock_guard<std::mutex> lk(mtx_);
-            if (ring_ == ring &&
-                state_.load(std::memory_order_acquire) ==
-                    kanariv::types::PlaybackState::Playing &&
-                token.current()) {
-                if (!r.samples.empty())
-                    (void)ring->write(r.samples);
-                if (r.status == Source::Status::EndOfStream)
-                    drained = ring->availableRead() == 0;
-                failed = r.status == Source::Status::Failed;
-            }
-        }
-        if (failed) {
-            finishFailed(token, *ring, r.error);
-            continue;
-        }
-        if (r.status == Source::Status::EndOfStream) {
-            if (!drained) {
-                // Drain the tail before ending so the last samples are audible;
-                // the consumer signal also covers "the tail moved".
-                (void)ring->waitForRead(consumed, kanariv::playback::policy::ringWakeBudget);
-                continue;
-            }
-            finishEndOfStream(token, *ring);
-            continue;
-        }
-        if (r.samples.empty())
-            std::this_thread::sleep_for(kanariv::playback::policy::decodeStallPoll);
+        (void)produceOne(scratch, true);
     }
 }
 

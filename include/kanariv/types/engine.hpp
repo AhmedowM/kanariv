@@ -116,6 +116,8 @@ enum class ReplayGainMode : std::uint8_t {
  */
 struct EngineConfig {
     bool enableMonitorThread{true};     ///< Whether to start monitorLoop.
+    bool enableProducerThread{true};    ///< Whether to start Pipeline's decode producer thread.
+                                        ///< Set false for single-threaded pull playback via Engine::tick().
     int pollMs{10};                     ///< Monitor poll interval in ms (playing; idle backs off to
                                         ///< >=100 ms, see Engine::monitorLoop).
     int gaplessMs{300};                 ///< Gapless preroll window in ms (300 ms).

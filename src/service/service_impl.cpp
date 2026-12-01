@@ -185,6 +185,11 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
     ecfg.interTrackGapMs = cfg.base.interTrackGapMs;
     ecfg.device = cfg.base.device;
     ecfg.deviceName = cfg.base.deviceName;
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    ecfg.enableMonitorThread = false;
+    ecfg.enableProducerThread = false;
+    ecfg.allowSimulatedPlayback = true;
+#endif
     auto engRes = kanariv::engine::Engine::create(ecfg);
     if (!engRes) {
         detail::releaseLock(lockFd);
@@ -311,7 +316,9 @@ Service::Impl::Impl(const ServiceConfig& cfg, kanariv::contracts::Storage storag
             logger_->debug("media session activate: {}", e.error().message);
         // Publishes on its own thread: a transport command must never pay for
         // a database lookup, a cover read or a Base64 encode (S7).
+#if !(defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
         mediaThread_ = std::thread([this] { mediaWorkerLoop(); });
+#endif
     }
 }
 

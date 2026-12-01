@@ -109,6 +109,35 @@ impl Daemon {
         &self.log
     }
 
+    /// Advances one synchronous decode-pump + monitor tick when running single-threaded.
+    ///
+    /// # Errors
+    /// Returns a [`WireError`] if the attached core reports an error.
+    pub fn tick(&self) -> std::result::Result<(), WireError> {
+        if let Some(res) = self.core.tick() {
+            res?;
+        }
+        Ok(())
+    }
+
+    /// Registers an in-memory audio buffer with the attached core's `SourceResolver`.
+    ///
+    /// # Errors
+    /// Returns a [`WireError`] if no core is attached or registration fails.
+    pub fn register_memory_source(
+        &self,
+        key: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), WireError> {
+        match self.core.register_memory_source(key, bytes) {
+            Some(res) => res,
+            None => Err(WireError::new(
+                StatusCode::Unsupported,
+                "register_memory_source requires core feature",
+            )),
+        }
+    }
+
     /// Adopts what the engine reports, so a reply built from the mirror is the
     /// engine's answer rather than the daemon's guess. The mirror keeps what the daemon
     /// drives and the engine has no accessor for: the queue cursor, its own copy of the

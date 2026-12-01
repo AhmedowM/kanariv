@@ -343,8 +343,7 @@ void Engine::Impl::preloadCrossfade() {
     // Slow I/O: open reader+decoder for the crossfade track (no mutex held).
     std::unique_ptr<kanariv::media::Reader> xfReader;
     std::unique_ptr<kanariv::media::Decoder> xfDecoder;
-    auto path = kanariv::utils::detail::pathFromUtf8(next.track.path);
-    if (auto rRes = kanariv::media::FileReader::open(path); rRes) {
+    if (auto rRes = openTrackReader(next.track); rRes) {
         xfReader = std::move(rRes.value());
         if (auto dRes = kanariv::media::Decoder::open(*xfReader, cfg_.logger); dRes)
             xfDecoder = std::move(dRes.value());

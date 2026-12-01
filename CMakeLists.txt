@@ -297,7 +297,7 @@ configure_file(
 # Declared outside the library gate so docs-only configures validate it too.
 option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
 option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
-option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" ON)
+option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" OFF)
 if(EMSCRIPTEN)
   set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build per-component shared libraries" FORCE)
   set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)

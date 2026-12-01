@@ -4,6 +4,7 @@
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
@@ -15,6 +16,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <utils/path_utf8.hpp>
 #include <vector>
 
 #include "engine_access.hpp"
@@ -132,6 +134,14 @@ Engine::ExpectedVoid Engine::setCallbacks(const kanariv::types::EngineCallbacks&
     return impl_->setCallbacks(cbs);
 }
 
+void Engine::setSourceResolver(SourceResolver resolver) {
+    impl_->setSourceResolver(std::move(resolver));
+}
+
+Engine::ExpectedVoid Engine::tick() {
+    return impl_->tick();
+}
+
 kanariv::utils::Expected<kanariv::types::EngineEvent> Engine::pollEvent() {
     return impl_->pollEvent();
 }
@@ -236,6 +246,7 @@ Engine::Impl::Impl(const kanariv::types::EngineConfig& cfg) : cfg_(cfg), state_{
     // a failed real device falls back to the silent backend instead of a bare
     // clock (same contract the engine's own output setup had).
     pcfg.nullFallback = cfg_.allowSimulatedPlayback;
+    pcfg.enableProducerThread = cfg_.enableProducerThread;
     pipeline_ = std::make_unique<kanariv::player::detail::Pipeline>(std::move(pcfg));
 }
 
@@ -250,6 +261,35 @@ std::optional<kanariv::utils::Error> Engine::Impl::init() {
 
 bool Engine::Impl::hasDb() const noexcept {
     return storage_.complete() && storage_.queues->isOpen();
+}
+
+void Engine::Impl::setSourceResolver(Engine::SourceResolver resolver) {
+    std::lock_guard<std::mutex> lk(resolverMtx_);
+    sourceResolver_ = std::move(resolver);
+}
+
+Engine::ExpectedVoid Engine::Impl::tick() {
+    if (pipeline_ && !cfg_.enableProducerThread) {
+        pipeline_->pump();
+    }
+    engineTick();
+    return {};
+}
+
+kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>>
+Engine::Impl::openTrackReader(const kanariv::types::TrackRow& track) {
+    Engine::SourceResolver resolver;
+    {
+        std::lock_guard<std::mutex> lk(resolverMtx_);
+        resolver = sourceResolver_;
+    }
+    if (resolver) {
+        auto res = resolver(track);
+        if (res || res.error().code != kanariv::utils::StatusCode::NotFound) {
+            return res;
+        }
+    }
+    return kanariv::media::FileReader::open(kanariv::utils::detail::pathFromUtf8(track.path));
 }
 
 // EngineAccess forwarders -- defined here where Impl is complete.

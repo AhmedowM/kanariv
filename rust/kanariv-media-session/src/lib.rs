@@ -11,8 +11,15 @@ use std::sync::Arc;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "emscripten"
+)))]
 mod noop;
+#[cfg(target_os = "emscripten")]
+mod wasm;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -20,8 +27,15 @@ mod windows;
 use linux::Backend;
 #[cfg(target_os = "macos")]
 use macos::Backend;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "emscripten"
+)))]
 use noop::Backend;
+#[cfg(target_os = "emscripten")]
+use wasm::Backend;
 #[cfg(target_os = "windows")]
 use windows::Backend;
 

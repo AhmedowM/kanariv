@@ -189,6 +189,8 @@ class KANARIV_API Pipeline {
         kanariv::utils::Logger* logger{nullptr};
         /// Use miniaudio's silent null backend (headless tests, simulations).
         bool nullBackend{false};
+        /// Start the background decode producer thread (set false for pull-driven pump()).
+        bool enableProducerThread{true};
         /// Retry a failed device creation once on the silent null backend.
         /// @details Owners whose configuration allows playback without a real
         /// device (the engine's `allowSimulatedPlayback`) set this so the real
@@ -308,9 +310,18 @@ class KANARIV_API Pipeline {
      */
     [[nodiscard]] std::size_t bufferedFrames() const noexcept;
 
+    /**
+     * @brief Synchronously decodes up to @p maxChunks into the ring buffer.
+     * @details Used when `Config::enableProducerThread` is false (e.g. single-threaded WASM).
+     */
+    void pump(std::size_t maxChunks = 4);
+
   private:
     using Ring = kanariv::utils::SpscRing<float>;
 
+    enum class ProduceStep : std::uint8_t { Produced, RingFull, Idle };
+
+    ProduceStep produceOne(std::vector<float>& scratch, bool blockOnFull);
     void producerLoop(std::stop_token st);
     void failLocked(std::string_view reason);
     void finishEndOfStream(const SourceToken& token, const Ring& ring);

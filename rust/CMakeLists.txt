@@ -207,12 +207,13 @@ if(KANARIV_USE_RUST_BACKEND)
                 "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-wasm
         COMMAND "${CMAKE_CXX_COMPILER}"
                 -fwasm-exceptions
+                -lidbfs.js
                 -sMODULARIZE=1
                 -sEXPORT_NAME=createKanarivRustModule
                 -sALLOW_MEMORY_GROWTH=1
                 -sEXIT_RUNTIME=0
-                "-sEXPORTED_FUNCTIONS=['_malloc','_free','_kanariv_wasm_build_info_json','_kanariv_wasm_init','_kanariv_wasm_status_json','_kanariv_wasm_dispatch_json','_kanariv_wasm_shutdown']"
-                "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString']"
+                "-sEXPORTED_FUNCTIONS=['_malloc','_free','_kanariv_wasm_build_info_json','_kanariv_wasm_init','_kanariv_wasm_status_json','_kanariv_wasm_dispatch_json','_kanariv_wasm_tick','_kanariv_wasm_register_memory_source','_kanariv_wasm_shutdown']"
+                "-sEXPORTED_RUNTIME_METHODS=['ccall','cwrap','UTF8ToString','HEAPU8','FS','IDBFS']"
                 -Wl,--whole-archive "${_kanariv_rust_staticlib}" -Wl,--no-whole-archive
                 $<TARGET_FILE:engine_static>
                 $<TARGET_FILE:media_static>

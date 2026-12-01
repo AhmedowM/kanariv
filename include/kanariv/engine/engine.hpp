@@ -53,6 +53,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
@@ -110,6 +111,10 @@ class KANARIV_API Engine final {
     using ExpectedVoid = kanariv::utils::Expected<void>; ///< Void or Error.
     using ExpectedEngine =
         kanariv::utils::Expected<std::unique_ptr<Engine>>; ///< Engine ptr or Error.
+    /// Host-supplied reader factory for non-filesystem tracks (e.g. WASM MemorySource or Android SAF).
+    using SourceResolver =
+        std::function<kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>>(
+            const kanariv::types::TrackRow&)>;
 
     /**
      * @brief Creates an Engine with no database attached.
@@ -458,6 +463,24 @@ class KANARIV_API Engine final {
      * @see pushEvent
      */
     ExpectedVoid setCallbacks(const kanariv::types::EngineCallbacks& cbs);
+
+    /**
+     * @brief Registers a host-supplied reader resolver for opening tracks.
+     * @ingroup kanariv_engine
+     * @param resolver Callback invoked before falling back to `FileReader::open`.
+     *        Pass an empty function to restore default filesystem opening.
+     */
+    void setSourceResolver(SourceResolver resolver);
+
+    /**
+     * @brief Advances one synchronous decode-pump and monitor tick.
+     * @ingroup kanariv_engine
+     * @details Intended for single-threaded hosts (such as WebAssembly without
+     * pthreads) when `EngineConfig::enableProducerThread` and/or
+     * `EngineConfig::enableMonitorThread` are false.
+     * @return Success (always).
+     */
+    ExpectedVoid tick();
 
     /**
      * @brief Pops one event from the MPSC queue (non-blocking).

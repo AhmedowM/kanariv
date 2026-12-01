@@ -5,19 +5,31 @@
 #include <format>
 #include <kanariv/db/database.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/ipc/command.hpp>
+#include <kanariv/ipc/protocol.hpp>
 #include <kanariv/media/decoder.hpp>
+#include <kanariv/media/reader.hpp>
 #include <kanariv/media/source.hpp>
+#include <kanariv/service/service.hpp>
+#include <kanariv/types/db.hpp>
+#include <kanariv/types/record.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/version.hpp>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace {
 
 struct WasmState {
     std::shared_ptr<kanariv::db::Database> db;
-    std::unique_ptr<kanariv::engine::Engine> engine;
+    std::unique_ptr<kanariv::service::Service> service;
+    std::mutex memMtx;
+    std::unordered_map<std::string, std::shared_ptr<std::vector<std::byte>>> memTracks;
     std::string lastJson;
 };
 
@@ -30,32 +42,149 @@ WasmState& wasmState() {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE int kanariv_wasm_init() {
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_init(const char* db_path) {
     auto& st = wasmState();
-    if (st.engine) {
+    if (st.service) {
         return 0;
     }
-    auto dbRes = kanariv::db::Database::open(":memory:");
+    const std::string resolvedPath = (db_path && *db_path) ? std::string(db_path) : ":memory:";
+    auto dbRes = kanariv::db::Database::open(resolvedPath);
     if (!dbRes) {
         return 1;
     }
-    auto engRes = kanariv::engine::Engine::create();
-    if (!engRes) {
+    auto dbShared = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
+
+    kanariv::service::ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.runtime.database = resolvedPath;
+    auto svcRes = kanariv::service::Service::create(cfg, kanariv::db::makeStorage(dbShared));
+    if (!svcRes) {
         return 2;
     }
-    auto dbShared = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
-    if (auto att = engRes.value()->attachStorage(kanariv::db::makeStorage(dbShared)); !att) {
-        return 3;
-    }
+    svcRes.value()->engine().setSourceResolver(
+        [](const kanariv::types::TrackRow& track)
+            -> kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>> {
+            auto& s = wasmState();
+            std::shared_ptr<std::vector<std::byte>> buf;
+            {
+                std::lock_guard<std::mutex> lk(s.memMtx);
+                auto it = s.memTracks.find(track.source.key.empty() ? track.path : track.source.key);
+                if (it != s.memTracks.end()) {
+                    buf = it->second;
+                }
+            }
+            if (!buf) {
+                return std::unexpected(kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::NotFound, "memory track not registered"));
+            }
+            return kanariv::media::MemoryReader::open(*buf);
+        });
     st.db = std::move(dbShared);
-    st.engine = std::move(engRes.value());
+    st.service = std::move(svcRes.value());
     return 0;
 }
 
 EMSCRIPTEN_KEEPALIVE void kanariv_wasm_shutdown() {
     auto& st = wasmState();
-    st.engine.reset();
+    if (st.service) {
+        st.service->shutdown();
+        st.service.reset();
+    }
+    {
+        std::lock_guard<std::mutex> lk(st.memMtx);
+        st.memTracks.clear();
+    }
     st.db.reset();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_register_memory_track(const std::uint8_t* ptr,
+                                                                    std::size_t len,
+                                                                    const char* key,
+                                                                    const char* title) {
+    auto& st = wasmState();
+    if (!st.service || !st.db) {
+        st.lastJson = R"({"ok":false,"error":"not initialized"})";
+        return st.lastJson.c_str();
+    }
+    if (!ptr && len > 0) {
+        st.lastJson = R"({"ok":false,"error":"null buffer"})";
+        return st.lastJson.c_str();
+    }
+    const std::string trackKey = (key && *key) ? std::string(key) : "mem://track";
+    const auto* raw = reinterpret_cast<const std::byte*>(ptr);
+    auto buf = std::make_shared<std::vector<std::byte>>(raw, raw + len);
+
+    auto readerRes = kanariv::media::MemoryReader::open(*buf);
+    if (!readerRes) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", readerRes.error().message);
+        return st.lastJson.c_str();
+    }
+    auto reader = std::move(readerRes.value());
+    auto decRes = kanariv::media::Decoder::open(*reader);
+    if (!decRes) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", decRes.error().message);
+        return st.lastJson.c_str();
+    }
+    const auto& dec = decRes.value();
+    const double dur =
+        dec->sampleRate() > 0
+            ? static_cast<double>(dec->totalFrames()) / static_cast<double>(dec->sampleRate())
+            : 0.0;
+    {
+        std::lock_guard<std::mutex> lk(st.memMtx);
+        st.memTracks[trackKey] = std::move(buf);
+    }
+
+    kanariv::types::TrackRow row;
+    row.path = trackKey;
+    row.title = (title && *title) ? std::string(title) : trackKey;
+    row.duration = dur;
+    row.sample_rate = dec->sampleRate();
+    row.channels = dec->channels();
+    row.source.kind = kanariv::types::SourceKind::External;
+    row.source.key = trackKey;
+    row.source.display_name = row.title;
+    row.source.available = true;
+    auto ins = st.db->insertTrack(row);
+    if (!ins) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", ins.error().message);
+        return st.lastJson.c_str();
+    }
+    const int64_t trackId = *ins;
+    (void)st.db->queueEnqueue(1, trackId);
+    st.lastJson = std::format(
+        R"({{"ok":true,"track_id":{},"sample_rate":{},"channels":{},"total_frames":{},"duration":{:.3f}}})",
+        trackId, dec->sampleRate(), dec->channels(), dec->totalFrames(), dur);
+    return st.lastJson.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_dispatch_json(const char* cmd_json) {
+    auto& st = wasmState();
+    if (!cmd_json) {
+        st.lastJson = R"({"ok":false,"error":"null command"})";
+        return st.lastJson.c_str();
+    }
+    if (!st.service) {
+        st.lastJson = R"({"ok":false,"error":"not initialized"})";
+        return st.lastJson.c_str();
+    }
+    auto jsonRes = kanariv::utils::Json::tryParse(cmd_json);
+    if (!jsonRes) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", jsonRes.error().message);
+        return st.lastJson.c_str();
+    }
+    auto cmdRes = kanariv::ipc::fromJson<kanariv::ipc::Command>(*jsonRes);
+    if (!cmdRes) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", cmdRes.error().message);
+        return st.lastJson.c_str();
+    }
+    auto outRes = st.service->dispatchCommand(*cmdRes);
+    if (!outRes) {
+        st.lastJson = std::format(R"({{"ok":false,"error":"{}"}})", outRes.error().message);
+        return st.lastJson.c_str();
+    }
+    st.lastJson = kanariv::ipc::toJsonString(*outRes);
+    return st.lastJson.c_str();
 }
 
 EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_probe_memory(const std::uint8_t* ptr,
@@ -88,47 +217,54 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_probe_memory(const std::uint8_t* p
     return st.lastJson.c_str();
 }
 
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_tick() {
+    auto& st = wasmState();
+    if (!st.service)
+        return 1;
+    return st.service->engine().tick() ? 0 : 2;
+}
+
 EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_status_json() {
     auto& st = wasmState();
-    if (!st.engine) {
+    if (!st.service) {
         st.lastJson = R"({"initialized":false})";
         return st.lastJson.c_str();
     }
-    const auto& eng = st.engine;
+    auto& eng = st.service->engine();
     st.lastJson = std::format(
         R"({{"initialized":true,"state":{},"volume":{:.3f},"position":{:.3f},"duration":{:.3f},"current_track_id":{},"shuffle":{},"repeat":{}}})",
-        static_cast<int>(eng->state()), eng->volume(), eng->position(), eng->duration(),
-        eng->currentTrackId(), eng->shuffle() ? "true" : "false",
-        static_cast<int>(eng->repeat()));
+        static_cast<int>(eng.state()), eng.volume(), eng.position(), eng.duration(),
+        eng.currentTrackId(), eng.shuffle() ? "true" : "false",
+        static_cast<int>(eng.repeat()));
     return st.lastJson.c_str();
 }
 
 EMSCRIPTEN_KEEPALIVE int kanariv_wasm_play() {
     auto& st = wasmState();
-    if (!st.engine)
+    if (!st.service)
         return 1;
-    return st.engine->play() ? 0 : 2;
+    return st.service->engine().play() ? 0 : 2;
 }
 
 EMSCRIPTEN_KEEPALIVE int kanariv_wasm_pause() {
     auto& st = wasmState();
-    if (!st.engine)
+    if (!st.service)
         return 1;
-    return st.engine->pause() ? 0 : 2;
+    return st.service->engine().pause() ? 0 : 2;
 }
 
 EMSCRIPTEN_KEEPALIVE int kanariv_wasm_stop() {
     auto& st = wasmState();
-    if (!st.engine)
+    if (!st.service)
         return 1;
-    return st.engine->stop() ? 0 : 2;
+    return st.service->engine().stop() ? 0 : 2;
 }
 
 EMSCRIPTEN_KEEPALIVE int kanariv_wasm_set_volume(float vol) {
     auto& st = wasmState();
-    if (!st.engine)
+    if (!st.service)
         return 1;
-    return st.engine->setVolume(vol) ? 0 : 2;
+    return st.service->engine().setVolume(vol) ? 0 : 2;
 }
 
 } // extern "C"

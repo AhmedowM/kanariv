@@ -197,6 +197,14 @@ list of project options, inspect the [configuration reference](#configuration).
   APK build, install and verification steps. The x86 variant automatically
   disables FFmpeg assembly because its 32-bit assembly is not PIC-compatible
   with Android shared libraries.
+- **WebAssembly (Emscripten):** build static trimmed FFmpeg with
+  `python scripts/build-ffmpeg.py --emscripten --emsdk <path>`, then
+  configure either backend with
+  `python scripts/configure.py wasm --emsdk <path> --ffmpeg-root build/ffmpeg-wasm --build`
+  (add `--backend rust` for the Rust WASM build). Both produce single-threaded
+  `.js`/`.wasm` modules with `IDBFS` support, `MemorySource`, `Engine::tick()`,
+  `navigator.mediaSession` integration, and the ESM/TS wrapper in
+  [`bindings/wasm/kanariv.mjs`](bindings/wasm/kanariv.mjs).
 
 Headless test runs can avoid opening an audio device:
 
@@ -258,6 +266,8 @@ Important cache options:
 | `KANARIV_ENABLE_CLANG_TIDY` | `OFF` | Run clang-tidy during the build |
 | `KANARIV_USE_RUST_BACKEND` | `OFF` | Build `kanariv` and `libkanariv` with the Rust backend (`--backend rust`) |
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use a decode-only trimmed FFmpeg build |
+| `KANARIV_ENABLE_TAG_WRITER` | `ON` (`OFF` on WASM) | Enable TagLib file-tag writing |
+| `KANARIV_WASM_PTHREADS` | `OFF` | Enable Emscripten `-pthread` instead of single-threaded `Engine::tick()` |
 | `FFmpeg_ROOT` | unset | Override the FFmpeg installation |
 
 ## Use as a library
@@ -329,6 +339,9 @@ Two implementations ship with the library:
   descriptor (`FileDescriptor`). Single-use: ownership transfers to the reader
   on the first successful `open()`. Descriptors are never persisted; a host
   reopens the source per operation using a stable source identity.
+- `kanariv::media::MemorySource` — backed by an in-memory byte buffer
+  (`MemoryReader`), usable with `Engine::setSourceResolver()` for browser/WASM
+  or embedded playback without filesystem paths.
 
 ```cpp
 #include <kanariv/media/reader.hpp>
