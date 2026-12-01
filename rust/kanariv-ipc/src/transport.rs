@@ -70,7 +70,18 @@ impl Connection {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let budget = Deadline::after(timeout, &stop);
-        write_all_until(&mut self.stream, framed_request, &budget)?;
+        // If the server immediately answers with a Busy frame and closes the
+        // socket before we finish writing (e.g. `server::refuse`), write_all_until
+        // can fail with BrokenPipe / ConnectionReset while the Busy reply is
+        // already buffered for reading.
+        if let Err(err) = write_all_until(&mut self.stream, framed_request, &budget) {
+            if !matches!(
+                err.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) {
+                return Err(err);
+            }
+        }
         let mut header = [0u8; 4];
         read_exact_until(&mut self.stream, &mut header, &budget)?;
         let len = u32::from_be_bytes(header) as usize;

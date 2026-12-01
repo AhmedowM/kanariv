@@ -65,7 +65,17 @@ fn request(path: &str, id: u32, command: &Command) -> Vec<u8> {
 
 fn raw_request(path: &str, payload: &[u8]) -> io::Result<Vec<u8>> {
     let mut connection = Connection::connect(path)?;
-    connection.send_bytes(&frame::encode(payload).expect("frame"))?;
+    // A busy server writes its refusal and closes immediately on accept, so
+    // sending after connect can hit BrokenPipe / ConnectionReset while the
+    // Busy frame is already queued in the receive buffer.
+    if let Err(err) = connection.send_bytes(&frame::encode(payload).expect("frame")) {
+        if !matches!(
+            err.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+        ) {
+            return Err(err);
+        }
+    }
     connection.recv_bytes()
 }
 
