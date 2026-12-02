@@ -415,10 +415,13 @@ Database::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbum
                 while (start < artistStr.size()) {
                     // Find the next delimiter position.
                     std::size_t next = artistStr.size();
+                    std::size_t delimLen = 0;
                     auto tryFind = [&](std::string_view delim) {
                         std::size_t p = artistStr.find(delim, start);
-                        if (p != std::string::npos && p < next)
+                        if (p != std::string::npos && p < next) {
                             next = p;
+                            delimLen = delim.size();
+                        }
                     };
                     tryFind(";");
                     tryFind(", ");
@@ -440,7 +443,7 @@ Database::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbum
                     }
                     if (next == artistStr.size())
                         break;
-                    start = next + 1;
+                    start = next + delimLen;
                 }
             }
             st.reset();

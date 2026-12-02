@@ -33,83 +33,6 @@ kanariv::media::ScanMode toMediaMode(kanariv::contracts::ScanMode mode) {
                                                       : kanariv::media::ScanMode::Sampled;
 }
 
-// Fills the tag and stream-parameter columns from a scan result, moving values
-// out of it. Returns false when the extract failed or carried no usable field.
-bool applyMetadata(kanariv::utils::Expected<kanariv::types::TrackMetadata>& meta,
-                   kanariv::types::TrackRow& t) {
-    if (!meta)
-        return false;
-    auto& m = *meta;
-    bool hasMeta = false;
-    if (!m.title.empty()) {
-        t.title = std::move(m.title);
-        hasMeta = true;
-    }
-    if (!m.artist.empty()) {
-        t.artist = std::move(m.artist);
-        hasMeta = true;
-    }
-    if (!m.album.empty()) {
-        t.album = std::move(m.album);
-        hasMeta = true;
-    }
-    if (!m.album_artist.empty()) {
-        t.album_artist = std::move(m.album_artist);
-        hasMeta = true;
-    }
-    if (!m.genre.empty()) {
-        t.genre = std::move(m.genre);
-        hasMeta = true;
-    }
-    if (m.year != 0) {
-        t.year = m.year;
-        hasMeta = true;
-    }
-    if (m.track_num != 0) {
-        t.track_num = m.track_num;
-        hasMeta = true;
-    }
-    if (m.disc_num != 0) {
-        t.disc_num = m.disc_num;
-        hasMeta = true;
-    }
-    if (m.duration > 0) {
-        t.duration = m.duration;
-        hasMeta = true;
-    }
-    if (m.sample_rate != 0) {
-        t.sample_rate = static_cast<uint32_t>(m.sample_rate);
-        hasMeta = true;
-    }
-    if (m.channels != 0) {
-        t.channels = static_cast<uint32_t>(m.channels);
-        hasMeta = true;
-    }
-    if (m.bitrate != 0) {
-        t.bitrate = m.bitrate;
-        hasMeta = true;
-    }
-    return hasMeta;
-}
-
-// A row whose tags could not be re-read must not keep the previous scan's text:
-// those values may describe a different file that used to live at this path.
-void clearMetadata(kanariv::types::TrackRow& t) {
-    t.title.clear();
-    t.artist.clear();
-    t.album.clear();
-    t.album_artist.clear();
-    t.genre.clear();
-    t.year = 0;
-    t.track_num = 0;
-    t.disc_num = 0;
-    t.cover_art_path.clear();
-    t.duration = 0;
-    t.sample_rate = 0;
-    t.channels = 0;
-    t.bitrate = 0;
-}
-
 } // namespace
 
 Scanner::Scanner(std::shared_ptr<kanariv::db::Database> db) : db_(std::move(db)) {}
@@ -146,37 +69,104 @@ Scanner::scanLibrary(int64_t libraryId,
     int64_t updated = 0;
     int64_t failed = 0;
     constexpr size_t batchSize = 500;
-    size_t batchPending = 0;
-    // RAII: the lock is released and an open batch rolled back on every exit
-    // path, including a failed BEGIN. No error path re-enters the mutex.
-    std::unique_lock<std::mutex> batchLock;
-    std::optional<kanariv::db::DbTransaction> batchTx;
-    auto beginBatch = [&]() -> kanariv::utils::Expected<void> {
-        if (batchTx)
+    std::vector<kanariv::types::TrackRow> batch;
+    batch.reserve(batchSize);
+
+    auto flushBatch = [&]() -> kanariv::utils::Expected<void> {
+        if (batch.empty())
             return {};
-        batchLock = std::unique_lock<std::mutex>(kanariv::db::DatabaseAccess::mutex(db));
-        if (!kanariv::db::DatabaseAccess::handleLocked(db)) {
-            batchLock.unlock();
+        std::unique_lock<std::mutex> batchLock(kanariv::db::DatabaseAccess::mutex(db));
+        sqlite3* h = kanariv::db::DatabaseAccess::handleLocked(db);
+        if (!h) {
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
         }
-        auto tx = kanariv::db::DbTransaction::begin(kanariv::db::DatabaseAccess::handleLocked(db));
+        auto tx = kanariv::db::DbTransaction::begin(h);
         if (!tx) {
-            batchLock.unlock();
             return std::unexpected{tx.error()};
         }
-        batchTx.emplace(std::move(*tx));
-        batchPending = 0;
-        return {};
-    };
-    auto commitBatch = [&]() -> kanariv::utils::Expected<void> {
-        if (!batchTx)
-            return {};
-        auto committed = batchTx->commit();
-        batchTx.reset(); // rolls back on COMMIT failure
-        batchLock.unlock();
-        batchPending = 0;
-        return committed;
+        for (auto& trk : batch) {
+            auto existingPath = kanariv::db::DatabaseAccess::findByPathLocked(db, trk.path);
+            if (existingPath && existingPath->size == trk.size &&
+                existingPath->mtime == trk.mtime) {
+                continue;
+            }
+            auto byFp = kanariv::db::DatabaseAccess::findByFingerprintLocked(db, trk.fingerprint);
+            if (byFp) {
+                kanariv::types::TrackRow upd = *byFp;
+                upd.path = trk.path;
+                upd.size = trk.size;
+                upd.mtime = trk.mtime;
+                upd.library_id = libraryId;
+                upd.source.kind = kanariv::types::SourceKind::Path;
+                upd.source.key = trk.path;
+                upd.source.display_name = trk.path;
+                upd.source.available = true;
+                upd.title = std::move(trk.title);
+                upd.artist = std::move(trk.artist);
+                upd.album = std::move(trk.album);
+                upd.album_artist = std::move(trk.album_artist);
+                upd.genre = std::move(trk.genre);
+                upd.year = trk.year;
+                upd.track_num = trk.track_num;
+                upd.disc_num = trk.disc_num;
+                upd.duration = trk.duration;
+                upd.sample_rate = trk.sample_rate;
+                upd.channels = trk.channels;
+                upd.bitrate = trk.bitrate;
+                if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
+                    updated++;
+                else
+                    failed++;
+                if (existingPath && existingPath->id != byFp->id) {
+                    (void)kanariv::db::DatabaseAccess::deleteTrackLocked(db, existingPath->id);
+                }
+            } else if (existingPath) {
+                kanariv::types::TrackRow upd = *existingPath;
+                const int64_t keepPlay = upd.play_count;
+                const int keepRating = upd.rating;
+                const int64_t keepAdded = upd.date_added;
+                upd.fingerprint = trk.fingerprint;
+                upd.size = trk.size;
+                upd.mtime = trk.mtime;
+                upd.library_id = libraryId;
+                upd.title = std::move(trk.title);
+                upd.artist = std::move(trk.artist);
+                upd.album = std::move(trk.album);
+                upd.album_artist = std::move(trk.album_artist);
+                upd.genre = std::move(trk.genre);
+                upd.year = trk.year;
+                upd.track_num = trk.track_num;
+                upd.disc_num = trk.disc_num;
+                upd.duration = trk.duration;
+                upd.sample_rate = trk.sample_rate;
+                upd.channels = trk.channels;
+                upd.bitrate = trk.bitrate;
+                upd.dirty = false;
+                upd.play_count = keepPlay;
+                upd.rating = keepRating;
+                upd.date_added = keepAdded;
+                if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
+                    updated++;
+                else {
+                    failed++;
+                    if (auto* lg = db.logger())
+                        lg->warn("scan update failed file={}", trk.path);
+                }
+            } else {
+                trk.library_id = libraryId;
+                trk.date_added = kanariv::utils::unixMillis();
+                if (kanariv::db::DatabaseAccess::insertTrackLocked(db, trk))
+                    added++;
+                else {
+                    failed++;
+                    if (auto* lg = db.logger())
+                        lg->warn("scan insert failed file={}", trk.path);
+                }
+            }
+        }
+        batch.clear();
+        return tx->commit();
     };
 
     // Per-file discovery problems are logged as they happen (M8): a skipped file
@@ -206,97 +196,18 @@ Scanner::scanLibrary(int64_t libraryId,
                 progress(scanned, 0, trk.path);
             continue;
         }
-        if (!batchTx) {
-            auto b = beginBatch();
-            if (!b)
-                return std::unexpected{b.error()};
-        }
-        auto existingPath = kanariv::db::DatabaseAccess::findByPathLocked(db, trk.path);
-        if (existingPath && existingPath->size == trk.size && existingPath->mtime == trk.mtime) {
-            scanned++;
-            batchPending++;
-            if (progress)
-                progress(scanned, 0, trk.path);
-            if (batchPending >= batchSize) {
-                auto c = commitBatch();
-                if (!c)
-                    return std::unexpected{c.error()};
-            }
-            continue;
-        }
-        auto byFp = kanariv::db::DatabaseAccess::findByFingerprintLocked(db, trk.fingerprint);
-        if (byFp) {
-            kanariv::types::TrackRow upd = *byFp;
-            upd.path = trk.path;
-            upd.size = trk.size;
-            upd.mtime = trk.mtime;
-            upd.library_id = libraryId;
-            auto meta = kanariv::media::extractMetadata(trk.path);
-            if (!meta && db.logger())
-                db.logger()->debug("scan metadata failed file={} err={}", trk.path,
-                                   meta.error().message);
-            if (!applyMetadata(meta, upd))
-                clearMetadata(upd);
-            if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
-                updated++;
-            else
-                failed++;
-            if (existingPath && existingPath->id != byFp->id) {
-                if (existingPath->fingerprint == trk.fingerprint)
-                    (void)kanariv::db::DatabaseAccess::deleteTrackLocked(db, existingPath->id);
-            }
-        } else if (existingPath) {
-            kanariv::types::TrackRow upd = *existingPath;
-            int64_t keepPlay = upd.play_count;
-            int keepRating = upd.rating;
-            int64_t keepAdded = upd.date_added;
-            upd.fingerprint = trk.fingerprint;
-            upd.size = trk.size;
-            upd.mtime = trk.mtime;
-            upd.library_id = libraryId;
-            auto meta = kanariv::media::extractMetadata(trk.path);
-            if (!meta && db.logger())
-                db.logger()->debug("scan metadata failed file={} err={}", trk.path,
-                                   meta.error().message);
-            if (!applyMetadata(meta, upd))
-                clearMetadata(upd);
-            upd.dirty = false;
-            upd.play_count = keepPlay;
-            upd.rating = keepRating;
-            upd.date_added = keepAdded;
-            // replay_gain_track/album are deliberately left untouched: they are
-            // owned by the explicit analysis pass (library::analyzeLibrary), so a
-            // rescan never discards a measurement or resurrects the old heuristic.
-            if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
-                updated++;
-            else {
-                failed++;
-                if (auto* lg = db.logger())
-                    lg->warn("scan update failed file={}", trk.path);
-            }
-        } else {
-            trk.library_id = libraryId;
-            trk.date_added = kanariv::utils::unixMillis();
-            if (kanariv::db::DatabaseAccess::insertTrackLocked(db, trk))
-                added++;
-            else {
-                failed++;
-                if (auto* lg = db.logger())
-                    lg->warn("scan insert failed file={}", trk.path);
-            }
-        }
         scanned++;
-        batchPending++;
         if (progress)
             progress(scanned, 0, trk.path);
-        if (batchPending >= batchSize) {
-            auto c = commitBatch();
+        batch.push_back(std::move(trk));
+        if (batch.size() >= batchSize) {
+            auto c = flushBatch();
             if (!c)
                 return std::unexpected{c.error()};
         }
     }
-    if (batchTx) {
-        auto c = commitBatch();
+    if (!batch.empty()) {
+        auto c = flushBatch();
         if (!c)
             return std::unexpected{c.error()};
     }

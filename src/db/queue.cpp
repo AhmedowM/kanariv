@@ -50,9 +50,10 @@ constexpr int64_t positionGap = 1000000000LL;
  * @brief Position of the item at a given 0-based index (ORDER BY position),
  * or -1 if the index is beyond the queue length.
  */
-kanariv::utils::Expected<int64_t> positionAtIndex(sqlite3* db, int64_t qid, int64_t index) {
+kanariv::utils::Expected<std::optional<int64_t>> positionAtIndex(sqlite3* db, int64_t qid,
+                                                                 int64_t index) {
     if (index < 0)
-        return int64_t{-1};
+        return std::optional<int64_t>{std::nullopt};
     SqliteStatement st;
     if (auto e = st.prepare(db, "SELECT position FROM queue WHERE queue_id=? ORDER BY position "
                                 "LIMIT 1 OFFSET ?");
@@ -62,8 +63,8 @@ kanariv::utils::Expected<int64_t> positionAtIndex(sqlite3* db, int64_t qid, int6
     st.bindInt(1, qid);
     st.bindInt(2, index);
     if (!st.step())
-        return -1;
-    return st.columnInt(0);
+        return std::optional<int64_t>{std::nullopt};
+    return std::optional<int64_t>{st.columnInt(0)};
 }
 
 /**
@@ -176,29 +177,30 @@ kanariv::utils::Expected<void> queueEnqueueLocked(sqlite3* db, int64_t qid, int6
         if (!prev || !next)
             return std::unexpected{!prev ? prev.error() : next.error()};
 
-        int64_t prevPos = *prev;
-        int64_t nextPos = *next;
-
-        if (prevPos >= 0 && nextPos >= 0) {
+        if (*prev && *next) {
+            int64_t prevPos = **prev;
+            int64_t nextPos = **next;
             // Both neighbours exist: use midpoint. Renormalize if gap exhausted.
             if (nextPos - prevPos <= 1) {
                 if (auto e = renormalizeQueueLocked(db, qid); !e)
                     return std::unexpected{e.error()};
-                // Retry neighbour lookup after renormalization.
                 prev = positionAtIndex(db, qid, index - 1);
                 next = positionAtIndex(db, qid, index);
                 if (!prev || !next)
                     return std::unexpected{!prev ? prev.error() : next.error()};
-                prevPos = *prev;
-                nextPos = *next;
+                if (!*prev || !*next)
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::Internal, "queue renormalize lost neighbours")};
+                prevPos = **prev;
+                nextPos = **next;
             }
-            newPos = (prevPos + nextPos) / 2;
-        } else if (prevPos >= 0) {
+            newPos = prevPos + (nextPos - prevPos) / 2;
+        } else if (*prev) {
             // Only predecessor: append after it.
-            newPos = prevPos + positionGap;
-        } else if (nextPos >= 0) {
-            // Only successor: insert before it.
-            newPos = nextPos - positionGap;
+            newPos = **prev + positionGap;
+        } else if (*next) {
+            // Only successor: insert before it (stays valid even when < 0).
+            newPos = **next - positionGap;
         } else {
             // Empty queue.
             newPos = 0;
@@ -264,14 +266,14 @@ kanariv::utils::Expected<void> queueRemoveLocked(sqlite3* db, int64_t qid, int64
     auto pos = positionAtIndex(db, qid, index);
     if (!pos)
         return std::unexpected{pos.error()};
-    if (*pos < 0)
+    if (!*pos)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
     SqliteStatement st;
     auto e = st.prepare(db, "DELETE FROM queue WHERE queue_id=? AND position=?");
     if (!e)
         return std::unexpected{e.error()};
     st.bindInt(1, qid);
-    st.bindInt(2, *pos);
+    st.bindInt(2, **pos);
     int rc = st.stepDone();
     if (rc != SQLITE_DONE)
         return std::unexpected{

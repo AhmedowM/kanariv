@@ -32,7 +32,8 @@ tryFtsQuery(sqlite3* h, std::string_view query, int limit) {
         "t.sample_rate, t.channels, t.bitrate, t.title, t.artist, t.album, t.album_artist, "
         "t.genre, t.year, t.track_num, t.disc_num, t.cover_art_path, t.rating, t.play_count, "
         "t.last_played, t.date_added, t.last_scanned, t.dirty, t.library_id, t.source_kind, "
-        "t.source_key, t.source_available, t.source_display_name "
+        "t.source_key, t.source_available, t.source_display_name, "
+        "t.replay_gain_track, t.replay_gain_album "
         "FROM tracks t JOIN tracks_fts f ON t.id = f.rowid WHERE tracks_fts MATCH ? ORDER BY rank "
         "LIMIT ?";
     SqliteStatement st;
@@ -55,49 +56,22 @@ searchFts(Database& db, std::string_view query, int limit) {
     if (query.empty())
         return std::vector<kanariv::types::TrackRow>{};
     std::string sanitized = internal::sanitizeFtsTerm(query);
-    if (sanitized.empty())
-        return std::vector<kanariv::types::TrackRow>{};
-    std::string ftsQ = sanitized;
-    std::unique_lock lock(DatabaseAccess::mutex(db));
-    sqlite3* h = DatabaseAccess::handle(db);
-    if (!h)
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
-    auto r = tryFtsQuery(h, ftsQ, limit);
-    if (r && !r->empty())
-        return r;
-    std::string prefix = sanitized + "*";
-    auto r2 = tryFtsQuery(h, prefix, limit);
-    if (r2 && !r2->empty())
-        return r2;
-    std::string esc = internal::escapeLike(sanitized);
-    std::string pat = "%" + esc + "%";
-    const char* likeSql =
-        "SELECT id, fingerprint, path, size, mtime, duration, sample_rate, channels, "
-        "bitrate, title, artist, album, album_artist, genre, year, track_num, disc_num, "
-        "cover_art_path, rating, play_count, last_played, date_added, last_scanned, dirty, "
-        "library_id, source_kind, source_key, source_available, source_display_name "
-        "FROM tracks WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE OR artist LIKE ? ESCAPE '\\' "
-        "COLLATE NOCASE OR album LIKE ? ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ? ESCAPE "
-        "'\\' COLLATE NOCASE OR genre LIKE ? ESCAPE '\\' COLLATE NOCASE OR path LIKE ? ESCAPE '\\' "
-        "COLLATE NOCASE LIMIT ?";
-    SqliteStatement st;
-    if (auto e = st.prepare(h, likeSql); !e)
-        return std::unexpected{e.error()};
-    st.bindText(1, pat);
-    st.bindText(2, pat);
-    st.bindText(3, pat);
-    st.bindText(4, pat);
-    st.bindText(5, pat);
-    st.bindText(6, pat);
-    st.bindInt(7, limit > 0 ? limit : 50);
-    std::vector<kanariv::types::TrackRow> out;
-    while (st.step()) {
-        kanariv::types::TrackRow t;
-        internal::fillTrackFromStmt(st.get(), t);
-        out.push_back(std::move(t));
+    if (!sanitized.empty()) {
+        std::string ftsQ = "\"" + sanitized + "\"";
+        std::unique_lock lock(DatabaseAccess::mutex(db));
+        sqlite3* h = DatabaseAccess::handle(db);
+        if (!h)
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+        auto r = tryFtsQuery(h, ftsQ, limit);
+        if (r && !r->empty())
+            return r;
+        std::string prefix = "\"" + sanitized + "\"*";
+        auto r2 = tryFtsQuery(h, prefix, limit);
+        if (r2 && !r2->empty())
+            return r2;
     }
-    return out;
+    return searchLike(db, query, limit);
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
@@ -111,12 +85,9 @@ searchLike(Database& db, std::string_view query, int limit) {
     if (!h)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
-    const char* likeSql =
-        "SELECT id, fingerprint, path, size, mtime, duration, sample_rate, channels, "
-        "bitrate, title, artist, album, album_artist, genre, year, track_num, disc_num, "
-        "cover_art_path, rating, play_count, last_played, date_added, last_scanned, dirty, "
-        "library_id, source_kind, source_key, source_available, source_display_name "
-        "FROM tracks WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE OR artist LIKE ? ESCAPE '\\' "
+    const std::string likeSql =
+        std::string(internal::selectTracksCols) +
+        " WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE OR artist LIKE ? ESCAPE '\\' "
         "COLLATE NOCASE OR album LIKE ? ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ? ESCAPE "
         "'\\' COLLATE NOCASE OR genre LIKE ? ESCAPE '\\' COLLATE NOCASE OR path LIKE ? ESCAPE '\\' "
         "COLLATE NOCASE LIMIT ?";
