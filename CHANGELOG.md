@@ -7,7 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0-rc1] - 2026-12-02
+
 ### Added
+- WebAssembly (`wasm32-unknown-emscripten`) support for both C++ (`kanariv_cpp`)
+  and Rust (`kanariv_rust`) backends (`2b5e9f7`, `9e70795`, `80f3756`):
+  - Emscripten toolchain integration in `scripts/configure.py`,
+    `scripts/build-ffmpeg.py` (trimmed static FFmpeg 8.1.2 for `wasm32`),
+    `CMakeLists.txt`, and `rust/CMakeLists.txt`.
+  - Persistent browser SQLite storage via Emscripten `IDBFS` / `WASMFS`
+    mounts (`Database::open` and `Store::open` path support alongside
+    `:memory:`).
+  - Single-threaded pull-mode playback via `Pipeline::pump()`,
+    `Engine::tick()`, and Rust `Daemon::tick()` without requiring pthreads
+    or COOP/COEP headers.
+  - `Engine::setSourceResolver()` and `MemorySource` / `MemoryReader`
+    in-memory playback support (`kanariv_wasm_probe_memory`,
+    `kanariv_wasm_register_memory_track`, `kanariv_wasm_register_memory_source`).
+  - Browser `navigator.mediaSession` integration for C++
+    (`media_session_wasm.cpp`) and Rust (`kanariv-media-session/src/wasm.rs`).
+  - Unified ESM/TypeScript wrapper (`bindings/wasm/kanariv.mjs`,
+    `bindings/wasm/kanariv.d.ts`) and `kanariv_wasm_dispatch_json` C ABI
+    export.
+  - WebAssembly CI workflow (`.github/workflows/wasm.yml`) and
+    `tests/test_wasm_core.cpp`.
+- Cross-platform Rust CI & bake-off coverage: `.github/workflows/rust.yml`,
+  `.github/workflows/rust-release-bakeoff.yml`, and Rust backend legs in
+  `.github/workflows/android.yml` (`35f0fd3`, `bfd5079`).
+- Complete public Rust API documentation (`RUSTDOCFLAGS="-D warnings -W missing-docs"`)
+  across all workspace crates and updated `README.md`, `CONTRIBUTING.md`,
+  and `docs-site/` guides (`52ba576`, `9e70795`).
 - Unified Rust backend build & packaging: `KANARIV_USE_RUST_BACKEND` CMake
   option (with orthogonal `KANARIV_BUILD_SHARED`), `scripts/configure.py`
   `--backend {cpp,rust}` and `--linkage {shared,static}` flags with
@@ -105,6 +134,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Schema version 9 retires the legacy `engine_state` table: the JSON sidecar
   is the only playback-state store. An upgraded database starts playback
   state at defaults instead of importing the retired row.
+- CI workflows hardened with commit-SHA action pinning, composite setup
+  actions, `ccache`, `actionlint` validation, and Dependabot updates
+  (`59709b3`, `fc47ed9`, `2b72165`, `f93fe88`, `37eadfe`, `8aa812a`,
+  `1be3986`, `6d4bd8c`).
 
 ### Removed
 - Experimental raw C ABI pilot `kanariv-db-ffi`, its CMake option
@@ -160,6 +193,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next track opened. Track gain is now a separate sink factor.
 - A crossfaded incoming track plays with its own ReplayGain instead of
   inheriting the outgoing track's gain.
+- `Connection::transact_until` and `kanariv-ipc` server tests now fall
+  through to reading a server-initiated `Busy` reply when `BrokenPipe` or
+  `ConnectionReset` occurs on write, and live-clock seek tolerances in
+  `tests/core_bridge.rs` and early-EOF crossfade margins were widened against
+  CI scheduling jitter (`8dace6a`, `c63582c`).
+- C++23 module & compiler compatibility fixes: added `#include <compare>` in
+  `modules/kanariv/contracts.cppm`, `contracts/storage.cppm`, and `db.cppm`
+  for MSVC 14.52; exposed installed canonical targets as `ALIAS` for
+  `CXX_MODULES` propagation; suppressed MSVC `C4251`/`C4275` on shared-only
+  modules and CLI (`53f4f0f`, `96d620a`, `c63582c`, `a4bc1e5`, `8dcb917`,
+  `82096c2`).
+- Cross-platform Rust, Android, macOS, and Linux build/test fixes:
+  `ANDROID_PLATFORM_LEVEL` in NDK wrappers, LTO archive and FFmpeg
+  `rpath-link` handling, macOS `objc2` `EventHandler`/`Send+Sync`/install
+  order, shortened macOS `sun_path` test socket directories, `libstdc++`
+  mtime tests, and `clippy` lints (`f40d3e6`, `14b680e`, `f4cf876`,
+  `0547c2a`, `7b4948d`, `b6c6042`, `9af35bc`, `0d52028`, `0b91245`,
+  `1a20aaf`, `9f9ce49`, `e1a4943`).
 
 ## [v2.0.0] - 2026-11-10
 
