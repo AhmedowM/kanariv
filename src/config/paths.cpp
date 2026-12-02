@@ -35,8 +35,7 @@ namespace kanariv::config::detail {
 
 std::filesystem::path defaultDbPath() {
 #ifdef _WIN32
-    const char* localApp = std::getenv("LOCALAPPDATA");
-    if (localApp && localApp[0] != '\0') {
+    if (const wchar_t* localApp = _wgetenv(L"LOCALAPPDATA"); localApp && localApp[0] != L'\0') {
         return std::filesystem::path(localApp) / "kanariv" / "library.db";
     }
 #endif
@@ -62,8 +61,7 @@ std::filesystem::path defaultDbPath() {
 
 std::filesystem::path defaultConfigPath() {
 #ifdef _WIN32
-    const char* localApp = std::getenv("LOCALAPPDATA");
-    if (localApp && localApp[0] != '\0') {
+    if (const wchar_t* localApp = _wgetenv(L"LOCALAPPDATA"); localApp && localApp[0] != L'\0') {
         return std::filesystem::path(localApp) / "kanariv" / "config.json";
     }
 #endif
@@ -89,8 +87,7 @@ std::filesystem::path defaultConfigPath() {
 
 std::filesystem::path legacyConfigPath() {
 #ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
-    if (home && home[0] != '\0') {
+    if (const wchar_t* home = _wgetenv(L"USERPROFILE"); home && home[0] != L'\0') {
         return std::filesystem::path(home) / ".config" / "kanariv" / "config.json";
     }
 #endif
@@ -153,7 +150,8 @@ kanariv::utils::Expected<std::filesystem::path> secureRuntimeDir(const std::file
     struct stat st{};
     if (::lstat(dir.c_str(), &st) != 0) {
         if (errno != ENOENT)
-            return reject(std::string("cannot be inspected: ") + std::strerror(errno));
+            return reject(std::string("cannot be inspected: ") +
+                          std::system_category().message(errno));
         std::error_code ec;
         fs::create_directories(dir, ec);
         if (ec)
@@ -163,7 +161,8 @@ kanariv::utils::Expected<std::filesystem::path> secureRuntimeDir(const std::file
         if (permEc)
             return reject("cannot be restricted: " + permEc.message());
         if (::lstat(dir.c_str(), &st) != 0)
-            return reject(std::string("cannot be inspected: ") + std::strerror(errno));
+            return reject(std::string("cannot be inspected: ") +
+                          std::system_category().message(errno));
     }
     if (!S_ISDIR(st.st_mode))
         return reject("is not a directory");
@@ -180,8 +179,7 @@ kanariv::utils::Expected<std::filesystem::path> secureRuntimeDir(const std::file
 kanariv::utils::Expected<std::filesystem::path> baseDirForSocket() {
     std::filesystem::path base;
 #ifdef _WIN32
-    const char* localApp = std::getenv("LOCALAPPDATA");
-    if (localApp && localApp[0] != '\0')
+    if (const wchar_t* localApp = _wgetenv(L"LOCALAPPDATA"); localApp && localApp[0] != L'\0')
         return std::filesystem::path(localApp) / "kanariv";
 #endif
     const char* xdgRuntime = std::getenv("XDG_RUNTIME_DIR");

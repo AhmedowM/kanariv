@@ -8,11 +8,13 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <kanariv/config.hpp>
@@ -25,7 +27,14 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <utils/path_utf8.hpp>
 #include <vector>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "config_detail.hpp"
 
@@ -166,10 +175,14 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
     }
     try {
         const Json j = Json::parse(content);
+        if (!j.isObject()) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
+                                                             "config is not a JSON object")};
+        }
         if (j.contains("dbPath") && j["dbPath"].isString()) {
             std::string s = j["dbPath"].get<std::string>();
             if (!s.empty())
-                cfg.dbPath = std::filesystem::path(s);
+                cfg.dbPath = kanariv::utils::detail::pathFromUtf8(s);
         }
         if (j.contains("configPath") && j["configPath"].isString()) {
             // ignore - already set
@@ -227,16 +240,17 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
             cfg.crossfadeMs = cfg.interTrackGapMs;
             cfg.interTrackGapMs = 0;
         }
-        // legacy keys: db_path, log_level
-        if (j.contains("db_path") && j["db_path"].isString()) {
+        // legacy keys: db_path, log_level (applied only when modern keys are absent)
+        if (!j.contains("dbPath") && j.contains("db_path") && j["db_path"].isString()) {
             std::string s = j["db_path"].get<std::string>();
             if (!s.empty())
-                cfg.dbPath = std::filesystem::path(s);
+                cfg.dbPath = kanariv::utils::detail::pathFromUtf8(s);
         }
-        if (j.contains("log_level") && j["log_level"].isInteger()) {
+        if (!j.contains("logLevel") && j.contains("log_level") && j["log_level"].isInteger()) {
             cfg.logLevel =
                 std::to_underlying(kanariv::utils::clampLogLevel(j["log_level"].get<int>()));
-        } else if (j.contains("log_level") && j["log_level"].isString()) {
+        } else if (!j.contains("logLevel") && j.contains("log_level") &&
+                   j["log_level"].isString()) {
             if (auto lvl = kanariv::utils::parseLogLevelValue(j["log_level"].get<std::string>()))
                 cfg.logLevel = std::to_underlying(*lvl);
         }
@@ -257,22 +271,90 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
     return cfg;
 }
 
-kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
+namespace detail {
+
+kanariv::utils::Expected<void> writeFileAtomic(const std::filesystem::path& target,
+                                               std::string_view payload) {
     namespace fs = std::filesystem;
+    static std::atomic<std::uint64_t> seq{0};
     fs::path tmp{};
     try {
-        const fs::path dir = cfg.configPath.parent_path();
+        const fs::path dir = target.parent_path();
         if (!dir.empty()) {
             std::error_code ec;
             fs::create_directories(dir, ec);
             if (ec) {
                 return std::unexpected{kanariv::utils::makeError(
                     statusForFsError(ec), "cannot create config directory '" +
-                                              dir.generic_string() + "': " + ec.message())};
+                                              kanariv::utils::detail::pathToUtf8(dir) +
+                                              "': " + ec.message())};
             }
         }
+#ifdef _WIN32
+        const unsigned long pid = static_cast<unsigned long>(_getpid());
+#else
+        const unsigned long pid = static_cast<unsigned long>(::getpid());
+#endif
+        const std::uint64_t id = seq.fetch_add(1, std::memory_order_relaxed);
+        tmp = target;
+        tmp += std::format(".tmp.{}.{}", pid, id);
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::Io,
+                    "cannot write config '" + kanariv::utils::detail::pathToUtf8(tmp) + "'")};
+            }
+            out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+            out.flush();
+            if (!out.good()) {
+                out.close();
+                std::error_code rmEc;
+                fs::remove(tmp, rmEc);
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::Io,
+                    "cannot write config '" + kanariv::utils::detail::pathToUtf8(tmp) + "'")};
+            }
+            out.close();
+            if (out.fail()) {
+                std::error_code rmEc;
+                fs::remove(tmp, rmEc);
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::Io,
+                    "cannot close config '" + kanariv::utils::detail::pathToUtf8(tmp) + "'")};
+            }
+        }
+
+        std::error_code renameEc;
+        fs::rename(tmp, target, renameEc);
+        if (renameEc) {
+            std::error_code copyEc;
+            fs::copy_file(tmp, target, fs::copy_options::overwrite_existing, copyEc);
+            std::error_code rmEc;
+            fs::remove(tmp, rmEc);
+            if (copyEc) {
+                return std::unexpected{kanariv::utils::makeError(
+                    statusForFsError(copyEc),
+                    "cannot replace config '" + kanariv::utils::detail::pathToUtf8(target) +
+                        "': " + renameEc.message() + " (copy fallback: " + copyEc.message() + ")")};
+            }
+        }
+        return {};
+    } catch (const std::exception& e) {
+        std::error_code rmEc;
+        if (!tmp.empty())
+            fs::remove(tmp, rmEc);
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
+    }
+}
+
+} // namespace detail
+
+kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
+    try {
         Json j;
-        j["dbPath"] = cfg.dbPath.generic_string();
+        j["dbPath"] = kanariv::utils::detail::pathToUtf8(cfg.dbPath);
         j["device"] = cfg.device;
         j["deviceName"] = cfg.deviceName;
         j["logLevel"] = cfg.logLevel;
@@ -287,61 +369,8 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["crossfadeMs"] = cfg.crossfadeMs;
         if (!cfg.socketPath.empty())
             j["socketPath"] = cfg.socketPath;
-        const std::string payload = j.dump(2);
-
-        // Write beside the target first so a failure never truncates the live config.
-        tmp = cfg.configPath;
-        tmp += ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out) {
-                return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
-                                                                 "cannot write config '" +
-                                                                     tmp.generic_string() + "'")};
-            }
-            out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
-            out.flush();
-            if (!out.good()) {
-                out.close();
-                std::error_code rmEc;
-                fs::remove(tmp, rmEc);
-                return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
-                                                                 "cannot write config '" +
-                                                                     tmp.generic_string() + "'")};
-            }
-            out.close();
-            if (out.fail()) {
-                std::error_code rmEc;
-                fs::remove(tmp, rmEc);
-                return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
-                                                                 "cannot close config '" +
-                                                                     tmp.generic_string() + "'")};
-            }
-        }
-
-        std::error_code renameEc;
-        fs::rename(tmp, cfg.configPath, renameEc);
-        if (renameEc) {
-            // POSIX rename and the MSVC/MinGW implementations replace the target
-            // atomically. Filesystems that reject that keep this documented
-            // non-atomic fallback: copy over, then drop the temp file.
-            std::error_code copyEc;
-            fs::copy_file(tmp, cfg.configPath, fs::copy_options::overwrite_existing, copyEc);
-            std::error_code rmEc;
-            fs::remove(tmp, rmEc);
-            if (copyEc) {
-                return std::unexpected{kanariv::utils::makeError(
-                    statusForFsError(copyEc),
-                    "cannot replace config '" + cfg.configPath.generic_string() +
-                        "': " + renameEc.message() + " (copy fallback: " + copyEc.message() + ")")};
-            }
-        }
-        return {};
+        return detail::writeFileAtomic(cfg.configPath, j.dump(2));
     } catch (const std::exception& e) {
-        // Never leave a partially written temp file behind.
-        std::error_code rmEc;
-        if (!tmp.empty())
-            fs::remove(tmp, rmEc);
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
     }

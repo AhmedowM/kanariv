@@ -1,4 +1,5 @@
-#include <kanariv/utils/print.hpp>
+#include "log_sink.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -6,14 +7,13 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <kanariv/utils/print.hpp>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
-
-#include "log_sink.hpp"
 
 namespace kanariv::utils {
 
@@ -155,7 +155,9 @@ void FileLogSink::Impl::rotate() {
 std::filesystem::path FileLogSink::Impl::indexedPath(int i) const {
     if (i <= 0)
         return path;
-    return std::filesystem::path(path.string() + "." + std::to_string(i));
+    auto p = path;
+    p += "." + std::to_string(i);
+    return p;
 }
 
 } // namespace kanariv::utils

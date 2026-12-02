@@ -104,7 +104,7 @@ class KANARIV_API Json {
      * @brief Removes an object member; false when absent or not an object.
      * @ingroup kanariv_utils
      */
-    bool erase(std::string_view key) noexcept;
+    bool erase(std::string_view key);
 
     /** @brief Creates an empty object. @ingroup kanariv_utils */
     static Json object();
@@ -156,7 +156,7 @@ class KANARIV_API Json {
      * @brief Membership test (false for non-objects, never throws).
      * @ingroup kanariv_utils
      */
-    bool contains(std::string_view key) const noexcept;
+    bool contains(std::string_view key) const;
     /// @brief Element count (0 for null, 1 for scalars). @ingroup kanariv_utils
     std::size_t size() const noexcept;
 
@@ -164,19 +164,25 @@ class KANARIV_API Json {
      * @brief Mutable element access; missing object keys insert null.
      * @ingroup kanariv_utils
      */
-    JsonRef operator[](std::string_view key);
+    JsonRef operator[](std::string_view key) &;
     /**
      * @brief Mutable array element access.
      * @ingroup kanariv_utils
      * @throws JsonError if not an array or index out of range.
      */
-    JsonRef operator[](std::size_t index);
+    JsonRef operator[](std::size_t index) &;
     /**
      * @brief Read access snapshot (deep copy).
      * @ingroup kanariv_utils
      * @throws JsonError on missing key.
      */
     Json operator[](std::string_view key) const;
+    /**
+     * @brief Read access array snapshot (deep copy).
+     * @ingroup kanariv_utils
+     * @throws JsonError if not an array or index out of range.
+     */
+    Json operator[](std::size_t index) const;
     /**
      * @brief Non-throwing read access.
      * @ingroup kanariv_utils

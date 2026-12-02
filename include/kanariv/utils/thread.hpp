@@ -11,9 +11,9 @@
  * do not create, join, or otherwise take ownership of thread objects.
  */
 
-#include <kanariv/utils/error.hpp>
 #include <chrono>
 #include <cstdint>
+#include <kanariv/utils/error.hpp>
 #include <string_view>
 #include <thread>
 
@@ -70,7 +70,7 @@ inline KANARIV_API void sleepForMs(std::uint32_t ms) noexcept {
  * - macOS: `pthread_setname_np` for current thread only.
  * - Linux/glibc: `pthread_setname_np(pthread_self(), truncated15)`.
  */
-[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::string_view name) noexcept;
+[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::string_view name);
 
 /**
  * @brief Sets a `std::jthread`'s name by native handle.
@@ -83,8 +83,7 @@ inline KANARIV_API void sleepForMs(std::uint32_t ms) noexcept {
  * - `Unsupported` if platform does not support naming this handle.
  * @details Implemented per-platform in `src/utils/thread.cpp`.
  */
-[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::jthread& jt,
-                                                      std::string_view name) noexcept;
+[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::jthread& jt, std::string_view name);
 
 /**
  * @brief Sets a `std::thread`'s name by native handle.
@@ -97,7 +96,6 @@ inline KANARIV_API void sleepForMs(std::uint32_t ms) noexcept {
  * - `Unsupported` if platform does not support naming this handle.
  * @details Implemented per-platform in `src/utils/thread.cpp`.
  */
-[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::thread& t,
-                                                      std::string_view name) noexcept;
+[[nodiscard]] KANARIV_API Expected<void> setThreadName(std::thread& t, std::string_view name);
 
 } // namespace kanariv::utils
