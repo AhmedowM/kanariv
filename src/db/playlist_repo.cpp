@@ -226,25 +226,27 @@ kanariv::utils::Expected<void> Database::Impl::playlistAddTrackLocked(int64_t pi
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
     if (pos < 0) {
         SqliteStatement ms;
-        if (auto e = ms.prepare(db_.get(),
-                                "SELECT COALESCE(MAX(position), -1)+1 FROM playlist_items WHERE "
-                                "playlist_id=?");
-            e) {
-            ms.bindInt(1, pid);
-            if (ms.step())
-                pos = ms.columnInt(0);
-        }
+        auto e =
+            ms.prepare(db_.get(), "SELECT COALESCE(MAX(position), -1)+1 FROM playlist_items WHERE "
+                                  "playlist_id=?");
+        if (!e)
+            return std::unexpected{e.error()};
+        ms.bindInt(1, pid);
+        if (ms.step())
+            pos = ms.columnInt(0);
         if (pos < 0)
             pos = 0;
     } else {
         SqliteStatement ss;
-        if (auto e = ss.prepare(db_.get(), "UPDATE playlist_items SET position=position+1 WHERE "
-                                           "playlist_id=? AND position>=?");
-            e) {
-            ss.bindInt(1, pid);
-            ss.bindInt(2, pos);
-            (void)ss.stepDone();
-        }
+        auto e = ss.prepare(db_.get(), "UPDATE playlist_items SET position=position+1 WHERE "
+                                       "playlist_id=? AND position>=?");
+        if (!e)
+            return std::unexpected{e.error()};
+        ss.bindInt(1, pid);
+        ss.bindInt(2, pos);
+        if (ss.stepDone() != SQLITE_DONE)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db_.get()))};
     }
     SqliteStatement st;
     if (auto e = st.prepare(db_.get(), "INSERT INTO playlist_items "
@@ -291,7 +293,16 @@ kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> Database::listPl
 
 kanariv::utils::Expected<void> Database::playlistAddTrack(int64_t pid, int64_t tid, int64_t pos) {
     std::unique_lock lk{impl_->dbMutex_};
-    return impl_->playlistAddTrackLocked(pid, tid, pos);
+    if (!impl_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto tx = DbTransaction::begin(impl_->db_.get());
+    if (!tx)
+        return std::unexpected{tx.error()};
+    auto r = impl_->playlistAddTrackLocked(pid, tid, pos);
+    if (!r)
+        return r;
+    return tx->commit();
 }
 
 kanariv::utils::Expected<void> Database::playlistRemoveTrack(int64_t pid, int64_t tid) {
@@ -301,6 +312,22 @@ kanariv::utils::Expected<void> Database::playlistRemoveTrack(int64_t pid, int64_
     if (!impl_->db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto tx = DbTransaction::begin(impl_->db_.get());
+    if (!tx)
+        return std::unexpected{tx.error()};
+    SqliteStatement sel;
+    if (auto e =
+            sel.prepare(impl_->db_.get(),
+                        "SELECT position FROM playlist_items WHERE playlist_id=? AND track_id=?");
+        !e)
+        return std::unexpected{e.error()};
+    sel.bindInt(1, pid);
+    sel.bindInt(2, tid);
+    if (!sel.step())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    const int64_t removedPos = sel.columnInt(0);
+    sel.reset();
+
     SqliteStatement st;
     if (auto e = st.prepare(impl_->db_.get(),
                             "DELETE FROM playlist_items WHERE playlist_id=? AND track_id=?");
@@ -314,11 +341,23 @@ kanariv::utils::Expected<void> Database::playlistRemoveTrack(int64_t pid, int64_
                                                          sqlite3_errmsg(impl_->db_.get()))};
     if (sqlite3_changes(impl_->db_.get()) == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
-    return {};
+
+    SqliteStatement shift;
+    if (auto e =
+            shift.prepare(impl_->db_.get(), "UPDATE playlist_items SET position=position-1 WHERE "
+                                            "playlist_id=? AND position>?");
+        !e)
+        return std::unexpected{e.error()};
+    shift.bindInt(1, pid);
+    shift.bindInt(2, removedPos);
+    if (shift.stepDone() != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(impl_->db_.get()))};
+    return tx->commit();
 }
 
 kanariv::utils::Expected<void> Database::playlistReorder(int64_t pid, int64_t from, int64_t to) {
-    if (pid == 0)
+    if (pid == 0 || from < 0 || to < 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     if (from == to)
         return {};
@@ -326,6 +365,15 @@ kanariv::utils::Expected<void> Database::playlistReorder(int64_t pid, int64_t fr
     if (!impl_->db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    SqliteStatement cnt;
+    if (auto e = cnt.prepare(impl_->db_.get(),
+                             "SELECT COUNT(*) FROM playlist_items WHERE playlist_id=?");
+        !e)
+        return std::unexpected{e.error()};
+    cnt.bindInt(1, pid);
+    const int64_t total = cnt.step() ? cnt.columnInt(0) : 0;
+    if (from >= total || to >= total)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
     auto tx = DbTransaction::begin(impl_->db_.get());
     if (!tx)
         return std::unexpected{tx.error()};

@@ -183,12 +183,13 @@ kanariv::utils::Expected<void> writeAtomic(const std::filesystem::path& target,
         fs::remove(tmp, rmEc);
         return std::unexpected(ioError("cannot write engine state", tmp));
     }
-    // Keep exactly one previous generation for corrupt-file recovery. Rotation
-    // is best effort: an unavailable backup must not block the live write.
+    // Keep one previous generation via copy-on-backup BEFORE atomic replace so
+    // `target` is never absent on disk during the update.
     std::error_code ec;
     if (fs::exists(target, ec)) {
-        std::error_code rotateEc;
-        fs::rename(target, withSuffix(target, ".prev"), rotateEc);
+        std::error_code backupEc;
+        fs::copy_file(target, withSuffix(target, ".prev"), fs::copy_options::overwrite_existing,
+                      backupEc);
     }
     fs::rename(tmp, target, ec);
     if (ec) {

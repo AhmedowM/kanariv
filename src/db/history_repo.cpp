@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "db_impl.hpp"
+#include "transaction.hpp"
 
 namespace kanariv::db {
 
@@ -205,12 +206,17 @@ kanariv::utils::Expected<void> Database::lyricsSet(int64_t tid, std::string_view
     if (!impl_->db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto tx = DbTransaction::begin(impl_->db_.get());
+    if (!tx)
+        return std::unexpected{tx.error()};
     // Upsert: delete any existing lyrics for this track, then insert.
     SqliteStatement st;
     if (auto e = st.prepare(impl_->db_.get(), "DELETE FROM lyrics WHERE track_id=?"); !e)
         return std::unexpected{e.error()};
     st.bindInt(1, tid);
-    (void)st.stepDone();
+    if (int rc = st.stepDone(); rc != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(impl_->db_.get()))};
     st.reset();
     if (auto e =
             st.prepare(impl_->db_.get(),
@@ -230,7 +236,7 @@ kanariv::utils::Expected<void> Database::lyricsSet(int64_t tid, std::string_view
     if (rc != SQLITE_DONE)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
                                                          sqlite3_errmsg(impl_->db_.get()))};
-    return {};
+    return tx->commit();
 }
 
 kanariv::utils::Expected<kanariv::types::Lyrics> Database::lyricsGet(int64_t tid) {

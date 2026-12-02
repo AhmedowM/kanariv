@@ -181,6 +181,8 @@ inline constexpr std::string_view queuePositionUniqueness =
     "CREATE TEMP TABLE IF NOT EXISTS queue_rank AS "
     "SELECT id, (ROW_NUMBER() OVER (PARTITION BY queue_id ORDER BY position, id) - 1) * 1000000000 "
     "AS pos FROM queue;"
+    "UPDATE queue SET position = COALESCE((SELECT MAX(ABS(position)) FROM queue), 0) + 1000000000 "
+    "+ id;"
     "UPDATE queue SET position = (SELECT pos FROM queue_rank WHERE queue_rank.id = queue.id);"
     "DROP TABLE queue_rank;"
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_queue_pos ON queue(queue_id, position);";
