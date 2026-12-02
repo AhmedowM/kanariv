@@ -139,11 +139,6 @@ FileReader::open(const std::filesystem::path& path) {
     FILE* f = nullptr;
 #if defined(_WIN32)
     f = _wfopen(path.wstring().c_str(), L"rb");
-    if (!f) {
-        // fallback to narrow
-        std::string s = path.string();
-        f = std::fopen(s.c_str(), "rb");
-    }
 #else
     std::string s = path.string();
     f = std::fopen(s.c_str(), "rb");
@@ -189,7 +184,9 @@ std::size_t FileReader::read(std::span<std::byte> dst) {
     std::size_t n = std::fread(dst.data(), 1, dst.size(), impl_->file);
     // A short-but-nonzero read is normal; only a zero return needs a reason.
     if (n == 0)
-        impl_->readStatus = std::feof(impl_->file) ? ReadStatus::Eof : ReadStatus::Error;
+        impl_->readStatus = std::ferror(impl_->file)
+                                ? ReadStatus::Error
+                                : (std::feof(impl_->file) ? ReadStatus::Eof : ReadStatus::Ok);
     else
         impl_->readStatus = ReadStatus::Ok;
     return n;
@@ -230,6 +227,10 @@ kanariv::utils::Expected<void> FileReader::seek(int64_t offset, int whence) {
     default:
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string_view("bad whence")));
+    }
+    if ((offset > 0 && base > INT64_MAX - offset) || (offset < 0 && base < INT64_MIN - offset)) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         std::string_view("seek out of range")));
     }
     int64_t newPos = base + offset;
     if (newPos < 0 || newPos > sz) {
@@ -319,12 +320,13 @@ DescriptorReader::~DescriptorReader() {
 }
 
 std::size_t DescriptorReader::read(std::span<std::byte> dst) {
-    if (!impl_ || impl_->fd < 0 || dst.empty()) {
-        if (impl_)
-            impl_->readStatus = ReadStatus::Ok;
+    if (!impl_)
+        return 0;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->fd < 0 || dst.empty()) {
+        impl_->readStatus = ReadStatus::Ok;
         return 0;
     }
-    std::lock_guard<std::mutex> lock(impl_->mutex);
     for (;;) {
         int64_t n = detail::fdRead(impl_->fd, dst.data(), dst.size());
         if (n < 0) {
@@ -379,6 +381,10 @@ kanariv::utils::Expected<void> DescriptorReader::seek(int64_t offset, int whence
     default:
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string_view("bad whence")));
+    }
+    if ((offset > 0 && base > INT64_MAX - offset) || (offset < 0 && base < INT64_MIN - offset)) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         std::string_view("seek out of range")));
     }
     int64_t newPos = base + offset;
     if (newPos < 0 || (impl_->size >= 0 && newPos > impl_->size)) {
@@ -471,6 +477,10 @@ kanariv::utils::Expected<void> MemoryReader::seek(int64_t offset, int whence) {
     default:
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string_view("bad whence")));
+    }
+    if ((offset > 0 && base > INT64_MAX - offset) || (offset < 0 && base < INT64_MIN - offset)) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         std::string_view("seek out of range")));
     }
     int64_t newPos = base + offset;
     if (newPos < 0 || newPos > static_cast<int64_t>(buf_.size())) {

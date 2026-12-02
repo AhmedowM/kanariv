@@ -23,6 +23,20 @@
 
 namespace kanariv::utils {
 
+namespace detail {
+
+consteval std::array<std::int8_t, 256> buildBase64DecodeTable(std::string_view enc) {
+    std::array<std::int8_t, 256> table{};
+    for (std::size_t i = 0; i < 256; ++i)
+        table[i] = -1;
+    for (std::size_t i = 0; i < 64; ++i)
+        table[static_cast<std::size_t>(static_cast<unsigned char>(enc[i]))] =
+            static_cast<std::int8_t>(i);
+    return table;
+}
+
+} // namespace detail
+
 /**
  * @brief Stateless RFC 4648 Base64 conversion helpers.
  * @ingroup kanariv_utils
@@ -59,16 +73,8 @@ class Base64 {
     static constexpr char encodeTable[65] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-    static std::array<std::int8_t, 256> buildDecodeTable() {
-        std::array<std::int8_t, 256> table{};
-        for (std::size_t i = 0; i < 256; ++i)
-            table[i] = -1;
-        for (std::size_t i = 0; i < 64; ++i)
-            table[static_cast<std::size_t>(encodeTable[i])] = static_cast<std::int8_t>(i);
-        return table;
-    }
-
-    static inline std::array<std::int8_t, 256> decodeTable = buildDecodeTable();
+    static constexpr std::array<std::int8_t, 256> decodeTable =
+        detail::buildBase64DecodeTable(encodeTable);
 
     static std::int8_t decodeChar(char c) noexcept {
         return decodeTable[static_cast<std::size_t>(static_cast<std::uint8_t>(c))];
@@ -123,9 +129,10 @@ inline kanariv::utils::Expected<std::vector<std::byte>> Base64::decode(std::stri
     if (clean.empty())
         return std::vector<std::byte>{};
 
-    // RFC 4648: total encoded length (including '=' padding) must be a
-    // multiple of 4.
-    if (clean.size() % 4 != 0)
+    // Accept both padded (len % 4 == 0) and unpadded Base64; only mod 4 == 1 is
+    // structurally impossible.
+    const std::size_t mod = clean.size() % 4;
+    if (mod == 1)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "base64: invalid encoded length")};
 
@@ -133,7 +140,7 @@ inline kanariv::utils::Expected<std::vector<std::byte>> Base64::decode(std::stri
     std::size_t padCount = 0;
     while (padCount < clean.size() && clean[clean.size() - 1 - padCount] == '=')
         ++padCount;
-    if (padCount > 2)
+    if (padCount > 2 || (padCount > 0 && mod != 0))
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "base64: too many padding characters")};
 
@@ -144,31 +151,34 @@ inline kanariv::utils::Expected<std::vector<std::byte>> Base64::decode(std::stri
             kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                       "base64: padding character in middle of string")};
 
+    const std::size_t impliedPad = (mod == 0) ? padCount : (4 - mod);
+
     // RFC 4648 section 3.5: validate unused padding bits are zero.
-    // With one '=': the last 2 bits of the last data character must be 0.
-    // With two '=': the last 4 bits of the last data character must be 0.
-    if (padCount == 1 && dataEnd > 0) {
+    // With one '=' (or 3 chars): the last 2 bits of the last data character must be 0.
+    // With two '=' (or 2 chars): the last 4 bits of the last data character must be 0.
+    if (impliedPad == 1 && dataEnd > 0) {
         std::int8_t v = decodeChar(clean[dataEnd - 1]);
         if (v < 0 || (v & 0x03) != 0)
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "base64: non-zero padding bits")};
-    } else if (padCount == 2 && dataEnd > 0) {
+    } else if (impliedPad == 2 && dataEnd > 0) {
         std::int8_t v = decodeChar(clean[dataEnd - 1]);
         if (v < 0 || (v & 0x0F) != 0)
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "base64: non-zero padding bits")};
     }
 
-    // Decode: process 4 characters at a time, yielding up to 3 bytes per
+    // Decode: process up to 4 characters at a time, yielding up to 3 bytes per
     // group. Left-shift the partial buffer so its significant bits align
     // with the top of a 24-bit word before extracting bytes.
     std::vector<std::byte> out;
-    out.reserve((clean.size() / 4) * 3 - padCount);
+    out.reserve(((clean.size() + 3) / 4) * 3 - impliedPad);
 
     for (std::size_t i = 0; i < clean.size(); i += 4) {
         std::uint32_t buffer = 0;
         std::size_t validChars = 0;
-        for (int j = 0; j < 4; ++j) {
+        const std::size_t groupLen = (clean.size() - i < 4) ? (clean.size() - i) : 4;
+        for (std::size_t j = 0; j < groupLen; ++j) {
             char c = clean[i + j];
             if (c == '=')
                 break;

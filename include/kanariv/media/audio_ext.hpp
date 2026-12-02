@@ -24,10 +24,13 @@ namespace kanariv::media {
  * .asf/.aiff/.aif/.ape/.mpc/.wv, case-insensitive).
  */
 inline bool hasAudioExt(const std::filesystem::path& p) {
-    auto ext = p.extension().string();
-    std::ranges::transform(ext, ext.begin(), [](unsigned char c) -> char {
-        return static_cast<char>(std::tolower(c));
-    });
+    const auto u8 = p.extension().u8string();
+    std::string ext;
+    ext.reserve(u8.size());
+    for (char8_t ch : u8) {
+        const auto c = static_cast<unsigned char>(ch);
+        ext.push_back(c < 0x80 ? static_cast<char>(std::tolower(c)) : static_cast<char>(c));
+    }
     return ext == ".mp3" || ext == ".flac" || ext == ".ogg" || ext == ".opus" || ext == ".oga" ||
            ext == ".wav" || ext == ".m4a" || ext == ".mp4" || ext == ".wma" || ext == ".asf" ||
            ext == ".aiff" || ext == ".aif" || ext == ".ape" || ext == ".mpc" || ext == ".wv";

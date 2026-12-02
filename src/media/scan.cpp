@@ -28,8 +28,9 @@ using kanariv::utils::StatusCode;
 
 FingerprintProvider defaultFingerprintProvider(ScanMode mode) {
     if (mode == ScanMode::Full)
-        return
-            [](const std::filesystem::path& path, ScanMode) { return computeFullFingerprint(path); };
+        return [](const std::filesystem::path& path, ScanMode) {
+            return computeFullFingerprint(path);
+        };
     return [](const std::filesystem::path& path, ScanMode) { return computeFingerprint(path); };
 }
 
@@ -192,6 +193,19 @@ const std::optional<kanariv::utils::Error>& ScanWalker::walkError() const noexce
 
 namespace kanariv::media {
 
+namespace {
+
+kanariv::utils::Generator<kanariv::types::TrackRow>
+scanTracksCoro(std::filesystem::path root, ScanMode mode, ScanIssueSink onIssue) {
+    internal::ScanWalker walker(root, mode, std::move(onIssue));
+    if (auto opened = walker.open(); !opened)
+        co_return;
+    while (auto track = walker.next())
+        co_yield std::move(*track);
+}
+
+} // namespace
+
 kanariv::utils::Generator<kanariv::types::TrackRow> scanTracks(const std::filesystem::path& root,
                                                                ScanMode mode) {
     return scanTracks(root, mode, ScanIssueSink{});
@@ -199,16 +213,9 @@ kanariv::utils::Generator<kanariv::types::TrackRow> scanTracks(const std::filesy
 
 kanariv::utils::Generator<kanariv::types::TrackRow>
 scanTracks(const std::filesystem::path& root, ScanMode mode, ScanIssueSink onIssue) {
-    // The sink is taken by value: a coroutine body runs only once iteration
-    // starts, so a reference to a caller temporary could dangle by then.
-    internal::ScanWalker walker(root, mode, std::move(onIssue));
-    std::error_code ec;
-    if (!std::filesystem::exists(root, ec))
-        co_return;
-    if (auto opened = walker.open(); !opened)
-        co_return;
-    while (auto track = walker.next())
-        co_yield std::move(*track);
+    // Forward root by value into the coroutine so temporaries never dangle
+    // across initial_suspend, while keeping the public signature ABI-identical.
+    return scanTracksCoro(root, mode, std::move(onIssue));
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>

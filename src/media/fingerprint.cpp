@@ -30,18 +30,25 @@ computeFingerprint(const std::filesystem::path& path) {
     blake3_hasher_init(&hasher);
     thread_local std::array<std::byte, sample> buf{};
     f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(sample));
+    if (f.bad())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "read error while hashing")};
     size_t n = static_cast<size_t>(f.gcount());
     if (n)
         blake3_hasher_update(&hasher, buf.data(), n);
     if (sz > sample) {
         f.clear();
         f.seekg(static_cast<std::streamoff>((sz - sample)), std::ios::beg);
-        if (f) {
-            f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(sample));
-            n = static_cast<size_t>(f.gcount());
-            if (n)
-                blake3_hasher_update(&hasher, buf.data(), n);
-        }
+        if (!f)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
+                                                             "seek error while hashing")};
+        f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(sample));
+        if (f.bad())
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
+                                                             "read error while hashing")};
+        n = static_cast<size_t>(f.gcount());
+        if (n)
+            blake3_hasher_update(&hasher, buf.data(), n);
     }
     uint64_t sz64 = static_cast<uint64_t>(sz);
     blake3_hasher_update(&hasher, &sz64, sizeof(sz64));
@@ -56,8 +63,8 @@ kanariv::utils::Expected<std::array<uint8_t, 32>>
 computeFullFingerprint(const std::filesystem::path& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f)
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "cannot open file for hashing")};
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
+                                                         "cannot open file for hashing")};
     blake3_hasher hasher;
     blake3_hasher_init(&hasher);
     std::array<std::byte, 8192> buf{};

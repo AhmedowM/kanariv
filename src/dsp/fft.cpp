@@ -81,7 +81,7 @@ kanariv::utils::Expected<std::unique_ptr<FftPlan>> FftPlan::createR2C(std::size_
     impl->outputBins = n / 2 + 1;
     impl->realForward = kiss_fftr_alloc(static_cast<int>(n), 0, nullptr, nullptr);
     if (!impl->realForward)
-        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NoMem,
                                                          "fft plan allocation failed")};
     return std::unique_ptr<FftPlan>(new FftPlan(std::move(impl)));
 }
@@ -100,7 +100,7 @@ kanariv::utils::Expected<std::unique_ptr<FftPlan>> FftPlan::createC2C(std::size_
     impl->complexForward = kiss_fft_alloc(static_cast<int>(n), 0, nullptr, nullptr);
     impl->complexInverse = kiss_fft_alloc(static_cast<int>(n), 1, nullptr, nullptr);
     if (!impl->complexForward || !impl->complexInverse)
-        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NoMem,
                                                          "fft plan allocation failed")};
     return std::unique_ptr<FftPlan>(new FftPlan(std::move(impl)));
 }
