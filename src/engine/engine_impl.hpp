@@ -142,6 +142,7 @@ struct Engine::Impl {
 
       private:
         Engine::Impl& impl_;
+        std::vector<float> xfBuf_;
     };
 
     // lifecycle

@@ -177,10 +177,28 @@ Database::createPlaylistFromTracks(std::string_view name, std::span<const int64_
     if (!pidRes)
         return std::unexpected{pidRes.error()};
     int64_t pid = *pidRes;
+    SqliteStatement st;
+    if (auto e = st.prepare(impl_->db_.get(), "INSERT INTO playlist_items "
+                                              "(playlist_id, track_id, position, added) "
+                                              "VALUES (?,?,?,?)");
+        !e) {
+        return std::unexpected{e.error()};
+    }
+    const int64_t now = kanariv::utils::unixMillis();
+    int64_t pos = 0;
     for (int64_t tid : trackIds) {
-        auto r = impl_->playlistAddTrackLocked(pid, tid);
-        if (!r)
-            return std::unexpected{r.error()};
+        if (tid == 0)
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
+        st.reset();
+        st.bindInt(1, pid);
+        st.bindInt(2, tid);
+        st.bindInt(3, pos++);
+        st.bindInt(4, now);
+        if (st.stepDone() != SQLITE_DONE) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(impl_->db_.get()))};
+        }
     }
     if (auto c = tx.commit(); !c)
         return std::unexpected{c.error()};

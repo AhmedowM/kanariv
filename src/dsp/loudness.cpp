@@ -153,7 +153,7 @@ struct LoudnessMeter::Impl {
     std::vector<double> blocks;
 
     TruePeakTaps truePeakTaps{};
-    std::vector<std::array<float, kTruePeakTaps>> history;
+    std::vector<std::array<float, kTruePeakTapsPerPhase>> history;
     std::size_t historyPos{0};
     double peakLinear{0.0};
 
@@ -195,7 +195,7 @@ struct LoudnessMeter::Impl {
                 p1 += truePeakTaps[1][k] * x;
                 p2 += truePeakTaps[2][k] * x;
                 p3 += truePeakTaps[3][k] * x;
-                idx = (idx == 0) ? kTruePeakTaps - 1 : idx - 1;
+                idx = (idx - 1) & (kTruePeakTapsPerPhase - 1);
             }
             const double peak = std::max({std::abs(p0), std::abs(p1), std::abs(p2), std::abs(p3),
                                           std::abs(static_cast<double>(sample))});
@@ -206,7 +206,7 @@ struct LoudnessMeter::Impl {
                 highpass[c].process(shelf[c].process(static_cast<double>(sample)));
             hopEnergy[c] += weighted * weighted;
         }
-        historyPos = (historyPos + 1) % kTruePeakTaps;
+        historyPos = (historyPos + 1) & (kTruePeakTapsPerPhase - 1);
     }
 };
 

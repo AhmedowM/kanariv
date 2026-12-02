@@ -428,6 +428,17 @@ MemoryReader::open(const std::vector<std::byte>& data) {
     return open(std::span<const std::byte>(data.data(), data.size()));
 }
 
+kanariv::utils::Expected<std::unique_ptr<Reader>>
+MemoryReader::open(std::shared_ptr<const std::vector<std::byte>> data) {
+    if (!data) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         std::string_view("null shared buffer")));
+    }
+    auto holder = std::unique_ptr<MemoryReader>(new MemoryReader(std::move(data)));
+    std::unique_ptr<Reader> base = std::move(holder);
+    return kanariv::utils::Expected<std::unique_ptr<Reader>>{std::move(base)};
+}
+
 kanariv::utils::Expected<std::unique_ptr<Reader>> MemoryReader::open(const std::byte* data,
                                                                      std::size_t len) {
     if (len > 0 && data == nullptr) {
@@ -442,10 +453,10 @@ std::size_t MemoryReader::read(std::span<std::byte> dst) {
         status_ = ReadStatus::Ok;
         return 0;
     }
-    std::size_t avail = buf_.size() > pos_ ? buf_.size() - pos_ : 0;
+    std::size_t avail = view_.size() > pos_ ? view_.size() - pos_ : 0;
     std::size_t n = dst.size() < avail ? dst.size() : avail;
     if (n > 0) {
-        std::memcpy(dst.data(), buf_.data() + pos_, n);
+        std::memcpy(dst.data(), view_.data() + pos_, n);
         pos_ += n;
         status_ = ReadStatus::Ok;
     } else {
@@ -472,7 +483,7 @@ kanariv::utils::Expected<void> MemoryReader::seek(int64_t offset, int whence) {
         base = static_cast<int64_t>(pos_);
         break;
     case SEEK_END:
-        base = static_cast<int64_t>(buf_.size());
+        base = static_cast<int64_t>(view_.size());
         break;
     default:
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
@@ -483,7 +494,7 @@ kanariv::utils::Expected<void> MemoryReader::seek(int64_t offset, int whence) {
                                                          std::string_view("seek out of range")));
     }
     int64_t newPos = base + offset;
-    if (newPos < 0 || newPos > static_cast<int64_t>(buf_.size())) {
+    if (newPos < 0 || newPos > static_cast<int64_t>(view_.size())) {
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string_view("seek out of range")));
     }
@@ -496,7 +507,7 @@ int64_t MemoryReader::tell() noexcept {
 }
 
 int64_t MemoryReader::size() noexcept {
-    return static_cast<int64_t>(buf_.size());
+    return static_cast<int64_t>(view_.size());
 }
 
 bool MemoryReader::seekable() const noexcept {
@@ -504,6 +515,9 @@ bool MemoryReader::seekable() const noexcept {
 }
 
 MemoryReader::MemoryReader(std::span<const std::byte> src)
-    : buf_(src.begin(), src.end()), pos_(0) {}
+    : buf_(src.begin(), src.end()), view_(buf_), pos_(0) {}
+
+MemoryReader::MemoryReader(std::shared_ptr<const std::vector<std::byte>> shared)
+    : shared_(std::move(shared)), view_(*shared_), pos_(0) {}
 
 } // namespace kanariv::media

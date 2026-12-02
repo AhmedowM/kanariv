@@ -223,6 +223,55 @@ kanariv::utils::Expected<void> queueEnqueueLocked(sqlite3* db, int64_t qid, int6
     return {};
 }
 
+kanariv::utils::Expected<void> queueEnqueueBatchLocked(sqlite3* db, int64_t qid,
+                                                       std::span<const int64_t> tids) {
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (tids.empty())
+        return {};
+    qid = normalizeQueueId(qid);
+    int64_t nextPos = 0;
+    {
+        SqliteStatement ms;
+        if (auto e =
+                ms.prepare(db, "SELECT COALESCE(MAX(position), -1) FROM queue WHERE queue_id=?");
+            !e) {
+            return std::unexpected{e.error()};
+        }
+        ms.bindInt(1, qid);
+        if (!ms.step()) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             "max position query failed")};
+        }
+        const int64_t maxPos = ms.columnInt(0);
+        nextPos = (maxPos < 0) ? 0 : maxPos + positionGap;
+    }
+    SqliteStatement st;
+    if (auto e = st.prepare(db, "INSERT INTO queue (queue_id, track_id, position, added) "
+                                "VALUES (?,?,?,?)");
+        !e) {
+        return std::unexpected{e.error()};
+    }
+    const int64_t now = kanariv::utils::unixMillis();
+    for (int64_t tid : tids) {
+        if (tid == 0)
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
+        st.reset();
+        st.bindInt(1, qid);
+        st.bindInt(2, tid);
+        st.bindInt(3, nextPos);
+        st.bindInt(4, now);
+        if (st.stepDone() != SQLITE_DONE) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db))};
+        }
+        nextPos += positionGap;
+    }
+    return {};
+}
+
 kanariv::utils::Expected<kanariv::types::QueueItem> queueDequeueLocked(sqlite3* db, int64_t qid) {
     qid = normalizeQueueId(qid);
     if (!db)
