@@ -55,15 +55,20 @@ void Engine::Impl::doHistoryMark(const TickSnapshot& snap) {
     // The snapshot is a few instructions old; a track change in between would
     // leave the new track's mark flag set (it is reset on entry) and history
     // would never record it. Re-check the published id first.
-    if (state_.currentTrackId.load(std::memory_order_acquire) != snap.trackId)
+    if (state_.currentTrackId.load(std::memory_order_acquire) != snap.trackId ||
+        transitionEpoch_.load(std::memory_order_acquire) != snap.transitionEpoch)
+        return;
+    uint64_t prevEpoch = markedEpoch_.load(std::memory_order_acquire);
+    if (prevEpoch == snap.transitionEpoch)
         return;
     bool expected = false;
     bool desired = true;
-    // CAS exactly-once
+    // CAS exactly-once per epoch
     bool exchanged = markedPlayed_.compare_exchange_strong(
         expected, desired, std::memory_order_acq_rel, std::memory_order_acquire);
     if (!exchanged)
         return;
+    markedEpoch_.store(snap.transitionEpoch, std::memory_order_release);
     int64_t completion = static_cast<int64_t>(detail::wallMs());
     double completionPct = 0.0;
     const double pos = snap.position;
@@ -323,18 +328,34 @@ void Engine::Impl::preloadCrossfade() {
     PeekedNext next;
     QueueFingerprint fingerprint;
     bool peeked = false;
+    bool atEndOfOffQueue = false;
     {
         std::unique_lock<detail::QueueLock> qlk(queueMutex_);
         if (playbackState_.load(std::memory_order_acquire) ==
             kanariv::types::PlaybackState::Playing) {
-            fingerprint = queueFingerprintLocked();
-            if (auto r = peekNextLocked(); r) {
-                next = std::move(*r);
-                peeked = true;
+            if (queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::Off) {
+                if (queue_.shuffle.load(std::memory_order_relaxed)) {
+                    atEndOfOffQueue = queue_.cursor >= queue_.perm.size();
+                } else if (hasDb()) {
+                    const auto cnt = storage_.queues->queueCount(
+                        queue_.queue_id.load(std::memory_order_relaxed));
+                    atEndOfOffQueue = cnt && queue_.cursor >= *cnt;
+                }
+            }
+            if (!atEndOfOffQueue) {
+                fingerprint = queueFingerprintLocked();
+                if (auto r = peekNextLocked(); r) {
+                    next = std::move(*r);
+                    peeked = true;
+                }
             }
         }
     }
     if (!peeked) {
+        if (atEndOfOffQueue) {
+            std::lock_guard<std::mutex> lk(decodeMtx_);
+            crossfadeRefused_ = true;
+        }
         crossfadePending_.store(false, std::memory_order_release);
         if (cfg_.logger)
             cfg_.logger->debug("crossfade preload cancelled");
@@ -354,6 +375,7 @@ void Engine::Impl::preloadCrossfade() {
     std::uint32_t liveRate = 0;
     std::uint32_t inCh = 0;
     std::uint32_t inRate = 0;
+    int64_t armedTrackId = 0;
     if (xfReader && xfDecoder) {
         // Commit and arm atomically against both state machines: queueMutex_
         // keeps doPlayTrack()/stop() out, decodeMtx_ keeps pause()/seek() out,
@@ -394,9 +416,10 @@ void Engine::Impl::preloadCrossfade() {
             uint32_t overlapRate = decoder_ ? decoder_->sampleRate() : 0;
             if (overlapRate == 0)
                 overlapRate = crossfadeDecoder_->sampleRate();
-            crossfadeSamples_ = static_cast<uint64_t>(cfg_.crossfadeMs) *
-                                static_cast<uint64_t>(overlapRate) / 1000;
+            crossfadeSamples_ =
+                static_cast<uint64_t>(cfg_.crossfadeMs) * static_cast<uint64_t>(overlapRate) / 1000;
             crossfadeSample_ = 0;
+            armedTrackId = crossfadeTrack_.id;
             armed = true;
         }
     }
@@ -413,7 +436,7 @@ void Engine::Impl::preloadCrossfade() {
             cfg_.logger->debug("crossfade preload failed track={} file={}", next.track.id,
                                next.track.path);
     } else if (cfg_.logger) {
-        cfg_.logger->debug("crossfade armed track={}", crossfadeTrack_.id);
+        cfg_.logger->debug("crossfade armed track={}", armedTrackId);
     }
 }
 
@@ -469,8 +492,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         eofEpoch = e.transitionEpoch_.load(std::memory_order_acquire);
         refused = e.crossfadeRefused_;
         // During crossfade, decode the incoming track into a second buffer.
-        if (playback && frames > 0 &&
-            e.crossfadeActive_.load(std::memory_order_relaxed) && e.crossfadeDecoder_) {
+        if (playback && frames > 0 && e.crossfadeActive_.load(std::memory_order_relaxed) &&
+            e.crossfadeDecoder_) {
             // The incoming decoder keeps its own channel layout; sizing the
             // buffer from the outgoing channels decoded the wrong number of
             // frames and mixed interleaved data with the wrong stride.
@@ -517,7 +540,9 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         }
         (void)kanariv::engine::detail::applyFadeEnvelope(out.first(frames * ch), frames, ch, fade,
                                                          incoming, xfProgress, xfCh);
-        e.fadeSample_.store(fadeStart + frames, std::memory_order_release);
+        std::lock_guard<std::mutex> lk(e.decodeMtx_);
+        if (token.current())
+            e.fadeSample_.store(fadeStart + frames, std::memory_order_release);
     }
     if (frames == 0) {
         const auto outcome = playback::policy::classifyDecode(decodeStatus, frames);
@@ -526,9 +551,9 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             // repeats the request after its stall backoff.
             return {};
         }
-        if (!playback)
-            return {out.first(0), Status::EndOfStream}; // short file: stop prerolling
         if (outcome == playback::policy::DecodeOutcome::Failed) {
+            if (!playback)
+                return {out.first(0), Status::Failed, "preroll decode failed"};
             // A decode failure is not a clean end (P2). Nothing more can come
             // from this decoder, so report it and let the configured transition
             // move on; silently advancing hid the failure.
@@ -540,6 +565,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             ev.msg = "decode error";
             e.pushEvent(ev);
         }
+        if (!playback)
+            return {out.first(0), Status::EndOfStream}; // short file: stop prerolling
         // EOF reached: the policy names who owns the transition; the caller
         // gathers the gap sub-state and applies the action.
         detail::EofInput eof;

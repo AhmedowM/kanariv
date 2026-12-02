@@ -230,45 +230,11 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
     if (!hasDb())
         return std::unexpected(
             kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    // handle repeat one without shuffle without queue lock? match C: if !shuffle && repeat==One
-    // && hasCurrent => rewind the track through the pipeline
-    if (!queue_.shuffle.load(std::memory_order_relaxed) &&
-        queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::One &&
-        hasCurrent_.load(std::memory_order_acquire)) {
-        double trackDuration = 0.0;
-        {
-            std::lock_guard<std::mutex> lk(decodeMtx_);
-            trackDuration = duration_;
-        }
-        // Rewind through the pipeline (one serialized transport operation): it
-        // stops the device, seeks the source, clears the buffered tail and
-        // restarts, so the replay starts at the head instead of playing the old
-        // tail first. A clock-only graph just rebases its position.
-        if (auto r = pipeline_->seek(0.0); !r)
-            return std::unexpected(r.error());
-        transition(kanariv::types::PlaybackState::Playing, "repeat one");
-        resetPlaybackAccounting();
-        markedPlayed_.store(false, std::memory_order_release);
-        gaplessArmed_.store(false, std::memory_order_release);
-        startedMs_.store(static_cast<int64_t>(detail::wallMs()), std::memory_order_relaxed);
-        // Repeat-one rewinds the same track: it is still a transition, so the
-        // epoch invalidates auto-advance decisions taken before the rewind.
-        transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);
-        kanariv::types::EngineEvent ev;
-        ev.type = kanariv::types::EngineEventType::TrackStarted;
-        ev.track_id = state_.currentTrackId.load(std::memory_order_relaxed);
-        ev.queue_id = queue_.queue_id.load(std::memory_order_relaxed);
-        ev.duration = trackDuration;
-        pushEvent(ev);
-        return {};
-    }
     // Monitor autoNext passes 0 (fail-fast; the next tick retries), user
     // next() passes the wait budget so colliding skips execute.
     auto qlk =
         lockWaitMs > 0 ? tryLockQueueFor(std::chrono::milliseconds(lockWaitMs)) : tryLockQueue();
     if (!qlk) {
-        // Monitor autoNext fail-fast is routine (next tick retries) -- stay
-        // silent; only user-wait collisions are diagnostic.
         if (lockWaitMs > 0)
             return queueBusy("next", "busy");
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Busy, "busy"));
@@ -276,6 +242,37 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
     if (expectedEpoch && transitionEpoch_.load(std::memory_order_acquire) != *expectedEpoch) {
         // Another driver already transitioned the track this decision was
         // taken for; advancing again would skip an entry.
+        return {};
+    }
+    if (!queue_.shuffle.load(std::memory_order_relaxed) &&
+        queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::One &&
+        hasCurrent_.load(std::memory_order_acquire) &&
+        !suspended_.load(std::memory_order_acquire)) {
+        double trackDuration = 0.0;
+        {
+            std::lock_guard<std::mutex> lk(decodeMtx_);
+            trackDuration = duration_;
+            fadeSample_.store(0, std::memory_order_release);
+        }
+        const auto prevState = playbackState_.load(std::memory_order_acquire);
+        if (auto r = pipeline_->seek(0.0); !r) {
+            transition(kanariv::types::PlaybackState::Error, "repeat one seek failed");
+            return std::unexpected(r.error());
+        }
+        if (prevState == kanariv::types::PlaybackState::Playing)
+            transition(kanariv::types::PlaybackState::Playing, "repeat one");
+        resetPlaybackAccounting();
+        markedPlayed_.store(false, std::memory_order_release);
+        gaplessArmed_.store(false, std::memory_order_release);
+        startedMs_.store(static_cast<int64_t>(detail::wallMs()), std::memory_order_relaxed);
+        transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);
+        kanariv::types::EngineEvent ev;
+        ev.type = kanariv::types::EngineEventType::TrackStarted;
+        ev.track_id = state_.currentTrackId.load(std::memory_order_relaxed);
+        ev.queue_id = queue_.queue_id.load(std::memory_order_relaxed);
+        ev.duration = trackDuration;
+        qlk.release();
+        pushEvent(ev);
         return {};
     }
     if (stopAtEnd &&

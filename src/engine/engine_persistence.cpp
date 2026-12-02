@@ -24,6 +24,7 @@ Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage sto
     // half-loaded state: take the queue lock across the attach.
     std::lock_guard<detail::QueueLock> qlk(queueMutex_);
     storage_ = std::move(storage);
+    storageReady_.store(true, std::memory_order_release);
     if (auto ec = loadState())
         return std::unexpected(*ec);
     return {};
@@ -68,6 +69,8 @@ std::optional<kanariv::utils::Error> Engine::Impl::loadState() {
     state_.positionMs.store(loaded->position_ms, std::memory_order_relaxed);
     volume_.store(loaded->volume, std::memory_order_relaxed);
     preMute_.store(loaded->pre_mute_volume, std::memory_order_relaxed);
+    if (pipeline_)
+        pipeline_->setVolume(loaded->volume);
     queue_.perm = std::move(loaded->shuffle_perm);
     queue_.shuffle.store(loaded->shuffle_enabled, std::memory_order_relaxed);
     queue_.repeat.store(loaded->repeat_mode, std::memory_order_relaxed);

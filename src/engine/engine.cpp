@@ -186,23 +186,26 @@ void Engine::Impl::shutdown() {
     const int64_t liveMs = static_cast<int64_t>(position() * 1000.0);
     // Quiesce the producer and release the sink before the decoder (the
     // producer decodes under decodeMtx_, the callback reads the ring).
-    if (pipeline_)
-        pipeline_->close();
-    // persist state (threads are gone; take the queue lock so saveStateLocked's
-    // precondition holds and the state_ snapshot is consistent)
-    if (hasDb()) {
+    pipeline_->close();
+    // persist state and transition to Stopped while pipeline_ is still joined below.
+    {
         std::lock_guard<detail::QueueLock> qlk(queueMutex_);
-        state_.cursorPos = static_cast<int64_t>(queue_.cursor);
-        saveStateBestEffort(liveMs);
+        transition(kanariv::types::PlaybackState::Stopped, "shutdown");
+        if (hasDb()) {
+            state_.cursorPos = static_cast<int64_t>(queue_.cursor);
+            saveStateBestEffort(liveMs);
+        }
     }
+    // Join the parked producer thread BEFORE dropping decoder_/reader_ so no
+    // in-flight produce() can observe freed decoder state or null pipeline_.
+    auto deadPipeline = std::move(pipeline_);
+    deadPipeline.reset();
     {
         std::lock_guard<std::mutex> lk(decodeMtx_);
         decoder_.reset();
         reader_.reset();
         resetCrossfadeLocked();
     }
-    // Join the parked producer thread and drop the graph with it.
-    pipeline_.reset();
     source_.reset();
 }
 
@@ -260,7 +263,8 @@ std::optional<kanariv::utils::Error> Engine::Impl::init() {
 }
 
 bool Engine::Impl::hasDb() const noexcept {
-    return storage_.complete() && storage_.queues->isOpen();
+    return storageReady_.load(std::memory_order_acquire) && storage_.complete() &&
+           storage_.queues->isOpen();
 }
 
 void Engine::Impl::setSourceResolver(Engine::SourceResolver resolver) {

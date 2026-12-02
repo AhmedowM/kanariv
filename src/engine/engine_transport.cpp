@@ -42,25 +42,31 @@ Engine::ExpectedVoid Engine::Impl::play(int64_t queueId) {
         queueId = 1;
     auto s = playbackState_.load(std::memory_order_acquire);
     if (s == kanariv::types::PlaybackState::Paused) {
-        // Same trap as resume(): the paused track may have been suspended for a
-        // tag write, in which case there is no decoder to start.
-        if (suspended_.load(std::memory_order_acquire))
-            return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State,
-                                                             "track suspended for tag write"));
-        // resume, don't dequeue
-        if (auto r = pipeline_->resume(); !r && cfg_.logger)
-            cfg_.logger->warn("audio start failed: {}", r.error());
-        lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
-        transition(kanariv::types::PlaybackState::Playing, "play resume");
-        monCv_.notify_all();
-        return {};
+        auto qlk = tryLockQueueFor(queueLockWait);
+        if (!qlk)
+            return queueBusy("play", "queue busy");
+        if (playbackState_.load(std::memory_order_acquire) ==
+            kanariv::types::PlaybackState::Paused) {
+            if (suspended_.load(std::memory_order_acquire))
+                return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                                 "track suspended for tag write"));
+            // resume, don't dequeue
+            if (auto r = pipeline_->resume(); !r) {
+                if (cfg_.logger)
+                    cfg_.logger->warn("audio start failed: {}", r.error());
+                return std::unexpected(r.error());
+            }
+            lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
+            transition(kanariv::types::PlaybackState::Playing, "play resume");
+            monCv_.notify_all();
+            return {};
+        }
     }
     if (s == kanariv::types::PlaybackState::Playing) {
-        // already playing, restart current track (seek 0), don't dequeue. The
-        // pipeline pauses the device, seeks the source, clears the ring and
-        // restarts it, so this is one serialized transport operation.
+        // already playing, restart current track (seek 0), don't dequeue.
         if (auto r = pipeline_->seek(0.0); !r)
             return std::unexpected(r.error());
+        fadeSample_.store(0, std::memory_order_release);
         resetPlaybackAccounting();
         monCv_.notify_all();
         return {};
@@ -76,14 +82,28 @@ Engine::ExpectedVoid Engine::Impl::play(int64_t queueId) {
     if (cfg_.autoResumeOnPlay && state_.currentTrackId != 0 && state_.positionMs > 0) {
         auto idx = storage_.queues->queueIndexOf(queue_.queue_id, state_.currentTrackId);
         if (idx && *idx) {
-            queue_.cursor = **idx;
-            auto r = queueNextLocked(t);
-            if (r) {
-                auto pr = doPlayTrack(t, static_cast<double>(state_.positionMs) / 1000.0);
-                if (pr) {
-                    qlk.release();
-                    pushEvent(*pr);
-                    return {};
+            size_t target = **idx;
+            bool resolved = true;
+            if (queue_.shuffle) {
+                resolved = false;
+                for (size_t i = 0; i < queue_.perm.size(); ++i) {
+                    if (queue_.perm[i] == static_cast<int64_t>(**idx)) {
+                        target = i;
+                        resolved = true;
+                        break;
+                    }
+                }
+            }
+            if (resolved) {
+                queue_.cursor = target;
+                auto r = queueNextLocked(t);
+                if (r) {
+                    auto pr = doPlayTrack(t, static_cast<double>(state_.positionMs) / 1000.0);
+                    if (pr) {
+                        qlk.release();
+                        pushEvent(*pr);
+                        return {};
+                    }
                 }
             }
         }
@@ -184,6 +204,9 @@ Engine::ExpectedVoid Engine::Impl::pauseLocked() {
 }
 
 Engine::ExpectedVoid Engine::Impl::resume() {
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("resume", "queue busy");
     auto s = playbackState_.load(std::memory_order_acquire);
     if (s != kanariv::types::PlaybackState::Paused)
         return std::unexpected(
@@ -194,8 +217,11 @@ Engine::ExpectedVoid Engine::Impl::resume() {
     if (suspended_.load(std::memory_order_acquire))
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State,
                                                          "track suspended for tag write"));
-    if (auto r = pipeline_->resume(); !r && cfg_.logger)
-        cfg_.logger->warn("audio start failed: {}", r.error());
+    if (auto r = pipeline_->resume(); !r) {
+        if (cfg_.logger)
+            cfg_.logger->warn("audio start failed: {}", r.error());
+        return std::unexpected(r.error());
+    }
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
     transition(kanariv::types::PlaybackState::Playing, "resume");
     monCv_.notify_all();
@@ -298,15 +324,25 @@ Engine::ExpectedVoid Engine::Impl::seek(double seconds) {
     // changes whether the transport is playing.
     const auto previousState = playbackState_.load(std::memory_order_acquire);
     double target = seconds;
+    uint32_t sr = 0;
     {
         std::lock_guard<std::mutex> lk(decodeMtx_);
         if (target > duration_)
             target = duration_;
+        sr = decoder_ ? decoder_->sampleRate() : 0;
+        resetCrossfadeLocked();
     }
+    gaplessArmed_.store(false, std::memory_order_release);
+    interTrackGapArmed_.store(false, std::memory_order_release);
     if (auto r = pipeline_->seek(target); !r) {
-        transition(previousState, "seek restore");
+        transition(kanariv::types::PlaybackState::Error, "seek failed");
         return std::unexpected(r.error());
     }
+    if (sr > 0)
+        fadeSample_.store(static_cast<uint64_t>(target * static_cast<double>(sr)),
+                          std::memory_order_release);
+    else
+        fadeSample_.store(0, std::memory_order_release);
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
     transition(previousState, "seek restore");
     if (hasDb()) {
@@ -390,15 +426,14 @@ Engine::ExpectedVoid Engine::Impl::resumeAfterTagWrite(const kanariv::types::Tra
 Engine::ExpectedVoid Engine::Impl::setVolume(float g) {
     g = kanariv::utils::clampVolume(g);
     volume_.store(g, std::memory_order_relaxed);
-    // A busy queue lock is not an error -- the atomic volume is already
-    // updated and saveStateLocked() persists volume_ (the authoritative
-    // value), so the next checkpoint picks it up. The pipeline applies the
-    // value to the live sink (or to the graph installed next).
+    if (pipeline_)
+        pipeline_->setVolume(g);
+    // A busy queue lock is not an error -- the atomic volume and live sink are
+    // already updated; the next checkpoint persists volume_.
     std::unique_lock<detail::QueueLock> qlk(queueMutex_, std::defer_lock);
     if (!qlk.try_lock_for(queueLockWait))
         return {};
     state_.volume = g;
-    pipeline_->setVolume(g);
     if (hasDb()) {
         // Throttle persistence (M-3): a volume drag emits dozens of
         // events/s; each saveStateLocked() rewrites the state sidecar.
@@ -555,9 +590,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
                 ch = decoder->channels() ? decoder->channels() : 2;
                 const double rate = static_cast<double>(decoder->sampleRate());
                 const uint64_t frames = decoder->totalFrames();
-                decodedDuration = (frames > 0 && rate > 0.0)
-                                      ? static_cast<double>(frames) / rate
-                                      : static_cast<double>(t.duration);
+                decodedDuration = (frames > 0 && rate > 0.0) ? static_cast<double>(frames) / rate
+                                                             : static_cast<double>(t.duration);
                 if (decodedDuration <= 0.0)
                     decodedDuration = t.duration > 0.0 ? t.duration : 1.0;
                 // Resume: seek before the graph exists and is prerolled, so the
@@ -582,7 +616,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
                 decoder_ = std::move(decoder);
                 reader_ = std::move(reader);
                 duration_ = decodedDuration;
-                fadeSample_.store(0, std::memory_order_release);
+                fadeSample_.store(static_cast<uint64_t>(startSec * static_cast<double>(sr)),
+                                  std::memory_order_release);
                 fadeInSamples_ = 0;
                 fadeOutSamples_ = 0;
                 fadeOutStart_ = 0;
@@ -668,8 +703,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         // not provide: neither keeps a live decoder, which would only decode
         // into a ring that no consumer drains.
         if (!installClockOnly(opened ? "device unavailable" : "no audio", !opened))
-            return std::unexpected{kanariv::utils::makeError(
-                kanariv::utils::StatusCode::Device, "audio device unavailable")};
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
+                                                             "audio device unavailable")};
     }
     if (auto pr = pipeline_->play(); !pr) {
         if (!haveGraph || !cfg_.allowSimulatedPlayback) {
@@ -689,8 +724,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         // never opened; a clock-only graph then cannot fail to start.
         if (!installClockOnly("device start failed", false) || !pipeline_->play()) {
             pipeline_->close();
-            return std::unexpected{kanariv::utils::makeError(
-                kanariv::utils::StatusCode::Device, "audio device start failed")};
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
+                                                             "audio device start failed")};
         }
     }
     // Position tracking starts at the resumed offset (0 for next/prev); the
