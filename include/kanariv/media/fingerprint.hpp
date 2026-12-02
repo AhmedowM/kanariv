@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
+#include <span>
 
 /**
  * @file fingerprint.hpp
@@ -73,5 +74,9 @@ computeFingerprint(const std::filesystem::path& path);
 /// Computes a full-file BLAKE3 fingerprint, without the sampled digest's size/version trailer.
 KANARIV_API kanariv::utils::Expected<std::array<uint8_t, 32>>
 computeFullFingerprint(const std::filesystem::path& path);
+
+/// Computes a sampled BLAKE3 fingerprint from an in-memory byte buffer.
+KANARIV_API std::array<uint8_t, 32>
+computeFingerprint(std::span<const std::byte> data) noexcept;
 
 } // namespace kanariv::media::internal

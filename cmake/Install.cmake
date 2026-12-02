@@ -133,6 +133,7 @@ if(KANARIV_ENABLE_MODULES)
   install(
     TARGETS kanariv_umbrella
     EXPORT kanarivTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT dev
     FILE_SET CXX_MODULES DESTINATION modules COMPONENT dev
   )
 endif()

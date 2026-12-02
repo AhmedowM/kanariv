@@ -71,7 +71,7 @@ void g_terminateDiag() {
 int main(int argc, char** argv) {
 #if defined(_WIN32) && defined(_DEBUG) && !defined(NDEBUG)
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
-    _CrtSetReportFile(_CRT_ERROR, g_abortLog());
+    _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
     _set_abort_behavior(0, _WRITE_ABORT_MSG);
 #endif
 #if !defined(NDEBUG)

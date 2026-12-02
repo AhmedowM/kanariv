@@ -47,7 +47,7 @@ std::vector<LrcLine> parseLrc(const std::string& lrc_text) {
         if (raw.empty() || raw[0] != '[')
             continue;
         auto close = raw.find(']');
-        if (close == std::string::npos || close < 9)
+        if (close == std::string::npos || close < 6)
             continue;
         std::string ts = raw.substr(1, close - 1);
         auto colon = ts.find(':');

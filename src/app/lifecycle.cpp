@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <limits>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -28,9 +29,11 @@
 #include <processthreadsapi.h>
 // clang-format on
 #else
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -81,12 +84,16 @@ bool pidFileAlive(const std::filesystem::path& pidPath) {
 #ifdef _WIN32
     HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
     if (h) {
+        DWORD exitCode = 0;
+        const bool alive = (::GetExitCodeProcess(h, &exitCode) && exitCode == STILL_ACTIVE);
         ::CloseHandle(h);
-        return true;
+        return alive;
     }
     // No such process => dead; any other error (access denied) => alive.
     return ::GetLastError() != ERROR_INVALID_PARAMETER;
 #else
+    if (pid <= 0 || pid > static_cast<std::int64_t>(std::numeric_limits<pid_t>::max()))
+        return false;
     if (::kill(static_cast<pid_t>(pid), 0) == 0)
         return true;
     // ESRCH = no such process => dead; EPERM and others => alive.
@@ -256,17 +263,37 @@ std::expected<void, std::uint32_t> App::Impl::spawnDaemon(const kanariv::config:
     if (pid < 0) {
         return std::unexpected{static_cast<std::uint32_t>(errno)};
     }
-    if (pid > 0)
+    if (pid > 0) {
+        // Reap the intermediate child so it never stays a zombie.
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
         return {};
-    // child: async-signal-safe calls only until execv() replaces the image.
+    }
+    // Intermediate child: async-signal-safe calls only. Create a new session
+    // and fork a second time so the daemon is reparented to init/PID 1 and can
+    // never acquire a controlling terminal.
     if (setsid() < 0)
         _exit(1);
+    pid_t grand = fork();
+    if (grand < 0)
+        _exit(1);
+    if (grand > 0)
+        _exit(0);
     if (chdir("/") != 0) {
         // Best effort: daemon spawn still proceeds if chdir("/") fails.
     }
-    close(STDIN_FILENO);
-    close(STDOUT_FILENO);
-    close(STDERR_FILENO);
+    const int devNull = ::open("/dev/null", O_RDWR);
+    if (devNull >= 0) {
+        ::dup2(devNull, STDIN_FILENO);
+        ::dup2(devNull, STDOUT_FILENO);
+        ::dup2(devNull, STDERR_FILENO);
+        if (devNull > STDERR_FILENO)
+            ::close(devNull);
+    } else {
+        close(STDIN_FILENO);
+        close(STDOUT_FILENO);
+        close(STDERR_FILENO);
+    }
     execv(childExe, execArgv);
     _exit(1);
 #endif
@@ -395,11 +422,6 @@ AppResult App::shutdownDaemon() {
         bool conn = client.probe();
         if (!conn && !pidExists)
             break;
-        if (!conn) {
-            // socket gone, check pid file stale
-            if (!pidExists)
-                break;
-        }
     }
     bool conn = client.probe();
     if (conn) {

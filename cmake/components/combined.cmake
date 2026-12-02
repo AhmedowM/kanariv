@@ -46,9 +46,11 @@ if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
     kanariv::sqlite3
     blake3
     kissfft
-    tag
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample
     Threads::Threads)
+  if(KANARIV_ENABLE_TAG_WRITER)
+    target_link_libraries(combined PRIVATE tag)
+  endif()
   if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(combined PRIVATE rt)
   endif()
