@@ -44,8 +44,8 @@ bool canWriteFileTags(const std::filesystem::path&) {
 
 kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path&,
                                              const kanariv::types::TrackRow&) {
-    return std::unexpected(kanariv::utils::makeError(
-        kanariv::utils::StatusCode::Unsupported, "file tag writing is disabled in this build"));
+    return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "file tag writing is disabled in this build"));
 }
 
 #else
@@ -118,7 +118,7 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
             kanariv::utils::StatusCode::InvalidArg,
             std::format("tag write not supported for this format: {}", p.extension().string())));
     }
-    TagLib::FileRef f(p.generic_string().c_str());
+    TagLib::FileRef f(p.c_str());
     if (f.isNull() || !f.file() || !f.tag()) {
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
                                                          "taglib cannot open file for tag write"));
@@ -153,9 +153,11 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
         if (auto* xc = flac->xiphComment(true))
             setXiphExtras(xc, t);
     } else if (auto* vf = dynamic_cast<TagLib::Ogg::Vorbis::File*>(file)) {
-        setXiphExtras(vf->tag(), t);
+        if (auto* xc = vf->tag())
+            setXiphExtras(xc, t);
     } else if (auto* of = dynamic_cast<TagLib::Ogg::Opus::File*>(file)) {
-        setXiphExtras(of->tag(), t);
+        if (auto* xc = of->tag())
+            setXiphExtras(xc, t);
     } else if (auto* apef = dynamic_cast<TagLib::APE::File*>(file)) {
         if (auto* ape = apef->APETag(true))
             setApeExtras(ape, t);

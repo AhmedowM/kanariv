@@ -262,63 +262,68 @@ Service::Impl::Impl(const ServiceConfig& cfg, kanariv::contracts::Storage storag
     : config_(cfg), storage_(std::move(storage)), engine_(std::move(eng)), server_(std::move(srv)),
       logger_(std::move(logger)), pidPath_(std::move(pidPath)), lockPath_(std::move(lockPath)),
       socketPath_(std::move(socketPath)), lockFd_(lockFd) {
-    // Create the OS media-session backend (internal, daemon-only). A missing
-    // backend is not fatal: the daemon runs fine without OS integration.
-    auto msRes = kanariv::media_session::MediaSession::create("kanariv", "", true, true);
-    if (!msRes) {
-        if (logger_)
-            logger_->debug("media session unavailable: {}", msRes.error().message);
-    } else {
-        mediaSession_ = std::move(*msRes);
-        mediaSession_->setLogger(logger_.get());
-        // OS media-key intents run on backend threads. They are routed through
-        // dispatch() instead of touching the engine directly, so there is
-        // exactly one serialized writer into Engine/Database (S2/S8) and the
-        // command handlers keep owning the media-session refresh.
-        mediaSession_->setCallbacks({
-            .onPlay = [this] { (void)dispatch(kanariv::ipc::Play{}); },
-            .onPause = [this] { (void)dispatch(kanariv::ipc::Pause{}); },
-            .onStop = [this] { (void)dispatch(kanariv::ipc::Stop{}); },
-            .onNext = [this] { (void)dispatch(kanariv::ipc::Next{}); },
-            .onPrev = [this] { (void)dispatch(kanariv::ipc::Prev{}); },
-            .onSeek = [this](double delta) { (void)dispatch(kanariv::ipc::SeekBy{delta}); },
-            .onSeekTo = [this](double position) { (void)dispatch(kanariv::ipc::Seek{position}); },
-            .onRepeat =
-                [this](kanariv::types::RepeatMode repeat) {
-                    (void)dispatch(kanariv::ipc::QueueRepeat{.mode = repeat});
-                },
-            .onShuffle =
-                [this](bool shuffle) { (void)dispatch(kanariv::ipc::QueueShuffle{.on = shuffle}); },
-            .onVolume =
-                [this](float volume, bool muted) {
-                    // VolumeSet already owns the pre-mute bookkeeping, so an OS
-                    // unmute restores the level the CLI would have restored.
-                    const float pct = std::clamp(volume, 0.0f, 1.0f) * 100.0f;
-                    (void)dispatch(kanariv::ipc::VolumeSet{.level = pct, .mute = muted});
-                },
-        });
-        // Engine track events (natural end / auto-advance) must refresh the
-        // OS now-playing UI, which no IPC command triggers. They also bump the
-        // status sequence: a track change is a real state change, so StatusWait
-        // waiters must observe it (S5).
-        (void)engine_->setCallbacks({
-            .on_track_started = [this](int64_t) -> void {
-                noteStateChanged();
-                requestMediaSessionRefresh();
-            },
-            .on_track_ended = [this](int64_t, double) -> void {
-                noteStateChanged();
-                requestMediaSessionRefresh();
-            },
-        });
-        // Activate the OS media session so media keys and now-playing UI work.
-        if (auto e = mediaSession_->activate(); !e && logger_)
-            logger_->debug("media session activate: {}", e.error().message);
-        // Publishes on its own thread: a transport command must never pay for
-        // a database lookup, a cover read or a Base64 encode (S7).
+    // Engine track events (natural end / auto-advance) must refresh the
+    // OS now-playing UI and bump the status sequence for StatusWait waiters,
+    // even when the OS media session is unavailable (headless Linux/Docker).
+    (void)engine_->setCallbacks({
+        .on_track_started = [this](int64_t) -> void {
+            noteStateChanged();
+            requestMediaSessionRefresh();
+        },
+        .on_track_ended = [this](int64_t, double) -> void {
+            noteStateChanged();
+            requestMediaSessionRefresh();
+        },
+    });
+
+    if (!config_.inProcess) {
+        // Create the OS media-session backend (internal, daemon-only). A missing
+        // backend is not fatal: the daemon runs fine without OS integration.
+        auto msRes = kanariv::media_session::MediaSession::create("kanariv", "", true, true);
+        if (!msRes) {
+            if (logger_)
+                logger_->debug("media session unavailable: {}", msRes.error().message);
+        } else {
+            mediaSession_ = std::move(*msRes);
+            mediaSession_->setLogger(logger_.get());
+            // OS media-key intents run on backend threads. They are routed through
+            // dispatch() instead of touching the engine directly, so there is
+            // exactly one serialized writer into Engine/Database (S2/S8) and the
+            // command handlers keep owning the media-session refresh.
+            mediaSession_->setCallbacks({
+                .onPlay = [this] { (void)dispatch(kanariv::ipc::Play{}); },
+                .onPause = [this] { (void)dispatch(kanariv::ipc::Pause{}); },
+                .onStop = [this] { (void)dispatch(kanariv::ipc::Stop{}); },
+                .onNext = [this] { (void)dispatch(kanariv::ipc::Next{}); },
+                .onPrev = [this] { (void)dispatch(kanariv::ipc::Prev{}); },
+                .onSeek = [this](double delta) { (void)dispatch(kanariv::ipc::SeekBy{delta}); },
+                .onSeekTo =
+                    [this](double position) { (void)dispatch(kanariv::ipc::Seek{position}); },
+                .onRepeat =
+                    [this](kanariv::types::RepeatMode repeat) {
+                        (void)dispatch(kanariv::ipc::QueueRepeat{.mode = repeat});
+                    },
+                .onShuffle =
+                    [this](bool shuffle) {
+                        (void)dispatch(kanariv::ipc::QueueShuffle{.on = shuffle});
+                    },
+                .onVolume =
+                    [this](float volume, bool muted) {
+                        // VolumeSet already owns the pre-mute bookkeeping, so an OS
+                        // unmute restores the level the CLI would have restored.
+                        const float pct = std::clamp(volume, 0.0f, 1.0f) * 100.0f;
+                        (void)dispatch(kanariv::ipc::VolumeSet{.level = pct, .mute = muted});
+                    },
+            });
+            // Activate the OS media session so media keys and now-playing UI work.
+            if (auto e = mediaSession_->activate(); !e && logger_)
+                logger_->debug("media session activate: {}", e.error().message);
+            // Publishes on its own thread: a transport command must never pay for
+            // a database lookup, a cover read or a Base64 encode (S7).
 #if !(defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
-        mediaThread_ = std::thread([this] { mediaWorkerLoop(); });
+            mediaThread_ = std::thread([this] { mediaWorkerLoop(); });
 #endif
+        }
     }
 }
 
@@ -387,21 +392,18 @@ void Service::shutdown() {
 }
 
 void Service::Impl::shutdown() {
-    bool was = running_.exchange(false);
-    (void)was;
+    std::lock_guard<std::mutex> shutdownLk(shutdownMtx_);
+    (void)running_.exchange(false);
     shutdownRequested_.store(true, std::memory_order_release);
-    // Reject late media-key intents and stop the OS media session BEFORE the
-    // engine is torn down: an intent arriving in that window would otherwise
-    // dispatch into a shut-down engine (S8). Clearing the callbacks stops new
-    // intents; deactivate() runs after releasing mediaMtx_ because it joins
-    // the backend thread, which may be parked inside a callback waiting for
-    // that lock (dispatch rejects it via shuttingDown_).
+    // Reject late media-key intents and wake any StatusWait waiters BEFORE
+    // server_->shutdown() joins client threads.
     shuttingDown_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(status_mtx_);
+        status_cv_.notify_all();
+    }
     if (engine_)
         (void)engine_->setCallbacks({});
-    // Stop the media worker before touching the backend it publishes to: no
-    // request can be queued after the engine callbacks are cleared, and the
-    // worker checks the stop flag before every publish.
     {
         std::lock_guard<std::mutex> lk{mediaReqMtx_};
         mediaStop_ = true;
@@ -418,14 +420,17 @@ void Service::Impl::shutdown() {
     }
     if (server_)
         server_->shutdown();
-    if (engine_)
-        engine_->shutdown();
-    // Drop ephemeral direct-play queues (their tracks stay in the library).
-    if (storage_.queues) {
-        if (auto qs = storage_.queues->listQueues()) {
-            for (auto& q : *qs) {
-                if (q.temp)
-                    (void)storage_.queues->deleteQueue(q.id);
+    {
+        std::lock_guard<std::mutex> dlk(dispatchMtx_);
+        if (engine_)
+            engine_->shutdown();
+        // Drop ephemeral direct-play queues (their tracks stay in the library).
+        if (storage_.queues) {
+            if (auto qs = storage_.queues->listQueues()) {
+                for (auto& q : *qs) {
+                    if (q.temp)
+                        (void)storage_.queues->deleteQueue(q.id);
+                }
             }
         }
     }
@@ -444,16 +449,12 @@ void Service::Impl::shutdown() {
                 }
             }
         }
-        // Remove the lock file while the lock is still held: releasing first
-        // would let another process acquire the lock and then have the live
-        // file deleted underneath it, admitting a third "exclusive" holder.
-        // Windows keeps the file open without FILE_SHARE_DELETE, so the remove
-        // fails there and the empty file stays -- harmless, because the lock
-        // is the handle, not the name.
-        if (lockFd_ >= 0) {
+        if (lockFd_ != -1) {
+#ifdef _WIN32
             std::error_code rmEc;
             if (!lockPath_.empty())
                 std::filesystem::remove(lockPath_, rmEc);
+#endif
             detail::releaseLock(lockFd_);
             lockFd_ = -1;
         }
@@ -470,6 +471,7 @@ kanariv::utils::Expected<void> Service::attachStorage(kanariv::contracts::Storag
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "null db")};
     }
+    std::lock_guard<std::mutex> dlk(impl_->dispatchMtx_);
     impl_->storage_ = std::move(storage);
     return engine().attachStorage(impl_->storage_);
 }
@@ -496,17 +498,27 @@ IpcServer& Service::server() noexcept {
 
 void Service::Impl::noteStateChanged() {
     // Called only for real state changes: mutating command handlers and engine
-    // track events. Reads must never bump the sequence, or every StatusReq
-    // would wake every StatusWait waiter (S5).
-    status_seq_.fetch_add(1, std::memory_order_release);
+    // track events. Lock status_mtx_ so waiters cannot miss a wakeup between
+    // predicate evaluation and CV sleep.
+    {
+        std::lock_guard<std::mutex> lk(status_mtx_);
+        status_seq_.fetch_add(1, std::memory_order_release);
+    }
     status_cv_.notify_all();
 }
 
 void Service::Impl::waitForStatusChange(std::chrono::milliseconds timeout) {
+    constexpr std::chrono::milliseconds maxWait{60000};
+    if (timeout < std::chrono::milliseconds::zero())
+        timeout = std::chrono::milliseconds::zero();
+    else if (timeout > maxWait)
+        timeout = maxWait;
     const uint64_t seq = status_seq_.load(std::memory_order_acquire);
     std::unique_lock<std::mutex> lk(status_mtx_);
-    status_cv_.wait_for(lk, timeout,
-                        [this, seq] { return status_seq_.load(std::memory_order_acquire) != seq; });
+    status_cv_.wait_for(lk, timeout, [this, seq] {
+        return shuttingDown_.load(std::memory_order_acquire) ||
+               status_seq_.load(std::memory_order_acquire) != seq;
+    });
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::statusResult() {
@@ -736,6 +748,10 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
         // handler) but does not bump the sequence (S5).
         if (const auto* wait = std::get_if<kanariv::ipc::StatusWait>(&cmd)) {
             waitForStatusChange(std::chrono::milliseconds(wait->timeout_ms));
+            if (shuttingDown_.load(std::memory_order_acquire)) {
+                return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                                 "service is shutting down")};
+            }
             std::lock_guard<std::mutex> lk(dispatchMtx_);
             return statusResult();
         }

@@ -26,6 +26,7 @@
 #include <vector>
 #ifndef _WIN32
 #ifndef __EMSCRIPTEN__
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -66,6 +67,20 @@ void sendErrorFrame(Write&& write, kanariv::utils::StatusCode code, std::string_
     } catch (...) {
     }
 }
+
+#ifdef _WIN32
+std::wstring utf8ToWide(std::string_view s) {
+    if (s.empty())
+        return {};
+    int wlen =
+        MultiByteToWideChar(65001 /*CP_UTF8*/, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (wlen <= 0)
+        return {};
+    std::wstring w(static_cast<std::size_t>(wlen), L'\0');
+    MultiByteToWideChar(65001, 0, s.data(), static_cast<int>(s.size()), w.data(), wlen);
+    return w;
+}
+#endif
 
 } // namespace
 
@@ -108,6 +123,7 @@ class PipeDacl {
   private:
     PipeSecurityAttributes sa_;
 };
+
 } // namespace
 #endif
 
@@ -181,8 +197,8 @@ kanariv::utils::Expected<void> IpcServer::Impl::listen(const std::filesystem::pa
 #ifdef __EMSCRIPTEN__
     (void)dbPath;
     (void)socketPathOverride;
-    return std::unexpected{kanariv::utils::makeError(
-        kanariv::utils::StatusCode::Unsupported, "IPC server is not supported on WebAssembly")};
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "IPC server is not supported on WebAssembly")};
 #else
     kanariv::utils::Expected<std::string> sp;
     if (!socketPathOverride.empty()) {
@@ -201,11 +217,7 @@ kanariv::utils::Expected<void> IpcServer::Impl::listen(const std::filesystem::pa
     if (prev && prev != invalidHandleValue) {
         ::CloseHandle(prev);
     }
-    std::string pathStr = socketPath_;
-    std::wstring w;
-    w.reserve(pathStr.size());
-    for (char c : pathStr)
-        w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+    std::wstring w = utf8ToWide(socketPath_);
     PipeDacl dacl;
     HANDLE h = ::CreateNamedPipeW(w.c_str(), pipeAccessDuplex, pipeTypeByte | pipeWait,
                                   pipeUnlimited, 16384, 16384, 0, dacl.attributes());
@@ -223,13 +235,11 @@ kanariv::utils::Expected<void> IpcServer::Impl::listen(const std::filesystem::pa
     }
     std::error_code ec;
     auto parent = std::filesystem::path(socketPath_).parent_path();
+    bool createdParent = false;
     if (!parent.empty()) {
-        std::filesystem::create_directories(parent, ec);
+        createdParent = std::filesystem::create_directories(parent, ec);
     }
-    if (!parent.empty() && !ec) {
-        // Owner-only daemon dir: Linux ignores socket-file modes for access
-        // control, so the containing directory is the real gate (notably the
-        // /tmp fallback; XDG_RUNTIME_DIR is 0700 already). Best-effort.
+    if (createdParent && !ec) {
         std::error_code ec2;
         std::filesystem::permissions(parent, std::filesystem::perms::owner_all,
                                      std::filesystem::perm_options::replace, ec2);
@@ -335,21 +345,19 @@ void IpcServer::Impl::run(
                     continue;
                 }
             }
-            // Take ownership of the connected instance. Shutdown may take it
-            // concurrently -- whoever exchanges non-null owns the handle, so
-            // a close here can never double-close. (Only this loop creates
-            // instances, so a non-null take is always the connected one.)
+            if (st.stop_requested()) {
+                HANDLE stray = reinterpret_cast<HANDLE>(pipeHandle_.exchange(-1));
+                if (stray && stray != invalidHandleValue)
+                    ::CloseHandle(stray);
+                break;
+            }
             HANDLE clientHandle = reinterpret_cast<HANDLE>(pipeHandle_.exchange(-1));
             if (!clientHandle || clientHandle == invalidHandleValue) {
                 // Lost the race with shutdown; loop back to the stop check.
                 continue;
             }
             {
-                std::string pathStr = socketPath_;
-                std::wstring w;
-                w.reserve(pathStr.size());
-                for (char c : pathStr)
-                    w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+                std::wstring w = utf8ToWide(socketPath_);
                 PipeDacl nextDacl;
                 HANDLE next =
                     ::CreateNamedPipeW(w.c_str(), pipeAccessDuplex, pipeTypeByte | pipeWait,
@@ -481,20 +489,17 @@ void IpcServer::Impl::run(
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 continue;
             }
-            fd_set rfds;
-            FD_ZERO(&rfds);
-            FD_SET(listenSnapshot, &rfds);
-            timeval tv{0, 100000};
-            int sel = ::select(listenSnapshot + 1, &rfds, nullptr, nullptr, &tv);
+            pollfd pfd{};
+            pfd.fd = listenSnapshot;
+            pfd.events = POLLIN;
+            int sel = ::poll(&pfd, 1, 100);
             if (sel < 0) {
                 if (errno == EINTR)
                     continue;
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 continue;
             }
-            if (sel == 0)
-                continue;
-            if (!FD_ISSET(listenSnapshot, &rfds))
+            if (sel == 0 || !(pfd.revents & POLLIN))
                 continue;
             int cfd = ::accept(listenSnapshot, nullptr, nullptr);
             if (cfd < 0) {
@@ -651,11 +656,7 @@ void IpcServer::Impl::shutdown() {
     // to, which is exactly the race that hung shutdown (D-10). Retry briefly
     // since the accept loop may be between iterations when we start.
     if (!socketPath_.empty()) {
-        std::string pathStr = socketPath_;
-        std::wstring w;
-        w.reserve(pathStr.size());
-        for (char c : pathStr)
-            w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+        std::wstring w = utf8ToWide(socketPath_);
         for (int attempt = 0; attempt < 40; ++attempt) {
             HANDLE h = ::CreateFileW(w.c_str(), genericRead | genericWrite, 0, nullptr,
                                      openExisting, 0, nullptr);
@@ -716,5 +717,19 @@ void IpcServer::Impl::shutdown() {
     }
     cv_.notify_all();
 }
+
+#ifdef _WIN32
+std::wstring utf8ToWide(std::string_view s) {
+    if (s.empty())
+        return {};
+    int wlen =
+        MultiByteToWideChar(65001 /*CP_UTF8*/, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (wlen <= 0)
+        return {};
+    std::wstring w(static_cast<std::size_t>(wlen), L'\0');
+    MultiByteToWideChar(65001, 0, s.data(), static_cast<int>(s.size()), w.data(), wlen);
+    return w;
+}
+#endif
 
 } // namespace kanariv::service

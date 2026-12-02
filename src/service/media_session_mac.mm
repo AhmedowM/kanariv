@@ -53,21 +53,23 @@ class MacImpl final : public Impl {
     ~MacImpl() override { (void)deactivate(); }
 
     kanariv::utils::Expected<void> activate() override {
-        std::lock_guard lock(mtx_);
-        if (active_)
+        @autoreleasepool {
+            std::lock_guard lock(mtx_);
+            if (active_)
+                return {};
+
+            if (enableMediaKeys_) {
+                installCommandHandlers();
+                active_ = true;
+                publishPlaybackModesLocked();
+            } else {
+                active_ = true;
+            }
+
+            if (logger_)
+                logger_->debug("macOS media-session backend activated");
             return {};
-
-        if (enableMediaKeys_) {
-            installCommandHandlers();
-            active_ = true;
-            publishPlaybackModesLocked();
-        } else {
-            active_ = true;
         }
-
-        if (logger_)
-            logger_->debug("macOS media-session backend activated");
-        return {};
     }
 
     kanariv::utils::Expected<void> deactivate() override {
@@ -101,20 +103,24 @@ class MacImpl final : public Impl {
     }
 
     kanariv::utils::Expected<void> setMetadata(const Metadata& metadata) override {
-        std::lock_guard lock(mtx_);
-        metadata_ = metadata;
-        publishNowPlayingInfo();
-        return {};
+        @autoreleasepool {
+            std::lock_guard lock(mtx_);
+            metadata_ = metadata;
+            publishNowPlayingInfo();
+            return {};
+        }
     }
 
     kanariv::utils::Expected<void> setPlaybackState(
         kanariv::types::PlaybackState state, double position, double duration) override {
-        std::lock_guard lock(mtx_);
-        state_ = state;
-        position_ = position;
-        duration_ = duration;
-        publishNowPlayingInfo();
-        return {};
+        @autoreleasepool {
+            std::lock_guard lock(mtx_);
+            state_ = state;
+            position_ = position;
+            duration_ = duration;
+            publishNowPlayingInfo();
+            return {};
+        }
     }
 
     kanariv::utils::Expected<void> setPlaybackMode(

@@ -90,7 +90,7 @@ extractEmbeddedCoverArt(const std::filesystem::path& path, kanariv::utils::Logge
     if (logger)
         logger->debug("cover art: ID3v2 tag read, {} APIC frames", id3v2.frameList("APIC").size());
     for (auto* f : id3v2.frameList("APIC")) {
-        auto* apic = static_cast<TagLib::ID3v2::AttachedPictureFrame*>(f);
+        auto* apic = dynamic_cast<TagLib::ID3v2::AttachedPictureFrame*>(f);
         if (!apic || apic->type() != TagLib::ID3v2::AttachedPictureFrame::FrontCover)
             continue;
         auto mime = apic->mimeType().to8Bit(true);

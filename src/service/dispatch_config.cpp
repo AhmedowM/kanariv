@@ -294,17 +294,27 @@ Service::Impl::handle(const kanariv::ipc::DeviceTest& cmd) {
         if (!out)
             return std::unexpected{out.error()};
 
-        (void)(*out)->start();
+        if (auto startRes = (*out)->start(); !startRes) {
+            (*out)->shutdown();
+            return std::unexpected{startRes.error()};
+        }
 
         const std::size_t totalFrames = sampleRate * static_cast<std::size_t>(durationSec);
         double phase = 0.0;
         const double phaseStep = 2.0 * 3.14159265358979323846 * frequency / sampleRate;
         std::array<float, 2> frameBuf{};
         std::size_t framesWritten = 0;
+        const auto writeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (framesWritten < totalFrames) {
             const std::size_t framesToWrite =
                 std::min<std::size_t>(ring.availableWrite(), totalFrames - framesWritten);
             if (framesToWrite == 0) {
+                if (std::chrono::steady_clock::now() >= writeDeadline) {
+                    (void)(*out)->stop();
+                    (*out)->shutdown();
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::Timeout, "audio device stalled during test")};
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 continue;
             }

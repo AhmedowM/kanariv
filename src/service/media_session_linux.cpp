@@ -1,10 +1,5 @@
-#include <service/media_session.hpp>
-
-#include <kanariv/utils/base64.hpp>
-#include <kanariv/utils/error.hpp>
-#include <kanariv/utils/log.hpp>
-
 #include <dbus/dbus.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cctype>
@@ -17,14 +12,16 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <kanariv/utils/base64.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/log.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <service/media_session.hpp>
 #include <string>
 #include <thread>
 #include <utility>
-
-#include <unistd.h>
 
 namespace kanariv::media_session {
 
@@ -401,8 +398,9 @@ class LinuxImpl final : public Impl {
     double effectivePositionLocked() const {
         double position = position_;
         if (state_ == kanariv::types::PlaybackState::Playing) {
-            const double elapsed = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - positionStamp_).count();
+            const double elapsed =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - positionStamp_)
+                    .count();
             position += elapsed;
             if (duration_ > 0.0 && position > duration_)
                 position = duration_;
@@ -445,11 +443,10 @@ class LinuxImpl final : public Impl {
             // exception is a previously materialized temp file that has been
             // removed (e.g. across deactivate/reactivate): regenerate it from
             // the embedded bytes instead of publishing a dead URI.
-            const bool staleTemp =
-                !artworkFilePath_.empty() &&
-                artworkFilePath_.string() == *metadata_.artworkPath &&
-                !std::filesystem::exists(artworkFilePath_) &&
-                metadata_.artworkBase64 && !metadata_.artworkBase64->empty();
+            const bool staleTemp = !artworkFilePath_.empty() &&
+                                   artworkFilePath_.string() == *metadata_.artworkPath &&
+                                   !std::filesystem::exists(artworkFilePath_) &&
+                                   metadata_.artworkBase64 && !metadata_.artworkBase64->empty();
             if (!staleTemp) {
                 removeArtworkFileLocked();
                 return;
@@ -475,16 +472,30 @@ class LinuxImpl final : public Impl {
         }
 
         std::error_code error;
-        const auto directory = std::filesystem::temp_directory_path(error);
+        std::filesystem::path directory;
+        if (const char* xdgRuntime = std::getenv("XDG_RUNTIME_DIR");
+            xdgRuntime && xdgRuntime[0] != '\0') {
+            directory = std::filesystem::path(xdgRuntime) / "kanariv";
+        } else {
+            const auto tmp = std::filesystem::temp_directory_path(error);
+            if (error) {
+                removeArtworkFileLocked();
+                return;
+            }
+            directory = tmp / ("kanariv-" + std::to_string(static_cast<unsigned long>(::getuid())));
+        }
+        std::filesystem::create_directories(directory, error);
         if (error) {
             removeArtworkFileLocked();
             return;
         }
+        std::filesystem::permissions(directory, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, error);
 
-        const std::string name =
-            "kanariv-mpris-" + std::to_string(std::hash<std::string>{}(*base64)) +
-            artworkExtension(metadata_.artworkMime);
+        const std::string name = "mpris-" + std::to_string(std::hash<std::string>{}(*base64)) +
+                                 artworkExtension(metadata_.artworkMime);
         const auto path = directory / name;
+        const auto tmpPath = directory / (name + ".tmp." + std::to_string(::getpid()));
 
         // Drop the previous temp file only when the new artwork lives at a
         // different path; removing the path we are about to (re)write would
@@ -500,13 +511,21 @@ class LinuxImpl final : public Impl {
         metadata_.artworkPath.reset();
 
         {
-            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            std::ofstream output(tmpPath, std::ios::binary | std::ios::trunc);
             if (!output)
                 return;
             output.write(reinterpret_cast<const char*>(decoded->data()),
                          static_cast<std::streamsize>(decoded->size()));
-            if (!output)
+            output.close();
+            if (!output) {
+                std::filesystem::remove(tmpPath, error);
                 return;
+            }
+        }
+        std::filesystem::rename(tmpPath, path, error);
+        if (error) {
+            std::filesystem::remove(tmpPath, error);
+            return;
         }
 
         artworkKey_ = *base64;
@@ -1018,8 +1037,7 @@ class LinuxImpl final : public Impl {
             }
             const std::string currentTrackPath = trackPath(currentTrack);
             // Ignore calls for a stale track id, as required by the MPRIS spec.
-            if (trackIdPath && currentTrack > 0 && currentTrackPath == trackIdPath &&
-                cb.onSeekTo) {
+            if (trackIdPath && currentTrack > 0 && currentTrackPath == trackIdPath && cb.onSeekTo) {
                 const double requested =
                     static_cast<double>(positionUs > 0 ? positionUs : 0) / 1'000'000.0;
                 cb.onSeekTo(requested);
@@ -1301,8 +1319,7 @@ class LinuxImpl final : public Impl {
             return sendReply(connection, message);
         }
 
-        if (std::strcmp(property, "Rate") == 0 ||
-            std::strcmp(property, "PlaybackStatus") == 0 ||
+        if (std::strcmp(property, "Rate") == 0 || std::strcmp(property, "PlaybackStatus") == 0 ||
             std::strcmp(property, "Metadata") == 0 || std::strcmp(property, "Position") == 0 ||
             std::strcmp(property, "MinimumRate") == 0 ||
             std::strcmp(property, "MaximumRate") == 0 || std::strcmp(property, "CanGoNext") == 0 ||
@@ -1322,8 +1339,8 @@ class LinuxImpl final : public Impl {
             return;
         dbus_int64_t positionUs = static_cast<dbus_int64_t>(
             (positionSeconds > 0.0 ? positionSeconds : 0.0) * 1'000'000.0);
-        const bool ok = dbus_message_append_args(
-            signal, DBUS_TYPE_INT64, &positionUs, DBUS_TYPE_INVALID);
+        const bool ok =
+            dbus_message_append_args(signal, DBUS_TYPE_INT64, &positionUs, DBUS_TYPE_INVALID);
         if (ok)
             dbus_connection_send(connection, signal, nullptr);
         dbus_message_unref(signal);
