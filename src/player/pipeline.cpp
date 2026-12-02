@@ -1,3 +1,5 @@
+#include "pipeline.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -17,8 +19,6 @@
 #include <thread>
 #include <utility>
 #include <vector>
-
-#include "pipeline.hpp"
 
 namespace kanariv::player::detail {
 
@@ -73,6 +73,8 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
     std::unique_ptr<AudioOutput> oldOutput;
     std::shared_ptr<Ring> oldRing;
     std::shared_ptr<Source> oldSource;
+    float openVol = 1.0f;
+    float openGain = 1.0f;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         gen_.fetch_add(1, std::memory_order_acq_rel);
@@ -81,6 +83,8 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         needsRewind_ = false;
         baseSec_ = 0.0;
         startMs_ = 0;
+        openVol = volume_;
+        openGain = gain_;
         oldOutput = std::move(output_);
         oldRing = std::move(ring_);
         oldSource = std::move(source_);
@@ -100,8 +104,8 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         outCfg.sampleRate = sampleRate;
         outCfg.channels = channels;
         outCfg.ring = ring.get();
-        outCfg.volume = volume_;
-        outCfg.gain = gain_;
+        outCfg.volume = openVol;
+        outCfg.gain = openGain;
         outCfg.logger = cfg_.logger;
         outCfg.nullBackend = cfg_.nullBackend;
         outCfg.deviceId = cfg_.deviceId;
@@ -124,6 +128,10 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
 
     {
         std::lock_guard<std::mutex> lk(mtx_);
+        if (output) {
+            output->setVolume(volume_);
+            output->setGain(gain_);
+        }
         sampleRate_ = sampleRate;
         channels_ = channels;
         ring_ = std::move(ring);
@@ -199,8 +207,8 @@ Pipeline::ExpectedVoid Pipeline::preroll() {
         if (r.status == Source::Status::Failed) {
             std::lock_guard<std::mutex> lk(mtx_);
             failLocked(r.error.empty() ? std::string_view("preroll decode failed") : r.error);
-            return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
-                                                             std::string_view("preroll decode failed")));
+            return std::unexpected(kanariv::utils::makeError(
+                kanariv::utils::StatusCode::Io, std::string_view("preroll decode failed")));
         }
         if (r.samples.empty() || r.status == Source::Status::EndOfStream)
             break;
@@ -343,7 +351,8 @@ Pipeline::ExpectedVoid Pipeline::seek(double seconds) {
         if (!opened_)
             return std::unexpected(stateError("not opened"));
         source = source_;
-        wasPlaying = state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Playing;
+        wasPlaying =
+            state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Playing;
         // Generation and state move together: a producer can sample
         // (Playing, gen_old) or (not Playing, gen_new), never (Playing, new),
         // so no chunk can be decoded for the new position before the seek.
@@ -354,8 +363,7 @@ Pipeline::ExpectedVoid Pipeline::seek(double seconds) {
                 if (auto stopResult = output_->stop(); !stopResult) {
                     startMs_ = 0;
                     lastErr_ = stopResult.error().message;
-                    state_.store(kanariv::types::PlaybackState::Error,
-                                 std::memory_order_release);
+                    state_.store(kanariv::types::PlaybackState::Error, std::memory_order_release);
                     return std::unexpected(stopResult.error());
                 }
             }
@@ -383,8 +391,7 @@ Pipeline::ExpectedVoid Pipeline::seek(double seconds) {
             if (output_) {
                 if (auto startResult = output_->start(); !startResult) {
                     lastErr_ = startResult.error().message;
-                    state_.store(kanariv::types::PlaybackState::Error,
-                                 std::memory_order_release);
+                    state_.store(kanariv::types::PlaybackState::Error, std::memory_order_release);
                     return std::unexpected(startResult.error());
                 }
             }
@@ -435,8 +442,7 @@ std::string Pipeline::lastError() const {
 std::chrono::duration<double> Pipeline::position() const noexcept {
     std::lock_guard<std::mutex> lk(mtx_);
     const auto s = state_.load(std::memory_order_acquire);
-    if (s == kanariv::types::PlaybackState::Stopped ||
-        s == kanariv::types::PlaybackState::Error)
+    if (s == kanariv::types::PlaybackState::Stopped || s == kanariv::types::PlaybackState::Error)
         return std::chrono::duration<double>(0.0);
     double pos = baseSec_;
     if (s == kanariv::types::PlaybackState::Playing && startMs_ > 0) {
@@ -554,10 +560,9 @@ void Pipeline::producerLoop(std::stop_token st) {
             // covers a notify that raced the predicate (and keeps a parked
             // thread responsive to stop()).
             cv_.wait_for(lk, std::chrono::milliseconds(50), [&] {
-                return st.stop_requested() ||
-                       (state_.load(std::memory_order_acquire) ==
-                            kanariv::types::PlaybackState::Playing &&
-                        source_ && ring_);
+                return st.stop_requested() || (state_.load(std::memory_order_acquire) ==
+                                                   kanariv::types::PlaybackState::Playing &&
+                                               source_ && ring_);
             });
             if (st.stop_requested())
                 break;

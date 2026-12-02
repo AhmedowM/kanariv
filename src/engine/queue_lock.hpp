@@ -5,35 +5,21 @@
 
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <deque>
-#include <memory>
+#include <cstdint>
 #include <mutex>
+#include <vector>
 
 namespace kanariv::engine::detail {
 
 /**
  * @brief A FIFO (fair) mutex for the engine's queue state.
  *
- * @details `std::timed_mutex` hands ownership to whichever thread wins the race
- * on release, so a thread that loops acquire/release can starve a waiter
- * however short each hold is. Measured on the red #243: a seek loop held the
- * queue lock for 30.6 ms at a time at essentially 100% duty, and a control call
- * lost all seventeen handoffs inside its 500 ms budget -- the refusals named the
- * holder, never a long hold. This lock makes the front of the line the owner, so
- * a bounded wait succeeds after at most (callers ahead) x (their hold).
- *
- * @par Ownership
- * One slot per caller in `line_`; the thread at the front owns the lock and is
- * the only one that pops. A caller that times out erases its own slot, and
- * never the front, so giving up cannot strand whoever is next.
- *
- * @par Contract
- * Not recursive -- re-entering from the owner blocks it against itself, as
- * `std::timed_mutex` did. `try_lock()` never barges: it fails whenever anyone is
- * already in line, which is what the monitor's fail-fast path wants (skip the
- * tick, retry on the next one) and is the whole point of the fairness.
+ * @details Uses an uncontended fast path (zero heap allocations on `try_lock()`
+ * and uncontended `lock()`/`try_lock_for()`) while preserving strict FIFO
+ * fairness via ticket ordering when contended.
  */
 class QueueLock {
   public:
@@ -41,57 +27,64 @@ class QueueLock {
     QueueLock(const QueueLock&) = delete;
     QueueLock& operator=(const QueueLock&) = delete;
 
-    /// Waits until the caller is at the front of the line.
+    /// Waits until the lock is free and the caller is at the front of the line.
     void lock() {
         std::unique_lock<std::mutex> lk{mtx_};
-        auto slot = std::make_shared<Slot>();
-        line_.push_back(slot);
-        cv_.wait(lk, [this, &slot] { return line_.front() == slot; });
+        if (!held_ && waiters_.empty()) {
+            held_ = true;
+            return;
+        }
+        const std::uint64_t ticket = nextTicket_++;
+        waiters_.push_back(ticket);
+        cv_.wait(lk, [this, ticket] { return !held_ && waiters_.front() == ticket; });
+        waiters_.erase(waiters_.begin());
+        held_ = true;
     }
 
     /// Non-blocking; fails when the lock is held or anyone is already waiting.
     bool try_lock() noexcept {
         std::lock_guard<std::mutex> lk{mtx_};
-        if (!line_.empty())
+        if (held_ || !waiters_.empty())
             return false;
-        line_.push_back(std::make_shared<Slot>());
+        held_ = true;
         return true;
     }
 
     /// Bounded acquisition; the wait covers everyone ahead, not a fixed budget.
     bool try_lock_for(std::chrono::milliseconds wait) {
         std::unique_lock<std::mutex> lk{mtx_};
-        auto slot = std::make_shared<Slot>();
-        line_.push_back(slot);
-        if (line_.front() == slot)
+        if (!held_ && waiters_.empty()) {
+            held_ = true;
             return true;
-        if (cv_.wait_for(lk, wait, [this, &slot] { return line_.front() == slot; }))
+        }
+        const std::uint64_t ticket = nextTicket_++;
+        waiters_.push_back(ticket);
+        if (cv_.wait_for(lk, wait,
+                         [this, ticket] { return !held_ && waiters_.front() == ticket; })) {
+            waiters_.erase(waiters_.begin());
+            held_ = true;
             return true;
-        // The predicate is re-checked before `wait_for` reports a timeout, so
-        // this is either still queued (leave the line) or already owned (stay).
-        if (line_.front() == slot)
-            return true;
-        std::erase(line_, slot);
+        }
+        std::erase(waiters_, ticket);
         cv_.notify_all();
         return false;
     }
 
-    /// Releases and wakes the line; the next front becomes the owner.
+    /// Releases and wakes the line; the next front becomes eligible.
     void unlock() noexcept {
         {
             std::lock_guard<std::mutex> lk{mtx_};
-            if (!line_.empty())
-                line_.pop_front();
+            held_ = false;
         }
         cv_.notify_all();
     }
 
   private:
-    struct Slot {};
-
     std::mutex mtx_;
     std::condition_variable cv_;
-    std::deque<std::shared_ptr<Slot>> line_;
+    bool held_{false};
+    std::uint64_t nextTicket_{0};
+    std::vector<std::uint64_t> waiters_;
 };
 
 } // namespace kanariv::engine::detail

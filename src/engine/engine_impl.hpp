@@ -353,13 +353,13 @@ struct Engine::Impl {
      * released.
      */
     struct TickSnapshot {
-        bool hasCurrent{false};      ///< hasCurrent_ at tick time.
-        int64_t trackId{0};          ///< Published current track id.
-        int64_t queueId{1};          ///< Active queue id.
-        int64_t startedMs{0};        ///< TrackRow start wall clock (ms).
-        double duration{0};          ///< duration_ at tick time.
-        double position{0};          ///< currentPositionLocked() at tick time.
-        uint64_t transitionEpoch{0}; ///< transitionEpoch_ at tick time.
+        bool hasCurrent{false};       ///< hasCurrent_ at tick time.
+        int64_t trackId{0};           ///< Published current track id.
+        int64_t queueId{1};           ///< Active queue id.
+        int64_t startedMs{0};         ///< TrackRow start wall clock (ms).
+        double duration{0};           ///< duration_ at tick time.
+        double position{0};           ///< currentPositionLocked() at tick time.
+        uint64_t transitionEpoch{0};  ///< transitionEpoch_ at tick time.
         bool crossfadeRefused{false}; ///< The next seam's overlap was refused.
         kanariv::types::PlaybackState playback{kanariv::types::PlaybackState::Stopped};
     };
@@ -452,6 +452,7 @@ struct Engine::Impl {
     std::atomic<uint64_t> accumulatedPlaybackMs_{0};
     std::atomic<uint64_t> lastPlaybackSampleMs_{0};
     std::atomic<bool> markedPlayed_{false};
+    std::atomic<uint64_t> markedEpoch_{0};
     std::atomic<int64_t> startedMs_{0}; ///< Atomic mirror of the queue-locked start time.
     // transitionEpoch_: bumped by every successful track transition (a fresh
     // doPlayTrack or a repeat-one restart) while `queueMutex_` is held. The two
@@ -461,6 +462,7 @@ struct Engine::Impl {
     std::string lastErr_{}; ///< Transport-thread only (diagnostics).
 
     kanariv::contracts::Storage storage_{};
+    std::atomic<bool> storageReady_{false};
 
     // player (decodeMtx_ only)
     std::unique_ptr<kanariv::media::Reader> reader_{};

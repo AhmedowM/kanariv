@@ -8,12 +8,13 @@
 #include <kanariv/utils/log.hpp>
 #include <memory>
 #include <mutex>
+#include <player/playback_policy.hpp>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <utils/path_utf8.hpp>
 
-#include <player/playback_policy.hpp>
 #include "pipeline.hpp"
 
 namespace kanariv::player {
@@ -187,14 +188,14 @@ Player::ExpectedVoid Player::Impl::open(std::string_view path) {
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string_view("empty path")));
     }
-    auto readerResult = kanariv::media::FileReader::open(path);
+    auto readerResult =
+        kanariv::media::FileReader::open(kanariv::utils::detail::pathFromUtf8(path));
     if (!readerResult) {
         // Log once, here; openReader() logs its own failures (P11).
         std::lock_guard<std::mutex> control(controlMutex_);
         pipeline_->fail(readerResult.error().message);
         if (logger_)
-            logger_->warn("player open failed file={} err={}", path,
-                          readerResult.error().message);
+            logger_->warn("player open failed file={} err={}", path, readerResult.error().message);
         return std::unexpected(readerResult.error());
     }
     return openReader(std::move(readerResult.value()));
