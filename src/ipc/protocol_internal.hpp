@@ -153,12 +153,24 @@ template <typename T>
     requires(std::is_arithmetic_v<T> && !std::is_same_v<T, bool>)
 kanariv::utils::Expected<void> readNumber(const Json& v, std::string_view key, T& out) {
     try {
-        if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
-            if (v.isUnsigned() &&
-                v.get<uint64_t>() > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+        if constexpr (std::is_integral_v<T>) {
+            if (v.isUnsigned()) {
+                const uint64_t u = v.get<uint64_t>();
+                if (u > static_cast<uint64_t>((std::numeric_limits<T>::max)()))
+                    return std::unexpected{outOfRangeError(key)};
+                out = static_cast<T>(u);
+                return {};
+            }
+            const int64_t s = v.get<int64_t>();
+            if (s < static_cast<int64_t>((std::numeric_limits<T>::min)()) ||
+                s > static_cast<int64_t>((std::numeric_limits<T>::max)())) {
                 return std::unexpected{outOfRangeError(key)};
+            }
+            out = static_cast<T>(s);
+            return {};
+        } else {
+            out = v.get<T>();
         }
-        out = v.get<T>();
     } catch (const kanariv::utils::JsonError&) {
         return std::unexpected{outOfRangeError(key)};
     }

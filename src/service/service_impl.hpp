@@ -192,6 +192,7 @@ struct Service::Impl {
     std::atomic<bool> shutdownRequested_{false};
     /** Set once shutdown() starts; late media-key intents are rejected. */
     std::atomic<bool> shuttingDown_{false};
+    std::mutex shutdownMtx_;
     // Startup handshake for Host::create(): run() publishes readiness or exit
     // under lifeMtx_ and notifies, so the host blocks instead of polling
     // running() every millisecond.

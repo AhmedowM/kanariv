@@ -130,11 +130,7 @@ inline IoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, std::stop
         DWORD transferred = 0;
         if (::WriteFile(pipe, data.data() + sent, static_cast<DWORD>(chunk), &transferred,
                         nullptr) == 0) {
-            // A full pipe buffer surfaces as ERROR_NO_DATA; anything else is a
-            // dead connection.
-            if (::GetLastError() != errorNoData)
-                return IoStatus::Closed;
-            transferred = 0;
+            return IoStatus::Closed;
         }
         if (transferred == 0) {
             if (std::chrono::steady_clock::now() >= deadline)
