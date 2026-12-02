@@ -543,9 +543,8 @@ Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blo
 }
 
 void Pipeline::pump(std::size_t maxChunks) {
-    std::vector<float> scratch;
     for (std::size_t i = 0; i < maxChunks; ++i) {
-        if (produceOne(scratch, false) != ProduceStep::Produced)
+        if (produceOne(pumpScratch_, false) != ProduceStep::Produced)
             break;
     }
 }

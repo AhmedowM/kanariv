@@ -86,6 +86,13 @@ kanariv::utils::Expected<void> queueEnqueueLocked(sqlite3* db, int64_t qid, int6
                                                   int64_t index = appendIndex);
 
 /**
+ * @brief Appends a batch of tracks using a single prepared statement.
+ * @ingroup kanariv_db
+ */
+kanariv::utils::Expected<void> queueEnqueueBatchLocked(sqlite3* db, int64_t qid,
+                                                       std::span<const int64_t> tids);
+
+/**
  * @brief Dequeues the head item (caller holds DB mutex).
  * @ingroup kanariv_db
  * @param db SQLite handle.

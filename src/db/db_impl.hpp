@@ -84,7 +84,15 @@ struct Database::Impl {
     // taken from it: SQLite statements and the cache are not safe to touch
     // concurrently, so a shared/unique split only bought false parallelism.
     mutable std::mutex dbMutex_;
-    mutable std::unordered_map<std::string, std::unique_ptr<SqliteStatement>> stmtCache_;
+    struct StringHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view sv) const noexcept {
+            return std::hash<std::string_view>{}(sv);
+        }
+    };
+    mutable std::unordered_map<std::string, std::unique_ptr<SqliteStatement>, StringHash,
+                               std::equal_to<>>
+        stmtCache_;
 
     // Raw locking surface
     kanariv::utils::Expected<SqliteStatement*> getCachedForUse(std::string_view sql) const;

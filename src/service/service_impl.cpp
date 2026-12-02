@@ -632,38 +632,39 @@ void Service::Impl::publishMediaSession() {
 
     try {
         const int64_t track_id = engine_->currentTrackId();
-        std::string title, artist;
-        std::optional<std::string> album, artworkPath;
-        std::optional<ArtCacheEntry> art;
-        double duration = 0.0;
+        double duration = lastMediaDuration_;
 
         if (track_id != 0 && storage_.tracks) {
             if (auto tr = storage_.tracks->getTrack(track_id); tr) {
-                title = tr->title;
-                artist = tr->artist;
-                album = tr->album;
+                duration = tr->duration;
+                std::optional<std::string> artworkPath;
                 if (!tr->cover_art_path.empty())
                     artworkPath = tr->cover_art_path;
-                duration = tr->duration;
-                art = artworkFor(*tr);
+                const bool metaChanged =
+                    (track_id != lastMediaTrackId_) || (tr->title != lastMediaTitle_) ||
+                    (tr->artist != lastMediaArtist_) || (tr->album != lastMediaAlbum_) ||
+                    (artworkPath != lastMediaArtworkPath_);
+                if (metaChanged) {
+                    auto art = artworkFor(*tr);
+                    if (auto e = mediaSession_->setMetadata(kanariv::media_session::Metadata{
+                            .title = tr->title,
+                            .artist = tr->artist,
+                            .album = tr->album,
+                            .artworkPath = artworkPath,
+                            .artworkBase64 = art ? art->base64 : std::nullopt,
+                            .artworkMime = art ? art->mime : std::string{},
+                            .trackId = track_id});
+                        !e && logger_) {
+                        logger_->warn("media session setMetadata failed: {}", e.error().message);
+                    }
+                    lastMediaTrackId_ = track_id;
+                    lastMediaTitle_ = tr->title;
+                    lastMediaArtist_ = tr->artist;
+                    lastMediaAlbum_ = tr->album;
+                    lastMediaArtworkPath_ = std::move(artworkPath);
+                    lastMediaDuration_ = duration;
+                }
             }
-        }
-
-        // Best-effort: a failed OS update must never break playback dispatch.
-        // When playback stops at the end of the queue the engine reports track
-        // id 0. Keep the last now-playing item so the OS card shows the track
-        // that just finished with a Stopped/play state instead of blanking.
-        if (track_id != 0) {
-            if (auto e = mediaSession_->setMetadata(kanariv::media_session::Metadata{
-                    .title = title,
-                    .artist = artist,
-                    .album = album,
-                    .artworkPath = artworkPath,
-                    .artworkBase64 = art ? art->base64 : std::nullopt,
-                    .artworkMime = art ? art->mime : std::string{},
-                    .trackId = track_id});
-                !e && logger_)
-                logger_->warn("media session setMetadata failed: {}", e.error().message);
         }
 
         if (auto e =

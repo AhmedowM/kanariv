@@ -77,8 +77,7 @@ struct SourceToken {
     std::uint64_t value{0};
 
     [[nodiscard]] bool current() const noexcept {
-        return generation != nullptr &&
-               generation->load(std::memory_order_acquire) == value;
+        return generation != nullptr && generation->load(std::memory_order_acquire) == value;
     }
 };
 
@@ -348,9 +347,9 @@ class KANARIV_API Pipeline {
     float volume_{1.0f};
     float gain_{1.0f};
     std::atomic<std::uint64_t> gen_{0};
-    std::atomic<kanariv::types::PlaybackState> state_{
-        kanariv::types::PlaybackState::Stopped};
+    std::atomic<kanariv::types::PlaybackState> state_{kanariv::types::PlaybackState::Stopped};
     std::string lastErr_;
+    std::vector<float> pumpScratch_;
 };
 
 } // namespace kanariv::player::detail

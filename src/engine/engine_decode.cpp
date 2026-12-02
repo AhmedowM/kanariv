@@ -471,7 +471,7 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
     double xfProgress = 0.0;
     bool xfEarlyEof = false;
     bool xfComplete = false;
-    std::vector<float> xfBuf;
+    auto& xfBuf = xfBuf_;
     {
         std::lock_guard<std::mutex> lk(e.decodeMtx_);
         // The pipeline may have parked this call while doPlayTrack() replaced

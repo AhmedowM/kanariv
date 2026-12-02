@@ -11,7 +11,9 @@
  */
 
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
+#include <mutex>
 #include <stop_token>
 #include <thread>
 
@@ -90,6 +92,11 @@ class ProcessStop {
     }
     /** @brief Stops and joins the poller. @ingroup kanariv_app */
     ~ProcessStop() {
+        {
+            std::lock_guard<std::mutex> lk(stopMtx_);
+            stopPoller_ = true;
+        }
+        stopCv_.notify_all();
         if (poller_.joinable())
             poller_.request_stop();
     }
@@ -112,16 +119,21 @@ class ProcessStop {
 
   private:
     void pollLoop(std::stop_token self) {
-        while (!self.stop_requested()) {
+        std::unique_lock<std::mutex> lk(stopMtx_);
+        while (!self.stop_requested() && !stopPoller_) {
             if (source_.stop_requested())
                 return;
             if (requestStopIfFlagged(terminationFlag() != 0, source_))
                 return;
-            std::this_thread::sleep_for(std::chrono::milliseconds{25});
+            stopCv_.wait_for(lk, std::chrono::milliseconds{25},
+                             [&] { return stopPoller_ || self.stop_requested(); });
         }
     }
 
     std::stop_source source_;
+    std::mutex stopMtx_;
+    std::condition_variable stopCv_;
+    bool stopPoller_{false};
     std::jthread poller_;
 };
 

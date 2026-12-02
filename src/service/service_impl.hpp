@@ -217,6 +217,12 @@ struct Service::Impl {
     // Guards calls into the OS media-session backend, so dispatch and engine
     // track callbacks never update it concurrently.
     std::mutex mediaMtx_;
+    int64_t lastMediaTrackId_{0};
+    std::string lastMediaTitle_;
+    std::string lastMediaArtist_;
+    std::optional<std::string> lastMediaAlbum_;
+    std::optional<std::string> lastMediaArtworkPath_;
+    double lastMediaDuration_{0.0};
 
     // Status-change notification for StatusWait (long-poll style streaming).
     // Bumped by actual state changes only (engine events and mutating

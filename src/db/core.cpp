@@ -70,8 +70,7 @@ const std::filesystem::path& Database::path() const noexcept {
 kanariv::utils::Expected<SqliteStatement*>
 Database::Impl::getCachedForUse(std::string_view sql) const {
     // Caller must hold dbMutex_; see method docs.
-    std::string key(sql);
-    auto it = stmtCache_.find(key);
+    auto it = stmtCache_.find(sql);
     if (it != stmtCache_.end()) {
         it->second->reset();
         return it->second.get();
@@ -80,7 +79,7 @@ Database::Impl::getCachedForUse(std::string_view sql) const {
     if (auto e = up->prepare(db_.get(), sql); !e)
         return std::unexpected(e.error());
     SqliteStatement* raw = up.get();
-    stmtCache_.emplace(std::move(key), std::move(up));
+    stmtCache_.emplace(std::string(sql), std::move(up));
     return raw;
 }
 
@@ -347,14 +346,13 @@ Database::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbum
     // Top albums by total plays (GROUP BY album).
     if (topAlbums && *topAlbums > 0) {
         d.top_albums.emplace();
-        std::string sql = std::format("SELECT album, COUNT(*), COALESCE(SUM(play_count),0) "
-                                      "FROM tracks WHERE album IS NOT NULL AND album != '' "
-                                      "GROUP BY album "
-                                      "ORDER BY SUM(play_count) DESC, album ASC LIMIT {}",
-                                      *topAlbums);
-        auto sRes = impl_->getCachedForUse(sql);
+        auto sRes = impl_->getCachedForUse("SELECT album, COUNT(*), COALESCE(SUM(play_count),0) "
+                                           "FROM tracks WHERE album IS NOT NULL AND album != '' "
+                                           "GROUP BY album "
+                                           "ORDER BY SUM(play_count) DESC, album ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
+            st.bindInt(1, static_cast<int64_t>(*topAlbums));
             while (st.step()) {
                 kanariv::types::TopEntity e;
                 e.name = st.columnText(0);
@@ -369,14 +367,13 @@ Database::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbum
     // Top genres by total plays (GROUP BY genre).
     if (topGenres && *topGenres > 0) {
         d.top_genres.emplace();
-        std::string sql = std::format("SELECT genre, COUNT(*), COALESCE(SUM(play_count),0) "
-                                      "FROM tracks WHERE genre IS NOT NULL AND genre != '' "
-                                      "GROUP BY genre "
-                                      "ORDER BY SUM(play_count) DESC, genre ASC LIMIT {}",
-                                      *topGenres);
-        auto sRes = impl_->getCachedForUse(sql);
+        auto sRes = impl_->getCachedForUse("SELECT genre, COUNT(*), COALESCE(SUM(play_count),0) "
+                                           "FROM tracks WHERE genre IS NOT NULL AND genre != '' "
+                                           "GROUP BY genre "
+                                           "ORDER BY SUM(play_count) DESC, genre ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
+            st.bindInt(1, static_cast<int64_t>(*topGenres));
             while (st.step()) {
                 kanariv::types::TopEntity e;
                 e.name = st.columnText(0);
@@ -553,6 +550,18 @@ kanariv::utils::Expected<void> DatabaseAccess::queueEnqueueLocked(Database& db, 
 kanariv::utils::Expected<kanariv::types::QueueItem>
 DatabaseAccess::queueDequeueLocked(Database& db, int64_t qid) {
     return db.impl_->queueDequeueLocked(qid);
+}
+
+kanariv::utils::Expected<void>
+DatabaseAccess::withTransactionLocked(Database& db, const std::function<void()>& fn) {
+    if (!db.impl_ || !db.impl_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto txRes = DbTransaction::begin(db.impl_->db_.get());
+    if (!txRes)
+        return std::unexpected{txRes.error()};
+    fn();
+    return txRes->commit();
 }
 
 contracts::Storage makeStorage(std::shared_ptr<Database> db) {

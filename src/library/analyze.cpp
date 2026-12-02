@@ -127,20 +127,27 @@ analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions opti
         }
 
         std::unique_lock<std::mutex> lk(kanariv::db::DatabaseAccess::mutex(db));
-        for (const auto& m : measured) {
-            // An incomplete group keeps whatever album gain its members already
-            // had: it will be recomputed once every track of the album decodes.
-            const double albumValue = groupComplete ? albumGainDb : m.track->replayGainAlbum;
-            auto stored = kanariv::db::DatabaseAccess::setReplayGainLocked(
-                db, m.track->id, m.trackGainDb, albumValue);
-            if (!stored) {
-                report.failed++;
-                if (lg)
-                    lg->warn("analyze: storing gain failed track={} err={}", m.track->path,
-                             stored.error().message);
-            } else {
-                report.analyzed++;
+        auto txRes = kanariv::db::DatabaseAccess::withTransactionLocked(db, [&] {
+            for (const auto& m : measured) {
+                // An incomplete group keeps whatever album gain its members already
+                // had: it will be recomputed once every track of the album decodes.
+                const double albumValue = groupComplete ? albumGainDb : m.track->replayGainAlbum;
+                auto stored = kanariv::db::DatabaseAccess::setReplayGainLocked(
+                    db, m.track->id, m.trackGainDb, albumValue);
+                if (!stored) {
+                    report.failed++;
+                    if (lg)
+                        lg->warn("analyze: storing gain failed track={} err={}", m.track->path,
+                                 stored.error().message);
+                } else {
+                    report.analyzed++;
+                }
             }
+        });
+        if (!txRes) {
+            report.failed += static_cast<int64_t>(measured.size());
+            if (lg)
+                lg->warn("analyze: transaction failed err={}", txRes.error().message);
         }
     }
 

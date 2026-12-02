@@ -201,6 +201,12 @@ struct KANARIV_API DatabaseAccess {
      */
     static kanariv::utils::Expected<kanariv::types::QueueItem> queueDequeueLocked(Database& db,
                                                                                   int64_t qid);
+    /**
+     * @brief Executes @p fn inside a SQLite transaction while holding `mutex(db)`.
+     * @ingroup kanariv_db
+     */
+    static kanariv::utils::Expected<void> withTransactionLocked(Database& db,
+                                                                const std::function<void()>& fn);
 };
 
 } // namespace kanariv::db

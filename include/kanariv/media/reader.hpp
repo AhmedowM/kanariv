@@ -29,10 +29,10 @@
  * - NoMem: Allocation failure
  */
 
-#include <kanariv/fwd.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <kanariv/fwd.hpp>
 #include <memory>
 #include <span>
 #include <vector>
@@ -214,7 +214,8 @@ class KANARIV_API FileReader final : public Reader {
      * @par Thread safety
      * Thread-safe; construction uses no shared state.
      */
-    static kanariv::utils::Expected<std::unique_ptr<Reader>> open(const std::filesystem::path& path);
+    static kanariv::utils::Expected<std::unique_ptr<Reader>>
+    open(const std::filesystem::path& path);
 
     ~FileReader() override;
 
@@ -357,13 +358,21 @@ class KANARIV_API MemoryReader final : public Reader {
     open(const std::vector<std::byte>& data);
 
     /**
+     * @brief Open a memory reader sharing an immutable byte buffer (zero-copy)
+     * @param data Shared immutable buffer
+     * @return Expected containing unique_ptr<Reader> on success, Error if null
+     */
+    static kanariv::utils::Expected<std::unique_ptr<Reader>>
+    open(std::shared_ptr<const std::vector<std::byte>> data);
+
+    /**
      * @brief Open a memory reader from raw pointer and length
      * @param data Pointer to data
      * @param len Length in bytes
      * @return Expected containing unique_ptr<Reader> on success, Error if null data with len>0
      */
     static kanariv::utils::Expected<std::unique_ptr<Reader>> open(const std::byte* data,
-                                                                 std::size_t len);
+                                                                  std::size_t len);
 
     /** @brief Reads bytes from the current in-memory position. */
     std::size_t read(std::span<std::byte> dst) override;
@@ -383,7 +392,10 @@ class KANARIV_API MemoryReader final : public Reader {
 
   private:
     explicit MemoryReader(std::span<const std::byte> src);
+    explicit MemoryReader(std::shared_ptr<const std::vector<std::byte>> shared);
+    std::shared_ptr<const std::vector<std::byte>> shared_;
     std::vector<std::byte> buf_;
+    std::span<const std::byte> view_;
     std::size_t pos_{0};
     ReadStatus status_{ReadStatus::Ok};
 };

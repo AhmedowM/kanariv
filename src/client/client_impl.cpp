@@ -1,7 +1,6 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
-#include <future>
 #include <kanariv/client/client.hpp>
 #include <kanariv/config.hpp>
 #include <kanariv/ipc/command.hpp>
@@ -10,11 +9,9 @@
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
 #include <mutex>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 
 #include "ipc_client.hpp"
@@ -66,52 +63,6 @@ Config canonicalConfig(Config cfg) {
     return cfg;
 }
 
-kanariv::utils::Expected<kanariv::ipc::Result> cancelledError() {
-    return std::unexpected{
-        kanariv::utils::makeError(kanariv::utils::StatusCode::Busy, "cancelled")};
-}
-
-/**
- * @brief Hand-off point between `Client::send` and its worker thread.
- * @details Lets the caller cancel an in-flight command: once the worker has
- * published its connection, cancelling aborts the transport so a blocked
- * transfer returns promptly and the worker can be joined (never detached).
- */
-struct TransportSlot {
-    std::mutex mtx;
-    std::shared_ptr<IpcClient> conn;
-    bool cancelled{false};
-
-    void attach(std::shared_ptr<IpcClient> published) {
-        {
-            std::lock_guard lk{mtx};
-            conn = std::move(published);
-            if (!cancelled)
-                return;
-        }
-        abortTransport();
-    }
-
-    void cancel() {
-        {
-            std::lock_guard lk{mtx};
-            cancelled = true;
-        }
-        abortTransport();
-    }
-
-  private:
-    void abortTransport() {
-        std::shared_ptr<IpcClient> open;
-        {
-            std::lock_guard lk{mtx};
-            open = conn;
-        }
-        if (open)
-            open->abort();
-    }
-};
-
 } // namespace
 
 Client::Client(Config cfg) : config_(canonicalConfig(std::move(cfg))) {}
@@ -139,65 +90,20 @@ bool Client::probe() const {
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Client::send(const kanariv::ipc::Command& cmd,
-                                                          std::chrono::milliseconds timeout) {
+                                                            std::chrono::milliseconds timeout) {
     const auto budget = timeout.count() > 0 ? timeout : commandTimeout(cmd);
     const auto deadline = std::chrono::steady_clock::now() + budget;
 
-    // The command runs on a worker so the caller can enforce `budget`. The
-    // promise is shared and every set_value is guarded, so a completion that
-    // races the timeout cannot throw through the worker.
-    auto prom = std::make_shared<std::promise<kanariv::utils::Expected<kanariv::ipc::Result>>>();
-    auto fut = prom->get_future();
-    auto slot = std::make_shared<TransportSlot>();
-    kanariv::ipc::Command cmdCopy = cmd;
-    Config cfgCopy = config_;
-
-    std::jthread worker(
-        [prom, slot, cmdCopy = std::move(cmdCopy), cfgCopy, deadline](std::stop_token st) mutable {
-            const auto finish = [prom](kanariv::utils::Expected<kanariv::ipc::Result> value) {
-                try {
-                    prom->set_value(std::move(value));
-                } catch (...) {
-                }
-            };
-            if (st.stop_requested()) {
-                finish(cancelledError());
-                return;
-            }
-            auto conn = IpcClient::connect(cfgCopy.dbPath, cfgCopy.socketPath, deadline, st);
-            if (!conn) {
-                finish(st.stop_requested()
-                           ? cancelledError()
-                           : kanariv::utils::Expected<kanariv::ipc::Result>{
-                                 std::unexpected{kanariv::utils::makeError(
-                                     kanariv::utils::StatusCode::State, "daemon not running")}});
-                return;
-            }
-            auto connPtr = std::make_shared<IpcClient>(std::move(*conn));
-            slot->attach(connPtr);
-            if (st.stop_requested()) {
-                finish(cancelledError());
-                return;
-            }
-            auto res = connPtr->send(cmdCopy, deadline, st);
-            if (res)
-                finish(std::move(*res));
-            else
-                finish(std::unexpected{res.error()});
-        });
-
-    if (fut.wait_for(budget) == std::future_status::ready)
-        return fut.get();
-
-    // Timeout: cancel deterministically. request_stop() ends the worker's I/O
-    // loops (they poll the token and the same deadline), the slot aborts the
-    // transport it may be blocked on, and the join is bounded by one poll
-    // slice. No detached threads and no straggler list.
-    worker.request_stop();
-    slot->cancel();
-    worker.join();
-    return std::unexpected{
-        kanariv::utils::makeError(kanariv::utils::StatusCode::Timeout, "timeout")};
+    auto conn = IpcClient::connect(config_.dbPath, config_.socketPath, deadline);
+    if (!conn) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Timeout, "timeout")};
+        }
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "daemon not running")};
+    }
+    return conn->send(cmd, deadline);
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>
@@ -227,7 +133,8 @@ Session::Session(std::filesystem::path dbPath) : Session(Config{std::move(dbPath
 Session::Session(std::filesystem::path dbPath, std::string_view socketPath)
     : Session(Config{std::move(dbPath), std::string(socketPath)}) {}
 
-Session::Session(const kanariv::config::Config& cfg) : Session(Config{cfg.dbPath, cfg.socketPath}) {}
+Session::Session(const kanariv::config::Config& cfg)
+    : Session(Config{cfg.dbPath, cfg.socketPath}) {}
 
 Session::~Session() = default;
 
@@ -240,15 +147,15 @@ const Config& Session::config() const noexcept {
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Session::send(const kanariv::ipc::Command& cmd,
-                                                            std::chrono::milliseconds timeout) {
+                                                             std::chrono::milliseconds timeout) {
     const auto budget = timeout.count() > 0 ? timeout : commandTimeout(cmd);
     const auto deadline = std::chrono::steady_clock::now() + budget;
     std::lock_guard lk{impl_->mtx};
     if (!impl_->conn) {
         auto opened = IpcClient::connect(impl_->config.dbPath, impl_->config.socketPath, deadline);
         if (!opened) {
-            return std::unexpected{kanariv::utils::makeError(
-                kanariv::utils::StatusCode::State, "daemon not running")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::State, "daemon not running")};
         }
         impl_->conn = std::make_unique<IpcClient>(std::move(*opened));
     }

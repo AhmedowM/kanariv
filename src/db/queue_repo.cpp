@@ -35,11 +35,8 @@ kanariv::utils::Expected<void> Database::queueEnqueueBatch(int64_t qid,
     if (!txRes)
         return std::unexpected{txRes.error()};
     auto tx = std::move(*txRes);
-    for (int64_t tid : tids) {
-        auto r = kanariv::db::queueEnqueueLocked(impl_->db_.get(), qid, tid, -1);
-        if (!r)
-            return std::unexpected{r.error()};
-    }
+    if (auto r = kanariv::db::queueEnqueueBatchLocked(impl_->db_.get(), qid, tids); !r)
+        return std::unexpected{r.error()};
     return tx.commit();
 }
 
