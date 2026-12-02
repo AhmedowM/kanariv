@@ -242,9 +242,8 @@ struct Engine::Impl {
     ExpectedVoid suspendCurrentTrack();
     ExpectedVoid resumeAfterTagWrite(const kanariv::types::TrackRow& t, double pos, bool wasPaused);
     ExpectedVoid next();
-    ExpectedVoid autoNext();
     /**
-     * @brief autoNext() restricted to the track transition the caller saw.
+     * @brief autoNext restricted to the track transition the caller saw.
      * @param epoch `transitionEpoch_` sampled when the caller decided to
      * advance (monitor snapshot, or the producer at end of stream).
      * @details Two drivers may decide to advance the same track (gapless arm in
@@ -436,7 +435,6 @@ struct Engine::Impl {
     kanariv::types::EngineConfig cfg_{};
     EngineState state_{};
     QueueState queue_{};
-    kanariv::types::TrackRow currentTrack_{}; ///< queueMutex_ only.
     std::atomic<bool> hasCurrent_{false};
     double duration_{0}; ///< decodeMtx_ only.
     std::atomic<float> volume_{1.0f};

@@ -217,10 +217,6 @@ Engine::ExpectedVoid Engine::Impl::next() {
     return advanceLocked(false, static_cast<int>(queueLockWait.count()));
 }
 
-Engine::ExpectedVoid Engine::Impl::autoNext() {
-    return advanceLocked(true);
-}
-
 Engine::ExpectedVoid Engine::Impl::autoNextIfEpoch(uint64_t epoch) {
     return advanceLocked(true, 0, epoch);
 }
@@ -292,12 +288,12 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
         if (atEnd) {
             // Natural end with repeat off: clear resume position so play()
             // doesn't seek to end-of-track and loop forever.
+            const int64_t endedId = state_.currentTrackId.load(std::memory_order_relaxed);
             state_.positionMs.store(0, std::memory_order_relaxed);
             state_.currentTrackId.store(0, std::memory_order_release);
             state_.currentPath.clear();
             hasCurrent_.store(false, std::memory_order_release);
             saveStateBestEffort();
-            const int64_t endedId = currentTrack_.id;
             const int64_t qid = queue_.queue_id.load(std::memory_order_relaxed);
             double endedDuration = 0.0;
             {

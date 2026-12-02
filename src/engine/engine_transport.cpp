@@ -732,7 +732,6 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     // decoder was seeked above, so the clock only has to start there.
     pipeline_->rebase(startSec);
 
-    currentTrack_ = t;
     // update state
     hasCurrent_.store(true, std::memory_order_release);
     markedPlayed_.store(false, std::memory_order_release);
