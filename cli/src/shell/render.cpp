@@ -23,6 +23,7 @@
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/print.hpp>
 #include <kanariv/version.hpp>
@@ -194,9 +195,19 @@ int renderVersion(bool asJson) {
     const std::string linkage(kanariv::version::versionLinkage());
     const std::string stdv = std::to_string(__cplusplus);
     if (asJson) {
-        kanariv::println(
-            R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","backend":"{}","linkage":"{}","build":"{}","os":"{}","arch":"{}"}})",
-            full, shortv, commit, compiler, stdv, runtime, backend, linkage, build, platform, arch);
+        auto j = kanariv::utils::Json::object();
+        j["version"] = full;
+        j["short"] = shortv;
+        j["commit"] = commit;
+        j["compiler"] = std::string(compiler);
+        j["std"] = stdv;
+        j["runtime"] = std::string(runtime);
+        j["backend"] = backend;
+        j["linkage"] = linkage;
+        j["build"] = std::string(build);
+        j["os"] = std::string(platform);
+        j["arch"] = std::string(arch);
+        kanariv::println("{}", j.dump());
         return 0;
     }
     kanariv::println("kanariv {}", full);

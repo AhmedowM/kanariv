@@ -128,7 +128,7 @@ std::optional<int> runLibrary(App& app, const Options& o) {
     }
     if (lib.list->parsed()) {
         std::optional<std::int32_t> ratingOpt;
-        if (lib.listRating > 0)
+        if (lib.list->get_option("--rating")->count() > 0)
             ratingOpt = lib.listRating;
         return render(app.libraryList(lib.listQuery, lib.listLimit, lib.listOffset, lib.listSort,
                                       lib.listOrder, lib.listArtist, lib.listAlbum, lib.listGenre,

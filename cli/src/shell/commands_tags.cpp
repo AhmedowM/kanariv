@@ -52,7 +52,7 @@ void declareTags(CLI::App& cli, Options& o) {
     t.track = cli.add_subcommand("track", "Track operations");
     t.rate = t.track->add_subcommand("rate", "Rate a track (0-5)");
     t.rate->add_option("id", t.rateId, "Track id or file path")->required();
-    t.rate->add_option("rating", t.rateRating, "Rating (0-5)")->check(CLI::Range(0, 5));
+    t.rate->add_option("rating", t.rateRating, "Rating (0-5)")->required()->check(CLI::Range(0, 5));
     addJsonFlag(t.rate, t.rateJson);
 }
 
@@ -202,8 +202,8 @@ std::optional<int> runTags(App& app, const Options& o) {
                 auto& ipc_res = *outcome->result;
                 if (auto* br = std::get_if<kanariv::ipc::TagBatchEditResult>(&ipc_res)) {
                     if (t.batchJson) {
-                        kanariv::println("{}", kanariv::ipc::toJson(ipc_res).dump());
-                        return 0;
+                        kanariv::println("{}", kanariv::ipc::toJson(ipc_res).dump(2));
+                        return br->failed > 0 ? 1 : 0;
                     }
                     kanariv::println(std::cout, "Tag batch: {} succeeded, {} failed", br->succeeded,
                                      br->failed);

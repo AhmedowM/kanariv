@@ -99,6 +99,8 @@ inline std::expected<double, std::string> parseTime(std::string_view s) {
             if (nxt == std::string_view::npos)
                 break;
             remaining.remove_prefix(nxt + 1);
+            if (remaining.empty())
+                return std::unexpected<std::string>{"empty component"};
         }
         if (count == 1) {
             // mm:ss: minutes unbounded (long mixes exceed 59), seconds in
@@ -188,7 +190,7 @@ inline std::expected<ParsedVolume, std::string> parseVolume(std::string_view s) 
     if (s.front() == '+' || s.front() == '-') {
         bool neg = s.front() == '-';
         std::string_view num = s.substr(1);
-        if (num.empty())
+        if (num.empty() || num.front() == '+' || num.front() == '-')
             return std::unexpected<std::string>{"invalid delta"};
         int iv = 0;
         auto res = std::from_chars(num.data(), num.data() + num.size(), iv);

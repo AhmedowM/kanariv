@@ -80,4 +80,23 @@ computeFullFingerprint(const std::filesystem::path& path) {
     return out;
 }
 
+std::array<uint8_t, 32> computeFingerprint(std::span<const std::byte> data) noexcept {
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    const size_t headLen = (std::min)(data.size(), sample);
+    if (headLen > 0)
+        blake3_hasher_update(&hasher, data.data(), headLen);
+    if (data.size() > sample) {
+        const size_t tailOff = data.size() - sample;
+        blake3_hasher_update(&hasher, data.data() + tailOff, sample);
+    }
+    const uint64_t sz64 = static_cast<uint64_t>(data.size());
+    blake3_hasher_update(&hasher, &sz64, sizeof(sz64));
+    const uint32_t ver = 1;
+    blake3_hasher_update(&hasher, &ver, sizeof(ver));
+    std::array<uint8_t, 32> out{};
+    blake3_hasher_finalize(&hasher, out.data(), out.size());
+    return out;
+}
+
 } // namespace kanariv::media::internal

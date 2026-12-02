@@ -169,7 +169,10 @@ function(kanariv_add_component NAME)
     add_library(${_kanariv_primary} SHARED)
     set_target_properties(${_kanariv_primary} PROPERTIES
       OUTPUT_NAME ${NAME}
-      ARCHIVE_OUTPUT_NAME ${NAME})
+      ARCHIVE_OUTPUT_NAME ${NAME}
+      VERSION ${PROJECT_VERSION}
+      SOVERSION ${PROJECT_VERSION_MAJOR})
+    kanariv_apply_extra_flags(${_kanariv_primary})
     target_compile_definitions(${_kanariv_primary} PRIVATE KANARIV_BUILDING_DLL)
     target_compile_definitions(${_kanariv_primary} INTERFACE KANARIV_USING_DLL)
     if(MSVC)

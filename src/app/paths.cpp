@@ -10,6 +10,7 @@
 #include <kanariv/app/paths.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/utils/parse.hpp>
+#include <utils/path_utf8.hpp>
 #include <cctype>
 #include <cstddef>
 #include <filesystem>
@@ -55,16 +56,14 @@ void expandAddToken(const std::string& token, bool recursive, std::vector<std::s
                     std::vector<std::string>& unmatched) {
     std::error_code ec;
     if (hasGlobChars(token)) {
-        std::filesystem::path p(token);
+        std::filesystem::path p = kanariv::utils::detail::pathFromUtf8(token);
         std::filesystem::path dir = p.parent_path();
         if (dir.empty())
             dir = ".";
         std::string pat = p.filename().generic_string();
         std::vector<std::string> hits;
         for (auto it = std::filesystem::directory_iterator(dir, ec);
-             it != std::filesystem::directory_iterator(); ++it) {
-            if (ec)
-                break;
+             !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
             std::error_code e2;
             if (!it->is_regular_file(e2) || e2)
                 continue;
@@ -82,15 +81,13 @@ void expandAddToken(const std::string& token, bool recursive, std::vector<std::s
         files.insert(files.end(), hits.begin(), hits.end());
         return;
     }
-    std::filesystem::path p(token);
+    std::filesystem::path p = kanariv::utils::detail::pathFromUtf8(token);
     if (std::filesystem::is_directory(p, ec) && !ec) {
         std::vector<std::string> hits;
         if (recursive) {
             for (auto it = std::filesystem::recursive_directory_iterator(
                      p, std::filesystem::directory_options::skip_permission_denied, ec);
-                 it != std::filesystem::recursive_directory_iterator(); ++it) {
-                if (ec)
-                    break;
+                 !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
                 std::error_code e2;
                 if (it->is_regular_file(e2) && !e2 && kanariv::media::hasAudioExt(it->path())) {
                     auto abs = std::filesystem::absolute(it->path(), e2);
@@ -99,9 +96,7 @@ void expandAddToken(const std::string& token, bool recursive, std::vector<std::s
             }
         } else {
             for (auto it = std::filesystem::directory_iterator(p, ec);
-                 it != std::filesystem::directory_iterator(); ++it) {
-                if (ec)
-                    break;
+                 !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
                 std::error_code e2;
                 if (it->is_regular_file(e2) && !e2 && kanariv::media::hasAudioExt(it->path())) {
                     auto abs = std::filesystem::absolute(it->path(), e2);

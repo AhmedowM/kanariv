@@ -19,6 +19,7 @@
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -250,6 +251,8 @@ struct IpcClient::Impl {
      * Atomic so a cancelling thread may read it while the owner closes it.
      * `noHandle` = invalid on both platforms. */
     std::atomic<std::intptr_t> pipeHandle{noHandle};
+    /** @brief Serializes close()/abort() so abort never uses a closed handle. */
+    std::mutex handleMtx;
     /** @brief Atomic request ID counter for framing. */
     std::atomic<uint32_t> nextId{0};
 
@@ -287,9 +290,17 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
 
 #ifdef _WIN32
     std::wstring w;
-    w.reserve(path.size());
-    for (char c : path)
-        w.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+    if (!path.empty()) {
+        const int needed = ::MultiByteToWideChar(
+            CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+        if (needed <= 0) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg, "invalid UTF-8 pipe path")};
+        }
+        w.resize(static_cast<std::size_t>(needed));
+        ::MultiByteToWideChar(
+            CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(), needed);
+    }
     HANDLE h = INVALID_HANDLE_VALUE;
     while (true) {
         if (st.stop_requested())
@@ -331,7 +342,16 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
     c.impl_->isWinPipe = true;
     return c;
 #else
+#ifdef SOCK_CLOEXEC
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
     int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd >= 0) {
+        const int fdFlags = ::fcntl(fd, F_GETFD, 0);
+        if (fdFlags >= 0)
+            (void)::fcntl(fd, F_SETFD, fdFlags | FD_CLOEXEC);
+    }
+#endif
     if (fd < 0) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "socket failed")};
@@ -429,6 +449,7 @@ IpcClient::send(const kanariv::ipc::Command& cmd, Deadline deadline, std::stop_t
 void IpcClient::close() noexcept {
     if (!impl_)
         return;
+    std::lock_guard<std::mutex> lk(impl_->handleMtx);
     const std::intptr_t handle = impl_->pipeHandle.exchange(noHandle);
     if (handle == noHandle)
         return;
@@ -442,6 +463,7 @@ void IpcClient::close() noexcept {
 void IpcClient::abort() noexcept {
     if (!impl_)
         return;
+    std::lock_guard<std::mutex> lk(impl_->handleMtx);
     const std::intptr_t handle = impl_->pipeHandle.load();
     if (handle == noHandle)
         return;
