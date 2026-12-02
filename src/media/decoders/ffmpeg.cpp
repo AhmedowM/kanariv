@@ -16,6 +16,7 @@
 #include <media/convert_loop.hpp>
 #include <media/ffmpeg_error.hpp>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -376,7 +377,7 @@ Decoder::Impl::DecodeResult Decoder::Impl::decode(std::span<float> out) {
             }
             codecEof_ = true;
             totalDecoded += serveSpill(out, totalDecoded, frames);
-            result.status = DecodeStatus::Eof;
+            result.status = (spillPos_ < spill_.size()) ? DecodeStatus::Ok : DecodeStatus::Eof;
             break;
         }
 
@@ -421,6 +422,11 @@ kanariv::utils::Expected<void> Decoder::Impl::seek(double seconds) {
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
                                                          std::string_view("no stream")));
     // Use stream time_base for seeking - dec time_base is codec, not correct for container
+    constexpr double maxSeekSec = static_cast<double>(INT64_MAX / AV_TIME_BASE);
+    if (seconds > maxSeekSec) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         std::string_view("seek target overflow")));
+    }
     int64_t seekTarget = av_rescale_q(static_cast<int64_t>(seconds * AV_TIME_BASE),
                                       AVRational{1, AV_TIME_BASE}, stream->time_base);
     // Adjust by stream start_time if present
@@ -670,7 +676,8 @@ bool Decoder::Impl::init() {
     // (M4). Because that also mutes genuine failures, every failure site below
     // records the av_strerror() text into initError_, which Decoder::init() returns
     // to the caller -- the level is never the only channel for a real error.
-    av_log_set_level(AV_LOG_QUIET);
+    static std::once_flag logOnce;
+    std::call_once(logOnce, [] { av_log_set_level(AV_LOG_QUIET); });
 
     // Open input (probes format). The probing bounds are set on the context
     // *before* the open so avformat_open_input's own format probe is bounded
@@ -769,7 +776,8 @@ bool Decoder::Impl::init() {
 
     // Estimate total frames from duration -- try all sources
     if (fmt_->duration != AV_NOPTS_VALUE && fmt_->duration > 0) {
-        totalFrames_ = static_cast<uint64_t>(fmt_->duration * sampleRate_ / AV_TIME_BASE);
+        totalFrames_ = static_cast<uint64_t>(
+            av_rescale(fmt_->duration, static_cast<int64_t>(sampleRate_), AV_TIME_BASE));
     } else if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0) {
         totalFrames_ =
             static_cast<uint64_t>(stream->duration * av_q2d(stream->time_base) * sampleRate_);
@@ -815,7 +823,9 @@ void Decoder::Impl::cleanup() {
         fmt_ = nullptr;
     }
     if (avio_) {
-        // avio_context_free also frees the buffer allocated via av_malloc
+        // avio_context_free does NOT free avio_->buffer; free it explicitly
+        // before releasing the AVIOContext itself.
+        av_freep(&avio_->buffer);
         avio_context_free(&avio_);
         avio_ = nullptr;
     }

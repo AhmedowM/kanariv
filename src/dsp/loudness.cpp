@@ -157,7 +157,7 @@ struct LoudnessMeter::Impl {
     std::size_t historyPos{0};
     double peakLinear{0.0};
 
-    void emitHop() noexcept {
+    void emitHop() {
         double* slot = hopRing.data() + static_cast<std::size_t>(ringSlot) * channels;
         for (unsigned c = 0; c < channels; ++c)
             slot[c] = hopEnergy[c];
@@ -178,7 +178,8 @@ struct LoudnessMeter::Impl {
 
     void processFrame(const float* frame) noexcept {
         for (unsigned c = 0; c < channels; ++c) {
-            const float sample = frame[c];
+            const float raw = frame[c];
+            const float sample = std::isfinite(raw) ? raw : 0.0f;
             history[c][historyPos] = sample;
 
             // All four output phases share the tap history; one backward walk
