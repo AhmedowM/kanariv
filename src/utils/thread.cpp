@@ -1,8 +1,8 @@
-﻿#include <kanariv/utils/error.hpp>
+﻿#include <cstddef>
+#include <cstring>
+#include <kanariv/utils/error.hpp>
 #include <kanariv/utils/thread.hpp>
 #include <kanariv/windows_fwd.hpp>
-#include <cstddef>
-#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -18,7 +18,7 @@ inline constexpr unsigned utf8CodePage = 65001;
 namespace kanariv::utils::detail {
 
 #ifdef _WIN32
-Expected<void> setNativeHandleName(void* nativeHandle, std::string_view name) noexcept {
+Expected<void> setNativeHandleName(void* nativeHandle, std::string_view name) {
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     if (k32) {
         using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
@@ -47,7 +47,7 @@ Expected<void> setNativeHandleName(void* nativeHandle, std::string_view name) no
     return {};
 }
 
-Expected<void> setCurrentThreadNameImpl(std::string_view name) noexcept {
+Expected<void> setCurrentThreadNameImpl(std::string_view name) {
     return setNativeHandleName(GetCurrentThread(), name);
 }
 #else
@@ -72,7 +72,7 @@ int setPthreadName(pthread_t th, std::string_view name) noexcept {
 
 namespace kanariv::utils {
 
-[[nodiscard]] Expected<void> setThreadName(std::string_view name) noexcept {
+[[nodiscard]] Expected<void> setThreadName(std::string_view name) {
     if (name.empty()) {
         return std::unexpected(Error{StatusCode::InvalidArg, std::string_view("empty name")});
     }
@@ -106,16 +106,21 @@ namespace kanariv::utils {
 #endif
 }
 
-[[nodiscard]] Expected<void> setThreadName(std::jthread& jt, std::string_view name) noexcept {
+[[nodiscard]] Expected<void> setThreadName(std::jthread& jt, std::string_view name) {
     if (!jt.joinable()) {
         return std::unexpected(Error{StatusCode::State, std::string_view("thread not joinable")});
     }
     if (name.empty()) {
         return std::unexpected(Error{StatusCode::InvalidArg, std::string_view("empty name")});
     }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__MINGW32__)
     HANDLE h = reinterpret_cast<HANDLE>(reinterpret_cast<uintptr_t>(jt.native_handle()));
     return detail::setNativeHandleName(h, name);
+#elif defined(_WIN32)
+    (void)jt;
+    return std::unexpected(
+        Error{StatusCode::Unsupported,
+              std::string_view("setThreadName with jthread not supported on MinGW winpthreads")});
 #else
     pthread_t th = jt.native_handle();
 #if defined(__APPLE__) && defined(__MACH__)
@@ -142,16 +147,21 @@ namespace kanariv::utils {
 #endif
 }
 
-[[nodiscard]] Expected<void> setThreadName(std::thread& t, std::string_view name) noexcept {
+[[nodiscard]] Expected<void> setThreadName(std::thread& t, std::string_view name) {
     if (!t.joinable()) {
         return std::unexpected(Error{StatusCode::State, std::string_view("thread not joinable")});
     }
     if (name.empty()) {
         return std::unexpected(Error{StatusCode::InvalidArg, std::string_view("empty name")});
     }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__MINGW32__)
     HANDLE h = reinterpret_cast<HANDLE>(reinterpret_cast<uintptr_t>(t.native_handle()));
     return detail::setNativeHandleName(h, name);
+#elif defined(_WIN32)
+    (void)t;
+    return std::unexpected(
+        Error{StatusCode::Unsupported,
+              std::string_view("setThreadName with thread not supported on MinGW winpthreads")});
 #else
 #if defined(__linux__) && !defined(__APPLE__)
     pthread_t th = t.native_handle();

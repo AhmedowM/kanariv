@@ -178,7 +178,7 @@ void Json::assignDouble(double v) {
     impl_->v = v;
 }
 
-bool Json::erase(std::string_view key) noexcept {
+bool Json::erase(std::string_view key) {
     if (!impl_ || !impl_->v.is_object())
         return false;
     return impl_->v.erase(std::string(key)) > 0;
@@ -221,9 +221,13 @@ kanariv::utils::Expected<Json> Json::tryParse(std::string_view text) {
 std::string Json::dump(int indent) const {
     if (!impl_)
         return "null";
-    if (indent < 0)
-        return impl_->v.dump();
-    return impl_->v.dump(indent);
+    try {
+        if (indent < 0)
+            return impl_->v.dump();
+        return impl_->v.dump(indent);
+    } catch (const nlohmann::json::exception& e) {
+        throwJson(std::string("json dump: ") + e.what());
+    }
 }
 
 bool Json::isObject() const noexcept {
@@ -251,7 +255,7 @@ bool Json::isNull() const noexcept {
     return !impl_ || impl_->v.is_null();
 }
 
-bool Json::contains(std::string_view key) const noexcept {
+bool Json::contains(std::string_view key) const {
     if (!impl_ || !impl_->v.is_object())
         return false;
     return impl_->v.contains(std::string(key));
@@ -263,12 +267,19 @@ std::size_t Json::size() const noexcept {
     return impl_->v.size();
 }
 
-JsonRef Json::operator[](std::string_view key) {
+JsonRef Json::operator[](std::string_view key) & {
     return JsonRef(this, key);
 }
 
-JsonRef Json::operator[](std::size_t index) {
+JsonRef Json::operator[](std::size_t index) & {
     return JsonRef(this, index);
+}
+
+Json Json::operator[](std::size_t index) const {
+    auto res = at(index);
+    if (!res)
+        throwJson(res.error().message);
+    return std::move(*res);
 }
 
 Json Json::operator[](std::string_view key) const {
@@ -325,16 +336,20 @@ int64_t Json::getInt64() const {
     if (!impl_)
         throwJson("json: null value");
     const auto& v = impl_->v;
-    if (v.is_number_integer())
-        return v.get<int64_t>();
     if (v.is_number_unsigned()) {
         auto u = v.get<uint64_t>();
         if (u > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
             throwJson("json: unsigned out of int64 range");
         return static_cast<int64_t>(u);
     }
-    if (v.is_number_float())
-        return static_cast<int64_t>(v.get<double>());
+    if (v.is_number_integer())
+        return v.get<int64_t>();
+    if (v.is_number_float()) {
+        const double d = v.get<double>();
+        if (!std::isfinite(d) || d < -9223372036854775808.0 || d >= 9223372036854775808.0)
+            throwJson("json: float out of int64 range");
+        return static_cast<int64_t>(d);
+    }
     throwJson("json: not a number");
 }
 
@@ -351,9 +366,9 @@ uint64_t Json::getUInt64() const {
         return static_cast<uint64_t>(s);
     }
     if (v.is_number_float()) {
-        double d = v.get<double>();
-        if (d < 0)
-            throwJson("json: negative out of uint64 range");
+        const double d = v.get<double>();
+        if (!std::isfinite(d) || d < 0.0 || d >= 18446744073709551616.0)
+            throwJson("json: float out of uint64 range");
         return static_cast<uint64_t>(d);
     }
     throwJson("json: not a number");
@@ -365,10 +380,10 @@ double Json::getDouble() const {
     const auto& v = impl_->v;
     if (v.is_number_float())
         return v.get<double>();
-    if (v.is_number_integer())
-        return static_cast<double>(v.get<int64_t>());
     if (v.is_number_unsigned())
         return static_cast<double>(v.get<uint64_t>());
+    if (v.is_number_integer())
+        return static_cast<double>(v.get<int64_t>());
     throwJson("json: not a number");
 }
 

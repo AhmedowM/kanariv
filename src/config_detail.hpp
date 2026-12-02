@@ -6,8 +6,8 @@
  * @ingroup kanariv_config
  */
 
-#include <kanariv/utils.hpp>
 #include <filesystem>
+#include <kanariv/utils.hpp>
 #include <string>
 
 namespace kanariv::config::detail {
@@ -71,5 +71,14 @@ KANARIV_API std::string endpointIdForDb(const std::filesystem::path& dbPath);
  * shared temp fallback).
  */
 kanariv::utils::Expected<std::filesystem::path> baseDirForSocket();
+
+/**
+ * @brief Write payload atomically to target via a unique sibling temp file.
+ * @param target Destination file path.
+ * @param payload UTF-8 bytes to write.
+ * @return void on success, Error on failure.
+ */
+kanariv::utils::Expected<void> writeFileAtomic(const std::filesystem::path& target,
+                                               std::string_view payload);
 
 } // namespace kanariv::config::detail

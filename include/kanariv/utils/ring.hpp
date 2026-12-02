@@ -9,11 +9,11 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
+#include <limits>
+#include <semaphore>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -81,9 +81,15 @@ class SpscRing {
      * @details `capacityFrames==0` yields an empty buffer where all ops are no-ops.
      */
     SpscRing(std::size_t capacityFrames, std::uint32_t channels = 1)
-        : cap_(capacityFrames), channels_(channels), buf_(capacityFrames * channels) {
-        if (cap_ > 0 && (cap_ & (cap_ - 1)) == 0)
-            mask_ = cap_ - 1;
+        : cap_(channels == 0 ? 0 : capacityFrames), channels_(channels == 0 ? 1 : channels) {
+        if (cap_ > (std::numeric_limits<std::size_t>::max)() / channels_) {
+            cap_ = 0;
+        }
+        if (cap_ > 0) {
+            buf_.resize(cap_ * channels_);
+            if ((cap_ & (cap_ - 1)) == 0)
+                mask_ = cap_ - 1;
+        }
     }
 
     SpscRing(const SpscRing&) = delete;
@@ -135,17 +141,18 @@ class SpscRing {
     std::size_t write(const T* data, std::size_t frames) noexcept {
         if (!data || frames == 0 || cap_ == 0)
             return 0;
-        std::size_t wr = wr_.load(std::memory_order_relaxed); // writer owns wr
-        std::size_t rd = rd_.load(std::memory_order_acquire);
-        std::size_t used = wr - rd;
+        std::uint64_t wr = wr_.load(std::memory_order_relaxed); // writer owns wr
+        std::uint64_t rd = rd_.load(std::memory_order_acquire);
+        std::uint64_t used = wr - rd;
         if (used > cap_)
             used = cap_;
-        std::size_t free = cap_ - used;
+        std::size_t free = cap_ - static_cast<std::size_t>(used);
         if (free == 0)
             return 0;
         if (frames > free)
             frames = free;
-        std::size_t wrIdx = mask_ != 0 ? (wr & mask_) : (wr % cap_);
+        std::size_t wrIdx =
+            mask_ != 0 ? static_cast<std::size_t>(wr & mask_) : static_cast<std::size_t>(wr % cap_);
         std::size_t ch = static_cast<std::size_t>(channels_);
         std::size_t first = cap_ - wrIdx;
         if (first > frames)
@@ -187,16 +194,16 @@ class SpscRing {
     std::size_t read(T* out, std::size_t frames) noexcept {
         if (!out || frames == 0 || cap_ == 0)
             return 0;
-        std::size_t rd = rd_.load(std::memory_order_relaxed); // reader owns rd
-        std::size_t wr = wr_.load(std::memory_order_acquire);
-        std::size_t avail = wr - rd;
-        if (avail > cap_)
-            avail = cap_;
+        std::uint64_t rd = rd_.load(std::memory_order_relaxed); // reader owns rd
+        std::uint64_t wr = wr_.load(std::memory_order_acquire);
+        std::uint64_t availU64 = wr - rd;
+        std::size_t avail = availU64 > cap_ ? cap_ : static_cast<std::size_t>(availU64);
         if (avail == 0)
             return 0;
         if (frames > avail)
             frames = avail;
-        std::size_t rdIdx = mask_ != 0 ? (rd & mask_) : (rd % cap_);
+        std::size_t rdIdx =
+            mask_ != 0 ? static_cast<std::size_t>(rd & mask_) : static_cast<std::size_t>(rd % cap_);
         std::size_t ch = static_cast<std::size_t>(channels_);
         std::size_t first = cap_ - rdIdx;
         if (first > frames)
@@ -206,12 +213,13 @@ class SpscRing {
             std::memcpy(out + first * ch, buf_.data(), (frames - first) * ch * sizeof(T));
         }
         rd_.store(rd + frames, std::memory_order_release);
-        // Consumer-side signal: the freed space (and the shortened tail) is
-        // what a producer parked in waitForRead() is waiting for. The audio
-        // callback only notifies; it never takes the wait mutex, so the
-        // real-time path stays lock-free.
+        // Consumer-side signal: bump wake_ and release the semaphore only if the
+        // producer has armed waiting_. No mutex is taken on the RT audio thread.
         wake_.fetch_add(1, std::memory_order_release);
-        waitCv_.notify_one();
+        if (waiting_.load(std::memory_order_relaxed) &&
+            waiting_.exchange(false, std::memory_order_acq_rel)) {
+            sem_.release();
+        }
         return frames;
     }
 
@@ -223,12 +231,12 @@ class SpscRing {
      */
     [[nodiscard]] std::size_t availableRead() const noexcept {
         // consumer view: rd relaxed (owned), wr acquire (sync with producer)
-        std::size_t rd = rd_.load(std::memory_order_relaxed);
-        std::size_t wr = wr_.load(std::memory_order_acquire);
-        std::size_t avail = wr - rd;
+        std::uint64_t rd = rd_.load(std::memory_order_relaxed);
+        std::uint64_t wr = wr_.load(std::memory_order_acquire);
+        std::uint64_t avail = wr - rd;
         if (avail > cap_)
             avail = cap_;
-        return avail;
+        return static_cast<std::size_t>(avail);
     }
 
     /**
@@ -239,12 +247,12 @@ class SpscRing {
      */
     [[nodiscard]] std::size_t availableWrite() const noexcept {
         // producer view: wr relaxed (owned), rd acquire (sync with consumer)
-        std::size_t wr = wr_.load(std::memory_order_relaxed);
-        std::size_t rd = rd_.load(std::memory_order_acquire);
-        std::size_t avail = wr - rd;
+        std::uint64_t wr = wr_.load(std::memory_order_relaxed);
+        std::uint64_t rd = rd_.load(std::memory_order_acquire);
+        std::uint64_t avail = wr - rd;
         if (avail > cap_)
             avail = cap_;
-        return cap_ - avail;
+        return cap_ - static_cast<std::size_t>(avail);
     }
 
     /**
@@ -278,10 +286,25 @@ class SpscRing {
     bool waitForRead(std::uint64_t since, std::chrono::duration<Rep, Period> maxWait) {
         if (wake_.load(std::memory_order_acquire) != since)
             return true;
-        std::unique_lock<std::mutex> lk(waitMtx_);
-        const bool changed = waitCv_.wait_for(
-            lk, maxWait, [this, since] { return wake_.load(std::memory_order_acquire) != since; });
-        return changed;
+        const auto deadline = std::chrono::steady_clock::now() + maxWait;
+        for (;;) {
+            waiting_.store(true, std::memory_order_seq_cst);
+            if (wake_.load(std::memory_order_seq_cst) != since) {
+                waiting_.store(false, std::memory_order_relaxed);
+                return true;
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+                waiting_.store(false, std::memory_order_relaxed);
+                return wake_.load(std::memory_order_acquire) != since;
+            }
+            (void)sem_.try_acquire_for(deadline - now);
+            waiting_.store(false, std::memory_order_relaxed);
+            if (wake_.load(std::memory_order_acquire) != since)
+                return true;
+            if (std::chrono::steady_clock::now() >= deadline)
+                return false;
+        }
     }
 
     /**
@@ -305,15 +328,15 @@ class SpscRing {
   private:
     std::size_t cap_{0};        ///< Capacity in frames.
     std::uint32_t channels_{1}; ///< Channels per frame.
+    std::size_t mask_{0};       ///< cap_-1 when cap_ is a power of two, else 0 (use modulo).
     std::vector<T> buf_{};      ///< Interleaved storage [cap_*channels].
-    alignas(ringCacheLine) std::atomic<std::size_t> wr_{0}; ///< Producer index (monotonic).
-    alignas(ringCacheLine) std::atomic<std::size_t> rd_{0}; ///< Consumer index (monotonic).
+    alignas(ringCacheLine) std::atomic<std::uint64_t> wr_{0}; ///< Producer index (monotonic).
+    alignas(ringCacheLine) std::atomic<std::uint64_t> rd_{0}; ///< Consumer index (monotonic).
     /** Consumer read counter for waitForRead(); never reset (monotonic). */
     alignas(ringCacheLine) std::atomic<std::uint64_t> wake_{0};
-    /// Producer-side wait pair; read() notifies without taking waitMtx_.
-    std::mutex waitMtx_;
-    std::condition_variable waitCv_;
-    std::size_t mask_{0}; ///< cap_-1 when cap_ is a power of two, else 0 (use modulo).
+    /// Producer-side wait flag & binary semaphore; read() releases only when parked.
+    alignas(ringCacheLine) std::atomic<bool> waiting_{false};
+    std::binary_semaphore sem_{0};
 };
 
 } // namespace kanariv::utils

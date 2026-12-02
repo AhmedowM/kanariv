@@ -1,10 +1,10 @@
 #include "raw.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/utils/status_format.hpp>
-#include <filesystem>
-#include <fstream>
 #include <string>
 
 #include "config_detail.hpp"
@@ -14,7 +14,7 @@ namespace kanariv::config::detail {
 using kanariv::utils::Json;
 
 kanariv::utils::Expected<std::string> configGetRaw(const std::filesystem::path& p,
-                                                  std::string_view key) {
+                                                   std::string_view key) {
     std::error_code ec;
     if (!std::filesystem::exists(p, ec)) {
         return std::unexpected{
@@ -26,18 +26,18 @@ kanariv::utils::Expected<std::string> configGetRaw(const std::filesystem::path& 
     std::string content = std::move(*fileRes);
     if (content.empty()) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                        "key not found: " + std::string(key))};
+                                                         "key not found: " + std::string(key))};
     }
     try {
         const Json j = Json::parse(content);
         if (!j.isObject()) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
-                                                            "config is not an object")};
+                                                             "config is not an object")};
         }
         std::string k(key);
         if (!j.contains(k)) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                            "key not found: " + k)};
+                                                             "key not found: " + k)};
         }
         const Json v = j[k];
         if (v.isString())
@@ -52,25 +52,30 @@ kanariv::utils::Expected<std::string> configGetRaw(const std::filesystem::path& 
 }
 
 kanariv::utils::Expected<void> configSetRaw(const std::filesystem::path& p, std::string_view key,
-                                           std::string_view value) {
+                                            std::string_view value) {
     Json j = Json::object();
     std::error_code ec;
     if (std::filesystem::exists(p, ec)) {
         auto fileRes = readFileString(p);
-        if (fileRes) {
-            std::string content = std::move(*fileRes);
-            if (!content.empty()) {
-                try {
-                    auto parsed = Json::parse(content);
-                    if (parsed.isObject())
-                        j = std::move(parsed);
-                    else
-                        j = Json::object();
-                } catch (...) {
-                    j = Json::object();
+        if (!fileRes)
+            return std::unexpected{fileRes.error()};
+        std::string content = std::move(*fileRes);
+        if (!content.empty()) {
+            try {
+                auto parsed = Json::parse(content);
+                if (!parsed.isObject()) {
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::Corrupt, "config is not an object")};
                 }
+                j = std::move(parsed);
+            } catch (const std::exception& e) {
+                return std::unexpected{
+                    kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
             }
         }
+    } else if (ec) {
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Io, ec.message())};
     }
     std::string k(key);
     Json v;
@@ -91,23 +96,15 @@ kanariv::utils::Expected<void> configSetRaw(const std::filesystem::path& p, std:
         v = std::string(value);
     j[k] = std::move(v);
     try {
-        auto parent = p.parent_path();
-        if (!parent.empty())
-            std::filesystem::create_directories(parent, ec);
-        std::ofstream out(p);
-        if (!out) {
-            return std::unexpected{
-                kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "cannot write config")};
-        }
-        out << j.dump(2);
-        return {};
+        return writeFileAtomic(p, j.dump(2));
     } catch (const std::exception& e) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
     }
 }
 
-kanariv::utils::Expected<std::vector<RawConfigValue>> configListRaw(const std::filesystem::path& p) {
+kanariv::utils::Expected<std::vector<RawConfigValue>>
+configListRaw(const std::filesystem::path& p) {
     std::error_code ec;
     if (!std::filesystem::exists(p, ec))
         return std::vector<RawConfigValue>{};
@@ -153,7 +150,7 @@ kanariv::utils::Expected<std::vector<RawConfigValue>> configListRaw(const std::f
 }
 
 kanariv::utils::Expected<void> configDeleteRaw(const std::filesystem::path& p,
-                                              std::string_view key) {
+                                               std::string_view key) {
     if (key.empty()) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "empty key")};
@@ -169,30 +166,21 @@ kanariv::utils::Expected<void> configDeleteRaw(const std::filesystem::path& p,
     std::string content = std::move(*fileRes);
     if (content.empty()) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                        "key not found: " + std::string(key))};
+                                                         "key not found: " + std::string(key))};
     }
     try {
         Json j = Json::parse(content);
         if (!j.isObject()) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
-                                                            "config is not an object")};
+                                                             "config is not an object")};
         }
         std::string k(key);
         if (!j.contains(k)) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                            "key not found: " + k)};
+                                                             "key not found: " + k)};
         }
         j.erase(k);
-        auto parent = p.parent_path();
-        if (!parent.empty())
-            std::filesystem::create_directories(parent, ec);
-        std::ofstream out(p);
-        if (!out) {
-            return std::unexpected{
-                kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "cannot write config")};
-        }
-        out << j.dump(2);
-        return {};
+        return writeFileAtomic(p, j.dump(2));
     } catch (const std::exception& e) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
