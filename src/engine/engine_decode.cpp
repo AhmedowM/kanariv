@@ -207,7 +207,6 @@ bool Engine::Impl::tryPublishCrossfade() {
 
         decoder_ = std::move(crossfadeDecoder_);
         reader_ = std::move(crossfadeReader_);
-        currentTrack_ = std::move(crossfadeTrack_);
         crossfadeTrack_ = {};
         duration_ = trackDuration;
         // Gain of the incoming track takes over on the live sink (user volume

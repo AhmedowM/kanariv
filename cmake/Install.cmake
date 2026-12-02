@@ -12,33 +12,19 @@ endif()
 set(_kanariv_static "")
 set(_kanariv_shared "")
 set(_kanariv_objects "")
-if(KANARIV_BUILD_STATIC)
-  foreach(_tgt IN LISTS KANARIV_INSTALL_LIBS)
-    get_target_property(_type ${_tgt} TYPE)
-    if(_type STREQUAL "OBJECT_LIBRARY")
-      list(APPEND _kanariv_objects ${_tgt})
-    elseif(_type STREQUAL "SHARED_LIBRARY")
-      list(APPEND _kanariv_shared ${_tgt})
-    else()
-      list(APPEND _kanariv_static ${_tgt})
-    endif()
-  endforeach()
-else()
-  foreach(_tgt IN LISTS KANARIV_INSTALL_LIBS)
-    get_target_property(_type ${_tgt} TYPE)
-    # Mirror the static branch: object libraries are an implementation detail
-    # (they have no installable artifact). Listing one in install(TARGETS)
-    # silently exports it as an empty INTERFACE IMPORTED target, so
-    # shared-only packages would advertise kanariv::<name>_objects.
-    if(_type STREQUAL "OBJECT_LIBRARY")
-      list(APPEND _kanariv_objects ${_tgt})
-    elseif(_type STREQUAL "SHARED_LIBRARY")
-      list(APPEND _kanariv_shared ${_tgt})
-    else()
-      list(APPEND _kanariv_static ${_tgt})
-    endif()
-  endforeach()
-endif()
+foreach(_tgt IN LISTS KANARIV_INSTALL_LIBS)
+  get_target_property(_type ${_tgt} TYPE)
+  # Object libraries are an implementation detail (no installable artifact).
+  # Listing one in install(TARGETS) silently exports it as an empty INTERFACE
+  # IMPORTED target, so packages would advertise kanariv::<name>_objects.
+  if(_type STREQUAL "OBJECT_LIBRARY")
+    list(APPEND _kanariv_objects ${_tgt})
+  elseif(_type STREQUAL "SHARED_LIBRARY")
+    list(APPEND _kanariv_shared ${_tgt})
+  else()
+    list(APPEND _kanariv_static ${_tgt})
+  endif()
+endforeach()
 # combined owns no component sources of its own, so it is never registered in
 # KANARIV_TARGETS; add it to the shared set explicitly. It only exists when
 # KANARIV_BUILD_COMBINED and KANARIV_BUILD_SHARED are both on.
