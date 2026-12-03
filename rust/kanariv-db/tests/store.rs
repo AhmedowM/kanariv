@@ -452,7 +452,7 @@ fn history_updates_play_count_and_stats() {
     assert_eq!(stats.total_duration_ms, 3_500);
 
     store.history_clear().unwrap();
-    assert!(store.history_list(10).unwrap().is_empty());
+    assert_eq!(store.history_list(10).unwrap(), Vec::new());
 }
 
 #[test]
@@ -537,7 +537,7 @@ fn deleting_a_track_cascades() {
     assert_eq!(store.queue_count(qid).unwrap(), 0);
     assert_eq!(store.list_bookmarks(id).unwrap().len(), 0);
     assert_eq!(store.playlist_tracks(pid).unwrap().len(), 0);
-    assert!(store.history_list(10).unwrap().is_empty());
+    assert_eq!(store.history_list(10).unwrap(), Vec::new());
 }
 
 #[test]

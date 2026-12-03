@@ -275,14 +275,14 @@ JsonRef Json::operator[](std::size_t index) & {
     return JsonRef(this, index);
 }
 
-Json Json::operator[](std::size_t index) const {
+Json Json::operator[](std::size_t index) const& {
     auto res = at(index);
     if (!res)
         throwJson(res.error().message);
     return std::move(*res);
 }
 
-Json Json::operator[](std::string_view key) const {
+Json Json::operator[](std::string_view key) const& {
     Json out;
     out.impl_->v = JsonSlots::get(resolveConstImpl(this, key, 0, false), key, 0, false);
     return out;

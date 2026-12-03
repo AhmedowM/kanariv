@@ -176,13 +176,13 @@ class KANARIV_API Json {
      * @ingroup kanariv_utils
      * @throws JsonError on missing key.
      */
-    Json operator[](std::string_view key) const;
+    Json operator[](std::string_view key) const&;
     /**
      * @brief Read access array snapshot (deep copy).
      * @ingroup kanariv_utils
      * @throws JsonError if not an array or index out of range.
      */
-    Json operator[](std::size_t index) const;
+    Json operator[](std::size_t index) const&;
     /**
      * @brief Non-throwing read access.
      * @ingroup kanariv_utils
