@@ -35,7 +35,7 @@
  *     +-----> Error <------+
  *
  * Gapless Playback:
- * - Ring buffer prerolls with cap/2 samples before open() returns
+ * - Ring buffer is prerolled to cap/2 samples by the producer thread after open()
  * - Seeking resets ring buffer and updates position atomically
  * - Producer maintains steady fill rate; audio thread consumes
  * - No allocations in hot path (producer loop or audio callback)
@@ -113,7 +113,8 @@ struct PlayerOptions {
  *                          \-> seek() (any state)
  *
  * Gapless Implementation:
- * - Preroll fills ring buffer to cap/2 before open() returns
+ * - Preroll fills ring buffer to cap/2 asynchronously on the producer thread; open() does not wait,
+ * and a decode failure moves the player to Error
  * - Seek resets ring, rebases the clock, restarts produce
  * - Position tracking uses the rebased position + elapsed time (monotonic clock)
  *
@@ -162,8 +163,8 @@ class KANARIV_API Player {
      * @return void on success, Error on failure
      *
      * Opens the file using FileReader, probes the format via Decoder::open,
-     * creates the decoder, ring buffer, and audio output. Performs preroll
-     * to fill the ring buffer to cap/2 before returning.
+     * creates the decoder, ring buffer, and audio output, then requests an
+     * asynchronous preroll (ring filled to cap/2 by the producer thread).
      *
      * Supported formats (via FFmpeg): OGG/Vorbis, FLAC, MP3, WAV, M4A/AAC, Opus, WMA
      *
@@ -209,7 +210,7 @@ class KANARIV_API Player {
      *
      * Transitions state: Stopped -> Playing or Paused -> Playing.
      * Starts the audio device and signals the producer thread to begin filling
-     * the ring buffer. Preroll was already performed during open().
+     * the ring buffer. Preroll was already requested during open().
      * If playback previously ended at end of stream (or was stopped), it
      * rewinds to the start.
      *

@@ -680,8 +680,7 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
             // setVolume() cannot discard it. Gains come from the explicit
             // analysis pass.
             pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
-            if (auto pr = pipeline_->preroll(); !pr && cfg_.logger)
-                cfg_.logger->warn("preroll failed file={} err={}", path, pr.error());
+            pipeline_->requestPreroll();
         } else {
             lastErr_ = oRes.error().message;
             if (!cfg_.allowSimulatedPlayback) {

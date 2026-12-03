@@ -233,13 +233,9 @@ Player::ExpectedVoid Player::Impl::openReader(std::unique_ptr<media::Reader> rea
         return opened;
     }
 
-    // Preroll: the ring is half full before open returns, and a decode failure
-    // here surfaces as an open error (state stays Error until the next open).
-    if (auto prerolled = pipeline_->preroll(); !prerolled) {
-        if (logger_)
-            logger_->warn("player open failed err={}", prerolled.error().message);
-        return prerolled;
-    }
+    // Preroll runs on the producer thread: open returns without waiting for the
+    // first decode, and a decode failure there moves the player to Error.
+    pipeline_->requestPreroll();
     return {};
 }
 

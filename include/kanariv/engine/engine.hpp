@@ -183,7 +183,7 @@ class KANARIV_API Engine final {
      * - Stopped -> Playing: queueNextLocked under queueMutex_ (bounded
      *   500 ms wait), then doPlayTrack.
      * @par Blocking
-     * Gapless playback prerolls the next track before returning and pushes a
+     * Gapless playback requests the next track's preroll before returning and pushes a
      * `TrackStarted` event when playback begins.
      * @par Thread safety
      * Thread-safe; Stopped path waits boundedly on queueMutex_, decoder
