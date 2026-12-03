@@ -35,6 +35,7 @@ kanariv::utils::Expected<void> exportJson(Database& db, const std::filesystem::p
     if (!tracks)
         return std::unexpected{tracks.error()};
     Json root;
+    root["schema"] = 1;
     root["tracks"] = Json::array();
     for (auto& t : *tracks) {
         root["tracks"].push_back(kanariv::utils::trackToJson(t));
@@ -65,6 +66,13 @@ kanariv::utils::Expected<void> importJson(Database& db, const std::filesystem::p
     } catch (const std::exception& e) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
+    }
+    if (auto sv = root.at("schema"); sv) {
+        auto ver = sv->get<int64_t>();
+        if (!ver || *ver != 1) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
+                                                             "unsupported export schema version")};
+        }
     }
     if (!root.contains("tracks"))
         return std::unexpected{

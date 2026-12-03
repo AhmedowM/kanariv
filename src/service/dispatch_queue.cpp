@@ -18,6 +18,7 @@
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
@@ -63,7 +64,7 @@ ensureLibraryTrack(kanariv::contracts::ITrackStore& tracks, const std::filesyste
         t.size = static_cast<int64_t>(sz);
     auto ftime = std::filesystem::last_write_time(p, ec2);
     if (!ec2)
-        t.mtime = static_cast<int64_t>(ftime.time_since_epoch().count());
+        t.mtime = kanariv::utils::fileTimeToUnixSeconds(ftime);
     if (auto meta = kanariv::media::extractMetadata(t.path); meta) {
         t.title = std::move(meta->title);
         t.artist = std::move(meta->artist);

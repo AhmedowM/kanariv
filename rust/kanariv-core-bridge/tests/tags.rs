@@ -105,8 +105,8 @@ fn a_written_file_measures_back_the_row_the_service_would_have_persisted() {
     assert_eq!(first.sample_rate, 8000);
     assert_eq!(first.channels, 1);
     assert_eq!(first.bitrate, 128_000);
-    // Linux libstdc++ file_time_type uses a 2174-01-01 epoch, so current files have negative mtime.
-    assert_ne!(first.mtime, 0);
+    // mtime is portable Unix epoch seconds.
+    assert!(first.mtime > 0);
 
     // Writing the same fields again changes nothing, so the probe agrees with itself.
     write_tags(&wav, "Rewritten");

@@ -56,23 +56,6 @@ struct Library {
 };
 
 /**
- * @brief Aggregate database statistics.
- * @ingroup kanariv_types
- * @details Returned by `Database::getStats()`. Counts exclude soft-deleted tracks.
- * All counters describe the snapshot at one database read; they are not
- * updated live if the database changes after construction.
- */
-struct PlaybackStats {
-    int64_t num_tracks{};        ///< Number of live tracks.
-    int64_t num_playlists{};     ///< Number of playlists.
-    int64_t num_queue_items{};   ///< Number of queue items.
-    int64_t num_history{};       ///< Number of history entries.
-    int64_t num_bookmarks{};     ///< Number of bookmarks.
-    int64_t num_libraries{};     ///< Number of libraries.
-    int64_t total_duration_ms{}; ///< Sum of track durations in milliseconds.
-};
-
-/**
  * @brief Filter for listing tracks.
  * @ingroup kanariv_types
  * @details All fields are optional filters combined with AND. `search`

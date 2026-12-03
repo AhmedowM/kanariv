@@ -25,8 +25,8 @@ mod store;
 pub use error::{DbError, Result};
 pub use maintenance::{classify_path, MaintenanceReport, PathState};
 pub use model::{
-    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
-    QueueItem, ScanTotals, SourceKind, SourceRef, TopRow, TrackRow,
+    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, Playlist, Queue, QueueItem, ScanTotals,
+    SourceKind, SourceRef, TopRow, TrackRow,
 };
 pub use schema::SCHEMA;
 pub use state_store::{

@@ -9,19 +9,18 @@
  * report `Unsupported`.
  */
 
-#include "kanariv-core-bridge/src/bridge.rs.h"
-
-#include <kanariv/contracts/storage.hpp>
-#include <kanariv/utils/error.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <kanariv/contracts/storage.hpp>
+#include <kanariv/utils/error.hpp>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "kanariv-core-bridge/src/bridge.rs.h"
 
 namespace kanariv::core {
 namespace detail {
@@ -33,16 +32,16 @@ namespace detail {
 }
 
 [[nodiscard]] inline kanariv::utils::Expected<void> unimplemented(const char* name) {
-    return std::unexpected{kanariv::utils::makeError(
-        kanariv::utils::StatusCode::Unsupported,
-        std::string("rust storage adapter does not implement ") + name)};
+    return std::unexpected{
+        kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                  std::string("rust storage adapter does not implement ") + name)};
 }
 
 template <typename T>
 [[nodiscard]] kanariv::utils::Expected<T> unimplemented_val(const char* name) {
-    return std::unexpected{kanariv::utils::makeError(
-        kanariv::utils::StatusCode::Unsupported,
-        std::string("rust storage adapter does not implement ") + name)};
+    return std::unexpected{
+        kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                  std::string("rust storage adapter does not implement ") + name)};
 }
 
 [[nodiscard]] inline std::string to_std(const rust::String& s) {
@@ -50,8 +49,8 @@ template <typename T>
 }
 
 [[nodiscard]] inline rust::Slice<const std::uint8_t> to_rust_bytes(std::string_view sv) {
-    return rust::Slice<const std::uint8_t>(
-        reinterpret_cast<const std::uint8_t*>(sv.data()), sv.size());
+    return rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(sv.data()),
+                                           sv.size());
 }
 
 [[nodiscard]] inline kanariv::types::TrackRow convert_track(const DbTrack& t) {
@@ -104,10 +103,12 @@ template <typename T>
 }
 
 class RustTrackStore final : public kanariv::contracts::ITrackStore {
-public:
+  public:
     explicit RustTrackStore(const RustStorage& rs) : rs_(rs) {}
 
-    bool isOpen() const noexcept override { return true; }
+    bool isOpen() const noexcept override {
+        return true;
+    }
 
     kanariv::utils::Expected<kanariv::types::TrackRow> getTrack(int64_t id) override {
         const auto res = rs_.get_track(id);
@@ -116,8 +117,7 @@ public:
         return convert_track(res.track);
     }
 
-    kanariv::utils::Expected<kanariv::types::TrackRow>
-    findByPath(std::string_view path) override {
+    kanariv::utils::Expected<kanariv::types::TrackRow> findByPath(std::string_view path) override {
         const auto res = rs_.find_by_path(to_rust_bytes(path));
         if (res.code != 0)
             return std::unexpected{make_bridge_error(res.code, res.message)};
@@ -157,8 +157,8 @@ public:
     kanariv::utils::Expected<void> bookmarkRemove(int64_t) override {
         return unimplemented("bookmarkRemove");
     }
-    kanariv::utils::Expected<void>
-    lyricsSet(int64_t, std::string_view, bool, std::string_view) override {
+    kanariv::utils::Expected<void> lyricsSet(int64_t, std::string_view, bool,
+                                             std::string_view) override {
         return unimplemented("lyricsSet");
     }
     kanariv::utils::Expected<kanariv::types::Lyrics> lyricsGet(int64_t) override {
@@ -168,15 +168,17 @@ public:
         return unimplemented("lyricsRemove");
     }
 
-private:
+  private:
     const RustStorage& rs_;
 };
 
 class RustQueueStore final : public kanariv::contracts::IQueueStore {
-public:
+  public:
     explicit RustQueueStore(const RustStorage& rs) : rs_(rs) {}
 
-    bool isOpen() const noexcept override { return true; }
+    bool isOpen() const noexcept override {
+        return true;
+    }
 
     kanariv::utils::Expected<kanariv::types::Queue> getQueue(int64_t qid) override {
         const auto res = rs_.get_queue(qid);
@@ -210,8 +212,8 @@ public:
         return res.value;
     }
 
-    kanariv::utils::Expected<std::optional<std::size_t>>
-    queueIndexOf(int64_t qid, int64_t trackId) override {
+    kanariv::utils::Expected<std::optional<std::size_t>> queueIndexOf(int64_t qid,
+                                                                      int64_t trackId) override {
         const auto res = rs_.queue_index_of(qid, trackId);
         if (res.code != 0)
             return std::unexpected{make_bridge_error(res.code, res.message)};
@@ -248,8 +250,7 @@ public:
     kanariv::utils::Expected<void> setQueueRepeat(int64_t, kanariv::types::RepeatMode) override {
         return unimplemented("setQueueRepeat");
     }
-    kanariv::utils::Expected<void> queueEnqueueBatch(int64_t,
-                                                     std::span<const int64_t>) override {
+    kanariv::utils::Expected<void> queueEnqueueBatch(int64_t, std::span<const int64_t>) override {
         return unimplemented("queueEnqueueBatch");
     }
     kanariv::utils::Expected<void> queueEnqueue(int64_t, int64_t, int64_t) override {
@@ -265,15 +266,17 @@ public:
         return unimplemented("queueClear");
     }
 
-private:
+  private:
     const RustStorage& rs_;
 };
 
 class RustHistoryStore final : public kanariv::contracts::IHistoryStore {
-public:
+  public:
     explicit RustHistoryStore(const RustStorage& rs) : rs_(rs) {}
 
-    bool isOpen() const noexcept override { return true; }
+    bool isOpen() const noexcept override {
+        return true;
+    }
 
     kanariv::utils::Expected<void> markPlayed(int64_t track_id, int64_t started_at, int64_t,
                                               int64_t position_ms, double completion_pct,
@@ -317,29 +320,16 @@ public:
         return {};
     }
 
-private:
+  private:
     const RustStorage& rs_;
 };
 
 class RustLibraryStore final : public kanariv::contracts::ILibraryStore {
-public:
+  public:
     explicit RustLibraryStore(const RustStorage& rs) : rs_(rs) {}
 
-    bool isOpen() const noexcept override { return true; }
-
-    kanariv::utils::Expected<kanariv::types::PlaybackStats> getStats() override {
-        const auto res = rs_.get_stats();
-        if (res.code != 0)
-            return std::unexpected{make_bridge_error(res.code, res.message)};
-        kanariv::types::PlaybackStats stats;
-        stats.num_tracks = res.num_tracks;
-        stats.num_playlists = res.num_playlists;
-        stats.num_queue_items = res.num_queue_items;
-        stats.num_history = res.num_history;
-        stats.num_bookmarks = res.num_bookmarks;
-        stats.num_libraries = res.num_libraries;
-        stats.total_duration_ms = res.total_duration_ms;
-        return stats;
+    bool isOpen() const noexcept override {
+        return true;
     }
 
     kanariv::utils::Expected<std::vector<kanariv::types::Library>> listLibraries() override {
@@ -355,16 +345,27 @@ public:
         return unimplemented("libraryDelete");
     }
     kanariv::utils::Expected<kanariv::types::LibraryStats>
-    libraryStats(std::optional<int>, std::optional<int>, std::optional<int>,
-                 std::optional<int>) override {
-        return unimplemented_val<kanariv::types::LibraryStats>("libraryStats");
+    libraryStats(std::optional<int> topTracks, std::optional<int> topAlbums,
+                 std::optional<int> topGenres, std::optional<int> topArtists) override {
+        if (topTracks || topAlbums || topGenres || topArtists)
+            return unimplemented_val<kanariv::types::LibraryStats>("libraryStats(topN)");
+        const auto res = rs_.library_stats();
+        if (res.code != 0)
+            return std::unexpected{make_bridge_error(res.code, res.message)};
+        kanariv::types::LibraryStats stats;
+        stats.tracks = static_cast<std::size_t>(res.tracks);
+        stats.queues = static_cast<std::size_t>(res.queues);
+        stats.playlists = static_cast<std::size_t>(res.playlists);
+        stats.total_duration_ms = res.total_duration_ms;
+        stats.total_play_time_ms = res.total_play_time_ms;
+        return stats;
     }
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
     listTracks(std::optional<kanariv::types::TrackQuery>) override {
         return unimplemented_val<std::vector<kanariv::types::TrackRow>>("listTracks");
     }
-    kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
-    searchTracks(std::string_view, int) override {
+    kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>> searchTracks(std::string_view,
+                                                                                 int) override {
         return unimplemented_val<std::vector<kanariv::types::TrackRow>>("searchTracks");
     }
     kanariv::utils::Expected<kanariv::types::LibraryMaintenanceReport>
@@ -383,13 +384,15 @@ public:
         return unimplemented("importJson");
     }
 
-private:
+  private:
     const RustStorage& rs_;
 };
 
 class RustPlaylistStore final : public kanariv::contracts::IPlaylistStore {
-public:
-    bool isOpen() const noexcept override { return true; }
+  public:
+    bool isOpen() const noexcept override {
+        return true;
+    }
 
     kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> listPlaylists() override {
         return unimplemented_val<std::vector<kanariv::types::Playlist>>("listPlaylists");
@@ -417,8 +420,8 @@ public:
     kanariv::utils::Expected<void> renamePlaylist(int64_t, std::string_view) override {
         return unimplemented("renamePlaylist");
     }
-    kanariv::utils::Expected<int64_t>
-    createPlaylistFromTracks(std::string_view, std::span<const int64_t>) override {
+    kanariv::utils::Expected<int64_t> createPlaylistFromTracks(std::string_view,
+                                                               std::span<const int64_t>) override {
         return unimplemented_val<int64_t>("createPlaylistFromTracks");
     }
     kanariv::utils::Expected<void> deletePlaylist(int64_t) override {
@@ -427,10 +430,12 @@ public:
 };
 
 class RustStateStore final : public kanariv::contracts::IPlaybackStateStore {
-public:
+  public:
     explicit RustStateStore(const RustStorage& rs) : rs_(rs) {}
 
-    bool isOpen() const noexcept override { return true; }
+    bool isOpen() const noexcept override {
+        return true;
+    }
 
     kanariv::utils::Expected<kanariv::types::EngineState> load() override {
         const auto res = rs_.load_state();
@@ -472,7 +477,7 @@ public:
         return {};
     }
 
-private:
+  private:
     const RustStorage& rs_;
 };
 

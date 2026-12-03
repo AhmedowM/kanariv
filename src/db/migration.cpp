@@ -359,7 +359,7 @@ kanariv::utils::Expected<void> configureConnection(sqlite3* db) {
 }
 
 std::span<const MigrationStep> schemaMigrations() noexcept {
-    static constexpr std::array<MigrationStep, 10> steps{{
+    static constexpr std::array<MigrationStep, 11> steps{{
         MigrationStep{1, "base schema", baseSchema, nullptr},
         MigrationStep{2, "queue position uniqueness", queuePositionUniqueness, nullptr},
         MigrationStep{3, "track source identity", {}, &migrateSourceIdentity},
@@ -383,6 +383,14 @@ std::span<const MigrationStep> schemaMigrations() noexcept {
         MigrationStep{9, "drop legacy engine state table", "DROP TABLE IF EXISTS engine_state;",
                       nullptr},
         MigrationStep{10, "timestamps as unix milliseconds", {}, &migrateTimestampsToMillis},
+        MigrationStep{
+            11, "missing query indexes",
+            "CREATE INDEX IF NOT EXISTS idx_bookmarks_track ON bookmarks(track_id);"
+            "CREATE INDEX IF NOT EXISTS idx_lyrics_track ON lyrics(track_id);"
+            "CREATE INDEX IF NOT EXISTS idx_queue_qid_track ON queue(queue_id, track_id);"
+            "CREATE INDEX IF NOT EXISTS idx_playlist_items_track ON playlist_items(track_id);"
+            "CREATE INDEX IF NOT EXISTS idx_tracks_play_count ON tracks(play_count);",
+            nullptr},
     }};
     return steps;
 }

@@ -66,12 +66,6 @@ class ILibraryStore : public IStore {
     virtual kanariv::utils::Expected<void> libraryDelete(int64_t id) = 0;
 
     /**
-     * @brief Returns aggregate database statistics.
-     * @return Statistics snapshot, or a backend error.
-     */
-    virtual kanariv::utils::Expected<kanariv::types::PlaybackStats> getStats() = 0;
-
-    /**
      * @brief Returns library totals and optional top-N listening reports.
      * @param topTracks Number of top tracks by total plays; omitted or
      * non-positive = totals only.

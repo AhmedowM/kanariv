@@ -18,6 +18,7 @@
 #include <kanariv/media/loudness.hpp>    // analyzeLoudness: ReplayGain 2.0 decode pass
 #include <kanariv/media/reader.hpp>      // MemoryReader: in-memory source resolver
 #include <kanariv/player/output.hpp>
+#include <kanariv/utils/math.hpp>
 #include <kanariv/utils/ring.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/utils/thread.hpp>
@@ -583,7 +584,7 @@ Reregistered CoreHost::probe_row(RowMeasure measure) const {
         out.size = static_cast<std::int64_t>(sz);
     }
     if (const auto mt = std::filesystem::last_write_time(path, ec); !ec) {
-        out.mtime = static_cast<std::int64_t>(mt.time_since_epoch().count());
+        out.mtime = kanariv::utils::fileTimeToUnixSeconds(mt);
     }
     // `extractMetadata` takes the path as text, which is the shape the row carries it in
     // (`types::TrackRow::path` is a UTF-8 `std::string`); only the fingerprint and the stat

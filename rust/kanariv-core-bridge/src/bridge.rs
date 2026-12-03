@@ -215,16 +215,14 @@ pub(crate) mod ffi {
         entries: Vec<DbHistoryEntry>,
     }
 
-    struct DbPlaybackStatsResult {
+    struct DbLibraryStatsResult {
         code: i32,
         message: String,
-        num_tracks: i64,
-        num_playlists: i64,
-        num_queue_items: i64,
-        num_history: i64,
-        num_bookmarks: i64,
-        num_libraries: i64,
+        tracks: u64,
+        queues: u64,
+        playlists: u64,
         total_duration_ms: i64,
+        total_play_time_ms: i64,
     }
 
     struct DbEngineState {
@@ -268,7 +266,7 @@ pub(crate) mod ffi {
         ) -> Outcome;
         fn list_history(self: &RustStorage, limit: i32) -> DbHistoryListResult;
         fn clear_history(self: &RustStorage) -> Outcome;
-        fn get_stats(self: &RustStorage) -> DbPlaybackStatsResult;
+        fn library_stats(self: &RustStorage) -> DbLibraryStatsResult;
         fn load_state(self: &RustStorage) -> DbEngineStateResult;
         fn save_state(self: &RustStorage, state: &DbEngineState) -> Outcome;
     }

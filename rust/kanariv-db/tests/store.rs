@@ -447,13 +447,12 @@ fn history_updates_play_count_and_stats() {
     assert_eq!(history[0].started_at, 300, "newest first");
     assert_eq!(history[0].title, "A");
 
-    let stats = store.stats().unwrap();
-    assert_eq!(stats.num_tracks, 1);
-    assert_eq!(stats.num_history, 2);
+    let stats = store.library_stats(None, None, None, None).unwrap();
+    assert_eq!(stats.tracks, 1);
     assert_eq!(stats.total_duration_ms, 3_500);
 
     store.history_clear().unwrap();
-    assert_eq!(store.stats().unwrap().num_history, 0);
+    assert!(store.history_list(10).unwrap().is_empty());
 }
 
 #[test]
@@ -538,7 +537,7 @@ fn deleting_a_track_cascades() {
     assert_eq!(store.queue_count(qid).unwrap(), 0);
     assert_eq!(store.list_bookmarks(id).unwrap().len(), 0);
     assert_eq!(store.playlist_tracks(pid).unwrap().len(), 0);
-    assert_eq!(store.stats().unwrap().num_history, 0);
+    assert!(store.history_list(10).unwrap().is_empty());
 }
 
 #[test]

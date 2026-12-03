@@ -247,36 +247,6 @@ kanariv::utils::Expected<void> Database::libraryDelete(int64_t id) {
     return {};
 }
 
-kanariv::utils::Expected<kanariv::types::PlaybackStats> Database::getStats() {
-    std::unique_lock lk{impl_->dbMutex_};
-    if (!impl_->db_)
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
-    kanariv::types::PlaybackStats s;
-    auto one = [&](std::string_view sql, int64_t& out) {
-        auto sRes = impl_->getCachedForUse(sql);
-        if (!sRes)
-            return;
-        SqliteStatement& st = *(*sRes);
-        if (st.step())
-            out = st.columnInt(0);
-        st.reset();
-    };
-    one("SELECT COUNT(*) FROM tracks", s.num_tracks);
-    one("SELECT COUNT(*) FROM playlists", s.num_playlists);
-    one("SELECT COUNT(*) FROM queue", s.num_queue_items);
-    one("SELECT COUNT(*) FROM history", s.num_history);
-    one("SELECT COUNT(*) FROM bookmarks", s.num_bookmarks);
-    one("SELECT COUNT(*) FROM libraries", s.num_libraries);
-    if (auto sRes = impl_->getCachedForUse("SELECT COALESCE(SUM(duration),0) FROM tracks"); sRes) {
-        SqliteStatement& st = *(*sRes);
-        if (st.step())
-            s.total_duration_ms = static_cast<int64_t>((st.columnDouble(0) * 1000));
-        st.reset();
-    }
-    return s;
-}
-
 kanariv::utils::Expected<kanariv::types::LibraryStats>
 Database::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbums,
                        std::optional<int> topGenres, std::optional<int> topArtists) {

@@ -290,7 +290,7 @@ struct Engine::Impl {
     ExpectedVoid setRepeat(kanariv::types::RepeatMode m);
 
     // library / history
-    kanariv::utils::Expected<kanariv::types::PlaybackStats> stats();
+    kanariv::utils::Expected<kanariv::types::LibraryStats> stats();
     kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>> listHistory(int limit);
     kanariv::utils::Expected<void> clearHistory();
 

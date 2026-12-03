@@ -244,32 +244,28 @@ impl RustStorage {
         }
     }
 
-    pub(crate) fn get_stats(&self) -> ffi::DbPlaybackStatsResult {
+    pub(crate) fn library_stats(&self) -> ffi::DbLibraryStatsResult {
         let store = self.lock_store();
-        match store.stats() {
-            Ok(s) => ffi::DbPlaybackStatsResult {
+        match store.library_stats(None, None, None, None) {
+            Ok(s) => ffi::DbLibraryStatsResult {
                 code: 0,
                 message: String::new(),
-                num_tracks: s.num_tracks,
-                num_playlists: s.num_playlists,
-                num_queue_items: s.num_queue_items,
-                num_history: s.num_history,
-                num_bookmarks: s.num_bookmarks,
-                num_libraries: s.num_libraries,
+                tracks: s.tracks,
+                queues: s.queues,
+                playlists: s.playlists,
                 total_duration_ms: s.total_duration_ms,
+                total_play_time_ms: s.total_play_time_ms,
             },
             Err(err) => {
                 let (code, message) = map_db_error(err);
-                ffi::DbPlaybackStatsResult {
+                ffi::DbLibraryStatsResult {
                     code,
                     message,
-                    num_tracks: 0,
-                    num_playlists: 0,
-                    num_queue_items: 0,
-                    num_history: 0,
-                    num_bookmarks: 0,
-                    num_libraries: 0,
+                    tracks: 0,
+                    queues: 0,
+                    playlists: 0,
                     total_duration_ms: 0,
+                    total_play_time_ms: 0,
                 }
             }
         }

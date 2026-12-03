@@ -19,8 +19,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::{DbError, Result};
 use crate::model::{
-    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, PlaybackStats, Playlist, Queue,
-    QueueItem, ScanTotals, SourceRef, TopRow, TrackRow,
+    Bookmark, HistoryEntry, Library, LibraryReport, Lyrics, Playlist, Queue, QueueItem, ScanTotals,
+    SourceRef, TopRow, TrackRow,
 };
 use crate::schema::{INSERT_TRACK, SCHEMA, UPDATE_TRACK};
 
@@ -185,7 +185,7 @@ const CONNECTION_PRAGMAS: &str = "PRAGMA synchronous=NORMAL;\
     PRAGMA cache_size=-8000;\
     PRAGMA busy_timeout=5000;\
     PRAGMA foreign_keys=ON;";
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 /// SQLite store.
 pub struct Store {
@@ -221,7 +221,7 @@ impl Store {
                 SCHEMA
             };
             conn.execute_batch(ddl)?;
-            conn.execute_batch("PRAGMA user_version=10;")?;
+            conn.execute_batch("PRAGMA user_version=11;")?;
         }
         Ok(Self { conn })
     }
@@ -1278,31 +1278,6 @@ impl Store {
 
     // ----------------------------------------------------------------- stats
 
-    /// Returns aggregate database statistics in a single query.
-    pub fn stats(&self) -> Result<PlaybackStats> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT \
-                (SELECT COUNT(*) FROM tracks), \
-                (SELECT COUNT(*) FROM playlists), \
-                (SELECT COUNT(*) FROM queue), \
-                (SELECT COUNT(*) FROM history), \
-                (SELECT COUNT(*) FROM bookmarks), \
-                (SELECT COUNT(*) FROM libraries), \
-                (SELECT COALESCE(SUM(duration), 0) FROM tracks)",
-        )?;
-        Ok(stmt.query_row([], |row| {
-            let seconds: f64 = row.get(6)?;
-            Ok(PlaybackStats {
-                num_tracks: row.get(0)?,
-                num_playlists: row.get(1)?,
-                num_queue_items: row.get(2)?,
-                num_history: row.get(3)?,
-                num_bookmarks: row.get(4)?,
-                num_libraries: row.get(5)?,
-                total_duration_ms: (seconds * 1000.0) as i64,
-            })
-        })?)
-    }
     /// `Database::libraryStats`: the five counts plus the top-N groups that were
     /// asked for. A group is engaged only when requested, and `top_tracks` is
     /// engaged even for a zero request, exactly as the C++ branches differ.

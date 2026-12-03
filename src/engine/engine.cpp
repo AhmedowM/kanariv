@@ -90,7 +90,7 @@ kanariv::types::RepeatMode Engine::repeat() const noexcept {
     return impl_->repeat();
 }
 
-kanariv::utils::Expected<kanariv::types::PlaybackStats> Engine::stats() {
+kanariv::utils::Expected<kanariv::types::LibraryStats> Engine::stats() {
     return impl_->stats();
 }
 

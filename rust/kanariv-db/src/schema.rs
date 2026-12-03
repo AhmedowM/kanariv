@@ -1,5 +1,5 @@
 //! SQLite schema, kept byte-identical to the C++ migration ladder's final
-//! state (`src/db/migration.cpp`, `user_version` 10).
+//! state (`src/db/migration.cpp`, `user_version` 11).
 //!
 //! `tests/schema_parity.rs` extracts the C++ `baseSchema` constant and compares
 //! it with [`SCHEMA`], so drift on either side fails the Rust test suite.
@@ -61,6 +61,7 @@ pub const SCHEMA: &str = concat!(
     "CREATE INDEX IF NOT EXISTS idx_tracks_path ON tracks(path);",
     "CREATE INDEX IF NOT EXISTS idx_tracks_artist_album ON tracks(artist, album);",
     "CREATE INDEX IF NOT EXISTS idx_tracks_library ON tracks(library_id);",
+    "CREATE INDEX IF NOT EXISTS idx_tracks_play_count ON tracks(play_count);",
     "CREATE TABLE IF NOT EXISTS playlists (",
     "id INTEGER PRIMARY KEY,",
     "name TEXT NOT NULL,",
@@ -78,6 +79,7 @@ pub const SCHEMA: &str = concat!(
     "PRIMARY KEY (playlist_id, track_id)",
     ");",
     "CREATE INDEX IF NOT EXISTS idx_playlist_items_pos ON playlist_items(playlist_id, position);",
+    "CREATE INDEX IF NOT EXISTS idx_playlist_items_track ON playlist_items(track_id);",
     "CREATE TABLE IF NOT EXISTS queue (",
     "id INTEGER PRIMARY KEY,",
     "queue_id INTEGER NOT NULL DEFAULT 1,",
@@ -86,6 +88,7 @@ pub const SCHEMA: &str = concat!(
     "added INTEGER NOT NULL DEFAULT 0,",
     "UNIQUE(queue_id, position)",
     ");",
+    "CREATE INDEX IF NOT EXISTS idx_queue_qid_track ON queue(queue_id, track_id);",
     "INSERT OR IGNORE INTO libraries (id, path, name) VALUES (1, '', 'default');",
     "CREATE TABLE IF NOT EXISTS queues (",
     "id INTEGER PRIMARY KEY,",
@@ -113,6 +116,7 @@ pub const SCHEMA: &str = concat!(
     "note TEXT,",
     "created INTEGER NOT NULL DEFAULT 0",
     ");",
+    "CREATE INDEX IF NOT EXISTS idx_bookmarks_track ON bookmarks(track_id);",
     "CREATE TABLE IF NOT EXISTS lyrics (",
     "id INTEGER PRIMARY KEY,",
     "track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,",
@@ -121,6 +125,7 @@ pub const SCHEMA: &str = concat!(
     "source TEXT,",
     "fetched_at INTEGER NOT NULL DEFAULT 0",
     ");",
+    "CREATE INDEX IF NOT EXISTS idx_lyrics_track ON lyrics(track_id);",
     "CREATE TABLE IF NOT EXISTS eq_presets (",
     "id INTEGER PRIMARY KEY,",
     "name TEXT NOT NULL UNIQUE,",
