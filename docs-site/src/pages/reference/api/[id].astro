@@ -2,9 +2,6 @@
 import Layout from '../../../layouts/Layout.astro';
 import model from '../../../data/doxygen-api.json';
 
-const aliases = model.aliases || [];
-const compounds = model.compounds || [];
-
 export function getStaticPaths() {
   return [
     ...(model.aliases || []).map((alias) => ({
@@ -29,8 +26,6 @@ const { alias, compound, members = [] } = Astro.props;
 const pageTitle = compound ? `${compound.name} API` : `${alias?.name || 'API'} Reference`;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-// Build TOC headings from the API structure so API pages get the same
-// left-aligned TOC and centered content as handwritten pages.
 const headings: Array<{ depth: number; slug: string; text: string }> = [];
 if (compound) {
   headings.push({ depth: 1, slug: compound.id, text: compound.name });
@@ -38,7 +33,7 @@ if (compound) {
   if (compound.bases.length > 0) headings.push({ depth: 2, slug: `${compound.id}-inheritance`, text: 'Inheritance' });
   headings.push({ depth: 2, slug: `${compound.id}-members`, text: 'Members' });
   for (const member of compound.members) {
-    headings.push({ depth: 3, slug: member.id, text: member.definition || member.name });
+    headings.push({ depth: 3, slug: member.id, text: member.name || member.definition });
   }
 }
 ---
@@ -48,14 +43,23 @@ if (compound) {
     <a class="back-link" href={`${BASE}/reference/api/`}>← API reference</a>
     {compound ? (
       <>
-        <p class="eyebrow">{compound.kind} · XML reference</p>
-        <h1>{compound.name}</h1>
+        <h1 id={compound.id}>{compound.name}</h1>
         {compound.brief && <p class="summary">{compound.brief}</p>}
         {compound.descriptionParagraphs?.map((paragraph) => <p>{paragraph}</p>)}
         {compound.location && <p class="location"><code>{compound.location.file}:{compound.location.line}</code></p>}
-        {compound.includes.length > 0 && <><h2>Includes</h2><ul class="chips">{compound.includes.map((include) => <li><code>{include}</code></li>)}</ul></>}
-        {compound.bases.length > 0 && <><h2>Inheritance</h2><ul>{compound.bases.map((base) => <li><code>{base.name}</code></li>)}</ul></>}
-        <h2>Members</h2>
+        {compound.includes.length > 0 && (
+          <>
+            <h2 id={`${compound.id}-includes`}>Includes</h2>
+            <ul class="chips">{compound.includes.map((include) => <li><code>{include}</code></li>)}</ul>
+          </>
+        )}
+        {compound.bases.length > 0 && (
+          <>
+            <h2 id={`${compound.id}-inheritance`}>Inheritance</h2>
+            <ul>{compound.bases.map((base) => <li><code>{base.name}</code></li>)}</ul>
+          </>
+        )}
+        <h2 id={`${compound.id}-members`}>Members</h2>
         {compound.members.length > 0 ? <div class="members">
           {compound.members.map((member) => (
             <section class="member" id={member.id}>
@@ -64,47 +68,57 @@ if (compound) {
               {member.descriptionParagraphs?.map((paragraph) => <p>{paragraph}</p>)}
               {member.parameters.length > 0 && <><h4>Parameters</h4><dl>{member.parameters.map((parameter) => <><dt><code>{parameter.name}</code>{parameter.type && `: ${parameter.type}`}</dt>{parameter.description && <dd>{parameter.description}</dd>}</>)}</dl></>}
               {member.returnDescription && <p><strong>Returns:</strong> {member.returnDescription}</p>}
-              {member.sections?.filter((section) => section.kind === 'retval').length > 0 && <><h4>Errors and special results</h4><dl>{member.sections.filter((section) => section.kind === 'retval').map((section) => <><dt><code>{section.name || 'Result'}</code></dt><dd>{section.text}</dd></>)}</dl></>}
+              {member.sections?.filter((section) => section.kind === 'retval').length > 0 && <><h4>Errors and special results</h4><dl>{member.sections.filter((section) => section.kind === 'retval').map((section) => <><dt><code>{section.name || 'Result'}</code></dt><dd>{section.text}</dd>}</>)}</dl></>}
               {member.sections?.filter((section) => section.kind === 'par' || section.kind === 'see').map((section) => <div class="api-note"><strong>{section.title || (section.kind === 'see' ? 'See also' : 'Note')}</strong><p>{section.text}</p></div>)}
               {member.enumValues.length > 0 && <ul class="enum-values">{member.enumValues.map((value) => <li><code>{value.name}</code>{value.brief && ` — ${value.brief}`}</li>)}</ul>}
             </section>
           ))}
-        </div> : <p class="empty">No documented members were found in the XML model.</p>}
+        </div> : <p class="empty">No documented public members are available for this symbol.</p>}
       </>
     ) : (
       <>
-        <p class="eyebrow">Component API · XML reference</p>
         <h1>{alias.name}</h1>
         <p class="summary">{alias.description}</p>
         {model.generated ? (
           members.length > 0 ? <div class="members">{members.map((item) => <a class="compound-link" href={`${BASE}/reference/api/${item.id}/`}><strong>{item.name}</strong><span>{item.brief || item.kind}</span></a>)}</div> :
-            <p class="empty">No {alias.name} compounds were found in the generated XML model.</p>
-        ) : <p class="empty">The custom API model is waiting for Doxygen XML. Generate it with <code>KANARIV_BUILD_DOCS=ON</code>, then rebuild this site.</p>}
+            <p class="empty">No documented public symbols were found in <code>kanariv::{alias.id}</code>.</p>
+        ) : <p class="empty">The generated C++ API catalog is not bundled in this local preview build. See the <a href={`${BASE}/guides/build-from-source`}>Build from Source</a> guide to generate Doxygen XML locally.</p>}
       </>
     )}
   </article>
 </Layout>
 
 <style>
-  .api-page { padding: 2rem 0 5rem; }
-  .back-link { display: inline-block; margin-bottom: 2rem; }
-  .eyebrow { color: var(--kanariv-brand); font-size: .78rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
-  .summary { color: var(--kanariv-text-muted); font-size: 1.15rem; }
+  .api-page { padding: 0.5rem 0 3rem; }
+  .back-link { display: inline-block; margin-bottom: 1.5rem; font-family: var(--font-mono); font-size: 0.82rem; }
+  .summary { color: var(--kanariv-text-secondary); font-size: 1.08rem; }
   .location, .empty { color: var(--kanariv-text-muted); }
-  .members { display: grid; gap: .85rem; }
-  .member, .compound-link { display: block; padding: 1rem 1.1rem; background: var(--kanariv-surface); border: 1px solid var(--kanariv-border); border-radius: 12px; }
+  .members { display: grid; gap: 0.85rem; }
+  .member, .compound-link {
+    display: block;
+    padding: 1rem 1.15rem;
+    background: var(--kanariv-surface);
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+  }
   .member h3 { margin-top: 0; overflow-wrap: anywhere; }
-  .member p { color: var(--kanariv-text-muted); }
-  .member h4 { margin-bottom: .35rem; }
-  .member dl { display: grid; grid-template-columns: minmax(8rem, 280px) 1fr; gap: .35rem 1rem; }
-  .member dt { font-weight: 650; overflow-wrap: anywhere; }
-  .member dd { margin: 0; color: var(--kanariv-text-muted); overflow-wrap: anywhere; }
-  .api-note { margin-top: 1rem; padding: .8rem 1rem; border-left: 3px solid var(--kanariv-brand); background: color-mix(in srgb, var(--kanariv-brand) 7%, var(--kanariv-surface)); }
-  .api-note p { margin: .25rem 0 0; }
-  .compound-link { display: grid; gap: .3rem; color: var(--kanariv-text); text-decoration: none; }
-  .compound-link span { color: var(--kanariv-text-muted); }
-  .compound-link:hover { border-color: var(--kanariv-brand); text-decoration: none; }
-  .chips { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; list-style: none; }
-  .chips li { padding: .35rem .6rem; border: 1px solid var(--kanariv-border); border-radius: 999px; }
+  .member p { color: var(--kanariv-text-secondary); }
+  .member h4 { margin-bottom: 0.35rem; }
+  .member dl { display: grid; grid-template-columns: minmax(8rem, 260px) 1fr; gap: 0.35rem 1rem; }
+  .member dt { font-weight: 600; overflow-wrap: anywhere; }
+  .member dd { margin: 0; color: var(--kanariv-text-secondary); overflow-wrap: anywhere; }
+  .api-note {
+    margin-top: 1rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface-elevated);
+  }
+  .api-note p { margin: 0.25rem 0 0; }
+  .compound-link { display: grid; gap: 0.3rem; color: var(--kanariv-text); text-decoration: none; }
+  .compound-link span { color: var(--kanariv-text-secondary); font-size: 0.9rem; }
+  .compound-link:hover { border-color: var(--kanariv-accent-border); background: var(--kanariv-surface-elevated); text-decoration: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
+  .chips li { padding: 0.3rem 0.6rem; border: 1px solid var(--kanariv-border); border-radius: var(--radius-sm); background: var(--kanariv-surface); }
   .enum-values { padding-left: 1.2rem; }
 </style>

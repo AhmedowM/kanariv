@@ -136,8 +136,10 @@ affects user-visible behavior or the public development workflow, even when no
 public C++ API changes are involved. This includes new or changed configuration
 paths and defaults, CLI or TUI commands, service behavior, IPC behavior,
 installation or build instructions, platform-specific behavior, and other
-features that users need to discover. Update the relevant guide, reference
-page, search metadata, or release note alongside the code change, and run the
+features that users need to discover. **Every version bump commit** (`VERSION`
+or release tag prep) must also update `docs-site/` (release notes in
+`docs-site/src/content/docs/release-notes.md`, download/release links in
+`docs-site/src/content/docs/download.md`, and any affected guides), and run the
 site build before opening a pull request:
 
 ```sh

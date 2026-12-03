@@ -4,9 +4,8 @@
   "description": "Headless local music player and C++23 library",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f6f7fb",
-  "theme_color": "#4057d6",
-  "orientation": "portrait",
+  "background_color": "#0a0b0d",
+  "theme_color": "#e59a3c",
   "icons": [
     { "src": "assets/logo-mark-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "assets/logo-mark-512.png", "sizes": "512x512", "type": "image/png" }

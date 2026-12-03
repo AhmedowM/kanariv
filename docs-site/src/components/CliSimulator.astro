@@ -1,0 +1,368 @@
+---
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<div class="sim-panel" id="cli-simulator">
+  <div class="sim-header">
+    <div class="sim-title">
+      <span class="sim-dot" aria-hidden="true"></span>
+      <span>kanarivd · interactive session</span>
+    </div>
+    <div class="sim-header-right">
+      <a href={`${BASE}/guides/build-from-source#webassembly-emscripten`} class="sim-wasm-badge">
+        WASM Player · Future Demo
+      </a>
+    </div>
+  </div>
+
+  <div class="sim-presets" role="group" aria-label="Example CLI commands">
+    <button type="button" class="sim-preset-btn is-active" data-cmd="library scan --path ~/Music">scan</button>
+    <button type="button" class="sim-preset-btn" data-cmd='library search "miles davis"'>search</button>
+    <button type="button" class="sim-preset-btn" data-cmd="queue add ~/Music/Kind\ of\ Blue/*.flac">queue add</button>
+    <button type="button" class="sim-preset-btn" data-cmd="play">play</button>
+    <button type="button" class="sim-preset-btn" data-cmd="status --watch --json">status --json</button>
+  </div>
+
+  <div class="sim-terminal" id="sim-output" aria-live="polite">
+    <div class="sim-line sim-cmd-echo">$ kanariv library scan --path ~/Music</div>
+    <div class="sim-line sim-out-ok">indexed 1,428 tracks (FLAC/Opus/MP3) in 312 ms · FTS5 ready</div>
+  </div>
+
+  <form class="sim-input-row" id="sim-form">
+    <span class="sim-prompt" aria-hidden="true">$ kanariv</span>
+    <label for="sim-input" class="sr-only">Enter a kanariv CLI command</label>
+    <input
+      id="sim-input"
+      type="text"
+      class="sim-input"
+      value="library scan --path ~/Music"
+      placeholder="play, pause, status --json, help..."
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <button type="submit" class="sim-run-btn">Run</button>
+  </form>
+
+  <div class="sim-telemetry">
+    <div class="sim-telemetry-row">
+      <span class="sim-tel-label">StatusWait</span>
+      <span class="sim-tel-state" id="sim-state">STOPPED</span>
+      <span class="sim-tel-track" id="sim-track">Queue idle · 0 / 0</span>
+    </div>
+    <div class="sim-telemetry-meta tabular-nums">
+      <span>IPC: <strong id="sim-frame">4B BE JSON</strong></span>
+      <span>ReplayGain: <strong>-6.4 LUFS</strong></span>
+      <span>Exit: <strong id="sim-exit">0</strong></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .sim-panel {
+    border: 1px solid var(--kanariv-code-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-code-bg);
+    color: var(--kanariv-code-text);
+    color-scheme: dark;
+    overflow: hidden;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.35);
+  }
+
+  .sim-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.7rem 1rem;
+    background: var(--kanariv-code-header);
+    border-bottom: 1px solid var(--kanariv-code-border);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+  }
+
+  .sim-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: #f2f0eb;
+    font-weight: 500;
+  }
+
+  .sim-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #4ade80;
+  }
+
+  .sim-wasm-badge {
+    padding: 0.2rem 0.55rem;
+    border: 1px solid rgba(229, 154, 60, 0.38);
+    border-radius: var(--radius-sm);
+    background: rgba(229, 154, 60, 0.12);
+    color: #f5b056;
+    font-size: 0.7rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .sim-wasm-badge:hover {
+    background: rgba(229, 154, 60, 0.22);
+    color: #f5b056;
+    text-decoration: none;
+  }
+
+  .sim-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--kanariv-code-border);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .sim-preset-btn {
+    padding: 0.28rem 0.6rem;
+    min-height: 28px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: #a8adb8;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    transition: color var(--duration-fast) ease, border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  }
+
+  .sim-preset-btn:hover,
+  .sim-preset-btn.is-active {
+    color: #f5b056;
+    border-color: rgba(229, 154, 60, 0.45);
+    background: rgba(229, 154, 60, 0.12);
+  }
+
+  .sim-terminal {
+    padding: 1rem;
+    min-height: 152px;
+    max-height: 200px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.65;
+  }
+
+  .sim-line + .sim-line {
+    margin-top: 0.35rem;
+  }
+
+  :global(.sim-cmd-echo) {
+    color: #f2f0eb;
+    font-weight: 500;
+  }
+
+  :global(.sim-out-ok) {
+    color: #4ade80;
+  }
+
+  :global(.sim-out-muted) {
+    color: #a8adb8;
+    white-space: pre-wrap;
+  }
+
+  :global(.sim-out-err) {
+    color: #f87171;
+  }
+
+  .sim-input-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.75rem 0.55rem 1rem;
+    border-top: 1px solid var(--kanariv-code-border);
+    background: rgba(255, 255, 255, 0.025);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+  }
+
+  .sim-prompt {
+    color: #e59a3c;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .sim-input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    background: transparent;
+    color: #f2f0eb;
+    outline: none;
+  }
+
+  .sim-input::placeholder {
+    color: #7c8391;
+    opacity: 1;
+  }
+
+  .sim-run-btn {
+    padding: 0.32rem 0.75rem;
+    min-height: 30px;
+    border: 1px solid rgba(229, 154, 60, 0.45);
+    border-radius: var(--radius-sm);
+    background: rgba(229, 154, 60, 0.14);
+    color: #f5b056;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+  }
+
+  .sim-run-btn:hover {
+    background: #e59a3c;
+    color: #0a0b0d;
+  }
+
+  .sim-telemetry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 1rem;
+    border-top: 1px solid var(--kanariv-code-border);
+    background: var(--kanariv-code-header);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: #a8adb8;
+  }
+
+  .sim-telemetry-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .sim-tel-label {
+    color: #e59a3c;
+    font-weight: 600;
+  }
+
+  .sim-tel-state {
+    padding: 0.1rem 0.4rem;
+    border: 1px solid rgba(74, 222, 128, 0.35);
+    border-radius: 3px;
+    color: #4ade80;
+    font-size: 0.68rem;
+  }
+
+  .sim-tel-track {
+    color: #f2f0eb;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sim-telemetry-meta {
+    display: flex;
+    gap: 0.9rem;
+  }
+
+  .sim-telemetry-meta strong {
+    color: #f2f0eb;
+    font-weight: 500;
+  }
+</style>
+
+<script>
+  const form = document.getElementById('sim-form') as HTMLFormElement | null;
+  const input = document.getElementById('sim-input') as HTMLInputElement | null;
+  const output = document.getElementById('sim-output') as HTMLElement | null;
+  const stateEl = document.getElementById('sim-state');
+  const trackEl = document.getElementById('sim-track');
+  const exitEl = document.getElementById('sim-exit');
+  const presetBtns = Array.from(document.querySelectorAll('.sim-preset-btn'));
+
+  if (form && input && output && stateEl && trackEl && exitEl) {
+    let playbackState = 'STOPPED';
+    let queueLoaded = false;
+
+    function appendLine(text: string, cls: string) {
+      const div = document.createElement('div');
+      div.className = `sim-line ${cls}`;
+      div.textContent = text;
+      output.append(div);
+      output.scrollTop = output.scrollHeight;
+    }
+
+    function runCommand(raw: string) {
+      const cmd = raw.trim();
+      if (!cmd) return;
+      output.replaceChildren();
+      appendLine(`$ kanariv ${cmd}`, 'sim-cmd-echo');
+
+      const lower = cmd.toLowerCase();
+      let exitCode = '0';
+
+      if (lower.startsWith('library scan')) {
+        appendLine('indexed 1,428 tracks (FLAC/Opus/MP3) in 312 ms · FTS5 ready', 'sim-out-ok');
+      } else if (lower.startsWith('library search')) {
+        appendLine('[14] Miles Davis — So What (FLAC 24-bit/96kHz, 09:22)\n[15] Miles Davis — Freddie Freeloader (FLAC 24-bit/96kHz, 09:46)', 'sim-out-muted');
+      } else if (lower.startsWith('queue add')) {
+        queueLoaded = true;
+        appendLine('enqueued 5 tracks from Kind of Blue (gapless pre-roll armed)', 'sim-out-ok');
+        trackEl.textContent = '1 / 5 · So What';
+      } else if (lower === 'play' || lower === 'resume') {
+        queueLoaded = true;
+        playbackState = 'PLAYING';
+        appendLine('playback started → [1/5] Miles Davis — So What (00:00 / 09:22)', 'sim-out-ok');
+        stateEl.textContent = playbackState;
+        trackEl.textContent = '1 / 5 · So What';
+      } else if (lower === 'pause') {
+        playbackState = 'PAUSED';
+        appendLine('playback paused at 01:42', 'sim-out-muted');
+        stateEl.textContent = playbackState;
+      } else if (lower === 'stop') {
+        playbackState = 'STOPPED';
+        appendLine('playback stopped', 'sim-out-muted');
+        stateEl.textContent = playbackState;
+      } else if (lower.startsWith('status')) {
+        const snapshot = {
+          state: playbackState,
+          trackId: queueLoaded ? 14 : null,
+          title: queueLoaded ? 'So What' : null,
+          positionMs: playbackState === 'PLAYING' ? 102400 : 0,
+          replayGainDb: -6.4,
+        };
+        appendLine(JSON.stringify(snapshot), 'sim-out-muted');
+      } else if (lower === 'help' || lower === '--help') {
+        appendLine('commands: library, queue, play, pause, resume, stop, seek, status, config', 'sim-out-muted');
+      } else {
+        exitCode = '106';
+        appendLine(`unknown or invalid command "${cmd}" (try: play, library scan, status --json)`, 'sim-out-err');
+      }
+
+      exitEl.textContent = exitCode;
+      presetBtns.forEach((btn) => {
+        btn.classList.toggle('is-active', btn.getAttribute('data-cmd') === cmd);
+      });
+    }
+
+    presetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cmd = btn.getAttribute('data-cmd') || '';
+        input.value = cmd;
+        runCommand(cmd);
+      });
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.isComposing || e.keyCode === 229)) {
+        e.preventDefault();
+      }
+    });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      runCommand(input.value);
+    });
+  }
+</script>

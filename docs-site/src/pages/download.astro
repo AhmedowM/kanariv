@@ -1,0 +1,748 @@
+---
+import Layout from '../layouts/Layout.astro';
+import releaseData from '../data/release-artifacts.json';
+import projectMeta from '../data/project-meta.json';
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+const { release, pendingTag, assets = [], checksumUrl } = releaseData;
+
+type Asset = (typeof assets)[number];
+
+interface ArchPair {
+  arch: string;
+  runtime: Asset | null;
+  dev: Asset | null;
+}
+
+interface OsGroup {
+  id: string;
+  os: string;
+  verifyHint: string;
+  pairs: ArchPair[];
+}
+
+const osDefs = [
+  { id: 'linux', os: 'Linux', verifyHint: 'sha256sum -c SHA256SUMS --ignore-missing' },
+  { id: 'macos', os: 'macOS', verifyHint: 'shasum -a 256 -c SHA256SUMS --ignore-missing' },
+  { id: 'windows', os: 'Windows', verifyHint: 'Get-FileHash .\\kanariv-*.zip -Algorithm SHA256' },
+];
+
+const osGroups: OsGroup[] = osDefs
+  .map((def) => {
+    const osAssets = assets.filter((a) => a.os === def.os);
+    const arches = ['x86_64', 'arm64'];
+    const pairs: ArchPair[] = arches
+      .map((arch) => {
+        const matching = osAssets.filter((a) => a.arch === arch);
+        const runtime = matching.find((a) => a.variant === 'Runtime + CLI') || null;
+        const dev = matching.find((a) => a.variant === 'SDK / Dev') || null;
+        return { arch, runtime, dev };
+      })
+      .filter((p) => p.runtime || p.dev);
+
+    return { ...def, pairs };
+  })
+  .filter((g) => g.pairs.length > 0);
+
+const defaultSpotlight =
+  osGroups.find((g) => g.id === 'linux')?.pairs[0] ||
+  osGroups[0]?.pairs[0] ||
+  null;
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  const kb = bytes / 1024;
+  return `${kb.toFixed(0)} KB`;
+}
+
+const headings = [
+  ...(assets.length > 0 ? [{ depth: 2, slug: 'all-packages', text: 'All platforms' }] : []),
+  { depth: 2, slug: 'other-targets', text: 'Android, FreeBSD & WebAssembly' },
+  { depth: 2, slug: 'build-from-source', text: 'Build from source' },
+];
+---
+
+<Layout
+  currentSection=""
+  currentPage="download"
+  title="Download"
+  description="Download prebuilt kanariv binaries, C++23 SDK packages, and SHA-256 checksums, or build from source."
+  headings={headings}
+>
+  <h1>Download kanariv</h1>
+  <p>
+    Direct binary archives and C++23 SDK packages with SHA-256 verification. Choose
+    <strong>Runtime + CLI</strong> to run the player and daemon, or <strong>SDK / Dev</strong> to
+    link <code>kanariv::*</code> via CMake.
+  </p>
+
+  {pendingTag && release && (
+    <div class="dl-notice" role="status">
+      <strong>Release build in progress:</strong> Packages for <code>{pendingTag}</code> are not
+      published yet. Showing the latest available direct downloads from <code>{release.tag}</code>.
+    </div>
+  )}
+
+  {assets.length > 0 && release ? (
+    <>
+      {/* Detected-OS Spotlight */}
+      {defaultSpotlight && (
+        <section class="dl-spotlight" id="dl-spotlight" aria-label="Recommended download">
+          <div class="dl-spot-top">
+            <div class="dl-spot-title">
+              <span class="dl-spot-dot" aria-hidden="true"></span>
+              <span id="dl-spot-label">Recommended download</span>
+              <span class="dl-spot-tag">{release.tag}</span>
+            </div>
+            {release.publishedAt && (
+              <span class="dl-spot-date tabular-nums">
+                {new Date(release.publishedAt).toISOString().slice(0, 10)}
+              </span>
+            )}
+          </div>
+
+          <div class="dl-spot-body">
+            <div class="dl-spot-info">
+              <div class="dl-spot-platform" id="dl-spot-platform">
+                Linux · {defaultSpotlight.arch}
+              </div>
+              <div class="dl-spot-file">
+                <code id="dl-spot-filename">{defaultSpotlight.runtime?.name || defaultSpotlight.dev?.name}</code>
+              </div>
+            </div>
+
+            <div class="dl-spot-actions">
+              <a
+                id="dl-spot-runtime"
+                href={defaultSpotlight.runtime?.url || '#'}
+                class="dl-btn-primary"
+                download
+              >
+                <span>Download Runtime + CLI</span>
+                <span class="dl-btn-size tabular-nums" id="dl-spot-runtime-size">
+                  {defaultSpotlight.runtime ? formatBytes(defaultSpotlight.runtime.size) : ''}
+                </span>
+              </a>
+              <a
+                id="dl-spot-dev"
+                href={defaultSpotlight.dev?.url || '#'}
+                class="dl-btn-secondary"
+                download
+              >
+                <span>SDK / Dev</span>
+                <span class="dl-btn-size tabular-nums" id="dl-spot-dev-size">
+                  {defaultSpotlight.dev ? formatBytes(defaultSpotlight.dev.size) : ''}
+                </span>
+              </a>
+            </div>
+          </div>
+
+          <div class="dl-spot-foot">
+            <div class="dl-sha-inline">
+              <span>SHA-256:</span>
+              <code id="dl-spot-sha">{defaultSpotlight.runtime?.sha256 || '—'}</code>
+              <button
+                type="button"
+                id="dl-spot-copy"
+                class="dl-copy-btn"
+                data-sha={defaultSpotlight.runtime?.sha256 || ''}
+              >
+                Copy
+              </button>
+            </div>
+            {checksumUrl && (
+              <a href={checksumUrl} class="dl-sums-link" download>SHA256SUMS ↓</a>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* OS Tabs */}
+      <h2 id="all-packages">All platforms</h2>
+      <div class="dl-tabs" role="tablist" aria-label="Operating system">
+        {osGroups.map((group, idx) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${group.id}`}
+            aria-controls={`panel-${group.id}`}
+            aria-selected={idx === 0 ? 'true' : 'false'}
+            tabindex={idx === 0 ? 0 : -1}
+            class={`dl-tab ${idx === 0 ? 'is-active' : ''}`}
+            data-os-tab={group.id}
+          >
+            {group.os}
+          </button>
+        ))}
+      </div>
+
+      {osGroups.map((group, idx) => (
+        <div
+          role="tabpanel"
+          id={`panel-${group.id}`}
+          aria-labelledby={`tab-${group.id}`}
+          hidden={idx !== 0}
+          class="dl-panel"
+        >
+          <div class="dl-arch-grid">
+            {group.pairs.map((pair) => (
+              <div class="dl-arch-card">
+                <div class="dl-arch-head">
+                  <span class="dl-arch-name">{group.os} · {pair.arch}</span>
+                  <span class="dl-arch-tag">{release.tag}</span>
+                </div>
+
+                {pair.runtime && (
+                  <div class="dl-variant">
+                    <div class="dl-variant-top">
+                      <div>
+                        <div class="dl-variant-label">Runtime + CLI</div>
+                        <div class="dl-variant-sub"><code>{pair.runtime.name}</code></div>
+                      </div>
+                      <a href={pair.runtime.url} class="dl-btn-primary dl-btn-sm" download>
+                        <span>Download</span>
+                        <span class="dl-btn-size tabular-nums">{formatBytes(pair.runtime.size)}</span>
+                      </a>
+                    </div>
+                    {pair.runtime.sha256 && (
+                      <div class="dl-sha-inline">
+                        <span>SHA-256:</span>
+                        <code>{pair.runtime.sha256.slice(0, 16)}…</code>
+                        <button type="button" class="dl-copy-btn" data-sha={pair.runtime.sha256}>
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {pair.dev && (
+                  <div class="dl-variant">
+                    <div class="dl-variant-top">
+                      <div>
+                        <div class="dl-variant-label">SDK / Dev</div>
+                        <div class="dl-variant-sub"><code>{pair.dev.name}</code></div>
+                      </div>
+                      <a href={pair.dev.url} class="dl-btn-secondary dl-btn-sm" download>
+                        <span>Download</span>
+                        <span class="dl-btn-size tabular-nums">{formatBytes(pair.dev.size)}</span>
+                      </a>
+                    </div>
+                    {pair.dev.sha256 && (
+                      <div class="dl-sha-inline">
+                        <span>SHA-256:</span>
+                        <code>{pair.dev.sha256.slice(0, 16)}…</code>
+                        <button type="button" class="dl-copy-btn" data-sha={pair.dev.sha256}>
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div class="dl-verify-bar">
+            <span class="dl-verify-label">Verify checksum:</span>
+            <code>{group.verifyHint}</code>
+          </div>
+        </div>
+      ))}
+    </>
+  ) : (
+    <div class="dl-notice" role="status">
+      <strong>No prebuilt binaries published for {projectMeta.tag} yet.</strong>
+      {' '}Direct downloads will appear here automatically once the{' '}
+      <a href="https://github.com/AhmedowM/kanariv/releases" target="_blank" rel="noopener noreferrer">
+        GitHub Release
+      </a>{' '}
+      finishes publishing. Until then, build directly from source below.
+    </div>
+  )}
+
+  <h2 id="other-targets">Android, FreeBSD &amp; WebAssembly</h2>
+  <p>
+    Android NDK/APK, FreeBSD 15.1, and Emscripten WebAssembly (<code>.js</code>/<code>.wasm</code>)
+    targets are built from source—see{' '}
+    <a href={`${BASE}/guides/build-from-source`}>Build from Source</a> and{' '}
+    <a href={`${BASE}/getting-started/installation`}>Installation</a>.
+  </p>
+
+  <h2 id="build-from-source">Build from source</h2>
+  <pre><code class="language-sh">git clone https://github.com/AhmedowM/kanariv.git
+cd kanariv
+python scripts/configure.py dev --toolchain clang --jobs 4 --build --test</code></pre>
+  <p>
+    See <a href={`${BASE}/release-notes`}>Release Notes</a> for changes in{' '}
+    <code>{projectMeta.tag}</code> and earlier versions.
+  </p>
+
+  <script type="application/json" id="dl-assets-json" set:html={JSON.stringify(assets)} />
+</Layout>
+
+<style>
+  .dl-notice {
+    margin: 1.25rem 0;
+    padding: 0.9rem 1.1rem;
+    border: 1px solid var(--kanariv-accent-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-accent-soft);
+    color: var(--kanariv-text);
+    font-size: 0.93rem;
+  }
+
+  /* Spotlight Card */
+  .dl-spotlight {
+    margin: 1.5rem 0 2.25rem;
+    border: 1px solid var(--kanariv-accent-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    overflow: hidden;
+  }
+
+  .dl-spot-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 1.1rem;
+    background: var(--kanariv-surface-elevated);
+    border-bottom: 1px solid var(--kanariv-border);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+  }
+
+  .dl-spot-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--kanariv-text);
+    font-weight: 600;
+  }
+
+  .dl-spot-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--kanariv-emerald);
+  }
+
+  .dl-spot-tag {
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--kanariv-accent-border);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-accent-soft);
+    color: var(--kanariv-accent);
+  }
+
+  .dl-spot-date {
+    color: var(--kanariv-text-muted);
+  }
+
+  .dl-spot-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 1.5rem;
+    padding: 1.2rem 1.1rem;
+  }
+
+  .dl-spot-platform {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--kanariv-text);
+    letter-spacing: -0.02em;
+  }
+
+  .dl-spot-file {
+    margin-top: 0.3rem;
+    font-size: 0.85rem;
+  }
+
+  .dl-spot-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+
+  .dl-btn-primary,
+  .dl-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 44px;
+    padding: 0.55rem 1rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.88rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  }
+
+  .dl-btn-sm {
+    min-height: 36px;
+    padding: 0.35rem 0.8rem;
+    font-size: 0.82rem;
+  }
+
+  .dl-btn-primary {
+    background: var(--kanariv-accent);
+    border: 1px solid var(--kanariv-accent);
+    color: var(--kanariv-accent-contrast);
+  }
+
+  .dl-btn-primary:hover {
+    background: var(--kanariv-accent-bright);
+    color: var(--kanariv-accent-contrast);
+    text-decoration: none;
+  }
+
+  .dl-btn-secondary {
+    background: var(--kanariv-surface-elevated);
+    border: 1px solid var(--kanariv-border-strong);
+    color: var(--kanariv-text);
+  }
+
+  .dl-btn-secondary:hover {
+    border-color: var(--kanariv-accent-border);
+    color: var(--kanariv-accent);
+    text-decoration: none;
+  }
+
+  .dl-btn-size {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    opacity: 0.85;
+  }
+
+  .dl-spot-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    padding: 0.65rem 1.1rem;
+    border-top: 1px solid var(--kanariv-border);
+    background: var(--kanariv-surface-elevated);
+  }
+
+  .dl-sha-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--kanariv-text-muted);
+    min-width: 0;
+  }
+
+  .dl-sha-inline code {
+    overflow-wrap: anywhere;
+  }
+
+  .dl-copy-btn {
+    padding: 0.16rem 0.48rem;
+    min-height: 26px;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+  }
+
+  .dl-copy-btn:hover {
+    border-color: var(--kanariv-accent-border);
+    color: var(--kanariv-accent);
+  }
+
+  .dl-sums-link {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 600;
+  }
+
+  /* OS Tabs */
+  .dl-tabs {
+    display: flex;
+    gap: 0.35rem;
+    border-bottom: 1px solid var(--kanariv-border);
+    margin: 1rem 0 1.25rem;
+  }
+
+  .dl-tab {
+    padding: 0.6rem 1rem;
+    min-height: 44px;
+    border: 1px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    background: transparent;
+    color: var(--kanariv-text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+    font-weight: 500;
+  }
+
+  .dl-tab:hover {
+    color: var(--kanariv-text);
+    background: var(--kanariv-surface);
+  }
+
+  .dl-tab.is-active {
+    color: var(--kanariv-accent);
+    border-bottom-color: var(--kanariv-accent);
+    font-weight: 600;
+  }
+
+  /* Paired Arch Cards */
+  .dl-arch-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .dl-arch-card {
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    overflow: hidden;
+  }
+
+  .dl-arch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.65rem 1rem;
+    background: var(--kanariv-surface-elevated);
+    border-bottom: 1px solid var(--kanariv-border);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+  }
+
+  .dl-arch-name {
+    font-weight: 600;
+    color: var(--kanariv-text);
+  }
+
+  .dl-arch-tag {
+    color: var(--kanariv-text-muted);
+  }
+
+  .dl-variant {
+    padding: 0.9rem 1rem;
+    border-top: 1px solid var(--kanariv-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .dl-variant:first-of-type {
+    border-top: 0;
+  }
+
+  .dl-variant-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .dl-variant-label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--kanariv-text);
+  }
+
+  .dl-variant-sub {
+    margin-top: 0.2rem;
+    font-size: 0.76rem;
+    word-break: break-all;
+  }
+
+  .dl-verify-bar {
+    margin-top: 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    font-size: 0.82rem;
+  }
+
+  .dl-verify-label {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  @media (max-width: 768px) {
+    .dl-arch-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .dl-variant-top {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .dl-btn-sm {
+      min-height: 44px;
+      width: 100%;
+      justify-content: space-between;
+    }
+  }
+</style>
+
+<script>
+  // OS Tabs with arrow-key navigation
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]')) as HTMLElement[];
+
+  function activateTab(osId: string, focusTab = false) {
+    tabs.forEach((tab) => {
+      const match = tab.dataset.osTab === osId;
+      tab.classList.toggle('is-active', match);
+      tab.setAttribute('aria-selected', String(match));
+      tab.tabIndex = match ? 0 : -1;
+      if (match && focusTab) tab.focus();
+    });
+    panels.forEach((panel) => {
+      panel.hidden = panel.id !== `panel-${osId}`;
+    });
+  }
+
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('click', () => {
+      if (tab.dataset.osTab) activateTab(tab.dataset.osTab);
+    });
+    tab.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = e.key === 'ArrowRight' ? (idx + 1) % tabs.length : (idx - 1 + tabs.length) % tabs.length;
+        const nextOs = tabs[next]?.dataset.osTab;
+        if (nextOs) activateTab(nextOs, true);
+      }
+    });
+  });
+
+  // Client OS + Architecture Detection for Spotlight
+  const assetsEl = document.getElementById('dl-assets-json');
+  if (assetsEl) {
+    try {
+      const assets = JSON.parse(assetsEl.textContent || '[]');
+      const ua = navigator.userAgent.toLowerCase();
+      const platform = (navigator.platform || '').toLowerCase();
+      const spotlightEl = document.getElementById('dl-spotlight');
+
+      const isAndroid = ua.includes('android');
+      const isIOS =
+        ua.includes('iphone') ||
+        ua.includes('ipad') ||
+        ua.includes('ipod') ||
+        (ua.includes('mac') && navigator.maxTouchPoints > 1);
+      const isBsd = ua.includes('freebsd') || ua.includes('openbsd') || ua.includes('netbsd');
+
+      let detectedOs: 'Linux' | 'macOS' | 'Windows' | null = null;
+      if (!isAndroid && !isIOS && !isBsd) {
+        if (ua.includes('win') || platform.includes('win')) detectedOs = 'Windows';
+        else if (ua.includes('mac') || platform.includes('mac')) detectedOs = 'macOS';
+        else if (ua.includes('linux') || platform.includes('linux')) detectedOs = 'Linux';
+      }
+
+      if (!detectedOs) {
+        if (spotlightEl) spotlightEl.hidden = true;
+      } else {
+        const detectArch = async (): Promise<'x86_64' | 'arm64'> => {
+          try {
+            const uad = (navigator as any).userAgentData;
+            if (uad?.getHighEntropyValues) {
+              const vals = await uad.getHighEntropyValues(['architecture']);
+              if (vals.architecture === 'arm') return 'arm64';
+            }
+          } catch {
+            // ignore
+          }
+          if (ua.includes('arm64') || ua.includes('aarch64') || (detectedOs === 'macOS' && !ua.includes('intel'))) {
+            return detectedOs === 'macOS' ? 'arm64' : 'x86_64';
+          }
+          return 'x86_64';
+        };
+
+        const formatSize = (bytes: number) => {
+          if (!bytes || bytes <= 0) return '';
+          const mb = bytes / (1024 * 1024);
+          return mb >= 1 ? `${mb.toFixed(1)} MB` : `${(bytes / 1024).toFixed(0)} KB`;
+        };
+
+        detectArch().then((arch) => {
+          const osTabId = detectedOs!.toLowerCase();
+          activateTab(osTabId);
+
+          const matching = assets.filter((a: any) => a.os === detectedOs && a.arch === arch);
+          const runtime = matching.find((a: any) => a.variant === 'Runtime + CLI') || matching[0];
+          const dev = matching.find((a: any) => a.variant === 'SDK / Dev');
+
+          if (!runtime) {
+            if (spotlightEl) spotlightEl.hidden = true;
+            return;
+          }
+
+          const labelEl = document.getElementById('dl-spot-label');
+          const platEl = document.getElementById('dl-spot-platform');
+          const fileEl = document.getElementById('dl-spot-filename');
+          const runLink = document.getElementById('dl-spot-runtime') as HTMLAnchorElement | null;
+          const runSize = document.getElementById('dl-spot-runtime-size');
+          const devLink = document.getElementById('dl-spot-dev') as HTMLAnchorElement | null;
+          const devSize = document.getElementById('dl-spot-dev-size');
+          const shaEl = document.getElementById('dl-spot-sha');
+          const copyBtn = document.getElementById('dl-spot-copy');
+
+          if (labelEl) labelEl.textContent = 'Recommended for your system';
+          if (platEl) platEl.textContent = `${detectedOs} · ${arch}`;
+          if (fileEl) fileEl.textContent = runtime.name;
+          if (runLink) runLink.href = runtime.url;
+          if (runSize) runSize.textContent = formatSize(runtime.size);
+          if (dev && devLink) {
+            devLink.href = dev.url;
+            if (devSize) devSize.textContent = formatSize(dev.size);
+          } else if (devLink) {
+            devLink.style.display = 'none';
+          }
+          if (shaEl) shaEl.textContent = runtime.sha256 || '—';
+          if (copyBtn && runtime.sha256) copyBtn.setAttribute('data-sha', runtime.sha256);
+        });
+      }
+    } catch {
+      // keep SSR default
+    }
+  }
+
+  // Copy SHA-256 buttons
+  for (const btn of document.querySelectorAll('.dl-copy-btn')) {
+    btn.addEventListener('click', async () => {
+      const sha = btn.getAttribute('data-sha');
+      if (!sha) return;
+      try {
+        await navigator.clipboard.writeText(sha);
+        btn.textContent = 'Copied';
+        window.setTimeout(() => {
+          btn.textContent = 'Copy';
+        }, 1600);
+      } catch {
+        btn.textContent = 'Failed';
+        window.setTimeout(() => {
+          btn.textContent = 'Copy';
+        }, 1600);
+      }
+    });
+  }
+</script>

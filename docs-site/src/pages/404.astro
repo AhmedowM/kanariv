@@ -1,5 +1,4 @@
 ---
-// src/pages/404.astro
 import Layout from '../layouts/Layout.astro';
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
@@ -10,6 +9,7 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
   currentPage="404"
   title="Page Not Found"
   description="The page you're looking for doesn't exist."
+  hideSidebar={true}
 >
   <div class="not-found">
     <div class="not-found-content">
@@ -33,30 +33,28 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
       align-items: center;
       justify-content: center;
       width: 100%;
-      min-height: calc(100vh - 13rem);
-      padding: 4rem 1rem;
+      min-height: calc(100dvh - 14rem);
+      padding: 3rem 1rem;
     }
 
     .not-found-content {
       text-align: center;
-      max-width: 560px;
+      max-width: 540px;
     }
 
     .not-found h1 {
-      font-size: 5rem;
-      font-weight: 800;
-      letter-spacing: -0.05em;
+      font-family: var(--font-mono);
+      font-size: clamp(3.5rem, 8vw, 5rem);
+      font-weight: 700;
+      letter-spacing: -0.04em;
       margin: 0 0 1rem;
-      background: linear-gradient(135deg, var(--kanariv-brand) 0%, var(--kanariv-accent) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      line-height: 1.1;
+      color: var(--kanariv-accent);
+      line-height: 1;
     }
 
     .not-found-message {
-      font-size: 1.125rem;
-      color: var(--kanariv-text-muted);
+      font-size: 1.05rem;
+      color: var(--kanariv-text-secondary);
       margin: 0 0 2rem;
       line-height: 1.6;
     }
@@ -71,47 +69,42 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
     .not-found-button {
       display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
-      padding: 0.75rem 1.5rem;
-      background: var(--kanariv-brand);
-      color: #ffffff;
-      border: none;
-      border-radius: 10px;
+      min-height: 44px;
+      padding: 0.65rem 1.35rem;
+      background: var(--kanariv-accent);
+      color: var(--kanariv-accent-contrast);
+      border: 1px solid var(--kanariv-accent);
+      border-radius: var(--radius-sm);
       font-weight: 600;
       text-decoration: none;
-      transition:
-        background var(--kanariv-duration-fast) var(--kanariv-ease-out),
-        transform var(--kanariv-duration-fast) var(--kanariv-ease-out);
     }
 
     .not-found-button:hover {
-      background: var(--kanariv-brand-emphasize);
-      transform: translateY(-1px);
+      background: var(--kanariv-accent-bright);
+      color: var(--kanariv-accent-contrast);
+      text-decoration: none;
     }
 
     .not-found-link {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 0.75rem 1.1rem;
+      min-height: 44px;
+      padding: 0.65rem 1.05rem;
       color: var(--kanariv-text);
       background: var(--kanariv-surface);
-      border: 1px solid var(--kanariv-border);
-      border-radius: 10px;
+      border: 1px solid var(--kanariv-border-strong);
+      border-radius: var(--radius-sm);
       text-decoration: none;
       font-size: 0.875rem;
       font-weight: 600;
-      transition:
-        color var(--kanariv-duration-fast) var(--kanariv-ease-out),
-        border-color var(--kanariv-duration-fast) var(--kanariv-ease-out),
-        transform var(--kanariv-duration-fast) var(--kanariv-ease-out);
     }
 
     .not-found-link:hover {
-      color: var(--kanariv-brand-emphasize);
-      border-color: var(--kanariv-brand);
+      color: var(--kanariv-accent);
+      border-color: var(--kanariv-accent-border);
+      background: var(--kanariv-surface-elevated);
       text-decoration: none;
-      transform: translateY(-1px);
     }
   </style>
 </Layout>

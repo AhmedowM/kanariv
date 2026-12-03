@@ -1,49 +1,87 @@
 ---
-// src/components/TOC.astro
 export interface Props {
   headings: Array<{ depth: number; slug: string; text: string }>;
+  variant?: 'desktop' | 'mobile';
 }
 
-const { headings } = Astro.props;
-
-// Filter to H2 and H3 only
+const { headings, variant = 'desktop' } = Astro.props;
 const tocItems = headings.filter((h) => h.depth >= 2 && h.depth <= 3);
 ---
 
-{tocItems.length > 0 && (
+{tocItems.length > 0 && variant === 'desktop' && (
   <nav class="docs-toc" aria-label="On this page">
-      <ul class="toc-list">
+    <div class="toc-heading">On this page</div>
+    <ul class="toc-list">
+      {tocItems.map((item) => (
+        <li class={`toc-item level-${item.depth}`}>
+          <a href={`#${item.slug}`} class="toc-link" data-target={item.slug}>
+            {item.text}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+)}
+
+{tocItems.length > 0 && variant === 'mobile' && (
+  <details class="mobile-toc">
+    <summary class="mobile-toc-summary">
+      <span>On this page</span>
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="mobile-toc-chevron"
+        aria-hidden="true"
+      >
+        <polyline points="6 9 12 15 18 9" />
+      </svg>
+    </summary>
+    <nav aria-label="On this page">
+      <ul class="mobile-toc-list">
         {tocItems.map((item) => (
           <li class={`toc-item level-${item.depth}`}>
-            <a
-              href={`#${item.slug}`}
-              class="toc-link"
-              data-target={item.slug}
-            >
+            <a href={`#${item.slug}`} class="mobile-toc-link">
               {item.text}
             </a>
           </li>
         ))}
       </ul>
-  </nav>
+    </nav>
+  </details>
 )}
 
 <style>
-  /* ── TOC shell ── */
   .docs-toc {
     width: 100%;
-    flex-shrink: 0;
-    padding-top: 0.5rem;
+    padding-top: 0.25rem;
   }
 
-  /* ── TOC list ── */
+  .toc-heading {
+    margin-bottom: 0.65rem;
+    padding-inline: 0.6rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--kanariv-text-muted);
+  }
+
+  /* Modern CSS Scrollspy */
   .toc-list {
     list-style: none;
     margin: 0;
-    padding: 0 0.25rem;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.05rem;
+    gap: 0.1rem;
+    scroll-target-group: auto;
   }
 
   .toc-item {
@@ -51,77 +89,146 @@ const tocItems = headings.filter((h) => h.depth >= 2 && h.depth <= 3);
   }
 
   .toc-item.level-3 {
-    padding-left: 1rem;
+    padding-left: 0.85rem;
   }
 
-  /* ── TOC links ── */
   .toc-link {
     display: block;
-    padding: 0.35rem 0.6rem;
-    font-size: 0.8rem;
+    padding: 0.32rem 0.6rem;
+    font-size: 0.81rem;
+    line-height: 1.4;
     color: var(--kanariv-text-muted);
     text-decoration: none;
-    border-radius: 8px;
-    margin: 0.05rem 0;
-    transition:
-      background-color 0.15s ease,
-      color 0.15s ease,
-      transform 0.1s ease;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    position: relative;
+    transition:
+      color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease;
   }
 
   .toc-link:hover {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: var(--kanariv-surface-elevated);
     color: var(--kanariv-text);
-    transform: translateX(4px);
+    text-decoration: none;
   }
 
-  .toc-link.active {
-    background-color: var(--kanariv-brand-subtle);
-    color: var(--kanariv-brand);
-    font-weight: 500;
-    box-shadow: inset 0 0 0 1px var(--kanariv-brand);
+  .toc-link:is(:target-current, .target-current) {
+    background-color: var(--kanariv-accent-soft);
+    border-color: var(--kanariv-accent-border);
+    color: var(--kanariv-accent);
+    font-weight: 600;
   }
 
-  /* ── Reduced motion ── */
-  @media (prefers-reduced-motion: reduce) {
-    .toc-link {
-      transition-duration: 0.01ms !important;
-    }
+  /* Mobile inline collapsible TOC */
+  .mobile-toc {
+    display: none;
+    margin-bottom: 1.5rem;
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
   }
 
-  /* ── Mobile: hide TOC ── */
-  @media (max-width: 768px) {
-    .docs-toc {
-      display: none;
+  .mobile-toc-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.7rem 0.95rem;
+    min-height: 44px;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--kanariv-text);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .mobile-toc-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .mobile-toc[open] .mobile-toc-chevron {
+    transform: rotate(180deg);
+  }
+
+  .mobile-toc-chevron {
+    transition: transform var(--duration-fast) ease;
+  }
+
+  .mobile-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 0.75rem 0.75rem;
+    border-top: 1px solid var(--kanariv-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .mobile-toc-link {
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0.35rem 0.45rem;
+    font-size: 0.86rem;
+    color: var(--kanariv-text-secondary);
+    text-decoration: none;
+    border-radius: var(--radius-sm);
+  }
+
+  .mobile-toc-link:hover {
+    color: var(--kanariv-accent);
+    background: var(--kanariv-accent-soft);
+    text-decoration: none;
+  }
+
+  @media (max-width: 1024px) {
+    .mobile-toc {
+      display: block;
     }
   }
 </style>
 
 <script>
-  // Scroll spy: highlight current TOC item based on scroll position
-  const links = document.querySelectorAll('.toc-link');
-  const observerOptions = {
-    rootMargin: '-10% 0px -60% 0px',
-    threshold: 0,
-  };
+  const tocLinks = Array.from(document.querySelectorAll('.docs-toc .toc-link'));
+  if (tocLinks.length > 0) {
+    const supportsScrollTargetGroup = CSS.supports('scroll-target-group: auto');
 
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (entry.isIntersecting) {
-        const id = entry.target.getAttribute('id');
-        links.forEach((link) => {
-          link.classList.toggle('active', link.dataset.target === id);
-        });
-      }
-    });
-  }, observerOptions);
-
-  // Observe all heading elements
-  document.querySelectorAll('h2, h3').forEach((heading) => {
-    observer.observe(heading);
-  });
+    if (supportsScrollTargetGroup) {
+      const syncAriaCurrent = () => {
+        const current = document.querySelector('.docs-toc .toc-link:target-current');
+        for (const link of tocLinks) {
+          if (link === current) {
+            link.setAttribute('aria-current', 'true');
+          } else {
+            link.removeAttribute('aria-current');
+          }
+        }
+      };
+      syncAriaCurrent();
+      document.addEventListener('scrollend', syncAriaCurrent, { passive: true });
+    } else {
+      const headings = Array.from(document.querySelectorAll('.docs-prose h2[id], .docs-prose h3[id]'));
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              const id = entry.target.getAttribute('id');
+              for (const link of tocLinks) {
+                const active = link.getAttribute('href') === `#${id}`;
+                link.classList.toggle('target-current', active);
+                if (active) link.setAttribute('aria-current', 'true');
+                else link.removeAttribute('aria-current');
+              }
+            }
+          }
+        },
+        { rootMargin: '-12% 0px -65% 0px', threshold: 0 }
+      );
+      headings.forEach((h) => observer.observe(h));
+    }
+  }
 </script>

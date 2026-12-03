@@ -1,0 +1,100 @@
+---
+import { SIDEBAR_GROUPS, isItemActive } from '../data/navigation';
+
+export interface Props {
+  currentPage: string;
+}
+
+const { currentPage } = Astro.props;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<nav class="docs-sidebar" aria-label="Documentation sections">
+  {SIDEBAR_GROUPS.map((group) => (
+    <div class="sidebar-group">
+      <div class="sidebar-group-title">{group.label}</div>
+      <ul class="sidebar-list">
+        {group.items.map((item) => {
+          const active = isItemActive(item.slug, currentPage);
+          return (
+            <li>
+              <a
+                href={`${BASE}${item.href}`}
+                class={`sidebar-link ${active ? 'is-active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+              >
+                {item.label}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  ))}
+</nav>
+
+<style>
+  .docs-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+  }
+
+  .sidebar-group-title {
+    margin-bottom: 0.45rem;
+    padding-inline: 0.65rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--kanariv-text-muted);
+  }
+
+  .sidebar-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .sidebar-link {
+    display: block;
+    padding: 0.42rem 0.65rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    color: var(--kanariv-text-secondary);
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition:
+      color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease;
+  }
+
+  .sidebar-link:hover {
+    color: var(--kanariv-text);
+    background: var(--kanariv-surface-elevated);
+    text-decoration: none;
+  }
+
+  .sidebar-link.is-active,
+  .sidebar-link[aria-current="page"] {
+    color: var(--kanariv-accent);
+    background: var(--kanariv-accent-soft);
+    border-color: var(--kanariv-accent-border);
+    font-weight: 600;
+  }
+
+  @media (max-width: 1024px) {
+    .sidebar-link {
+      padding: 0.6rem 0.75rem;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+    }
+  }
+</style>

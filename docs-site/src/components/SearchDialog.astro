@@ -1,0 +1,372 @@
+---
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const quickLinks = [
+  { label: 'Quick Start', hint: '/getting-started/quickstart', href: `${BASE}/getting-started/quickstart` },
+  { label: 'CLI Reference', hint: '/reference/cli', href: `${BASE}/reference/cli` },
+  { label: 'API Reference', hint: '/reference/api/', href: `${BASE}/reference/api/` },
+  { label: 'Architecture', hint: '/concepts/architecture', href: `${BASE}/concepts/architecture` },
+  { label: 'IPC Protocol', hint: '/concepts/ipc-protocol', href: `${BASE}/concepts/ipc-protocol` },
+];
+---
+
+<dialog id="search-dialog" class="search-dialog" closedby="any" aria-labelledby="search-dialog-title">
+  <div class="search-dialog-shell">
+    <div class="search-dialog-header">
+      <h2 id="search-dialog-title" class="sr-only">Search documentation</h2>
+      <svg class="search-dialog-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21 -4.3 -4.3" />
+      </svg>
+      <label for="search-dialog-input" class="sr-only">Search documentation</label>
+      <input
+        id="search-dialog-input"
+        type="search"
+        class="search-dialog-input"
+        placeholder="Search guides, CLI flags, IPC commands, or C++ symbols..."
+        autocomplete="off"
+        autofocus
+      />
+      <form method="dialog">
+        <button type="submit" class="search-dialog-close" aria-label="Close search">
+          Esc
+        </button>
+      </form>
+    </div>
+
+    <div id="search-dialog-results" class="search-dialog-results" aria-live="polite">
+      <div class="search-quick-section">
+        <div class="search-quick-label">Jump to</div>
+        {quickLinks.map((link) => (
+          <a href={link.href} class="search-dialog-item">
+            <div class="search-item-head">
+              <span class="search-item-title">{link.label}</span>
+              <span class="search-item-badge">{link.hint}</span>
+            </div>
+          </a>
+        ))}
+      </div>
+    </div>
+
+    <div class="search-dialog-footer">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> navigate</span>
+      <span><kbd>Enter</kbd> open</span>
+      <span><kbd>Esc</kbd> close</span>
+      <a href={`${BASE}/search/`} class="search-full-link">Full search page →</a>
+    </div>
+  </div>
+</dialog>
+
+<style>
+  .search-dialog {
+    margin: min(12vh, 96px) auto auto;
+    padding: 0;
+    width: min(620px, calc(100dvw - 2rem));
+    max-height: min(76dvh, 560px);
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+
+  .search-dialog::backdrop {
+    background: rgba(5, 6, 8, 0.72);
+    backdrop-filter: blur(4px);
+  }
+
+  .search-dialog-shell {
+    display: flex;
+    flex-direction: column;
+    max-height: min(76dvh, 560px);
+  }
+
+  .search-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.8rem 1rem;
+    border-bottom: 1px solid var(--kanariv-border);
+    background: var(--kanariv-surface-elevated);
+  }
+
+  .search-dialog-icon {
+    color: var(--kanariv-text-muted);
+    flex-shrink: 0;
+  }
+
+  .search-dialog-input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--kanariv-text);
+    font-family: var(--font-mono);
+    font-size: 0.9rem;
+    outline: none;
+  }
+
+  .search-dialog-input::placeholder {
+    color: var(--kanariv-text-muted);
+    opacity: 1;
+  }
+
+  .search-dialog-close {
+    padding: 0.25rem 0.5rem;
+    min-height: 28px;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+  }
+
+  .search-dialog-close:hover {
+    color: var(--kanariv-text);
+    border-color: var(--kanariv-accent-border);
+  }
+
+  .search-dialog-results {
+    overflow-y: auto;
+    padding: 0.5rem;
+    flex: 1;
+  }
+
+  .search-quick-label {
+    padding: 0.35rem 0.65rem;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--kanariv-text-muted);
+  }
+
+  :global(.search-dialog-item) {
+    display: block;
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    color: var(--kanariv-text);
+    text-decoration: none;
+    transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  }
+
+  :global(.search-dialog-item:hover),
+  :global(.search-dialog-item.is-selected) {
+    background: var(--kanariv-accent-soft);
+    border-color: var(--kanariv-accent-border);
+    text-decoration: none;
+  }
+
+  :global(.search-item-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  :global(.search-item-title) {
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--kanariv-text);
+  }
+
+  :global(.search-item-badge) {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--kanariv-accent);
+    flex-shrink: 0;
+  }
+
+  :global(.search-item-desc) {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.82rem;
+    color: var(--kanariv-text-secondary);
+  }
+
+  :global(.search-status-msg) {
+    margin: 0;
+    padding: 1rem 0.75rem;
+    font-size: 0.88rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .search-dialog-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 0.6rem 1rem;
+    border-top: 1px solid var(--kanariv-border);
+    background: var(--kanariv-surface-elevated);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .search-dialog-footer kbd {
+    padding: 0.08rem 0.35rem;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: 3px;
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text-secondary);
+  }
+
+  .search-full-link {
+    margin-left: auto;
+    color: var(--kanariv-accent);
+  }
+</style>
+
+<script>
+  import {
+    getBasePath,
+    loadSearchIndex,
+    renderSearchResultsDom,
+    renderStatusDom,
+    searchEntries,
+  } from '../scripts/search-client';
+
+  const dialog = document.getElementById('search-dialog') as HTMLDialogElement | null;
+  const input = document.getElementById('search-dialog-input') as HTMLInputElement | null;
+  const results = document.getElementById('search-dialog-results') as HTMLElement | null;
+
+  if (dialog && input && results) {
+    const initialMarkup = results.innerHTML;
+    let activeIndex = -1;
+    let renderedLinks: HTMLAnchorElement[] = [];
+    let debounceTimer = 0;
+    let requestToken = 0;
+
+    // Safari fallback for <dialog closedby="any">
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = outside(e);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e)) dialog.close();
+      });
+    }
+
+    function openDialog() {
+      if (!dialog.open) {
+        dialog.showModal();
+        loadSearchIndex().catch(() => {});
+      }
+      input.focus();
+      input.select();
+    }
+
+    window.addEventListener('kanariv:open-search', openDialog);
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (dialog.open) dialog.close();
+        else openDialog();
+        return;
+      }
+
+      if (e.key === '/' && !dialog.open) {
+        const target = e.target as HTMLElement | null;
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          openDialog();
+        }
+      }
+    });
+
+    function updateSelection(nextIndex: number) {
+      if (renderedLinks.length === 0) {
+        activeIndex = -1;
+        return;
+      }
+      activeIndex = (nextIndex + renderedLinks.length) % renderedLinks.length;
+      renderedLinks.forEach((link, idx) => {
+        const selected = idx === activeIndex;
+        link.classList.toggle('is-selected', selected);
+        if (selected) {
+          link.setAttribute('aria-current', 'true');
+          link.scrollIntoView({ block: 'nearest' });
+        } else {
+          link.removeAttribute('aria-current');
+        }
+      });
+    }
+
+    input.addEventListener('input', () => {
+      window.clearTimeout(debounceTimer);
+      const query = input.value.trim();
+
+      if (!query) {
+        requestToken++;
+        activeIndex = -1;
+        renderedLinks = [];
+        results.innerHTML = initialMarkup;
+        return;
+      }
+
+      const token = ++requestToken;
+      debounceTimer = window.setTimeout(async () => {
+        renderStatusDom(results, 'Searching…');
+        try {
+          const index = await loadSearchIndex();
+          if (token !== requestToken) return;
+          const matches = searchEntries(index, query, 8);
+          if (matches.length === 0) {
+            renderedLinks = [];
+            activeIndex = -1;
+            renderStatusDom(results, `No pages matched "${query}". Try a shorter term or open Full search.`);
+            return;
+          }
+          activeIndex = 0;
+          renderedLinks = renderSearchResultsDom(results, matches, {
+            itemClass: 'search-dialog-item',
+            activeIndex,
+          });
+        } catch {
+          if (token !== requestToken) return;
+          renderedLinks = [];
+          activeIndex = -1;
+          renderStatusDom(results, 'Search is unavailable right now.');
+        }
+      }, 90);
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        updateSelection(activeIndex + 1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        updateSelection(activeIndex - 1);
+      } else if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        const query = input.value.trim();
+        if (!query) return;
+        e.preventDefault();
+        const selected = activeIndex >= 0 ? renderedLinks[activeIndex] : renderedLinks[0];
+        if (selected) {
+          window.location.href = selected.href;
+        } else {
+          window.location.href = `${getBasePath()}/search/?q=${encodeURIComponent(query)}`;
+        }
+      }
+    });
+  }
+</script>

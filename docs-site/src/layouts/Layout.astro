@@ -1,8 +1,9 @@
 ---
-// src/layouts/Layout.astro
-import { getCollection } from 'astro:content';
 import Header from '../components/Header.astro';
+import Sidebar from '../components/Sidebar.astro';
 import TOC from '../components/TOC.astro';
+import SearchDialog from '../components/SearchDialog.astro';
+import { getBreadcrumbs, getNeighbors } from '../data/navigation';
 import '../styles/custom.css';
 
 export interface Props {
@@ -10,289 +11,459 @@ export interface Props {
   currentPage: string;
   title: string;
   description?: string;
-  headings?: any[];
+  headings?: Array<{ depth: number; slug: string; text: string }>;
+  hideSidebar?: boolean;
+  fullBleed?: boolean;
 }
 
-const { currentSection, currentPage, title, description, headings } = Astro.props;
+const {
+  currentSection,
+  currentPage,
+  title,
+  description,
+  headings = [],
+  hideSidebar = false,
+  fullBleed = false,
+} = Astro.props;
 
-function getSection(slug: string): string {
-  const parts = slug.split('/');
-  return parts[0];
-}
-
-const section = getSection(currentPage);
-const showTOC = headings && headings.length > 0;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+const tocItems = headings.filter((h) => h.depth >= 2 && h.depth <= 3);
+const showTOC = !fullBleed && tocItems.length > 0;
+const showSidebar = !fullBleed && !hideSidebar;
+const breadcrumbs = showSidebar ? getBreadcrumbs(currentPage, title) : [];
+const { prev, next } = showSidebar ? getNeighbors(currentPage) : { prev: null, next: null };
+const canonicalPath = currentPage === 'index' ? '/' : currentPage.startsWith('/') ? currentPage : `/${currentPage}`;
 ---
 
 <!DOCTYPE html>
-<html lang="en" data-theme="light" data-base={import.meta.env.BASE_URL}>
+<html lang="en" data-base={import.meta.env.BASE_URL}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f6f7fb" />
-    <meta property="og:title" content="{title} — kanariv docs" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0a0b0d" />
+    <script is:inline>
+      try {
+        const stored = localStorage.getItem('color-scheme');
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (stored === 'light' || stored === 'dark') {
+          if (meta) meta.setAttribute('content', stored);
+          if (themeMeta) themeMeta.setAttribute('content', stored === 'dark' ? '#0a0b0d' : '#f8f7f4');
+        } else {
+          const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0a0b0d' : '#f8f7f4');
+        }
+      } catch {
+        // Storage unavailable
+      }
+      try {
+        const savedToc = localStorage.getItem('kanariv-toc');
+        const isDesktop = window.matchMedia('(min-width: 1025px)').matches;
+        const open = savedToc === null ? isDesktop : savedToc === 'open';
+        document.documentElement.dataset.tocOpen = String(open);
+      } catch {
+        document.documentElement.dataset.tocOpen = 'true';
+      }
+    </script>
+    <title>{title} — kanariv docs</title>
+    {description && <meta name="description" content={description} />}
+    <meta property="og:title" content={`${title} — kanariv docs`} />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content={`https://ahmedowm.github.io/kanariv${currentPage.startsWith('/') ? currentPage : '/' + currentPage}`} />
+    <meta property="og:url" content={`https://ahmedowm.github.io/kanariv${canonicalPath}`} />
     <meta property="og:image" content="https://ahmedowm.github.io/kanariv/assets/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    {description && <meta name="description" content={description} />}
     <link rel="icon" type="image/svg+xml" href={`${import.meta.env.BASE_URL}favicon.svg`} />
     <link rel="manifest" href={`${import.meta.env.BASE_URL}site.webmanifest`} />
     <link rel="apple-touch-icon" href={`${import.meta.env.BASE_URL}assets/logo-mark-180.png`} />
-    <style is:inline>
-      :root { color-scheme: light; background: #f6f7fb; }
-      @media (prefers-color-scheme: dark) {
-        :root:not([data-theme="light"]) { color-scheme: dark; background: #10131b; }
-      }
-      html[data-theme="dark"] { color-scheme: dark; background: #10131b; }
-      body { background: inherit; }
-    </style>
-    <title>{title} — kanariv docs</title>
-    {description && <meta name="description" content={description} />}
-    <link rel="icon" type="image/svg+xml" href={`${import.meta.env.BASE_URL}favicon.svg`} />
-    <script is:inline>
-      try {
-        const theme = localStorage.getItem('theme');
-        if (theme === 'light' || theme === 'dark') {
-          document.documentElement.dataset.theme = theme;
-        } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-          document.documentElement.dataset.theme = 'dark';
-        }
-      } catch {
-        // Storage can be unavailable in privacy-restricted browsers.
-      }
-
-      // TOC toggle state: persisted in localStorage, default open on desktop
-      function initToc() {
-        const html = document.documentElement;
-        const saved = localStorage.getItem('kanariv-toc');
-        const isDesktop = window.matchMedia('(min-width: 769px)').matches;
-        const open = saved === null ? isDesktop : saved === 'open';
-        html.dataset.tocOpen = open;
-      }
-
-      window.toggleToc = function () {
-        const html = document.documentElement;
-        const open = html.dataset.tocOpen === 'true';
-        html.dataset.tocOpen = String(!open);
-        localStorage.setItem('kanariv-toc', open ? 'closed' : 'open');
-      };
-
-      initToc();
-    </script>
   </head>
-  <body class="docs-body page-enter">
-    <Header currentSection={section} />
+  <body>
+    <a href="#main-content" class="skip-link">Skip to content</a>
 
-    <div class="docs-shell">
-      <main class={showTOC ? 'docs-content' : 'docs-content no-toc'} id="main-content">
-        <div class="docs-content-inner">
-          <slot />
-        </div>
+    <Header
+      currentSection={currentSection}
+      currentPage={currentPage}
+      showTOC={showTOC}
+      hideSidebar={!showSidebar}
+    />
+
+    {fullBleed ? (
+      <main id="main-content" class="landing-main" tabindex="-1">
+        <slot />
       </main>
+    ) : (
+      <div class={`docs-shell ${showSidebar ? 'has-sidebar' : 'no-sidebar'} ${showTOC ? 'has-toc' : 'no-toc'}`}>
+        {showSidebar && (
+          <aside class="docs-sidebar-col" aria-label="Sidebar navigation">
+            <Sidebar currentPage={currentPage} />
+          </aside>
+        )}
 
-      {showTOC && (
-        <aside class="docs-toc-right" aria-label="On this page">
-          <TOC headings={headings} />
-        </aside>
-      )}
-    </div>
+        <main id="main-content" class="docs-main" tabindex="-1">
+          <div class="docs-content-inner docs-prose">
+            {breadcrumbs.length > 0 && (
+              <nav class="breadcrumbs" aria-label="Breadcrumb">
+                <ol>
+                  {breadcrumbs.map((crumb, idx) => (
+                    <li>
+                      {crumb.href && idx < breadcrumbs.length - 1 ? (
+                        <a href={`${BASE}${crumb.href}`}>{crumb.label}</a>
+                      ) : (
+                        <span aria-current="page">{crumb.label}</span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
+
+            {showTOC && <TOC headings={headings} variant="mobile" />}
+
+            <slot />
+
+            {(prev || next) && (
+              <nav class="pager-nav" aria-label="Page navigation">
+                {prev ? (
+                  <a href={`${BASE}${prev.href}`} class="pager-link pager-prev">
+                    <span class="pager-dir">← Previous</span>
+                    <span class="pager-title">{prev.label}</span>
+                  </a>
+                ) : <span />}
+                {next ? (
+                  <a href={`${BASE}${next.href}`} class="pager-link pager-next">
+                    <span class="pager-dir">Next →</span>
+                    <span class="pager-title">{next.label}</span>
+                  </a>
+                ) : <span />}
+              </nav>
+            )}
+          </div>
+        </main>
+
+        {showTOC && (
+          <aside class="docs-toc-col" aria-label="On this page">
+            <TOC headings={headings} variant="desktop" />
+          </aside>
+        )}
+      </div>
+    )}
 
     <footer class="docs-footer">
       <div class="footer-inner">
-        <p>© {new Date().getFullYear()} kanariv. MIT License.</p>
-        <a href="https://github.com/AhmedowM/kanariv" target="_blank" rel="noopener">
-          GitHub
-        </a>
+        <div class="footer-meta">
+          <span>kanariv · MIT License</span>
+          <span class="footer-sep">·</span>
+          <span>C++23 / Rust local-first audio engine</span>
+        </div>
+        <div class="footer-links">
+          <a href={`${BASE}/getting-started/`}>Docs</a>
+          <a href={`${BASE}/reference/api/`}>API</a>
+          <a href={`${BASE}/release-notes`}>Release Notes</a>
+          <a href={`${BASE}/contributing`}>Contributing</a>
+          <a href="https://github.com/AhmedowM/kanariv" target="_blank" rel="noopener noreferrer">
+            GitHub
+          </a>
+        </div>
       </div>
     </footer>
 
-    <style>
-      /* ── Page entrance animation ── */
-      .page-enter {
-        animation: pageFadeIn var(--kanariv-duration-base) var(--kanariv-ease-out) both;
-      }
-
-      @keyframes pageFadeIn {
-        from {
-          opacity: 0;
-          transform: translateY(8px);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-
-      /* ── Body ── */
-      .docs-body {
-        margin: 0;
-        font-family:
-          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue',
-          Arial, sans-serif;
-        background: var(--kanariv-bg);
-        color: var(--kanariv-text);
-        line-height: 1.6;
-        transition:
-          background 0.35s ease,
-          color 0.35s ease;
-      }
-
-      /* ── Shell ── */
-      .docs-shell {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 260px;
-        width: 100%;
-        margin: 0 auto;
-        padding: 0 0 0 1rem;
-        min-height: calc(100vh - 4.5rem - 70px);
-      }
-
-      /* ── Right TOC (sticky, scrollable panel bounded by the content shell) ── */
-      .docs-toc-right {
-        position: sticky;
-        top: 4.5rem;
-        align-self: flex-start;
-        width: 100%;
-        max-height: calc(100vh - 4.5rem);
-        overflow-y: auto;
-        padding: 0.75rem 0 2rem 1rem;
-        border-left: 1px solid var(--kanariv-border);
-        background: color-mix(in srgb, var(--kanariv-surface) 95%, transparent);
-        backdrop-filter: blur(8px);
-        z-index: 50;
-        transition: opacity 0.2s ease;
-      }
-
-      /* Hide TOC when closed via data attribute */
-      html[data-toc-open="false"] .docs-toc-right {
-        display: none;
-      }
-
-      /* ── Main content ── */
-      .docs-content {
-        min-width: 0;
-        width: auto;
-        padding: 2rem 0 4rem;
-      }
-
-      .docs-content-inner {
-        width: min(860px, 100%);
-        max-width: 860px;
-        margin: 0 auto;
-      }
-
-      /* Pages without a TOC: center the content */
-      .docs-content.no-toc {
-        padding-right: 0;
-      }
-      .docs-content.no-toc .docs-content-inner {
-        margin: 0 auto;
-        width: min(860px, 100%);
-      }
-
-      /* ── Prevent text clipping: wrap long words/URLs/C++ signatures ── */
-      .docs-content-inner h1,
-      .docs-content-inner h2,
-      .docs-content-inner h3,
-      .docs-content-inner h4,
-      .docs-content-inner p,
-      .docs-content-inner code,
-      .docs-content-inner pre,
-      .docs-content-inner li {
-        overflow-wrap: anywhere;
-        word-break: break-word;
-      }
-
-      .docs-content-inner h1 {
-        overflow-wrap: break-word;
-        word-break: break-word;
-      }
-
-      /* ── Footer ── */
-      .docs-footer {
-        margin-top: auto;
-        border-top: 1px solid var(--kanariv-border);
-        padding: 2rem 1.5rem;
-        background: var(--kanariv-surface);
-        color: var(--kanariv-text-muted);
-        font-size: 0.875rem;
-      }
-
-      .footer-inner {
-        max-width: 1320px;
-        margin: 0 auto;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-      }
-
-      .footer-inner a {
-        color: var(--kanariv-brand);
-        text-decoration: none;
-        transition: color 0.2s ease;
-      }
-
-      .footer-inner a:hover {
-        color: var(--kanariv-brand-emphasize);
-        text-decoration: underline;
-      }
-
-      [data-theme="light"] .footer-inner a {
-        color: var(--kanariv-brand);
-      }
-
-      /* ── Reduced motion ── */
-      @media (prefers-reduced-motion: reduce) {
-        .docs-body,
-        .docs-shell,
-        .docs-content,
-        .page-enter {
-          animation-duration: 0.01ms !important;
-          transition-duration: 0.01ms !important;
-        }
-      }
-
-      /* ── Mobile ── */
-      @media (max-width: 768px) {
-        .docs-shell {
-          display: flex;
-          flex-direction: column;
-          padding: 1rem 1rem 3rem;
-        }
-        .docs-toc-right {
-          order: -1;
-          position: sticky;
-          top: 4.5rem;
-          width: 100%;
-          max-height: calc(100vh - 4.5rem);
-          overflow-y: auto;
-          padding: 1rem;
-          border-left: none;
-          border-bottom: 1px solid var(--kanariv-border);
-          background: var(--kanariv-surface);
-          z-index: 55;
-        }
-        .docs-content {
-          width: 100%;
-        }
-        .docs-content-inner {
-          width: 100%;
-          max-width: 100%;
-          margin: 0;
-        }
-
-        /* On mobile, default to TOC closed */
-        html[data-toc-open="false"] .docs-toc-right {
-          display: none;
-        }
-      }
-    </style>
-
-    <script>
-    </script>
+    <SearchDialog />
   </body>
 </html>
+
+<style>
+  .landing-main {
+    flex: 1;
+  }
+
+  .docs-shell {
+    flex: 1;
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .docs-shell.has-sidebar.has-toc {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--toc-width);
+  }
+
+  .docs-shell.has-sidebar.no-toc {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  .docs-shell.no-sidebar.has-toc {
+    grid-template-columns: minmax(0, 1fr) var(--toc-width);
+  }
+
+  :global(html[data-toc-open="false"]) .docs-shell.has-sidebar.has-toc {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  :global(html[data-toc-open="false"]) .docs-shell.no-sidebar.has-toc {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :global(html[data-toc-open="false"]) .docs-toc-col {
+    display: none;
+  }
+
+  .docs-sidebar-col {
+    position: sticky;
+    top: var(--header-height);
+    max-height: calc(100dvh - var(--header-height));
+    overflow-y: auto;
+    padding: 1.5rem 1rem 2.5rem;
+    border-right: 1px solid var(--kanariv-border);
+  }
+
+  .docs-toc-col {
+    position: sticky;
+    top: var(--header-height);
+    max-height: calc(100dvh - var(--header-height));
+    overflow-y: auto;
+    padding: 1.5rem 1rem 2.5rem;
+    border-left: 1px solid var(--kanariv-border);
+  }
+
+  .docs-main {
+    min-width: 0;
+    padding: 2rem clamp(1.25rem, 3.5vw, 3rem) 4rem;
+  }
+
+  .docs-content-inner {
+    width: min(820px, 100%);
+    margin: 0 auto;
+  }
+
+  /* Breadcrumbs */
+  .breadcrumbs {
+    margin-bottom: 1rem;
+  }
+
+  .breadcrumbs ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .breadcrumbs li + li::before {
+    content: '/';
+    margin-right: 0.4rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .breadcrumbs a {
+    color: var(--kanariv-text-secondary);
+  }
+
+  .breadcrumbs a:hover {
+    color: var(--kanariv-accent);
+  }
+
+  .breadcrumbs span[aria-current="page"] {
+    color: var(--kanariv-text);
+    font-weight: 500;
+  }
+
+  /* Prev/Next Pager */
+  .pager-nav {
+    margin-top: 3.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--kanariv-border);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .pager-link {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    text-decoration: none;
+    transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  }
+
+  .pager-link:hover {
+    border-color: var(--kanariv-accent-border);
+    background: var(--kanariv-surface-elevated);
+    text-decoration: none;
+  }
+
+  .pager-next {
+    text-align: right;
+  }
+
+  .pager-dir {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .pager-title {
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: var(--kanariv-text);
+  }
+
+  /* Footer */
+  .docs-footer {
+    border-top: 1px solid var(--kanariv-border);
+    background: var(--kanariv-surface);
+    padding: 1.5rem clamp(1rem, 2.5vw, 1.75rem);
+    font-size: 0.84rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .footer-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .footer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+  }
+
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.15rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+  }
+
+  .footer-links a {
+    color: var(--kanariv-text-secondary);
+  }
+
+  .footer-links a:hover {
+    color: var(--kanariv-accent);
+  }
+
+  @media (max-width: 1200px) {
+    .docs-shell.has-sidebar.has-toc {
+      grid-template-columns: 230px minmax(0, 1fr) 210px;
+    }
+  }
+
+  @media (max-width: 1024px) {
+    .docs-shell.has-sidebar.has-toc,
+    .docs-shell.has-sidebar.no-toc,
+    .docs-shell.no-sidebar.has-toc,
+    :global(html[data-toc-open="false"]) .docs-shell.has-sidebar.has-toc {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .docs-sidebar-col,
+    .docs-toc-col {
+      display: none;
+    }
+
+    .docs-main {
+      padding: 1.5rem 1rem 3rem;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .pager-nav {
+      grid-template-columns: 1fr;
+    }
+    .pager-next {
+      text-align: left;
+    }
+  }
+</style>
+
+<script>
+  // Enhance fenced code blocks with language badge + accessible Copy button
+  const pres = document.querySelectorAll('.docs-prose pre');
+  for (const pre of pres) {
+    if (pre.parentElement?.classList.contains('code-block-wrap')) continue;
+    const lang =
+      pre.getAttribute('data-language') ||
+      Array.from(pre.querySelector('code')?.classList || [])
+        .find((c) => c.startsWith('language-'))
+        ?.replace('language-', '') ||
+      'text';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'code-block-wrap';
+
+    const header = document.createElement('div');
+    header.className = 'code-block-header';
+
+    const langSpan = document.createElement('span');
+    langSpan.className = 'code-block-lang';
+    langSpan.textContent = lang;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'code-copy-btn';
+    btn.textContent = 'Copy';
+    btn.setAttribute('aria-label', `Copy ${lang} snippet`);
+
+    const live = document.createElement('span');
+    live.className = 'sr-only';
+    live.setAttribute('aria-live', 'polite');
+
+    btn.addEventListener('click', async () => {
+      const text = pre.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied';
+        btn.dataset.copied = 'true';
+        live.textContent = 'Copied to clipboard';
+        window.setTimeout(() => {
+          btn.textContent = 'Copy';
+          delete btn.dataset.copied;
+          live.textContent = '';
+        }, 1600);
+      } catch {
+        btn.textContent = 'Failed';
+        window.setTimeout(() => {
+          btn.textContent = 'Copy';
+        }, 1600);
+      }
+    });
+
+    header.append(langSpan, btn, live);
+    pre.parentNode?.insertBefore(wrap, pre);
+    wrap.append(header, pre);
+  }
+
+  // Add subtle clickable # anchor links to prose h2/h3 headings
+  const headings = document.querySelectorAll('.docs-prose h2[id], .docs-prose h3[id]');
+  for (const h of headings) {
+    if (h.querySelector('.heading-anchor')) continue;
+    const a = document.createElement('a');
+    a.href = `#${h.id}`;
+    a.className = 'heading-anchor';
+    a.setAttribute('aria-label', `Link to ${h.textContent?.trim()}`);
+    a.textContent = '#';
+    h.append(a);
+  }
+</script>

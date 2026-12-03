@@ -19,6 +19,9 @@ on:
       - "docs/**"
       - "cmake/Docs.cmake"
       - ".github/workflows/docs-site.yml"
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +33,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -71,6 +75,8 @@ jobs:
 
       - name: Build site
         working-directory: ./docs-site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
 
       - name: Upload artifact
@@ -79,8 +85,8 @@ jobs:
           path: ./docs-site/dist
 
   deploy:
-    # Pull requests only build the site; publishing happens from master.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    # Pull requests only build the site; publishing happens from master or after Release succeeds.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.event_name == 'workflow_run')
     permissions:
       contents: read
       pages: write
