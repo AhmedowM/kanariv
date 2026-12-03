@@ -31,8 +31,10 @@ namespace kanariv::utils {
  */
 [[nodiscard]] inline std::int64_t
 fileTimeToUnixSeconds(std::filesystem::file_time_type ft) noexcept {
+    const auto sysNow = std::chrono::system_clock::now();
+    const auto fileNow = std::filesystem::file_time_type::clock::now();
     return std::chrono::duration_cast<std::chrono::seconds>(
-               std::chrono::clock_cast<std::chrono::system_clock>(ft).time_since_epoch())
+               (sysNow + (ft - fileNow)).time_since_epoch())
         .count();
 }
 
