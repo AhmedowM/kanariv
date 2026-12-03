@@ -13,7 +13,7 @@
 #include <fstream>
 #include <kanariv/app/app.hpp>
 #include <kanariv/client/output_formatter.hpp>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/error.hpp>

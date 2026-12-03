@@ -75,4 +75,18 @@ enum class PlaybackState : std::uint8_t {
     Error = 4    ///< Playback stopped on a decoder/device failure; reopen to play.
 };
 
+/**
+ * @brief ReplayGain normalization mode.
+ * @ingroup kanariv_types
+ */
+enum class ReplayGainMode : std::uint8_t {
+    Off = 0,   ///< No replay gain (raw volume).
+    Track = 1, ///< Per-track gain normalization (replay_gain_track).
+    Album = 2, ///< Per-album gain normalization (replay_gain_album).
+};
+// Both Track and Album consume TrackRow::replayGainTrack / replayGainAlbum, which
+// only kanariv::library::analyzeLibrary writes (as the last step of the explicit
+// analysis pass). Album mode falls back to the track gain when the album column
+// is still 0 (unanalyzed); 0 in both columns means the mode is a no-op.
+
 } // namespace kanariv::types

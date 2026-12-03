@@ -5,7 +5,7 @@
 #include <expected>
 #include <filesystem>
 #include <kanariv/app.hpp>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/utils/error.hpp>

@@ -8,9 +8,9 @@
 #include <engine/shuffle.hpp>
 #include <filesystem>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
@@ -41,7 +41,7 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -79,7 +79,7 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -118,7 +118,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -179,7 +179,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -245,7 +245,7 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     auto r2 = db->insertTrack(t2);
     REQUIRE(r2.has_value());
     REQUIRE(db->queueEnqueue(1, *r2, -1).has_value());
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -281,7 +281,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
             REQUIRE(r.has_value());
             REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
         }
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -297,7 +297,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
     }
     // reopen and verify persisted
     auto e2Res =
-        openEngineWithDatabase(dbPath, kanariv::types::EngineConfig{.enableMonitorThread = false});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // after reopen shuffle should still be on and the cursor persisted
@@ -310,7 +310,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
 }
 
 TEST_CASE("engine queue invalid repeat returns InvalidArg", "[engine_queue]") {
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -375,7 +375,7 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -415,7 +415,7 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -455,7 +455,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
                 id0 = *r;
             REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
         }
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -494,8 +494,8 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
         sqlite3_close(ch);
     }
     auto e2Res = openEngineWithDatabase(
-        dbPath,
-        kanariv::types::EngineConfig{.enableMonitorThread = false, .allowSimulatedPlayback = true});
+        dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false,
+                                              .allowSimulatedPlayback = true});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // next should continue from cursor 2 -> third track
@@ -518,7 +518,7 @@ TEST_CASE("engine play missing file fails without simulation", "[engine_queue]")
     auto r = db->insertTrack(t);
     REQUIRE(r.has_value());
     REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
-    kanariv::types::EngineConfig cfg; // allowSimulatedPlayback defaults to false
+    kanariv::engine::EngineConfig cfg; // allowSimulatedPlayback defaults to false
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -550,7 +550,7 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
         REQUIRE(qid.has_value());
         REQUIRE(db->setQueueRepeat(*qid, mode).has_value());
 
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -616,7 +616,7 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -661,7 +661,7 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
         REQUIRE(r.has_value());
         REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -877,7 +877,7 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
         REQUIRE(r.has_value());
         REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);

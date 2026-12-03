@@ -53,7 +53,7 @@
 #include <fstream>
 #include <kanariv/app/app.hpp>
 #include <kanariv/client/client.hpp>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/utils/error.hpp>
@@ -266,7 +266,8 @@ std::expected<void, std::uint32_t> App::Impl::spawnDaemon(const kanariv::config:
     if (pid > 0) {
         // Reap the intermediate child so it never stays a zombie.
         int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
         return {};
     }
     // Intermediate child: async-signal-safe calls only. Create a new session

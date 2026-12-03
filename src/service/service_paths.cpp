@@ -47,7 +47,7 @@
 #include <cstring>
 #endif
 
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 
 #include "config_detail.hpp"
 

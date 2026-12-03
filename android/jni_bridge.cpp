@@ -1,6 +1,9 @@
-#include <jni_bridge.hpp>
-#include <media_session_android.hpp>
+#include <android/log.h>
+#include <jni.h>
 
+#include <filesystem>
+#include <jni_bridge.hpp>
+#include <jni_helpers.hpp>
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/db/database.hpp>
 #include <kanariv/engine/engine.hpp>
@@ -8,19 +11,14 @@
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/types/record.hpp>
+#include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
-
-#include <filesystem>
-#include <jni.h>
-#include <jni_helpers.hpp>
+#include <media_session_android.hpp>
 #include <memory>
 #include <mutex>
 #include <string>
-
-#include <android/log.h>
 
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, "KanarivBridge", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "KanarivBridge", __VA_ARGS__)
@@ -71,8 +69,7 @@ const char* bridgeClass = "com/kanariv/app/KanarivBridge";
  * @return Pointer to the created Host (as jlong), or 0 on failure.
  * @callfrom Java thread.
  */
-static jlong nativeStartDaemon(JNIEnv* env, jclass clazz,
-                               jstring dbPath, jstring logsPath,
+static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstring logsPath,
                                jstring configPath) noexcept {
     (void)clazz;
     std::lock_guard<std::mutex> lock(g_hostMutex);
@@ -310,17 +307,17 @@ static void nativeSetRepeat(JNIEnv*, jclass, jint repeat) noexcept {
     }
     kanariv::ipc::QueueRepeat cmd;
     switch (repeat) {
-        case 0:
-            cmd.mode = kanariv::types::RepeatMode::Off;
-            break;
-        case 1:
-            cmd.mode = kanariv::types::RepeatMode::All;
-            break;
-        case 2:
-            cmd.mode = kanariv::types::RepeatMode::One;
-            break;
-        default:
-            return;
+    case 0:
+        cmd.mode = kanariv::types::RepeatMode::Off;
+        break;
+    case 1:
+        cmd.mode = kanariv::types::RepeatMode::All;
+        break;
+    case 2:
+        cmd.mode = kanariv::types::RepeatMode::One;
+        break;
+    default:
+        return;
     }
     dispatchCmd(std::move(cmd));
 }
@@ -366,8 +363,8 @@ static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
     std::filesystem::path p = pathStr;
     std::error_code ec;
     if (!std::filesystem::exists(p, ec) || !std::filesystem::is_regular_file(p, ec)) {
-        LOGE("nativeLibraryAdd: file does not exist or is not regular: %s ec=%s",
-             pathStr.c_str(), ec.message().c_str());
+        LOGE("nativeLibraryAdd: file does not exist or is not regular: %s ec=%s", pathStr.c_str(),
+             ec.message().c_str());
         return JNI_FALSE;
     }
     if (!kanariv::media::hasAudioExt(p)) {
@@ -431,8 +428,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     kanariv::android::jniInit(vm);
     // Register the Android media-session backend before the service creates
     // its MediaSession. The backend lives in this JNI library, not libservice.
-    kanariv::media_session::MediaSession::setAndroidFactory(
-        &kanariv::media_session::createAndroid);
+    kanariv::media_session::MediaSession::setAndroidFactory(&kanariv::media_session::createAndroid);
     JNIEnv* env = nullptr;
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
         return JNI_ERR;

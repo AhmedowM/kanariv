@@ -14,7 +14,7 @@
 #include <filesystem>
 #include <iostream>
 #include <kanariv/app/app.hpp>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/utils/error.hpp>

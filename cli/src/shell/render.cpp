@@ -19,7 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/utils/error.hpp>

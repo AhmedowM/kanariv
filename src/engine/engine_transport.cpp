@@ -4,11 +4,11 @@
 #include <cstdint>
 #include <engine/history.hpp>
 #include <expected>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -409,7 +409,7 @@ Engine::ExpectedVoid Engine::Impl::resumeAfterTagWrite(const kanariv::types::Tra
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
     if (!r)
         return std::unexpected(r.error());
-    kanariv::types::EngineEvent started = *r;
+    kanariv::engine::EngineEvent started = *r;
     // doPlayTrack seeks before preroll and starts Playing at `pos`; only the
     // prior paused state is left to restore. The queue lock is already held,
     // so use the *Locked body instead of pause() (which would deadlock).
@@ -498,14 +498,14 @@ kanariv::types::RepeatMode Engine::Impl::repeat() const noexcept {
     return queue_.repeat.load(std::memory_order_acquire);
 }
 
-Engine::ExpectedVoid Engine::Impl::setCallbacks(const kanariv::types::EngineCallbacks& cbs) {
+Engine::ExpectedVoid Engine::Impl::setCallbacks(const kanariv::engine::EngineCallbacks& cbs) {
     std::lock_guard<std::mutex> lk(cbMutex_);
     callbacks_ = cbs;
     cfg_.callbacks = cbs;
     return {};
 }
 
-kanariv::utils::Expected<kanariv::types::EngineEvent> Engine::Impl::pollEvent() {
+kanariv::utils::Expected<kanariv::engine::EngineEvent> Engine::Impl::pollEvent() {
     auto r = eventQueue_.pop();
     if (!r)
         return std::unexpected(
@@ -513,7 +513,7 @@ kanariv::utils::Expected<kanariv::types::EngineEvent> Engine::Impl::pollEvent() 
     return r.value();
 }
 
-Engine::ExpectedVoid Engine::Impl::drainEvents(kanariv::types::EngineEvent* buf, size_t cap,
+Engine::ExpectedVoid Engine::Impl::drainEvents(kanariv::engine::EngineEvent* buf, size_t cap,
                                                size_t* n) {
     if (!n)
         return std::unexpected(
@@ -533,8 +533,8 @@ Engine::ExpectedVoid Engine::Impl::drainEvents(kanariv::types::EngineEvent* buf,
     return {};
 }
 
-std::vector<kanariv::types::EngineEvent> Engine::Impl::drainAll() {
-    std::vector<kanariv::types::EngineEvent> out;
+std::vector<kanariv::engine::EngineEvent> Engine::Impl::drainAll() {
+    std::vector<kanariv::engine::EngineEvent> out;
     while (true) {
         auto r = eventQueue_.pop();
         if (!r)
@@ -544,7 +544,7 @@ std::vector<kanariv::types::EngineEvent> Engine::Impl::drainAll() {
     return out;
 }
 
-kanariv::utils::Expected<kanariv::types::EngineEvent>
+kanariv::utils::Expected<kanariv::engine::EngineEvent>
 Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     // try to open decoder path
     std::string path = t.path;
@@ -760,8 +760,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     // queue lock the caller holds is what it requires).
     if (hasDb())
         saveStateBestEffort();
-    kanariv::types::EngineEvent ev;
-    ev.type = kanariv::types::EngineEventType::TrackStarted;
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::TrackStarted;
     ev.track_id = t.id;
     ev.queue_id = queue_.queue_id.load(std::memory_order_relaxed);
     ev.duration = trackDuration;
@@ -774,12 +774,12 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     return ev;
 }
 
-void Engine::Impl::pushEvent(const kanariv::types::EngineEvent& ev) {
+void Engine::Impl::pushEvent(const kanariv::engine::EngineEvent& ev) {
     // The bounded event queue is a best-effort stream for pollEvent/drainEvents
     // consumers. Nothing in the daemon drains it, so periodic Progress samples
     // fill all 64 slots after ~30 s of playback. Progress is only enqueued
     // while there is spare capacity so state transitions are not crowded out.
-    const bool isProgress = ev.type == kanariv::types::EngineEventType::Progress;
+    const bool isProgress = ev.type == kanariv::engine::EngineEventType::Progress;
     if (!isProgress || eventQueue_.size() < eventQueue_.capacity() / 2)
         (void)eventQueue_.push(ev);
 
@@ -788,14 +788,14 @@ void Engine::Impl::pushEvent(const kanariv::types::EngineEvent& ev) {
     // diagnostic queue state: tying dispatch to a successful push would
     // silently swallow every track transition once the queue saturated, which
     // left the OS now-playing UI stuck on the previous track.
-    kanariv::types::EngineCallbacks cbsCopy;
+    kanariv::engine::EngineCallbacks cbsCopy;
     {
         std::lock_guard<std::mutex> lk(cbMutex_);
         cbsCopy = callbacks_;
     }
-    if (ev.type == kanariv::types::EngineEventType::TrackStarted && cbsCopy.on_track_started) {
+    if (ev.type == kanariv::engine::EngineEventType::TrackStarted && cbsCopy.on_track_started) {
         cbsCopy.on_track_started(ev.track_id);
-    } else if (ev.type == kanariv::types::EngineEventType::TrackEnded && cbsCopy.on_track_ended) {
+    } else if (ev.type == kanariv::engine::EngineEventType::TrackEnded && cbsCopy.on_track_ended) {
         double pct = 0;
         if (ev.duration > 0) {
             pct = (ev.position / ev.duration) * 100;
@@ -805,10 +805,10 @@ void Engine::Impl::pushEvent(const kanariv::types::EngineEvent& ev) {
                 pct = 100;
         }
         cbsCopy.on_track_ended(ev.track_id, pct);
-    } else if (ev.type == kanariv::types::EngineEventType::QueueChanged &&
+    } else if (ev.type == kanariv::engine::EngineEventType::QueueChanged &&
                cbsCopy.on_queue_changed) {
         cbsCopy.on_queue_changed(ev.queue_id);
-    } else if (ev.type == kanariv::types::EngineEventType::Error && cbsCopy.on_error) {
+    } else if (ev.type == kanariv::engine::EngineEventType::Error && cbsCopy.on_error) {
         cbsCopy.on_error(kanariv::utils::StatusCode::Internal, ev.msg);
     }
 }

@@ -8,9 +8,9 @@
 #include <engine/history.hpp>
 #include <filesystem>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <string>
@@ -82,7 +82,7 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     // ensure queue has track for engine play
     REQUIRE(db->queueEnqueue(1, tid, -1).has_value());
     // engine with small thresholds: 10% and 1 sec, poll 10ms
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -209,7 +209,7 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
     REQUIRE(db->queueEnqueue(1, a, -1).has_value());
     REQUIRE(db->queueEnqueue(1, b, -1).has_value());
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;

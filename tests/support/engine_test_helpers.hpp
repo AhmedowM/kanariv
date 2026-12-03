@@ -14,7 +14,7 @@
 namespace kanariv::test_helpers {
 
 inline kanariv::utils::Expected<std::unique_ptr<kanariv::engine::Engine>>
-openEngineWithDatabase(std::string_view path, const kanariv::types::EngineConfig& config) {
+openEngineWithDatabase(std::string_view path, const kanariv::engine::EngineConfig& config) {
     auto database = kanariv::db::Database::open(path);
     if (!database)
         return std::unexpected(database.error());

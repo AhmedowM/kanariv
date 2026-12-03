@@ -3,12 +3,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/media/source.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/types/record.hpp>
 #include <memory>
 #include <vector>
@@ -47,8 +47,8 @@ std::vector<std::byte> makeTestWav(std::uint32_t sampleRate = 44100, std::size_t
     writeTag(36, "data");
     writeU32(40, dataSize);
     for (std::size_t i = 0; i < frames; ++i) {
-        const double s = std::sin(2.0 * 3.14159265358979323846 * 440.0 *
-                                  static_cast<double>(i) / static_cast<double>(sampleRate));
+        const double s = std::sin(2.0 * 3.14159265358979323846 * 440.0 * static_cast<double>(i) /
+                                  static_cast<double>(sampleRate));
         const auto sample = static_cast<std::int16_t>(s * 16000.0);
         writeU16(44 + i * 2, static_cast<std::uint16_t>(sample));
     }
@@ -80,7 +80,7 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
     REQUIRE(dbRes.has_value());
     auto db = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
     cfg.enableProducerThread = false;
     cfg.allowSimulatedPlayback = true;
@@ -96,8 +96,8 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
             if (track.source.key == "mem://tone") {
                 return kanariv::media::MemoryReader::open(*wav);
             }
-            return std::unexpected(kanariv::utils::makeError(
-                kanariv::utils::StatusCode::NotFound, "not found"));
+            return std::unexpected(
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "not found"));
         });
 
     kanariv::types::TrackRow row;

@@ -1,5 +1,3 @@
-#include <kanariv/config.hpp>
-#include <kanariv/utils/status_format.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -7,6 +5,8 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <kanariv/config/config.hpp>
+#include <kanariv/utils/status_format.hpp>
 #include <string>
 #include <utility>
 

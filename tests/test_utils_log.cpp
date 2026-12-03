@@ -184,6 +184,8 @@ bool log_sink_rotation() {
         return false;
     if (fs::exists(dir / "kanariv.log.3", ec))
         return false;
+    // Info lines are buffered until flush; make them visible to the reader.
+    sink->flush();
     // Format: level tag plus the message text.
     std::ifstream in(dir / "kanariv.log");
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

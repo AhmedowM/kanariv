@@ -1,15 +1,15 @@
-#include <kanariv/db/database.hpp>
-#include <kanariv/types/db.hpp>
-#include <kanariv/engine/engine.hpp>
-#include <kanariv/types/engine.hpp>
-#include <kanariv/utils/error.hpp>
-#include <kanariv/utils/status_format.hpp>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <iostream>
+#include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
+#include <kanariv/engine/engine.hpp>
+#include <kanariv/types/db.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/status_format.hpp>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -46,7 +46,8 @@ std::string findSample() {
     }
     if (auto* env = std::getenv("KANARIV_SAMPLE"))
         return toAbs(env);
-    if (std::filesystem::exists("C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav"))
+    if (std::filesystem::exists(
+            "C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav"))
         return "C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav";
     return "tests/fixtures/sample.wav";
 }
@@ -149,13 +150,13 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
     cfg.enableMonitorThread = true;
     cfg.historyThresholdPct = 60;
     cfg.historyThresholdSecs = 90;
-    kanariv::types::EngineCallbacks cbs;
+    kanariv::engine::EngineCallbacks cbs;
     cbs.on_track_started = [](int64_t tid) {
         std::cout << "[engine_demo] callback onTrackStarted track " << tid << "\n";
     };
@@ -202,7 +203,7 @@ int main(int argc, char** argv) {
                       << " dur=" << ev->duration << " msg='" << ev->msg << "'\n";
         }
         if (i == 10) {
-            kanariv::types::EngineEvent buf[64];
+            kanariv::engine::EngineEvent buf[64];
             size_t n = 0;
             (void)engine->drainEvents(buf, 64, &n);
             if (n > 0) {
@@ -214,7 +215,7 @@ int main(int argc, char** argv) {
             }
         }
     }
-    kanariv::types::EngineEvent buf[64];
+    kanariv::engine::EngineEvent buf[64];
     size_t n = 0;
     (void)engine->drainEvents(buf, 64, &n);
     std::cout << "[engine_demo] final drain " << n << " events\n";

@@ -7,9 +7,9 @@
 #include <engine/queue_next.hpp>
 #include <engine/shuffle.hpp>
 #include <expected>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <mutex>
@@ -105,8 +105,8 @@ Engine::ExpectedVoid Engine::Impl::setShuffle(std::optional<bool> on) {
     if (!r)
         return std::unexpected(r.error());
     // push queue changed event
-    kanariv::types::EngineEvent ev;
-    ev.type = kanariv::types::EngineEventType::QueueChanged;
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
     ev.queue_id = queue_.queue_id;
     pushEvent(ev);
     return {};
@@ -206,8 +206,8 @@ Engine::ExpectedVoid Engine::Impl::switchQueue(int64_t qid) {
     qlk.release();
     if (err)
         return std::unexpected(*err);
-    kanariv::types::EngineEvent ev;
-    ev.type = kanariv::types::EngineEventType::QueueChanged;
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
     ev.queue_id = qid;
     pushEvent(ev);
     return {};
@@ -262,8 +262,8 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
         gaplessArmed_.store(false, std::memory_order_release);
         startedMs_.store(static_cast<int64_t>(detail::wallMs()), std::memory_order_relaxed);
         transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);
-        kanariv::types::EngineEvent ev;
-        ev.type = kanariv::types::EngineEventType::TrackStarted;
+        kanariv::engine::EngineEvent ev;
+        ev.type = kanariv::engine::EngineEventType::TrackStarted;
         ev.track_id = state_.currentTrackId.load(std::memory_order_relaxed);
         ev.queue_id = queue_.queue_id.load(std::memory_order_relaxed);
         ev.duration = trackDuration;
@@ -309,8 +309,8 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
             qlk.release();
             // Notify listeners (e.g. the OS media-session bridge) that the
             // track ended naturally so now-playing UI can switch to Stopped.
-            kanariv::types::EngineEvent ev;
-            ev.type = kanariv::types::EngineEventType::TrackEnded;
+            kanariv::engine::EngineEvent ev;
+            ev.type = kanariv::engine::EngineEventType::TrackEnded;
             ev.track_id = endedId;
             ev.queue_id = qid;
             ev.position = endedDuration;

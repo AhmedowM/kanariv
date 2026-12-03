@@ -19,7 +19,7 @@
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <optional>

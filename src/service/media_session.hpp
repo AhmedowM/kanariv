@@ -14,7 +14,7 @@
 #include <expected>
 #include <functional>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>

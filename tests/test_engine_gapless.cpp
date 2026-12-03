@@ -11,9 +11,9 @@
 #include <filesystem>
 #include <fstream>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -54,7 +54,7 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -122,7 +122,7 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -183,7 +183,7 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -429,8 +429,8 @@ namespace {
 /// backend). Fractional lengths let a test make the incoming track shorter
 /// than the crossfade window; `channels`/`rate` let a test build a seam whose
 /// layout differs from the outgoing track's.
-bool writeSilentWav(const std::filesystem::path& path, double seconds,
-                    std::uint16_t channels = 1, std::uint32_t rate = 8000) {
+bool writeSilentWav(const std::filesystem::path& path, double seconds, std::uint16_t channels = 1,
+                    std::uint32_t rate = 8000) {
     const std::uint32_t frames = static_cast<std::uint32_t>(rate * seconds);
     const std::uint16_t blockAlign = static_cast<std::uint16_t>(channels * 2);
     const std::uint32_t bytes = frames * blockAlign;
@@ -510,7 +510,7 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
         return false;
     };
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -599,7 +599,7 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
 
     std::mutex startedMutex;
     std::vector<int64_t> started;
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -670,7 +670,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     TwoSilentTracks tracks = makeTwoSilentTracks(dir, dbPath, 2.5, 0.2, 0x30);
     const int64_t* ids = tracks.ids;
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -695,8 +695,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     safeRemoveDb(dbPath);
 }
 
-TEST_CASE("crossfade refuses a seam whose incoming layout differs",
-          "[engine_gapless][crossfade]") {
+TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gapless][crossfade]") {
     namespace fs = std::filesystem;
     const fs::path dir = tempDirPath("xf_layout");
     const std::string dbPath = tempDbPath("xf_layout").string();
@@ -747,7 +746,7 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs",
         return -1;
     };
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -782,8 +781,8 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs",
 
     // The seam completes through the normal advance, which reopens the graph
     // at the incoming track's own layout (the refused overlap never publishes).
-    busyWaitUntil([&] { return indexOf("incoming started") >= 0; },
-                  std::chrono::milliseconds(5000), std::chrono::milliseconds(10));
+    busyWaitUntil([&] { return indexOf("incoming started") >= 0; }, std::chrono::milliseconds(5000),
+                  std::chrono::milliseconds(10));
     REQUIRE(indexOf("incoming started") >= 0);
     REQUIRE(indexOf("crossfade refused") < indexOf("incoming started"));
     REQUIRE(eng->currentTrackId() == ids[1]);
@@ -804,7 +803,7 @@ TEST_CASE("inter-track gap holds real silence before the next track", "[engine_g
 
     std::mutex startedMutex;
     std::vector<int64_t> started;
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -885,7 +884,7 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
         return false;
     };
 
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;

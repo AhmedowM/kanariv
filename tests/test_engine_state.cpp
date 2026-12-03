@@ -5,9 +5,9 @@
 #include <cstdint>
 #include <engine/engine_access.hpp>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -39,7 +39,7 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
             REQUIRE(r.has_value());
             REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
         }
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -69,7 +69,7 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
     REQUIRE(perm.size() == 2);
     // reopen via Engine::open and verify loaded
     auto e2Res =
-        openEngineWithDatabase(dbPath, kanariv::types::EngineConfig{.enableMonitorThread = false});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     REQUIRE(eng2->volume() > 0.41f);
@@ -82,7 +82,7 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
 TEST_CASE("engine state open without file creates default", "[engine_state]") {
     std::string dbPath = tempDbPath("eng_state_default").string();
     auto eRes =
-        openEngineWithDatabase(dbPath, kanariv::types::EngineConfig{.enableMonitorThread = false});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->volume() == 1.0f);
@@ -93,7 +93,7 @@ TEST_CASE("engine state open without file creates default", "[engine_state]") {
 }
 
 TEST_CASE("engine state volume clamped 0-1", "[engine_state]") {
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -110,7 +110,7 @@ TEST_CASE("engine create emits lifecycle log", "[engine_state]") {
     Logger logger(
         [&](LogLevel lvl, std::string_view msg) { out.emplace_back(lvl, std::string(msg)); },
         LogLevel::Trace);
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     cfg.logger = &logger;
@@ -136,7 +136,7 @@ TEST_CASE("engine state shuffle toggle clears perm", "[engine_state]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -179,7 +179,7 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
         trackId = *r;
         REQUIRE(db->queueEnqueue(1, trackId, -1).has_value());
 
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -203,7 +203,7 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
     }
     {
         auto eRes = openEngineWithDatabase(
-            dbPath, kanariv::types::EngineConfig{.enableMonitorThread = false});
+            dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
@@ -235,7 +235,7 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
     }
     // Simulated playback keeps the stress test headless: nonexistent files
     // exercise the timer path, the locking is the same as with audio.
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -333,7 +333,7 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
 
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
@@ -350,7 +350,7 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
     }
     {
         auto eRes = openEngineWithDatabase(
-            dbPath, kanariv::types::EngineConfig{.enableMonitorThread = false});
+            dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
         REQUIRE(eng->position() == 0.0);
@@ -374,7 +374,7 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         t.id = *r;
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
 
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);

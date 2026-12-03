@@ -1,8 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <engine/replay_gain.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/types/record.hpp>
+#include <kanariv/types/wire.hpp>
 
 using kanariv::engine::detail::replayGainDbFor;
 using kanariv::engine::detail::replayGainLinear;

@@ -2,6 +2,7 @@
 # NOTE: history lives in src/engine/ (NOT installed), no partitions.
 set(KANARIV_ENGINE_MODULE_SOURCES
   modules/kanariv/engine.cppm
+  modules/kanariv/engine/config.cppm
   modules/kanariv/engine/core.cppm
 )
 set(KANARIV_ENGINE_SOURCES

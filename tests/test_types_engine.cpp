@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <format>
 #include <functional>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/types/engine.hpp>
 #include <string_view>
 #include <type_traits>
@@ -19,11 +20,11 @@ static_assert(!std::is_default_constructible_v<std::formatter<kanariv::types::St
 } // namespace
 
 TEST_CASE("types/engine.hpp stands alone without utils", "[types][engine]") {
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.pollMs = 5;
     cfg.replayGain = kanariv::types::ReplayGainMode::Track;
 
-    kanariv::types::EngineCallbacks callbacks;
+    kanariv::engine::EngineCallbacks callbacks;
     // The callback error code is owned by the value layer, not `utils`.
     static_assert(
         std::is_same_v<decltype(callbacks.on_error),
@@ -36,10 +37,10 @@ TEST_CASE("types/engine.hpp stands alone without utils", "[types][engine]") {
     cfg.callbacks = std::move(callbacks);
     cfg.callbacks.on_error(kanariv::types::StatusCode::State, "boom");
 
-    kanariv::types::EngineEvent event;
-    event.type = kanariv::types::EngineEventType::Progress;
+    kanariv::engine::EngineEvent event;
+    event.type = kanariv::engine::EngineEventType::Progress;
     event.position = 1.5;
-    REQUIRE(event.type == kanariv::types::EngineEventType::Progress);
+    REQUIRE(event.type == kanariv::engine::EngineEventType::Progress);
 
     kanariv::types::EngineState state;
     state.repeat_mode = kanariv::types::RepeatMode::One;

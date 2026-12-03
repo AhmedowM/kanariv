@@ -18,6 +18,7 @@
 #include <engine/queue_next.hpp>
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -117,7 +118,7 @@ struct QueueFingerprint {
 };
 
 struct Engine::Impl {
-    explicit Impl(const kanariv::types::EngineConfig& cfg);
+    explicit Impl(const kanariv::engine::EngineConfig& cfg);
 
     /**
      * @brief Producer the shared pipeline drains for one engine track.
@@ -330,18 +331,18 @@ struct Engine::Impl {
      * releasing `queueMutex_`: callbacks run on the caller's thread and must
      * never fire under the queue lock (E8).
      */
-    kanariv::utils::Expected<kanariv::types::EngineEvent> doPlayTrack(kanariv::types::TrackRow& t,
-                                                                      double startSec = 0.0);
+    kanariv::utils::Expected<kanariv::engine::EngineEvent> doPlayTrack(kanariv::types::TrackRow& t,
+                                                                       double startSec = 0.0);
 
     // callbacks / events
-    ExpectedVoid setCallbacks(const kanariv::types::EngineCallbacks& cbs);
+    ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);
     void setSourceResolver(Engine::SourceResolver resolver);
     ExpectedVoid tick();
     kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>>
     openTrackReader(const kanariv::types::TrackRow& track);
-    kanariv::utils::Expected<kanariv::types::EngineEvent> pollEvent();
-    ExpectedVoid drainEvents(kanariv::types::EngineEvent* buf, size_t cap, size_t* n);
-    std::vector<kanariv::types::EngineEvent> drainAll();
+    kanariv::utils::Expected<kanariv::engine::EngineEvent> pollEvent();
+    ExpectedVoid drainEvents(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n);
+    std::vector<kanariv::engine::EngineEvent> drainAll();
 
     // monitor / decode
     /**
@@ -412,7 +413,7 @@ struct Engine::Impl {
     void resetCrossfadeLocked() noexcept;
     /// @brief History mark for one ticked snapshot (no locks required).
     void doHistoryMark(const TickSnapshot& snap);
-    void pushEvent(const kanariv::types::EngineEvent& ev);
+    void pushEvent(const kanariv::engine::EngineEvent& ev);
 
     // members (moved verbatim from Engine)
     //
@@ -432,7 +433,7 @@ struct Engine::Impl {
     // - playbackState_, hasCurrent_, markedPlayed_, gaplessArmed_ and the
     //   accounting counters are atomics (written under the relevant lock,
     //   read lock-free).
-    kanariv::types::EngineConfig cfg_{};
+    kanariv::engine::EngineConfig cfg_{};
     EngineState state_{};
     QueueState queue_{};
     std::atomic<bool> hasCurrent_{false};
@@ -482,9 +483,9 @@ struct Engine::Impl {
     std::condition_variable_any monCv_{};
 
     // events
-    kanariv::utils::MpscQueue<kanariv::types::EngineEvent> eventQueue_{64};
+    kanariv::utils::MpscQueue<kanariv::engine::EngineEvent> eventQueue_{64};
     std::mutex cbMutex_{};
-    kanariv::types::EngineCallbacks callbacks_{};
+    kanariv::engine::EngineCallbacks callbacks_{};
     std::mutex resolverMtx_{};
     Engine::SourceResolver sourceResolver_{};
 
