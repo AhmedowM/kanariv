@@ -1,0 +1,16 @@
+name: Configure APT (Ubuntu CI)
+description: Force IPv4, bounded socket timeouts, and retries for apt-get on Ubuntu runners.
+
+runs:
+  using: composite
+  steps:
+    - name: Configure apt timeouts and IPv4
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo tee /etc/apt/apt.conf.d/99kanariv-ci >/dev/null <<'EOF'
+        Acquire::ForceIPv4 "true";
+        Acquire::Retries "5";
+        Acquire::http::Timeout "20";
+        Acquire::https::Timeout "20";
+        EOF

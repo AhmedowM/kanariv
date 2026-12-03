@@ -16,9 +16,15 @@ runs:
         GCC_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
-        sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y
-        sudo apt-get update
-        sudo apt-get install -y "gcc-${GCC_VERSION}" "g++-${GCC_VERSION}"
+        sudo tee /etc/apt/apt.conf.d/99kanariv-ci >/dev/null <<'EOF'
+        Acquire::ForceIPv4 "true";
+        Acquire::Retries "5";
+        Acquire::http::Timeout "20";
+        Acquire::https::Timeout "20";
+        EOF
+        for i in 1 2 3; do sudo add-apt-repository ppa:ubuntu-toolchain-r/test -y && break || sleep 10; done
+        for i in 1 2 3; do sudo apt-get update && break || sleep 10; done
+        for i in 1 2 3; do sudo apt-get install -y --fix-missing "gcc-${GCC_VERSION}" "g++-${GCC_VERSION}" && break || sleep 10; done
         sudo update-alternatives --install /usr/bin/gcc gcc "/usr/bin/gcc-${GCC_VERSION}" 100 \
           --slave /usr/bin/g++ g++ "/usr/bin/g++-${GCC_VERSION}" \
           --slave /usr/bin/gcov gcov "/usr/bin/gcov-${GCC_VERSION}"

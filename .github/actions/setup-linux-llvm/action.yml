@@ -21,6 +21,12 @@ runs:
         INSTALL_LLD: ${{ inputs.install-lld }}
       run: |
         set -euo pipefail
+        sudo tee /etc/apt/apt.conf.d/99kanariv-ci >/dev/null <<'EOF'
+        Acquire::ForceIPv4 "true";
+        Acquire::Retries "5";
+        Acquire::http::Timeout "20";
+        Acquire::https::Timeout "20";
+        EOF
         sudo apt-get update
         sudo apt-get install -y lsb-release wget gnupg ca-certificates
         CODENAME="$(lsb_release -cs)"

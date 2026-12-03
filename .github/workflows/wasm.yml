@@ -39,6 +39,9 @@ jobs:
           toolchain: stable
           targets: wasm32-unknown-emscripten
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
 

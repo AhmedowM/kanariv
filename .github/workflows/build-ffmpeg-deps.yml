@@ -63,6 +63,9 @@ jobs:
           update: true
           install: ${{ matrix.asset == 'windows-arm64' && 'mingw-w64-clang-aarch64-toolchain mingw-w64-clang-aarch64-zlib mingw-w64-clang-aarch64-python make pkgconf git file' || 'mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-python make pkgconf nasm git file' }}
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install build deps (Linux)
         if: matrix.os == 'linux'
         run: |

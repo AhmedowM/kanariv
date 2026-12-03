@@ -107,6 +107,10 @@ jobs:
         with:
           key: rust-${{ matrix.label }}
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
+
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
         run: |
