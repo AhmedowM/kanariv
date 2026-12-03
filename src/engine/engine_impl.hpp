@@ -122,8 +122,8 @@ struct Engine::Impl {
 
     /**
      * @brief Producer the shared pipeline drains for one engine track.
-     * @details The pipeline's producer thread (and preroll() on a control
-     * thread) calls produce(); the body decodes under `decodeMtx_`, applies the
+     * @details The pipeline's producer thread (which also runs the preroll fill, or pump() on a
+     * control thread) calls produce(); the body decodes under `decodeMtx_`, applies the
      * fade/crossfade mix and runs the end-of-stream ladder (advance, gap,
      * crossfade publication). It may call engine control operations from
      * inside produce() -- the pipeline never holds a mutex across the call, so

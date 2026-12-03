@@ -80,6 +80,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         gen_.fetch_add(1, std::memory_order_acq_rel);
         state_.store(kanariv::types::PlaybackState::Stopped, std::memory_order_release);
         opened_ = false;
+        prerollPending_ = false;
         needsRewind_ = false;
         baseSec_ = 0.0;
         startMs_ = 0;
@@ -170,33 +171,47 @@ void Pipeline::close() {
     source.reset();
 }
 
-Pipeline::ExpectedVoid Pipeline::preroll() {
-    std::lock_guard<std::mutex> ctl(controlMutex_);
+void Pipeline::requestPreroll() {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!source_ || !ring_)
+            return;
+        prerollPending_ = true;
+    }
+    cv_.notify_all();
+}
+
+void Pipeline::runPendingPreroll(std::vector<float>& scratch) {
     std::shared_ptr<Source> source;
     std::shared_ptr<Ring> ring;
     std::uint32_t ch = 0;
     SourceToken token;
     {
         std::lock_guard<std::mutex> lk(mtx_);
+        if (!prerollPending_)
+            return;
+        prerollPending_ = false;
         if (!source_ || !ring_)
-            return {};
+            return;
         source = source_;
         ring = ring_;
         ch = channels_;
         token = SourceToken{&gen_, gen_.load(std::memory_order_acquire)};
     }
     if (ch == 0)
-        return {};
+        return;
 
-    // Shared policy: have the ring filled before the device starts. The space
-    // check compares availableWrite() (frames) against frames*channels, the
-    // conservative form both call sites used before the policy was shared.
+    // Shared policy: have the ring filled before (or just as) the device
+    // starts. The space check compares availableWrite() (frames) against
+    // frames*channels, the conservative form both call sites used before the
+    // policy was shared.
     const std::size_t target = kanariv::playback::policy::prerollFrames(ring->capacity());
     const std::size_t chunkFrames = kanariv::playback::policy::chunkCapFrames(ch);
-    std::vector<float> buffer(chunkFrames * ch);
+    if (scratch.size() < chunkFrames * ch)
+        scratch.resize(chunkFrames * ch);
     std::size_t filled = 0;
-    while (filled < target && ring->availableWrite() >= chunkFrames * ch) {
-        const Source::Result r = source->produce(std::span<float>(buffer.data(), buffer.size()),
+    while (filled < target && ring->availableWrite() >= chunkFrames * ch && token.current()) {
+        const Source::Result r = source->produce(std::span<float>(scratch.data(), chunkFrames * ch),
                                                  token, ProduceMode::Preroll);
         if (!r.samples.empty()) {
             std::lock_guard<std::mutex> lk(mtx_);
@@ -206,14 +221,18 @@ Pipeline::ExpectedVoid Pipeline::preroll() {
         filled += r.samples.size() / ch;
         if (r.status == Source::Status::Failed) {
             std::lock_guard<std::mutex> lk(mtx_);
-            failLocked(r.error.empty() ? std::string_view("preroll decode failed") : r.error);
-            return std::unexpected(kanariv::utils::makeError(
-                kanariv::utils::StatusCode::Io, std::string_view("preroll decode failed")));
+            if (ring_ == ring && token.current()) {
+                const std::string_view why =
+                    r.error.empty() ? std::string_view("preroll decode failed") : r.error;
+                if (cfg_.logger)
+                    cfg_.logger->warn("preroll failed err={}", why);
+                failLocked(why);
+            }
+            return;
         }
         if (r.samples.empty() || r.status == Source::Status::EndOfStream)
             break;
     }
-    return {};
 }
 
 Pipeline::ExpectedVoid Pipeline::play() {
@@ -543,6 +562,7 @@ Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blo
 }
 
 void Pipeline::pump(std::size_t maxChunks) {
+    runPendingPreroll(pumpScratch_);
     for (std::size_t i = 0; i < maxChunks; ++i) {
         if (produceOne(pumpScratch_, false) != ProduceStep::Produced)
             break;
@@ -559,13 +579,15 @@ void Pipeline::producerLoop(std::stop_token st) {
             // covers a notify that raced the predicate (and keeps a parked
             // thread responsive to stop()).
             cv_.wait_for(lk, std::chrono::milliseconds(50), [&] {
-                return st.stop_requested() || (state_.load(std::memory_order_acquire) ==
-                                                   kanariv::types::PlaybackState::Playing &&
-                                               source_ && ring_);
+                return st.stop_requested() || (prerollPending_ && source_ && ring_) ||
+                       (state_.load(std::memory_order_acquire) ==
+                            kanariv::types::PlaybackState::Playing &&
+                        source_ && ring_);
             });
             if (st.stop_requested())
                 break;
         }
+        runPendingPreroll(scratch);
         (void)produceOne(scratch, true);
     }
 }

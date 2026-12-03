@@ -11,7 +11,7 @@
  * the pipeline owns everything else.
  *
  * @par Lock protocol
- * - `controlMutex_` serializes control operations end to end, so preroll(),
+ * - `controlMutex_` serializes control operations end to end, so requestPreroll(),
  *   play() and seek() never interleave on one graph.
  * - `mtx_` guards the graph (ring, sink, source, clock, transport state). It is
  *   held for bookkeeping only -- never across a Source call or a ring wait.
@@ -40,7 +40,7 @@
  * A Source may call control operations from inside produce(): the Engine's
  * auto-advance does exactly that at a track boundary. This is safe because no
  * control operation waits for the producer thread (the producer never holds
- * `controlMutex_`), and `preroll()` produces with an explicit Preroll mode so a
+ * `controlMutex_`), and the preroll fill produces with an explicit Preroll mode so a
  * source with a richer state machine can skip its transition decisions there.
  */
 
@@ -83,9 +83,9 @@ struct SourceToken {
 
 /**
  * @brief Why the pipeline is asking a Source for samples.
- * @details Preroll calls run on the control thread before the device starts;
- * a source whose produce() also drives track transitions (the Engine) must
- * not take them there.
+ * @details Preroll fills run on the producer (or pump) thread, ahead of or just after the device
+ * start; a source whose produce() also drives track transitions (the Engine) must not take them
+ * there.
  */
 enum class ProduceMode : std::uint8_t {
     Playback, ///< Steady-state fill of the ring for an audible position.
@@ -94,7 +94,7 @@ enum class ProduceMode : std::uint8_t {
 
 /**
  * @brief Audio producer feeding a Pipeline's ring.
- * @details Called from the pipeline's producer thread (and from preroll() on
+ * @details Called from the pipeline's producer thread (and from the preroll fill on
  * the caller's thread), one chunk at a time. The pipeline never holds its own
  * mutex across the call, so the source owns all locking around the decoder.
  * Implementations may be shared with parked producer threads; they must stay
@@ -155,7 +155,7 @@ class KANARIV_API Source {
 /**
  * @brief Ring + device sink + producer thread + transport state for one track.
  * @details One instance lives as long as its owner (Player or Engine). open()
- * replaces the graph while the old one is quiesced, preroll() fills the ring
+ * replaces the graph while the old one is quiesced, requestPreroll() schedules a ring fill
  * before the device starts, and play()/pause()/resume()/stop()/seek() drive
  * the state machine:
  *
@@ -231,14 +231,16 @@ class KANARIV_API Pipeline {
     void close();
 
     /**
-     * @brief Fill the ring before the device starts.
-     * @return Io error when the source fails while prerolling.
-     * @details Fills up to prerollFrames(capacity) using the shared chunk
-     * policy, stopping early on end of stream (short files are buffered whole)
-     * or a stall. Requires a stopped producer, which the internal control
-     * mutex guarantees.
+     * @brief Ask the producer to fill the ring ahead of the device start.
+     * @details Returns immediately. The producer thread (or the next `pump()`
+     * when `enableProducerThread` is false) fills up to
+     * prerollFrames(capacity) using the shared chunk policy, stopping early on
+     * end of stream (short files are buffered whole) or a stall. A decode
+     * failure moves the pipeline to Error (observable through `state()` and
+     * `lastError()`); it is not reported here. A control operation that
+     * supersedes the graph (seek, stop, close, reopen) discards the fill.
      */
-    ExpectedVoid preroll();
+    void requestPreroll();
 
     /**
      * @brief Start producing and start the device.
@@ -322,6 +324,8 @@ class KANARIV_API Pipeline {
 
     ProduceStep produceOne(std::vector<float>& scratch, bool blockOnFull);
     void producerLoop(std::stop_token st);
+    /// Runs a pending preroll fill on the calling producer/pump thread.
+    void runPendingPreroll(std::vector<float>& scratch);
     void failLocked(std::string_view reason);
     void finishEndOfStream(const SourceToken& token, const Ring& ring);
     void finishFailed(const SourceToken& token, const Ring& ring, std::string_view why);
@@ -340,6 +344,7 @@ class KANARIV_API Pipeline {
     bool opened_{false};
     /// play() must rewind: set by stop() and by a clean end of stream.
     bool needsRewind_{false};
+    bool prerollPending_{false}; ///< Set by requestPreroll(); guarded by mtx_.
     std::uint32_t sampleRate_{48000};
     std::uint32_t channels_{2};
     double baseSec_{0.0};
