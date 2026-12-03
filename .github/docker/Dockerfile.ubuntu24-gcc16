@@ -43,3 +43,5 @@ RUN set -eux; \
       --slave /usr/bin/gcov gcov /usr/bin/gcov-16; \
     update-alternatives --set gcc /usr/bin/gcc-16; \
     rm -rf /var/lib/apt/lists/*
+
+RUN ln -sf /usr/bin/python3 /usr/local/bin/python

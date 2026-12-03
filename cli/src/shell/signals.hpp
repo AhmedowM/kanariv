@@ -63,7 +63,7 @@ inline void signalHandler(int) noexcept {
 /** @brief Installs the process termination handlers once. @ingroup kanariv_app */
 inline void installTerminationHandlers() {
     static const bool installed = [] {
-        (void)terminationFlag();
+        (void)&terminationFlag();
 #ifdef _WIN32
         ::SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
 #else
