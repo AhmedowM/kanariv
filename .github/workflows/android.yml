@@ -74,6 +74,9 @@ jobs:
         with:
           ndk-version: ${{ matrix.ndk }}
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -149,6 +152,9 @@ jobs:
         with:
           ndk-version: ${{ matrix.ndk }}
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install build tools
         run: |
           sudo apt-get update

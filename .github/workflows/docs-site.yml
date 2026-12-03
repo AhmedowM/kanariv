@@ -40,6 +40,9 @@ jobs:
 
       # The API reference is generated from Doxygen XML, so the docs job needs a
       # configured build tree even though it never compiles the project.
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install docs toolchain
         run: |
           sudo apt-get update

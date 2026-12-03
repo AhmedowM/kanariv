@@ -301,6 +301,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Configure apt timeouts and IPv4
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
       - name: Install dependencies
         run: |
           sudo apt-get update
