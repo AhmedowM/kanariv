@@ -708,11 +708,8 @@ jobs:
       - name: Test
         env:
           KANARIV_TEST_NOAUDIO: 1
-          # Known FFmpeg probe-buffer drip suppressed (see file); all other
-          # leaks, UBSan and ASan reports stay fatal. NOTE: env blocks need
-          # ${{ }} context syntax -- $VAR is NOT expanded here.
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/sanitizers/lsan.supp:report_objects=1
         run: >-
+          LSAN_OPTIONS="suppressions=${PWD}/tests/sanitizers/lsan.supp:report_objects=1"
           python scripts/configure.py ci --toolchain gcc --sanitizers
           --define CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           --build-dir build/ci-sanitizers --jobs 4 --test
