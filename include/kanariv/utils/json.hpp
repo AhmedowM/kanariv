@@ -9,10 +9,10 @@
  * behind the pimpl wall in `src/utils/json.cpp` and never appears in
  * installed headers, so downstream consumers need no JSON package.
  *
- * Error model: bounds/type violations throw `JsonError` (a
- * `std::runtime_error`); all library parse entry points already translate
- * `std::exception` to `StatusCode::Corrupt`. Non-throwing `at()`/`tryParse()`
- * return `std::expected` for new code. Insertion order of object keys is
+ * Error model: `getOrThrow<T>()` and the indexing operators throw
+ * `JsonError` (a `std::runtime_error`); all library parse entry points already
+ * translate `std::exception` to `StatusCode::Corrupt`. The non-throwing
+ * `get<T>()`, `at()` and `tryParse()` return `std::expected`. Insertion order of object keys is
  * preserved (ordered backend).
  */
 
@@ -203,7 +203,7 @@ class KANARIV_API Json {
     kanariv::utils::Expected<std::string> keyAt(std::size_t index) const;
 
     /**
-     * @brief Typed read; strings, bools, integers, floats supported.
+     * @brief Throwing typed read; strings, bools, integers, floats supported.
      * @ingroup kanariv_utils
      * @tparam T One of std::string, bool, int, int32_t, uint32_t, int64_t,
      * uint64_t, std::size_t, float, double.
@@ -213,7 +213,7 @@ class KANARIV_API Json {
      * previous backend-throw behavior line-for-line.
      */
     template <typename T>
-    T get() const {
+    T getOrThrow() const {
         if constexpr (std::is_same_v<T, std::string>) {
             return getString();
         } else if constexpr (std::is_same_v<T, bool>) {
@@ -232,7 +232,24 @@ class KANARIV_API Json {
                 throw JsonError("json integer out of range");
             return static_cast<T>(v);
         } else {
-            static_assert(!sizeof(T), "Json::get<T> supports string/bool/integer/float only");
+            static_assert(!sizeof(T),
+                          "Json::getOrThrow<T> supports string/bool/integer/float only");
+        }
+    }
+
+    /**
+     * @brief Non-throwing typed read; same types and range checks as `getOrThrow`.
+     * @ingroup kanariv_utils
+     * @tparam T One of the types accepted by `getOrThrow`.
+     * @return Value, or `StatusCode::Corrupt` on type mismatch or overflow.
+     */
+    template <typename T>
+    kanariv::utils::Expected<T> get() const {
+        try {
+            return getOrThrow<T>();
+        } catch (const std::exception& e) {
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt, e.what())};
         }
     }
 

@@ -225,7 +225,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
                         continue;
                     const kanariv::utils::Json track = std::move(*trackExp);
                     if (track.contains("path") && track["path"].isString()) {
-                        lines.push_back(track["path"].get<std::string>());
+                        lines.push_back(track["path"].getOrThrow<std::string>());
                     }
                 }
             }

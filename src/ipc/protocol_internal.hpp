@@ -78,7 +78,7 @@ inline kanariv::utils::Expected<void> requiredString(const Json& j, std::string_
     const Json v = j[key];
     if (!v.isString())
         return std::unexpected{typeMismatchError(key, "a string")};
-    out = v.get<std::string>();
+    out = v.getOrThrow<std::string>();
     return {};
 }
 
@@ -99,7 +99,7 @@ inline kanariv::utils::Expected<void> optionalString(const Json& j, std::string_
         return {};
     if (!v.isString())
         return std::unexpected{typeMismatchError(key, "a string or null")};
-    out = v.get<std::string>();
+    out = v.getOrThrow<std::string>();
     return {};
 }
 
@@ -113,7 +113,7 @@ inline kanariv::utils::Expected<void> optionalString(const Json& j, std::string_
         return {};
     if (!v.isString())
         return std::unexpected{typeMismatchError(key, "a string or null")};
-    out = v.get<std::string>();
+    out = v.getOrThrow<std::string>();
     return {};
 }
 
@@ -124,7 +124,7 @@ inline kanariv::utils::Expected<void> requiredBool(const Json& j, std::string_vi
     const Json v = j[key];
     if (!v.isBoolean())
         return std::unexpected{typeMismatchError(key, "a boolean")};
-    out = v.get<bool>();
+    out = v.getOrThrow<bool>();
     return {};
 }
 
@@ -138,7 +138,7 @@ inline kanariv::utils::Expected<void> optionalBool(const Json& j, std::string_vi
         return {};
     if (!v.isBoolean())
         return std::unexpected{typeMismatchError(key, "a boolean or null")};
-    out = v.get<bool>();
+    out = v.getOrThrow<bool>();
     return {};
 }
 
@@ -155,13 +155,13 @@ kanariv::utils::Expected<void> readNumber(const Json& v, std::string_view key, T
     try {
         if constexpr (std::is_integral_v<T>) {
             if (v.isUnsigned()) {
-                const uint64_t u = v.get<uint64_t>();
+                const uint64_t u = v.getOrThrow<uint64_t>();
                 if (u > static_cast<uint64_t>((std::numeric_limits<T>::max)()))
                     return std::unexpected{outOfRangeError(key)};
                 out = static_cast<T>(u);
                 return {};
             }
-            const int64_t s = v.get<int64_t>();
+            const int64_t s = v.getOrThrow<int64_t>();
             if (s < static_cast<int64_t>((std::numeric_limits<T>::min)()) ||
                 s > static_cast<int64_t>((std::numeric_limits<T>::max)())) {
                 return std::unexpected{outOfRangeError(key)};
@@ -169,7 +169,7 @@ kanariv::utils::Expected<void> readNumber(const Json& v, std::string_view key, T
             out = static_cast<T>(s);
             return {};
         } else {
-            out = v.get<T>();
+            out = v.getOrThrow<T>();
         }
     } catch (const kanariv::utils::JsonError&) {
         return std::unexpected{outOfRangeError(key)};
@@ -247,7 +247,7 @@ inline kanariv::utils::Expected<void> requiredStringArray(const Json& j, std::st
             return std::unexpected{kanariv::utils::makeError(
                 kanariv::utils::StatusCode::InvalidArg,
                 std::format("field '{}' item {} must be a string", key, i))};
-        out.push_back(item->get<std::string>());
+        out.push_back(item->getOrThrow<std::string>());
     }
     return {};
 }

@@ -87,29 +87,29 @@ std::optional<kanariv::types::EngineState> parseState(std::string_view text) {
         return std::nullopt;
     const Json& doc = *parsed;
     try {
-        if (!doc.contains("version") || doc["version"].get<int>() != stateVersion)
+        if (!doc.contains("version") || doc["version"].getOrThrow<int>() != stateVersion)
             return std::nullopt;
         kanariv::types::EngineState state;
         if (doc.contains("queue_name") && doc["queue_name"].isString())
-            state.queue_name = doc["queue_name"].get<std::string>();
+            state.queue_name = doc["queue_name"].getOrThrow<std::string>();
         if (state.queue_name.empty())
             state.queue_name = "default";
         if (doc.contains("cursor") && doc["cursor"].isNumber()) {
-            state.cursor_pos = doc["cursor"].get<int64_t>();
+            state.cursor_pos = doc["cursor"].getOrThrow<int64_t>();
             if (state.cursor_pos < 0)
                 state.cursor_pos = 0;
         }
         if (doc.contains("current_path") && doc["current_path"].isString())
-            state.current_path = doc["current_path"].get<std::string>();
+            state.current_path = doc["current_path"].getOrThrow<std::string>();
         if (doc.contains("current_track_id") && doc["current_track_id"].isNumber())
-            state.current_track_id = doc["current_track_id"].get<int64_t>();
+            state.current_track_id = doc["current_track_id"].getOrThrow<int64_t>();
         if (doc.contains("shuffle")) {
             if (!doc["shuffle"].isBoolean())
                 return std::nullopt;
-            state.shuffle_enabled = doc["shuffle"].get<bool>();
+            state.shuffle_enabled = doc["shuffle"].getOrThrow<bool>();
         }
         if (doc.contains("repeat") && doc["repeat"].isString())
-            state.repeat_mode = repeatFromName(doc["repeat"].get<std::string>());
+            state.repeat_mode = repeatFromName(doc["repeat"].getOrThrow<std::string>());
         if (doc.contains("shuffle_perm")) {
             if (!doc["shuffle_perm"].isArray())
                 return std::nullopt;
@@ -119,23 +119,23 @@ std::optional<kanariv::types::EngineState> parseState(std::string_view text) {
                 const Json entry = doc["shuffle_perm"][i];
                 if (!entry.isInteger())
                     return std::nullopt;
-                state.shuffle_perm.push_back(entry.get<int64_t>());
+                state.shuffle_perm.push_back(entry.getOrThrow<int64_t>());
             }
         }
         if (doc.contains("volume") && doc["volume"].isNumber()) {
-            state.volume = doc["volume"].get<float>();
+            state.volume = doc["volume"].getOrThrow<float>();
             if (state.volume < 0.0f)
                 state.volume = 0.0f;
             if (state.volume > 1.0f)
                 state.volume = 1.0f;
         }
         if (doc.contains("pre_mute_volume") && doc["pre_mute_volume"].isNumber()) {
-            const float preMute = doc["pre_mute_volume"].get<float>();
+            const float preMute = doc["pre_mute_volume"].getOrThrow<float>();
             if (preMute > 0.0f && preMute <= 1.0f)
                 state.pre_mute_volume = preMute;
         }
         if (doc.contains("position_ms") && doc["position_ms"].isNumber()) {
-            state.position_ms = doc["position_ms"].get<int64_t>();
+            state.position_ms = doc["position_ms"].getOrThrow<int64_t>();
             if (state.position_ms < 0)
                 state.position_ms = 0;
         }

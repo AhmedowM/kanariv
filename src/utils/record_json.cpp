@@ -79,7 +79,7 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
         auto getI64 = [&](const char* k, int64_t& out, int64_t def = 0) {
             if (j.contains(k) && !j[k].isNull()) {
                 if (j[k].isNumber())
-                    out = j[k].get<int64_t>();
+                    out = j[k].getOrThrow<int64_t>();
                 else
                     out = def;
             } else
@@ -92,13 +92,13 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
         };
         auto getDbl = [&](const char* k, double& out, double def = 0) {
             if (j.contains(k) && !j[k].isNull() && j[k].isNumber())
-                out = j[k].get<double>();
+                out = j[k].getOrThrow<double>();
             else
                 out = def;
         };
         auto getStr = [&](const char* k, std::string& out) {
             if (j.contains(k) && !j[k].isNull() && j[k].isString())
-                out = j[k].get<std::string>();
+                out = j[k].getOrThrow<std::string>();
             else
                 out.clear();
         };
@@ -136,9 +136,9 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
         if (j.contains("dirty") && !j["dirty"].isNull()) {
             const Json dirty = j["dirty"];
             if (dirty.isBoolean())
-                t.dirty = dirty.get<bool>();
+                t.dirty = dirty.getOrThrow<bool>();
             else if (dirty.isNumber())
-                t.dirty = dirty.get<int64_t>() != 0;
+                t.dirty = dirty.getOrThrow<int64_t>() != 0;
             else
                 t.dirty = false;
         } else {
@@ -156,7 +156,7 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
             const Json s = j["source"];
             std::string kindName = "path";
             if (s.contains("kind") && s["kind"].isString())
-                kindName = s["kind"].get<std::string>();
+                kindName = s["kind"].getOrThrow<std::string>();
             auto parsedKind = kanariv::types::sourceKindFromName(kindName);
             if (!parsedKind) {
                 return std::unexpected{
@@ -164,15 +164,15 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
             }
             t.source.kind = *parsedKind;
             if (s.contains("key") && s["key"].isString())
-                t.source.key = s["key"].get<std::string>();
+                t.source.key = s["key"].getOrThrow<std::string>();
             else
                 t.source.key.clear();
             if (s.contains("display_name") && s["display_name"].isString())
-                t.source.display_name = s["display_name"].get<std::string>();
+                t.source.display_name = s["display_name"].getOrThrow<std::string>();
             else
                 t.source.display_name.clear();
             if (s.contains("available") && s["available"].isBoolean())
-                t.source.available = s["available"].get<bool>();
+                t.source.available = s["available"].getOrThrow<bool>();
             else
                 t.source.available = true;
             if (t.source.kind == kanariv::types::SourceKind::Path && t.source.key.empty())

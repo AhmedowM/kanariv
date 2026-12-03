@@ -159,7 +159,7 @@ Service::Impl::handle(const kanariv::ipc::ConfigImport& cmd) {
         if (!v || v->isNull() || v->isNumber())
             continue;
         // Names are tolerated (loadConfig canonicalizes); garbage is not.
-        if (v->isString() && kanariv::utils::parseLogLevelValue(v->get<std::string>()))
+        if (v->isString() && kanariv::utils::parseLogLevelValue(v->getOrThrow<std::string>()))
             continue;
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          std::string("import key '") + k +

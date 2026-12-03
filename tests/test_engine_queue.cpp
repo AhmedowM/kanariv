@@ -303,8 +303,8 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
     // after reopen shuffle should still be on and the cursor persisted
     const auto doc = readStateSidecar(dbPath);
     REQUIRE(doc.has_value());
-    REQUIRE((*doc)["shuffle"].get<bool>());
-    REQUIRE((*doc)["cursor"].get<int64_t>() >= 1);
+    REQUIRE((*doc)["shuffle"].getOrThrow<bool>());
+    REQUIRE((*doc)["cursor"].getOrThrow<int64_t>() >= 1);
     eng2.reset();
     safeRemoveDb(dbPath);
 }
@@ -490,7 +490,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
         sqlite3_finalize(stc);
         const auto doc = readStateSidecar(dbPath);
         REQUIRE(doc.has_value());
-        REQUIRE((*doc)["cursor"].get<int64_t>() == 2);
+        REQUIRE((*doc)["cursor"].getOrThrow<int64_t>() == 2);
         sqlite3_close(ch);
     }
     auto e2Res = openEngineWithDatabase(
@@ -572,7 +572,7 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
         const std::string expected = mode == RepeatMode::One   ? "one"
                                      : mode == RepeatMode::All ? "all"
                                                                : "off";
-        REQUIRE((*persisted)["repeat"].get<std::string>() == expected);
+        REQUIRE((*persisted)["repeat"].getOrThrow<std::string>() == expected);
 
         eng.reset();
         safeRemoveDb(dbPath);
@@ -588,7 +588,7 @@ int64_t persistedCursorPos(const std::string& dbPath) {
     const auto doc = readStateSidecar(dbPath);
     if (!doc || !doc->contains("cursor"))
         return -1;
-    return (*doc)["cursor"].get<int64_t>();
+    return (*doc)["cursor"].getOrThrow<int64_t>();
 }
 
 /// @brief Reads the persisted shuffle permutation from the sidecar.

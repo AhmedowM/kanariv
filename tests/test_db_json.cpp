@@ -44,8 +44,8 @@ TEST_CASE("trackToJson and trackFromJson roundtrip ordered", "[db_json]") {
         t.fingerprint[b] = (uint8_t)b;
     const auto j = kanariv::utils::trackToJson(t);
     REQUIRE(j.contains("title"));
-    REQUIRE(j["title"].get<std::string>() == "Title");
-    REQUIRE(j["fingerprint"].get<std::string>().size() == 64);
+    REQUIRE(j["title"].getOrThrow<std::string>() == "Title");
+    REQUIRE(j["fingerprint"].getOrThrow<std::string>().size() == 64);
     // Json preserves insertion order; just check all fields present
     REQUIRE(j.contains("path"));
     REQUIRE(j.contains("artist"));
@@ -164,8 +164,8 @@ TEST_CASE("track JSON roundtrip preserves every field", "[db_json]") {
 
     const Json j = kanariv::utils::trackToJson(t);
     REQUIRE(j["dirty"].isBoolean());
-    REQUIRE(j["replay_gain_track"].get<double>() == t.replayGainTrack);
-    REQUIRE(j["replay_gain_album"].get<double>() == t.replayGainAlbum);
+    REQUIRE(j["replay_gain_track"].getOrThrow<double>() == t.replayGainTrack);
+    REQUIRE(j["replay_gain_album"].getOrThrow<double>() == t.replayGainAlbum);
 
     auto parsed = kanariv::utils::trackFromJson(j);
     REQUIRE(parsed.has_value());

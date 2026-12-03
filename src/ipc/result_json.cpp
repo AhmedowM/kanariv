@@ -377,55 +377,55 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "missing Result type")};
         }
-        std::string t = j["type"].get<std::string>();
+        std::string t = j["type"].getOrThrow<std::string>();
         if (t == "Status") {
             Status s{};
             if (j.contains("state") && j["state"].isString()) {
-                auto ps = kanariv::types::parsePlaybackState(j["state"].get<std::string>());
+                auto ps = kanariv::types::parsePlaybackState(j["state"].getOrThrow<std::string>());
                 if (!ps)
                     return std::unexpected{kanariv::utils::makeError(
                         kanariv::utils::StatusCode::InvalidArg, "unknown PlaybackState")};
                 s.state = *ps;
             } else if (j.contains("state_value") && j["state_value"].isNumber()) {
-                int v = j["state_value"].get<int>();
+                int v = j["state_value"].getOrThrow<int>();
                 s.state = static_cast<kanariv::types::PlaybackState>(v);
             }
             if (j.contains("pos") && j["pos"].isNumber())
-                s.pos = j["pos"].get<double>();
+                s.pos = j["pos"].getOrThrow<double>();
             if (j.contains("dur") && j["dur"].isNumber())
-                s.dur = j["dur"].get<double>();
+                s.dur = j["dur"].getOrThrow<double>();
             if (j.contains("vol") && j["vol"].isNumber())
-                s.vol = j["vol"].get<float>();
+                s.vol = j["vol"].getOrThrow<float>();
             if (j.contains("muted") && j["muted"].isBoolean())
-                s.muted = j["muted"].get<bool>();
+                s.muted = j["muted"].getOrThrow<bool>();
             if (j.contains("shuffle") && j["shuffle"].isBoolean())
-                s.shuffle = j["shuffle"].get<bool>();
+                s.shuffle = j["shuffle"].getOrThrow<bool>();
             if (j.contains("repeat") && j["repeat"].isString()) {
-                auto rm = kanariv::types::parseRepeatMode(j["repeat"].get<std::string>());
+                auto rm = kanariv::types::parseRepeatMode(j["repeat"].getOrThrow<std::string>());
                 if (!rm)
                     return std::unexpected{kanariv::utils::makeError(
                         kanariv::utils::StatusCode::InvalidArg, "unknown RepeatMode")};
                 s.repeat = *rm;
             } else if (j.contains("repeat_value") && j["repeat_value"].isNumber()) {
-                int v = j["repeat_value"].get<int>();
+                int v = j["repeat_value"].getOrThrow<int>();
                 s.repeat = static_cast<kanariv::types::RepeatMode>(v);
             }
             if (j.contains("track_id") && j["track_id"].isNumber())
-                s.track_id = j["track_id"].get<int64_t>();
+                s.track_id = j["track_id"].getOrThrow<int64_t>();
             if (j.contains("title") && j["title"].isString())
-                s.title = j["title"].get<std::string>();
+                s.title = j["title"].getOrThrow<std::string>();
             if (j.contains("artist") && j["artist"].isString())
-                s.artist = j["artist"].get<std::string>();
+                s.artist = j["artist"].getOrThrow<std::string>();
             if (j.contains("path") && j["path"].isString())
-                s.path = j["path"].get<std::string>();
+                s.path = j["path"].getOrThrow<std::string>();
             if (j.contains("q_size") && j["q_size"].isNumber())
-                s.q_size = j["q_size"].get<std::size_t>();
+                s.q_size = j["q_size"].getOrThrow<std::size_t>();
             if (j.contains("q_idx") && j["q_idx"].isNumber())
-                s.q_idx = j["q_idx"].get<std::size_t>();
+                s.q_idx = j["q_idx"].getOrThrow<std::size_t>();
             if (j.contains("version") && j["version"].isString())
-                s.version = j["version"].get<std::string>();
+                s.version = j["version"].getOrThrow<std::string>();
             if (j.contains("transition") && j["transition"].isString())
-                s.transition = j["transition"].get<std::string>();
+                s.transition = j["transition"].getOrThrow<std::string>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {
@@ -464,22 +464,22 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     }
                     std::string detail;
                     if (auto d = item.at("detail"); d && d->isString())
-                        detail = d->get<std::string>();
+                        detail = d->getOrThrow<std::string>();
                     if (adding) {
                         QueueAddItem it{};
                         if (auto q = item.at("query"); q && q->isString())
-                            it.query = q->get<std::string>();
+                            it.query = q->getOrThrow<std::string>();
                         if (auto s = item.at("status"); s && s->isString())
-                            it.status = s->get<std::string>();
+                            it.status = s->getOrThrow<std::string>();
                         it.track = std::move(track);
                         it.detail = std::move(detail);
                         addReport.items.push_back(std::move(it));
                     } else {
                         QueueRemoveItem it{};
                         if (auto s = item.at("selector"); s && s->isString())
-                            it.selector = s->get<std::string>();
+                            it.selector = s->getOrThrow<std::string>();
                         if (auto st = item.at("status"); st && st->isString())
-                            it.status = st->get<std::string>();
+                            it.status = st->getOrThrow<std::string>();
                         it.track = std::move(track);
                         it.detail = std::move(detail);
                         removeReport.items.push_back(std::move(it));
@@ -500,15 +500,15 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                         return std::unexpected{je.error()};
                     QueueEntry e{};
                     if (auto idExp = je->at("id"); idExp && idExp->isNumber())
-                        e.id = idExp->get<int64_t>();
+                        e.id = idExp->getOrThrow<int64_t>();
                     if (auto nameExp = je->at("name"); nameExp && nameExp->isString())
-                        e.name = nameExp->get<std::string>();
+                        e.name = nameExp->getOrThrow<std::string>();
                     if (auto trExp = je->at("tracks"); trExp && trExp->isNumber())
-                        e.tracks = trExp->get<std::size_t>();
+                        e.tracks = trExp->getOrThrow<std::size_t>();
                     if (auto acExp = je->at("active"); acExp && acExp->isBoolean())
-                        e.active = acExp->get<bool>();
+                        e.active = acExp->getOrThrow<bool>();
                     if (auto tmExp = je->at("temp"); tmExp && tmExp->isBoolean())
-                        e.temp = tmExp->get<bool>();
+                        e.temp = tmExp->getOrThrow<bool>();
                     qs.entries.push_back(std::move(e));
                 }
             }
@@ -517,15 +517,15 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         if (t == "QueueCreated") {
             QueueCreated q{};
             if (j.contains("id") && j["id"].isNumber())
-                q.id = j["id"].get<int64_t>();
+                q.id = j["id"].getOrThrow<int64_t>();
             if (j.contains("name") && j["name"].isString())
-                q.name = j["name"].get<std::string>();
+                q.name = j["name"].getOrThrow<std::string>();
             return Result{std::move(q)};
         }
         if (t == "PlaylistLoaded") {
             PlaylistLoaded p{};
             if (j.contains("queue_id") && j["queue_id"].isNumber())
-                p.queue_id = j["queue_id"].get<int64_t>();
+                p.queue_id = j["queue_id"].getOrThrow<int64_t>();
             if (j.contains("status")) {
                 auto sub = resultFromJson(j["status"]);
                 if (!sub)
@@ -541,23 +541,23 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         if (t == "VolumeInfo") {
             VolumeInfo vi{};
             if (j.contains("vol") && j["vol"].isNumber())
-                vi.vol = j["vol"].get<float>();
+                vi.vol = j["vol"].getOrThrow<float>();
             if (j.contains("muted") && j["muted"].isBoolean())
-                vi.muted = j["muted"].get<bool>();
+                vi.muted = j["muted"].getOrThrow<bool>();
             return Result{std::move(vi)};
         }
         if (t == "LibraryStats" || t == "LibraryStatsDetailed") {
             kanariv::types::LibraryStats ls{};
             if (j.contains("tracks") && j["tracks"].isNumber())
-                ls.tracks = j["tracks"].get<std::size_t>();
+                ls.tracks = j["tracks"].getOrThrow<std::size_t>();
             if (j.contains("queues") && j["queues"].isNumber())
-                ls.queues = j["queues"].get<std::size_t>();
+                ls.queues = j["queues"].getOrThrow<std::size_t>();
             if (j.contains("playlists") && j["playlists"].isNumber())
-                ls.playlists = j["playlists"].get<std::size_t>();
+                ls.playlists = j["playlists"].getOrThrow<std::size_t>();
             if (j.contains("total_duration_ms") && j["total_duration_ms"].isNumber())
-                ls.total_duration_ms = j["total_duration_ms"].get<int64_t>();
+                ls.total_duration_ms = j["total_duration_ms"].getOrThrow<int64_t>();
             if (j.contains("total_play_time_ms") && j["total_play_time_ms"].isNumber())
-                ls.total_play_time_ms = j["total_play_time_ms"].get<int64_t>();
+                ls.total_play_time_ms = j["total_play_time_ms"].getOrThrow<int64_t>();
             if (j.contains("top_tracks") && j["top_tracks"].isArray()) {
                 ls.top_tracks.emplace();
                 const Json topTracks = j["top_tracks"];
@@ -583,11 +583,12 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json& jo = *jt;
                     kanariv::types::TopEntity e;
                     if (jo.contains("name") && jo["name"].isString())
-                        e.name = jo["name"].get<std::string>();
+                        e.name = jo["name"].getOrThrow<std::string>();
                     if (jo.contains("track_count") && jo["track_count"].isNumber())
-                        e.track_count = static_cast<std::size_t>(jo["track_count"].get<int64_t>());
+                        e.track_count =
+                            static_cast<std::size_t>(jo["track_count"].getOrThrow<int64_t>());
                     if (jo.contains("total_plays") && jo["total_plays"].isNumber())
-                        e.total_plays = jo["total_plays"].get<int64_t>();
+                        e.total_plays = jo["total_plays"].getOrThrow<int64_t>();
                     ls.top_albums->push_back(std::move(e));
                 }
             }
@@ -601,11 +602,12 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json& jo = *jt;
                     kanariv::types::TopEntity e;
                     if (jo.contains("name") && jo["name"].isString())
-                        e.name = jo["name"].get<std::string>();
+                        e.name = jo["name"].getOrThrow<std::string>();
                     if (jo.contains("track_count") && jo["track_count"].isNumber())
-                        e.track_count = static_cast<std::size_t>(jo["track_count"].get<int64_t>());
+                        e.track_count =
+                            static_cast<std::size_t>(jo["track_count"].getOrThrow<int64_t>());
                     if (jo.contains("total_plays") && jo["total_plays"].isNumber())
-                        e.total_plays = jo["total_plays"].get<int64_t>();
+                        e.total_plays = jo["total_plays"].getOrThrow<int64_t>();
                     ls.top_genres->push_back(std::move(e));
                 }
             }
@@ -619,11 +621,12 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json& jo = *jt;
                     kanariv::types::TopEntity e;
                     if (jo.contains("name") && jo["name"].isString())
-                        e.name = jo["name"].get<std::string>();
+                        e.name = jo["name"].getOrThrow<std::string>();
                     if (jo.contains("track_count") && jo["track_count"].isNumber())
-                        e.track_count = static_cast<std::size_t>(jo["track_count"].get<int64_t>());
+                        e.track_count =
+                            static_cast<std::size_t>(jo["track_count"].getOrThrow<int64_t>());
                     if (jo.contains("total_plays") && jo["total_plays"].isNumber())
-                        e.total_plays = jo["total_plays"].get<int64_t>();
+                        e.total_plays = jo["total_plays"].getOrThrow<int64_t>();
                     ls.top_artists->push_back(std::move(e));
                 }
             }
@@ -648,7 +651,7 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         if (t == "SearchResults") {
             SearchResults sr{};
             if (j.contains("query") && j["query"].isString())
-                sr.query = j["query"].get<std::string>();
+                sr.query = j["query"].getOrThrow<std::string>();
             if (j.contains("tracks") && j["tracks"].isArray()) {
                 const Json tracks = j["tracks"];
                 for (std::size_t ti = 0, tn = tracks.size(); ti < tn; ++ti) {
@@ -666,19 +669,19 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         if (t == "ScanReport") {
             ScanReport sr{};
             if (j.contains("added") && j["added"].isNumber())
-                sr.added = j["added"].get<std::size_t>();
+                sr.added = j["added"].getOrThrow<std::size_t>();
             return Result{std::move(sr)};
         }
         if (t == "AnalyzeReport") {
             AnalyzeReport ar{};
             if (j.contains("tracks") && j["tracks"].isNumber())
-                ar.tracks = j["tracks"].get<int64_t>();
+                ar.tracks = j["tracks"].getOrThrow<int64_t>();
             if (j.contains("analyzed") && j["analyzed"].isNumber())
-                ar.analyzed = j["analyzed"].get<int64_t>();
+                ar.analyzed = j["analyzed"].getOrThrow<int64_t>();
             if (j.contains("failed") && j["failed"].isNumber())
-                ar.failed = j["failed"].get<int64_t>();
+                ar.failed = j["failed"].getOrThrow<int64_t>();
             if (j.contains("skipped") && j["skipped"].isNumber())
-                ar.skipped = j["skipped"].get<int64_t>();
+                ar.skipped = j["skipped"].getOrThrow<int64_t>();
             return Result{std::move(ar)};
         }
         if (t == "Playlists") {
@@ -712,23 +715,23 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             if (j.contains("format") && j["format"].isString())
-                pd.format = j["format"].get<std::string>();
+                pd.format = j["format"].getOrThrow<std::string>();
             return Result{std::move(pd)};
         }
         if (t == "PlaylistCreated") {
             PlaylistCreated p{};
             if (j.contains("id") && j["id"].isNumber())
-                p.id = j["id"].get<int64_t>();
+                p.id = j["id"].getOrThrow<int64_t>();
             if (j.contains("name") && j["name"].isString())
-                p.name = j["name"].get<std::string>();
+                p.name = j["name"].getOrThrow<std::string>();
             return Result{std::move(p)};
         }
         if (t == "PlaylistImportReport") {
             PlaylistImportReport r{};
             if (j.contains("pid") && j["pid"].isNumber())
-                r.pid = j["pid"].get<int64_t>();
+                r.pid = j["pid"].getOrThrow<int64_t>();
             if (j.contains("name") && j["name"].isString())
-                r.name = j["name"].get<std::string>();
+                r.name = j["name"].getOrThrow<std::string>();
             if (j.contains("tracks") && j["tracks"].isArray()) {
                 const Json tracks = j["tracks"];
                 for (std::size_t ti = 0, tn = tracks.size(); ti < tn; ++ti) {
@@ -742,17 +745,17 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             if (j.contains("matched") && j["matched"].isNumber())
-                r.matched = j["matched"].get<std::size_t>();
+                r.matched = j["matched"].getOrThrow<std::size_t>();
             if (j.contains("skipped") && j["skipped"].isNumber())
-                r.skipped = j["skipped"].get<std::size_t>();
+                r.skipped = j["skipped"].getOrThrow<std::size_t>();
             if (j.contains("duplicates") && j["duplicates"].isNumber())
-                r.duplicates = j["duplicates"].get<std::size_t>();
+                r.duplicates = j["duplicates"].getOrThrow<std::size_t>();
             return Result{std::move(r)};
         }
         if (t == "LibraryMaintenanceReport") {
             LibraryMaintenanceReport r{};
             if (j.contains("tracks_checked") && j["tracks_checked"].isNumber())
-                r.tracks_checked = j["tracks_checked"].get<std::size_t>();
+                r.tracks_checked = j["tracks_checked"].getOrThrow<std::size_t>();
             if (j.contains("missing_tracks") && j["missing_tracks"].isArray()) {
                 const Json tracks = j["missing_tracks"];
                 for (std::size_t ti = 0, tn = tracks.size(); ti < tn; ++ti) {
@@ -766,17 +769,17 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             if (j.contains("duplicate_groups") && j["duplicate_groups"].isNumber())
-                r.duplicate_groups = j["duplicate_groups"].get<std::size_t>();
+                r.duplicate_groups = j["duplicate_groups"].getOrThrow<std::size_t>();
             if (j.contains("duplicate_tracks") && j["duplicate_tracks"].isNumber())
-                r.duplicate_tracks = j["duplicate_tracks"].get<std::size_t>();
+                r.duplicate_tracks = j["duplicate_tracks"].getOrThrow<std::size_t>();
             return Result{std::move(r)};
         }
         if (t == "ConfigValue") {
             ConfigValue cv{};
             if (j.contains("key") && j["key"].isString())
-                cv.key = j["key"].get<std::string>();
+                cv.key = j["key"].getOrThrow<std::string>();
             if (j.contains("value") && j["value"].isString())
-                cv.value = j["value"].get<std::string>();
+                cv.value = j["value"].getOrThrow<std::string>();
             return Result{std::move(cv)};
         }
         if (t == "ConfigValues") {
@@ -790,9 +793,9 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json jv = std::move(*jvExp);
                     ConfigValue cv{};
                     if (jv.contains("key") && jv["key"].isString())
-                        cv.key = jv["key"].get<std::string>();
+                        cv.key = jv["key"].getOrThrow<std::string>();
                     if (jv.contains("value") && jv["value"].isString())
-                        cv.value = jv["value"].get<std::string>();
+                        cv.value = jv["value"].getOrThrow<std::string>();
                     cvs.values.push_back(std::move(cv));
                 }
             }
@@ -813,9 +816,9 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 st.track = std::move(*tr);
             }
             if (j.contains("cover_mime") && j["cover_mime"].isString())
-                st.cover_mime = j["cover_mime"].get<std::string>();
+                st.cover_mime = j["cover_mime"].getOrThrow<std::string>();
             if (j.contains("cover_data") && j["cover_data"].isString())
-                st.cover_data = j["cover_data"].get<std::string>();
+                st.cover_data = j["cover_data"].getOrThrow<std::string>();
             return Result{std::move(st)};
         }
         if (t == "TrackInfo") {
@@ -827,9 +830,9 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 ti.track = std::move(*tr);
             }
             if (j.contains("play_count") && j["play_count"].isNumber())
-                ti.play_count = j["play_count"].get<int64_t>();
+                ti.play_count = j["play_count"].getOrThrow<int64_t>();
             if (j.contains("last_played") && j["last_played"].isNumber())
-                ti.last_played = j["last_played"].get<int64_t>();
+                ti.last_played = j["last_played"].getOrThrow<int64_t>();
             return Result{std::move(ti)};
         }
         if (t == "History") {
@@ -843,27 +846,27 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json je = std::move(*jeExp);
                     types::HistoryEntry e{};
                     if (je.contains("id") && je["id"].isNumber())
-                        e.id = je["id"].get<int64_t>();
+                        e.id = je["id"].getOrThrow<int64_t>();
                     if (je.contains("track_id") && je["track_id"].isNumber())
-                        e.track_id = je["track_id"].get<int64_t>();
+                        e.track_id = je["track_id"].getOrThrow<int64_t>();
                     if (je.contains("started_at") && je["started_at"].isNumber())
-                        e.started_at = je["started_at"].get<int64_t>();
+                        e.started_at = je["started_at"].getOrThrow<int64_t>();
                     if (je.contains("completed_at") && je["completed_at"].isNumber())
-                        e.completed_at = je["completed_at"].get<int64_t>();
+                        e.completed_at = je["completed_at"].getOrThrow<int64_t>();
                     if (je.contains("position_ms") && je["position_ms"].isNumber())
-                        e.position_ms = je["position_ms"].get<int64_t>();
+                        e.position_ms = je["position_ms"].getOrThrow<int64_t>();
                     if (je.contains("completion_pct") && je["completion_pct"].isNumber())
-                        e.completion_pct = je["completion_pct"].get<double>();
+                        e.completion_pct = je["completion_pct"].getOrThrow<double>();
                     if (je.contains("queue_id") && je["queue_id"].isNumber())
-                        e.queue_id = je["queue_id"].get<int64_t>();
+                        e.queue_id = je["queue_id"].getOrThrow<int64_t>();
                     if (je.contains("title") && je["title"].isString())
-                        e.title = je["title"].get<std::string>();
+                        e.title = je["title"].getOrThrow<std::string>();
                     if (je.contains("artist") && je["artist"].isString())
-                        e.artist = je["artist"].get<std::string>();
+                        e.artist = je["artist"].getOrThrow<std::string>();
                     if (je.contains("path") && je["path"].isString())
-                        e.path = je["path"].get<std::string>();
+                        e.path = je["path"].getOrThrow<std::string>();
                     if (je.contains("duration") && je["duration"].isNumber())
-                        e.duration = je["duration"].get<double>();
+                        e.duration = je["duration"].getOrThrow<double>();
                     h.entries.push_back(std::move(e));
                 }
             }
@@ -880,15 +883,15 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json jb = std::move(*jbExp);
                     types::Bookmark e{};
                     if (jb.contains("id") && jb["id"].isNumber())
-                        e.id = jb["id"].get<int64_t>();
+                        e.id = jb["id"].getOrThrow<int64_t>();
                     if (jb.contains("track_id") && jb["track_id"].isNumber())
-                        e.track_id = jb["track_id"].get<int64_t>();
+                        e.track_id = jb["track_id"].getOrThrow<int64_t>();
                     if (jb.contains("position_ms") && jb["position_ms"].isNumber())
-                        e.position_ms = jb["position_ms"].get<int64_t>();
+                        e.position_ms = jb["position_ms"].getOrThrow<int64_t>();
                     if (jb.contains("note") && jb["note"].isString())
-                        e.note = jb["note"].get<std::string>();
+                        e.note = jb["note"].getOrThrow<std::string>();
                     if (jb.contains("created") && jb["created"].isNumber())
-                        e.created = jb["created"].get<int64_t>();
+                        e.created = jb["created"].getOrThrow<int64_t>();
                     b.entries.push_back(std::move(e));
                 }
             }
@@ -897,25 +900,25 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         if (t == "Lyrics") {
             Lyrics l{};
             if (j.contains("id") && j["id"].isNumber())
-                l.id = j["id"].get<int64_t>();
+                l.id = j["id"].getOrThrow<int64_t>();
             if (j.contains("track_id") && j["track_id"].isNumber())
-                l.track_id = j["track_id"].get<int64_t>();
+                l.track_id = j["track_id"].getOrThrow<int64_t>();
             if (j.contains("lrc_text") && j["lrc_text"].isString())
-                l.lrc_text = j["lrc_text"].get<std::string>();
+                l.lrc_text = j["lrc_text"].getOrThrow<std::string>();
             if (j.contains("is_synced") && j["is_synced"].isBoolean())
-                l.is_synced = j["is_synced"].get<bool>();
+                l.is_synced = j["is_synced"].getOrThrow<bool>();
             if (j.contains("source") && j["source"].isString())
-                l.source = j["source"].get<std::string>();
+                l.source = j["source"].getOrThrow<std::string>();
             if (j.contains("fetched_at") && j["fetched_at"].isNumber())
-                l.fetched_at = j["fetched_at"].get<int64_t>();
+                l.fetched_at = j["fetched_at"].getOrThrow<int64_t>();
             return Result{std::move(l)};
         }
         if (t == "TagBatchEditResult") {
             TagBatchEditResult r{};
             if (j.contains("succeeded") && j["succeeded"].isNumber())
-                r.succeeded = j["succeeded"].get<int64_t>();
+                r.succeeded = j["succeeded"].getOrThrow<int64_t>();
             if (j.contains("failed") && j["failed"].isNumber())
-                r.failed = j["failed"].get<int64_t>();
+                r.failed = j["failed"].getOrThrow<int64_t>();
             if (j.contains("results") && j["results"].isArray()) {
                 const Json arr = j["results"];
                 for (std::size_t ri = 0, rn = arr.size(); ri < rn; ++ri) {
@@ -925,15 +928,15 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json jre = std::move(*jreExp);
                     TagBatchEditEntryResult er{};
                     if (jre.contains("id") && jre["id"].isNumber())
-                        er.id = jre["id"].get<int64_t>();
+                        er.id = jre["id"].getOrThrow<int64_t>();
                     if (jre.contains("path") && jre["path"].isString())
-                        er.path = jre["path"].get<std::string>();
+                        er.path = jre["path"].getOrThrow<std::string>();
                     if (jre.contains("field") && jre["field"].isString())
-                        er.field = jre["field"].get<std::string>();
+                        er.field = jre["field"].getOrThrow<std::string>();
                     if (jre.contains("ok") && jre["ok"].isBoolean())
-                        er.ok = jre["ok"].get<bool>();
+                        er.ok = jre["ok"].getOrThrow<bool>();
                     if (jre.contains("error") && jre["error"].isString())
-                        er.error = jre["error"].get<std::string>();
+                        er.error = jre["error"].getOrThrow<std::string>();
                     r.results.push_back(std::move(er));
                 }
             }
@@ -950,11 +953,11 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                     const Json jd = std::move(*jdExp);
                     types::DeviceInfo di{};
                     if (jd.contains("id") && jd["id"].isString())
-                        di.id = jd["id"].get<std::string>();
+                        di.id = jd["id"].getOrThrow<std::string>();
                     if (jd.contains("name") && jd["name"].isString())
-                        di.name = jd["name"].get<std::string>();
+                        di.name = jd["name"].getOrThrow<std::string>();
                     if (jd.contains("isDefault") && jd["isDefault"].isBoolean())
-                        di.isDefault = jd["isDefault"].get<bool>();
+                        di.isDefault = jd["isDefault"].getOrThrow<bool>();
                     d.devices.push_back(std::move(di));
                 }
             }

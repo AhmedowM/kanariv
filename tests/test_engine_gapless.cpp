@@ -540,8 +540,8 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     REQUIRE(eng->currentTrackId() == ids[0]);
     const auto persisted = readStateSidecar(dbPath);
     REQUIRE(persisted.has_value());
-    REQUIRE((*persisted)["cursor"].get<int64_t>() == 1);
-    REQUIRE((*persisted)["current_track_id"].get<int64_t>() == ids[0]);
+    REQUIRE((*persisted)["cursor"].getOrThrow<int64_t>() == 1);
+    REQUIRE((*persisted)["current_track_id"].getOrThrow<int64_t>() == ids[0]);
 
     // The next explicit advance targets the unreadable entry (which the
     // simulated backend can "play") instead of skipping to the third one.
@@ -644,17 +644,17 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
     const auto persistedIncoming = [&]() {
         const auto st = readStateSidecar(dbPath);
         return st && st->contains("current_track_id") &&
-               (*st)["current_track_id"].get<int64_t>() == ids[1];
+               (*st)["current_track_id"].getOrThrow<int64_t>() == ids[1];
     };
     busyWaitUntil(persistedIncoming, std::chrono::milliseconds(3000),
                   std::chrono::milliseconds(20));
     const auto persisted = readStateSidecar(dbPath);
     REQUIRE(persisted.has_value());
     REQUIRE(persisted->contains("current_track_id"));
-    REQUIRE((*persisted)["current_track_id"].get<int64_t>() == ids[1]);
+    REQUIRE((*persisted)["current_track_id"].getOrThrow<int64_t>() == ids[1]);
     // The preload transaction already committed the cursor past the incoming
     // entry (cursor addresses the NEXT entry), and publication persists it.
-    REQUIRE((*persisted)["cursor"].get<int64_t>() == 2);
+    REQUIRE((*persisted)["cursor"].getOrThrow<int64_t>() == 2);
     eng.reset();
     safeRemoveDb(dbPath);
 }

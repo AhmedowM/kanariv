@@ -41,7 +41,7 @@ kanariv::utils::Expected<std::string> configGetRaw(const std::filesystem::path& 
         }
         const Json v = j[k];
         if (v.isString())
-            return v.get<std::string>();
+            return v.getOrThrow<std::string>();
         if (v.isNull())
             return std::string{"null"};
         return v.dump();
@@ -135,7 +135,7 @@ configListRaw(const std::filesystem::path& p) {
             const Json vv = std::move(*vvExp);
             std::string vs;
             if (vv.isString())
-                vs = vv.get<std::string>();
+                vs = vv.getOrThrow<std::string>();
             else if (vv.isNull())
                 vs = "null";
             else
