@@ -9,6 +9,7 @@ name: CI
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +34,43 @@ jobs:
           tar -xzf actionlint.tar.gz actionlint
           ./actionlint
 
+  linux-image:
+    name: linux CI image (ubuntu-24.04 / gcc-16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Image tag
+        id: meta
+        run: |
+          OWNER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "image=ghcr.io/${OWNER}/kanariv-ci:ubuntu24.04-gcc16" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push CI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .github/docker/Dockerfile.ubuntu24-gcc16
+          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   build:
     name: build (${{ matrix.os }} / ${{ matrix.compiler }})
     runs-on: ${{ matrix.os }}
@@ -45,12 +83,8 @@ jobs:
         # Compiler lives in the matrix (`toolchain`); `compiler` below is
         # display + artifact naming only. macOS is LLVM Clang --
         # GCC builds miniaudio with the dummy backend (no audio).
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
         include:
-          - os: ubuntu-24.04
-            compiler: gcc-16
-            toolchain: gcc
-            pkg_ext: tar.gz
           - os: macos-latest
             compiler: clang
             toolchain: clang
@@ -291,25 +325,125 @@ jobs:
           path: build/ci-${{ matrix.toolchain }}/*.${{ matrix.pkg_ext }}
           if-no-files-found: error
 
-  docs:
-    name: docs (ubuntu-24.04)
+  build-linux:
+    name: build (ubuntu-24.04 / gcc-16)
+    needs: linux-image
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
+    timeout-minutes: 60
+    env:
+      KANARIV_TEST_NOAUDIO: 1
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Configure apt timeouts and IPv4
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/configure-apt
-      - name: Install dependencies
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: ci-build-ubuntu-24.04-gcc-16
+
+      - name: Configure
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build doxygen graphviz
-          cmake --version
-          ninja --version
+          python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --print
+          python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc
+
+      - name: Build
+        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --build
+
+      - name: MPRIS smoke test (Linux)
+        run: |
+          eval "$(dbus-launch)"
+          export DBUS_SESSION_BUS_ADDRESS
+          DAEMON_PID=""
+          cleanup() {
+            [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
+            [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          export KANARIV_TEST_NOAUDIO=1
+          build/ci-gcc/kanariv start --foreground &
+          DAEMON_PID=$!
+          for _ in $(seq 1 20); do
+            kill -0 "$DAEMON_PID" 2>/dev/null || { echo "daemon exited early"; exit 1; }
+            if gdbus introspect --session --dest org.mpris.MediaPlayer2.kanariv --object-path /org/mpris/MediaPlayer2 >/tmp/mpris-introspect.txt 2>&1; then
+              if grep -q "org.mpris.MediaPlayer2.Player" /tmp/mpris-introspect.txt; then
+                break
+              fi
+            fi
+            sleep 0.25
+          done
+          cat /tmp/mpris-introspect.txt
+          test -s /tmp/mpris-introspect.txt || { echo "MPRIS introspection failed"; exit 1; }
+          grep -q "org.mpris.MediaPlayer2.Player" /tmp/mpris-introspect.txt || { echo "MPRIS Player interface missing"; exit 1; }
+          grep -q "PlaybackStatus" /tmp/mpris-introspect.txt || { echo "MPRIS PlaybackStatus property missing"; exit 1; }
+          gdbus introspect --xml --session --dest org.mpris.MediaPlayer2.kanariv --object-path /org/mpris/MediaPlayer2 > /tmp/mpris-introspect.xml 2>&1 || true
+          grep -q 'name="Volume" type="d" access="readwrite"' /tmp/mpris-introspect.xml || { echo "MPRIS Volume is not writable"; exit 1; }
+          grep -q 'name="Seeked"' /tmp/mpris-introspect.xml || { echo "MPRIS Seeked signal missing"; exit 1; }
+
+      - name: Test
+        env:
+          KANARIV_TEST_NOAUDIO: 1
+        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --test
+
+      - name: Package (TGZ)
+        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --package
+
+      - name: Install & downstream smoke (Linux)
+        run: |
+          cmake --install build/ci-gcc --prefix /tmp/kanariv-install
+          test -f /tmp/kanariv-install/include/kanariv/version.hpp
+          test ! -d /tmp/kanariv-install/include/kanariv/src
+          test -f /tmp/kanariv-install/lib/cmake/kanariv/kanarivConfig.cmake
+          test -f /tmp/kanariv-install/lib/cmake/kanariv/FindFFmpeg.cmake
+          test -f /tmp/kanariv-install/include/kanariv/version_config.hpp
+          /tmp/kanariv-install/bin/kanariv --version
+          mkdir -p /tmp/kanariv-smoke
+          cat > /tmp/kanariv-smoke/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.28)
+          project(kanariv_smoke CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
+          find_package(kanariv CONFIG REQUIRED)
+          add_executable(smoke main.cpp)
+          target_link_libraries(smoke PRIVATE kanariv::utils)
+          EOF
+          cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
+          #include <kanariv/utils.hpp>
+          #include <kanariv/version.hpp>
+          #include <print>
+          int main() {
+            std::println("kanariv smoke ok: {}", kanariv::version::shortVersion());
+            return 0;
+          }
+          EOF
+          cmake -B /tmp/kanariv-smoke/build -G Ninja -DCMAKE_PREFIX_PATH=/tmp/kanariv-install -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-smoke
+          cmake --build /tmp/kanariv-smoke/build -v
+          /tmp/kanariv-smoke/build/smoke
+
+      - name: Upload artifact - package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kanariv-package-ubuntu-24.04-gcc-16
+          path: build/ci-gcc/*.tar.gz
+          if-no-files-found: error
+
+  docs:
+    name: docs (ubuntu-24.04)
+    needs: linux-image
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Configure + build docs
         run: |
@@ -414,7 +548,10 @@ jobs:
 
   ffmpeg-trimmed-linux:
     name: ffmpeg-trimmed (ubuntu-24.04 / gcc-16, decode-only whitelist)
+    needs: linux-image
     runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
     timeout-minutes: 90
     env:
       KANARIV_TEST_NOAUDIO: 1
@@ -428,16 +565,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup GCC
-        uses: ./.github/actions/setup-linux-gcc
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build nasm pkg-config zlib1g-dev make curl libdbus-1-dev
-          cmake --version
-          ninja --version
-
       - name: Download trimmed archive from deps-private
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
@@ -445,11 +572,6 @@ jobs:
           deps-tag: ${{ env.RELEASE_TAG }}
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz
           token: ${{ secrets.DEPS_PAT }}
-
-      - name: Install fallback FFmpeg (Ubuntu)
-        if: steps.trimdl.outputs.trim-root == ''
-        run: |
-          sudo apt-get install -y libavformat-dev libavcodec-dev libavutil-dev libswresample-dev
 
       - name: Configure (trimmed, fallback to default provider)
         id: pick
@@ -552,7 +674,11 @@ jobs:
 
   sanitizers:
     name: sanitizers (ubuntu-24.04 / gcc-16)
+    needs: linux-image
     runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
+      options: --cap-add=SYS_PTRACE
     timeout-minutes: 60
     env:
       KANARIV_TEST_NOAUDIO: 1
@@ -562,21 +688,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup GCC
-        uses: ./.github/actions/setup-linux-gcc
-
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
           key: ci-sanitizers
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev patchelf pkg-config libdbus-1-dev
-          ffmpeg -version || true
-          cmake --version
-          ninja --version
 
       - name: Configure (ASan+UBSan)
         env:
@@ -604,7 +719,10 @@ jobs:
 
   modules-smoke:
     name: modules-smoke (ubuntu-24.04 / gcc-16)
+    needs: linux-image
     runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.linux-image.outputs.image }}
     timeout-minutes: 45
     env:
       KANARIV_TEST_NOAUDIO: 1
@@ -614,20 +732,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup GCC
-        uses: ./.github/actions/setup-linux-gcc
-
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
         with:
           key: ci-modules-smoke
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev patchelf pkg-config libdbus-1-dev
-          cmake --version
-          ninja --version
 
       - name: Configure (modules ON)
         env:
