@@ -95,7 +95,11 @@ reconnects automatically when the daemon restarts: each outage prints one notice
 on stderr and retries with bounded exponential backoff (200 ms doubling up to
 2 s). `--interval <ms>` sets the poll interval and is not capped. With `--json`,
 one compact status object is printed per line, so the stream can be piped into
-`jq` or other line-oriented tools.
+`jq` or other line-oriented tools:
+
+```json
+{"state":"playing","trackId":14,"title":"So What","artist":"Miles Davis","positionMs":42100,"durationMs":562000}
+```
 
 `status --watch`, `lyrics get --live`, `preview`, and `start --foreground` all
 stop cleanly on Ctrl+C (also SIGTERM on POSIX) and exit with status 0. `preview`

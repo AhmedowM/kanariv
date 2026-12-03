@@ -1,1012 +1,541 @@
 ---
-// src/components/Header.astro
+import { TOP_NAV } from '../data/navigation';
+import Sidebar from './Sidebar.astro';
+
 export interface Props {
   currentSection: string;
+  currentPage: string;
+  showTOC?: boolean;
+  hideSidebar?: boolean;
 }
 
-const { currentSection } = Astro.props;
-
-// Horizontal nav tabs with dropdown sub-pages
-type NavTab = {
-  href: string;
-  label: string;
-  items?: Array<{ href: string; label: string }>;
-};
-
-// '' when deployed at the domain root, '/kanariv' for the project site.
+const { currentSection, currentPage, showTOC = false, hideSidebar = false } = Astro.props;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
-
-const navTabs: NavTab[] = [
-  {
-    href: `${BASE}/getting-started/`,
-    label: 'Getting Started',
-    items: [
-      { href: `${BASE}/getting-started/overview`, label: 'Overview' },
-      { href: `${BASE}/getting-started/installation`, label: 'Installation' },
-      { href: `${BASE}/getting-started/quickstart`, label: 'Quick Start' },
-    ],
-  },
-  {
-    href: `${BASE}/guides/`,
-    label: 'Guides',
-    items: [
-      { href: `${BASE}/guides/build-from-source`, label: 'Build from Source' },
-      { href: `${BASE}/guides/cli`, label: 'Command-Line Client' },
-      { href: `${BASE}/guides/configuration`, label: 'Configuration' },
-      { href: `${BASE}/guides/library`, label: 'Library Management' },
-      { href: `${BASE}/guides/modules`, label: 'C++23 Modules' },
-      { href: `${BASE}/guides/playback`, label: 'Playback' },
-    ],
-  },
-  {
-    href: `${BASE}/reference/`,
-    label: 'Reference',
-    items: [
-      { href: `${BASE}/reference/api/`, label: 'API Reference' },
-      { href: `${BASE}/reference/cli`, label: 'CLI Reference' },
-      { href: `${BASE}/reference/config`, label: 'Configuration Reference' },
-    ],
-  },
-  {
-    href: `${BASE}/concepts/`,
-    label: 'Concepts',
-    items: [
-      { href: `${BASE}/concepts/architecture`, label: 'Architecture' },
-      { href: `${BASE}/concepts/ipc-protocol`, label: 'IPC Protocol' },
-    ],
-  },
-  {
-    href: `${BASE}/contributing`,
-    label: 'Contributing',
-  },
-  {
-    href: `${BASE}/release-notes`,
-    label: 'Release Notes',
-  },
-  {
-    href: `${BASE}/download`,
-    label: 'Download',
-  },
-];
-
-const isActive = (href: string) => {
-const path = href.replace(BASE, '').replace(/^\/+/, '').replace(/\/$/, '');
-if (!path) return currentSection === '';
-return currentSection === path || currentSection.startsWith(`${path.split('/')[0]}/`);
-};
-
-const tabHasActiveChild = (tab: NavTab) => {
-  if (!tab.items) return false;
-  return tab.items.some((item) => isActive(item.href));
-};
 ---
 
 <header class="docs-header">
   <div class="header-container">
-    <!-- Logo -->
-    <a href={`${BASE}/`} class="logo" aria-label="kanariv">
-      <!-- Mark: solid record (R2) -->
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 64 64"
-        class="logo-mark"
-        aria-hidden="true"
-        focusable="false"
-        style="color: var(--kanariv-brand)"
-      >
-        <path fill="currentColor" fill-rule="evenodd" d="
-          M32 4a28 28 0 1 1 0 56a28 28 0 1 1 0-56Z
-          M32 14a18 18 0 1 0 0 36a18 18 0 1 0 0-36Z
-          M32 17a15 15 0 1 0 0 30a15 15 0 1 0 0-30Z
-          M32 27a5 5 0 1 0 0 10a5 5 0 1 0 0-10Z"/>
-      </svg>
-      <!-- Wordmark: custom route-C letterforms -->
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 645 146"
-        class="logo-wordmark"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <defs>
-          <linearGradient id="kanariv-grad-light" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#8fa3f5" />
-            <stop offset="100%" stop-color="#4057d6" />
-          </linearGradient>
-          <linearGradient id="kanariv-grad-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#818cf8" />
-            <stop offset="100%" stop-color="#a5b4fc" />
-          </linearGradient>
-        </defs>
-        <!-- k -->
-        <rect x="0" y="0" width="26" height="140" fill="url(#kanariv-grad-light)" />
-        <polygon points="20.5,75.6 83,40 88.5,48.5 26,84" fill="url(#kanariv-grad-light)" />
-        <polygon points="11.6,69.1 80,140 52.2,140 11.6,97.9" fill="url(#kanariv-grad-light)" />
-        <!-- a -->
-        <g transform="translate(88 0)">
-          <path d="M104 90 A52 52 0 1 1 0 90 A52 52 0 1 1 104 90 Z M84 90 A26 40 0 1 0 32 90 A26 40 0 1 0 84 90 Z" fill="url(#kanariv-grad-light)" fill-rule="evenodd" />
-          <rect x="84" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-        </g>
-        <!-- n -->
-        <g transform="translate(210 0)">
-          <rect x="0" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-          <rect x="72" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-          <rect x="26" y="40" width="46" height="10" fill="url(#kanariv-grad-light)" />
-        </g>
-        <!-- a -->
-        <g transform="translate(320 0)">
-          <path d="M104 90 A52 52 0 1 1 0 90 A52 52 0 1 1 104 90 Z M84 90 A26 40 0 1 0 32 90 A26 40 0 1 0 84 90 Z" fill="url(#kanariv-grad-light)" fill-rule="evenodd" />
-          <rect x="84" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-        </g>
-        <!-- r -->
-        <g transform="translate(442 0)">
-          <rect x="0" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-          <rect x="26" y="40" width="40" height="10" fill="url(#kanariv-grad-light)" />
-          <rect x="58" y="40" width="10" height="22" fill="url(#kanariv-grad-light)" />
-        </g>
-        <!-- i -->
-        <g transform="translate(515 0)">
-          <rect x="0" y="40" width="26" height="100" fill="url(#kanariv-grad-light)" />
-          <circle cx="13" cy="14" r="13" fill="url(#kanariv-grad-light)" />
-        </g>
-        <!-- v -->
-        <g transform="translate(553 0)">
-          <polygon points="0,40 26,40 50,128 76,40 88,40 50,142" fill="url(#kanariv-grad-light)" />
-        </g>
-      </svg>
-    </a>
-
-    <!-- Horizontal nav tabs with hover dropdowns -->
-    <nav class="header-tabs" aria-label="Main navigation">
-      {navTabs.map((tab) => {
-        const active = isActive(tab.href) || tabHasActiveChild(tab);
-        const hasDropdown = tab.items && tab.items.length > 0;
-        return (
-          <div
-            class={`tab-wrap ${active ? 'active' : ''} ${hasDropdown ? 'has-dropdown' : ''}`}
-          >
-            <a
-              href={tab.href}
-              class={`tab-link ${active ? 'active' : ''}`}
-              aria-haspopup={hasDropdown ? 'true' : 'false'}
-              aria-expanded="false"
-            >
-              {tab.label}
-              {hasDropdown && (
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  class="tab-dropdown-arrow"
-                  aria-hidden="true"
-                >
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              )}
-            </a>
-            {hasDropdown && (
-              <div class="tab-dropdown" role="menu">
-                {tab.items!.map((item) => (
-                  <a
-                    href={item.href}
-                    class={`dropdown-item ${isActive(item.href) ? 'active' : ''}`}
-                    role="menuitem"
-                  >
-                    {item.label}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </nav>
-
-    <div class="header-right">
-      <!-- Search -->
-      <div class="search-wrap">
+    <div class="header-left">
+      <a href={`${BASE}/`} class="logo" aria-label="kanariv home">
         <svg
           xmlns="http://www.w3.org/2000/svg"
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="search-icon"
+          viewBox="0 0 32 32"
+          class="logo-mark"
           aria-hidden="true"
+          focusable="false"
         >
+          <rect x="2" y="2" width="28" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="2.5" />
+          <rect x="8.5" y="8" width="3.5" height="16" rx="1" fill="currentColor" />
+          <rect x="14.2" y="13" width="3.5" height="6" rx="1" fill="currentColor" />
+          <rect x="20" y="9" width="3.5" height="5.5" rx="1" fill="currentColor" />
+          <rect x="20" y="17.5" width="3.5" height="6.5" rx="1" fill="currentColor" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 165 40"
+          class="logo-wordmark"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <g fill="currentColor">
+            <rect x="0" y="3" width="5" height="33" rx="1" />
+            <polygon points="5,21 17.5,11 23,11 9.5,22.5 23.5,36 17.5,36 5,24" />
+            <path fill-rule="evenodd" d="M37.5 11c-6.6 0-11.5 5.2-11.5 12.5S30.9 36 37.5 36c3.2 0 5.8-1.2 7.5-3.2V36h5V11h-5v3.2C43.3 12.2 40.7 11 37.5 11Zm.5 4.6c4.1 0 7 3.3 7 7.9s-2.9 7.9-7 7.9-7-3.3-7-7.9 2.9-7.9 7-7.9Z" />
+            <path d="M55.5 11h5v3.1c1.7-2.2 4.3-3.4 7.3-3.4 5.2 0 8.7 3.6 8.7 9.4V36h-5V20.9c0-3.5-2-5.6-5.2-5.6-3.4 0-5.8 2.4-5.8 6.1V36h-5V11Z" />
+            <path fill-rule="evenodd" d="M93.5 11c-6.6 0-11.5 5.2-11.5 12.5S86.9 36 93.5 36c3.2 0 5.8-1.2 7.5-3.2V36h5V11h-5v3.2c-1.7-2-4.3-3.2-7.5-3.2Zm.5 4.6c4.1 0 7 3.3 7 7.9s-2.9 7.9-7 7.9-7-3.3-7-7.9 2.9-7.9 7-7.9Z" />
+            <path d="M111.5 11h5v3.8c1.4-2.5 3.8-4 7-4h1.2v4.9h-1.5c-4.2 0-6.7 2.5-6.7 7V36h-5V11Z" />
+            <rect x="128" y="11" width="5" height="25" rx="1" />
+            <polygon points="138,11 143.5,11 150.5,29.5 157.5,11 163,11 153.2,36 147.8,36" />
+          </g>
+          <circle cx="130.5" cy="5.5" r="2.8" fill="var(--kanariv-accent)" />
+        </svg>
+      </a>
+
+      <nav class="header-nav" aria-label="Primary navigation">
+        {TOP_NAV.map((item) => {
+          const active = currentSection === item.id;
+          return (
+            <a
+              href={`${BASE}${item.href}`}
+              class={`nav-link ${active ? 'is-active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+            >
+              {item.label}
+            </a>
+          );
+        })}
+      </nav>
+    </div>
+
+    <div class="header-actions">
+      <button
+        type="button"
+        id="open-search-btn"
+        class="search-trigger"
+        aria-label="Search documentation (Ctrl+K or Cmd+K)"
+        aria-haspopup="dialog"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8" />
           <path d="m21 21 -4.3 -4.3" />
         </svg>
-        <input
-          type="text"
-          id="doc-search"
-          placeholder="Search docs"
-          class="search-input"
-          aria-label="Search documentation"
-          autocomplete="off"
-        />
-        <div id="search-results" class="search-results" role="listbox" aria-label="Search results"></div>
-      </div>
+        <span class="search-trigger-label">Search</span>
+        <kbd class="search-trigger-kbd">⌘K</kbd>
+      </button>
 
-      <!-- Theme toggle -->
-      <button
-        id="theme-toggle"
-        class="theme-toggle"
-        aria-label="Toggle dark mode"
-        title="Toggle dark mode"
+      <a
+        href="https://github.com/AhmedowM/kanariv"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="icon-action github-link"
+        aria-label="GitHub repository"
+        title="GitHub repository"
       >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="theme-icon sun"
-          aria-hidden="true"
-        >
-          <circle cx="12" cy="12" r="5" />
-          <path d="M12 1v2" />
-          <path d="M12 21v2" />
-          <path d="M4.22 4.22l1.42 1.42" />
-          <path d="M18.36 18.36l1.42 1.42" />
-          <path d="M1 12h2" />
-          <path d="M21 12h2" />
-          <path d="M4.22 19.78l1.42 -1.42" />
-          <path d="M18.36 5.64l1.42 -1.42" />
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12Z" />
         </svg>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="theme-icon moon"
-          aria-hidden="true"
-        >
+      </a>
+
+      <button
+        type="button"
+        id="theme-toggle"
+        class="icon-action theme-toggle"
+        aria-label="Toggle color theme"
+        title="Toggle color theme"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-icon-sun" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2" /><path d="M12 20v2" />
+          <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
+          <path d="M2 12h2" /><path d="M20 12h2" />
+          <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="theme-icon-moon" aria-hidden="true">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79" />
         </svg>
       </button>
 
-      <!-- TOC toggle -->
-      <button
-        id="toc-toggle"
-        class="toc-toggle"
-        aria-label="Toggle table of contents"
-        title="Toggle table of contents"
-        onclick="window.toggleToc && window.toggleToc()"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="toc-icon menu"
-          aria-hidden="true"
+      {showTOC && !hideSidebar && (
+        <button
+          type="button"
+          id="toc-toggle"
+          class="icon-action toc-toggle"
+          aria-label="Toggle table of contents"
+          title="Toggle table of contents"
+          aria-expanded="true"
         >
-          <line x1="3" y1="12" x2="21" y2="12" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6" />
+            <line x1="8" y1="12" x2="21" y2="12" />
+            <line x1="8" y1="18" x2="21" y2="18" />
+            <circle cx="3.5" cy="6" r="1" fill="currentColor" />
+            <circle cx="3.5" cy="12" r="1" fill="currentColor" />
+            <circle cx="3.5" cy="18" r="1" fill="currentColor" />
+          </svg>
+        </button>
+      )}
+
+      <button
+        type="button"
+        id="mobile-menu-btn"
+        class="mobile-menu-btn"
+        popovertarget="mobile-nav-drawer"
+        popovertargetaction="toggle"
+        aria-controls="mobile-nav-drawer"
+        aria-label="Open navigation menu"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="3" y1="6" x2="21" y2="6" />
+          <line x1="3" y1="12" x2="21" y2="12" />
           <line x1="3" y1="18" x2="21" y2="18" />
         </svg>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="toc-icon close"
-          aria-hidden="true"
-        >
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
+        <span>Menu</span>
       </button>
     </div>
   </div>
 </header>
 
+<!-- Mobile Navigation Drawer (native Popover top-layer) -->
+<div id="mobile-nav-drawer" class="mobile-nav-drawer" popover="auto" aria-label="Mobile navigation">
+  <div class="mobile-drawer-header">
+    <span class="mobile-drawer-title">Navigation</span>
+    <button
+      type="button"
+      class="icon-action"
+      popovertarget="mobile-nav-drawer"
+      popovertargetaction="hide"
+      aria-label="Close navigation menu"
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+    </button>
+  </div>
+  <div class="mobile-drawer-body">
+    <Sidebar currentPage={currentPage} />
+  </div>
+</div>
+
 <style>
-  /* ── Header shell ── */
   .docs-header {
     position: sticky;
     top: 0;
     z-index: 60;
-    background: linear-gradient(
-      180deg,
-      rgba(15, 23, 42, 0.92) 0%,
-      rgba(30, 41, 59, 0.88) 100%
-    );
-    backdrop-filter: blur(16px) saturate(180%);
-    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
-    transition:
-      background-color 0.3s ease,
-      border-color 0.3s ease;
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
-  }
-
-  [data-theme="light"] .docs-header {
-    background: linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.92) 0%,
-      rgba(248, 250, 252, 0.88) 100%
-    );
-    border-bottom-color: rgba(226, 232, 240, 0.5);
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
+    height: var(--header-height);
+    border-bottom: 1px solid var(--kanariv-border);
+    background: color-mix(in srgb, var(--kanariv-bg) 86%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 
   .header-container {
-    max-width: 1320px;
+    max-width: 1440px;
     margin: 0 auto;
-    padding: 0 1.5rem;
+    height: 100%;
+    padding-inline: clamp(1rem, 2.5vw, 1.75rem);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 4.5rem;
     gap: 1rem;
   }
 
-  /* ── Logo ── */
-  .logo {
+  .header-left {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 2rem;
+    min-width: 0;
+  }
+
+  .logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--kanariv-text);
     text-decoration: none;
-    font-weight: 700;
-    font-size: 1.3rem;
-    color: inherit;
-    transition: transform 0.2s ease;
+    flex-shrink: 0;
   }
 
   .logo:hover {
-    transform: translateY(-1px);
-  }
-
-  .logo svg.logo-mark {
-    width: 28px;
-    height: 28px;
-    flex-shrink: 0;
-    display: block;
-  }
-
-  .logo svg.logo-wordmark {
-    width: auto;
-    height: 28px;
-    flex-shrink: 0;
-    display: block;
-  }
-
-  /* Theme-aware wordmark gradient (mirrors the old header-text gradient). */
-  .logo-wordmark rect,
-  .logo-wordmark polygon,
-  .logo-wordmark path,
-  .logo-wordmark circle {
-    fill: url(#kanariv-grad-light);
-  }
-  [data-theme="dark"] .logo-wordmark rect,
-  [data-theme="dark"] .logo-wordmark polygon,
-  [data-theme="dark"] .logo-wordmark path,
-  [data-theme="dark"] .logo-wordmark circle {
-    fill: url(#kanariv-grad-dark);
-  }
-
-  /* ── Horizontal tabs ── */
-  .header-tabs {
-    display: flex;
-    gap: 0;
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .tab-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-
-  .tab-link {
-    padding: 0.625rem 1rem;
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: rgba(148, 163, 184, 0.8);
+    color: var(--kanariv-text);
     text-decoration: none;
-    border-radius: 10px;
-    transition:
-      color 0.2s ease,
-      background-color 0.2s ease,
-      transform 0.2s ease;
-    white-space: nowrap;
+  }
+
+  .logo-mark {
+    width: 24px;
+    height: 24px;
+    color: var(--kanariv-accent);
+    display: block;
+    flex-shrink: 0;
+  }
+
+  .logo-wordmark {
+    width: auto;
+    height: 20px;
+    color: var(--kanariv-text);
+    display: block;
+    flex-shrink: 0;
+  }
+
+  .header-nav {
     display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .nav-link {
+    padding: 0.4rem 0.72rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--kanariv-text-secondary);
+    text-decoration: none;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    transition:
+      color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease;
+  }
+
+  .nav-link:hover {
+    color: var(--kanariv-text);
+    background: var(--kanariv-surface-elevated);
+    text-decoration: none;
+  }
+
+  .nav-link[aria-current="page"] {
+    color: var(--kanariv-accent);
+    background: var(--kanariv-accent-soft);
+    border-color: var(--kanariv-accent-border);
+    font-weight: 600;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .search-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    height: 38px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text-secondary);
+    font-size: 0.82rem;
+    transition:
+      border-color var(--duration-fast) ease,
+      color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease;
+  }
+
+  .search-trigger:hover {
+    border-color: var(--kanariv-accent-border);
+    color: var(--kanariv-text);
+    background: var(--kanariv-surface-elevated);
+  }
+
+  .search-trigger-kbd {
+    padding: 0.1rem 0.38rem;
+    border: 1px solid var(--kanariv-border);
+    border-radius: 3px;
+    background: var(--kanariv-surface-elevated);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .icon-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text-secondary);
+    text-decoration: none;
+    transition:
+      border-color var(--duration-fast) ease,
+      color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease;
+  }
+
+  .icon-action:hover {
+    color: var(--kanariv-text);
+    border-color: var(--kanariv-accent-border);
+    background: var(--kanariv-surface-elevated);
+    text-decoration: none;
+  }
+
+  /* Theme icon visibility driven by resolved color-scheme / meta */
+  .theme-icon-moon {
+    display: none;
+  }
+
+  :global(:root:has(> head > meta[name="color-scheme"][content="dark"])) .theme-icon-sun {
+    display: none;
+  }
+
+  :global(:root:has(> head > meta[name="color-scheme"][content="dark"])) .theme-icon-moon {
+    display: block;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not(:has(> head > meta[name="color-scheme"][content="light"]))) .theme-icon-sun {
+      display: none;
+    }
+    :global(:root:not(:has(> head > meta[name="color-scheme"][content="light"]))) .theme-icon-moon {
+      display: block;
+    }
+  }
+
+  .mobile-menu-btn {
+    display: none;
     align-items: center;
     gap: 0.4rem;
-  }
-
-  .tab-link:hover {
-    color: #fff;
-    background-color: rgba(255, 255, 255, 0.06);
-  }
-
-  .tab-link.active {
-    color: #818cf8;
-    background-color: rgba(129, 140, 248, 0.12);
-  }
-
-  [data-theme="light"] .tab-link {
-    color: rgba(30, 41, 59, 0.7);
-  }
-
-  [data-theme="light"] .tab-link:hover {
-    color: #1e293b;
-    background-color: rgba(15, 23, 42, 0.04);
-  }
-
-  [data-theme="light"] .tab-link.active {
-    color: #4f46e5;
-    background-color: rgba(79, 70, 229, 0.08);
-  }
-
-  .tab-dropdown-arrow {
-    transition: transform 0.2s ease;
-    flex-shrink: 0;
-    opacity: 0.6;
-  }
-
-  .tab-wrap.active .tab-dropdown-arrow {
-    transform: rotate(180deg);
-  }
-
-  /* ── Dropdown menus ── */
-  .tab-dropdown {
-    position: absolute;
-    top: calc(100% + 0.5rem);
-    left: 50%;
-    transform: translateX(-50%) translateY(-8px);
-    min-width: 200px;
-    background: rgba(15, 23, 42, 0.95);
-    border: 1px solid rgba(148, 163, 184, 0.15);
-    border-radius: 12px;
-    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(20px);
-    opacity: 0;
-    visibility: hidden;
-    transition:
-      opacity 0.2s ease,
-      transform 0.2s ease,
-      visibility 0.2s ease;
-    z-index: 55;
-    padding: 0.5rem 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  [data-theme="light"] .tab-dropdown {
-    background: rgba(255, 255, 255, 0.95);
-    border-color: rgba(226, 232, 240, 0.6);
-    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.1);
-  }
-
-  .tab-wrap:hover .tab-dropdown,
-  .tab-wrap:focus-within .tab-dropdown {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(-50%) translateY(0);
-  }
-
-  .dropdown-item {
-    display: block;
-    padding: 0.55rem 1.25rem;
-    font-size: 0.85rem;
-    color: rgba(148, 163, 184, 0.8);
-    text-decoration: none;
-    transition:
-      color 0.15s ease,
-      background-color 0.15s ease;
-    white-space: nowrap;
-  }
-
-  .dropdown-item:hover {
-    color: #fff;
-    background-color: rgba(255, 255, 255, 0.05);
-  }
-
-  .dropdown-item.active {
-    color: #818cf8;
-    background-color: rgba(129, 140, 248, 0.1);
-    font-weight: 600;
-  }
-
-  [data-theme="light"] .dropdown-item {
-    color: rgba(100, 116, 139, 0.8);
-  }
-
-  [data-theme="light"] .dropdown-item:hover {
-    color: #1e293b;
-    background-color: rgba(0, 0, 0, 0.03);
-  }
-
-  [data-theme="light"] .dropdown-item.active {
-    color: #4f46e5;
-    background-color: rgba(79, 70, 229, 0.08);
-  }
-
-  /* ── Header right: search + theme ── */
-  .header-right {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-  }
-
-  /* ── Search ── */
-  .search-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-
-  .search-icon {
-    position: absolute;
-    left: 0.85rem;
-    color: rgba(148, 163, 184, 0.6);
-    pointer-events: none;
-    transition: color 0.2s ease;
-  }
-
-  [data-theme="light"] .search-icon {
-    color: rgba(100, 116, 139, 0.6);
-  }
-
-  .search-wrap:focus-within .search-icon {
-    color: #818cf8;
-  }
-
-  [data-theme="light"] .search-wrap:focus-within .search-icon {
-    color: #4f46e5;
-  }
-
-  .search-input {
-    width: 260px;
-    padding: 0.55rem 1rem 0.55rem 2.75rem;
-    font-size: 0.875rem;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    border-radius: 10px;
-    color: inherit;
-    outline: none;
-    transition:
-      width 0.25s ease,
-      border-color 0.2s ease,
-      background-color 0.2s ease,
-      box-shadow 0.2s ease;
-  }
-
-  [data-theme="light"] .search-input {
-    background: rgba(248, 250, 252, 0.7);
-    border-color: rgba(226, 232, 240, 0.6);
-    color: #0f172a;
-  }
-
-  .search-input::placeholder {
-    color: rgba(148, 163, 184, 0.5);
-  }
-
-  [data-theme="light"] .search-input::placeholder {
-    color: rgba(100, 116, 139, 0.5);
-  }
-
-  .search-input:focus {
-    width: 340px;
-    border-color: #818cf8;
-    background-color: rgba(255, 255, 255, 0.08);
-    box-shadow: 0 0 0 4px rgba(129, 140, 248, 0.12);
-  }
-
-  [data-theme="light"] .search-input:focus {
-    background-color: rgba(248, 250, 252, 0.9);
-    border-color: #4f46e5;
-    box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.1);
-  }
-
-  .search-results {
-    position: absolute;
-    top: calc(100% + 0.75rem);
-    left: 0;
-    right: 0;
-    background: rgba(15, 23, 42, 0.96);
-    border: 1px solid rgba(148, 163, 184, 0.15);
-    border-radius: 14px;
-    box-shadow: 0 32px 64px -16px rgba(0, 0, 0, 0.6);
-    max-height: 400px;
-    overflow-y: auto;
-    z-index: 70;
-    display: none;
-    backdrop-filter: blur(24px);
-    padding: 0.5rem 0;
-  }
-
-  [data-theme="light"] .search-results {
-    background: rgba(255, 255, 255, 0.97);
-    border-color: rgba(226, 232, 240, 0.5);
-    box-shadow: 0 32px 64px -16px rgba(0, 0, 0, 0.12);
-  }
-
-  .search-results.open {
-    display: block;
-    animation: searchFadeIn 0.2s ease-out;
-  }
-
-  @keyframes searchFadeIn {
-    from {
-      opacity: 0;
-      transform: translateY(-10px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  :global(.search-result-item) {
-    display: block;
-    padding: 0.7rem 1.25rem;
-    font-size: 0.875rem;
-    color: inherit;
-    text-decoration: none;
-    transition:
-      background-color 0.15s ease,
-      color 0.15s ease;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.06);
-    cursor: pointer;
-  }
-
-  :global(.search-result-item:last-child) {
-    border-bottom: none;
-  }
-
-  :global(.search-result-item:hover) {
-    background-color: rgba(255, 255, 255, 0.05);
-    color: #fff;
-  }
-
-  :global([data-theme="light"] .search-result-item:hover) {
-    background-color: rgba(0, 0, 0, 0.03);
-    color: #1e293b;
-  }
-
-  :global(.search-result-item .result-title) {
-    font-weight: 600;
-    font-size: 0.875rem;
-  }
-
-  :global(.search-result-item .result-desc) {
-    font-size: 0.75rem;
-    color: rgba(148, 163, 184, 0.6);
-    margin-top: 0.25rem;
-  }
-
-  .search-status {
-    padding: 0.8rem 1.25rem;
-    color: var(--kanariv-text-muted);
+    height: 44px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--kanariv-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text);
+    font-family: var(--font-mono);
     font-size: 0.8rem;
+    font-weight: 500;
   }
 
-  :global([data-theme="light"] .search-result-item .result-desc) {
-    color: rgba(100, 116, 139, 0.6);
+  .mobile-menu-btn:hover {
+    border-color: var(--kanariv-accent-border);
+    background: var(--kanariv-surface-elevated);
   }
 
-  /* ── Theme toggle ── */
-  .theme-toggle {
+  /* Mobile Drawer Popover */
+  .mobile-nav-drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(320px, 86dvw);
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--kanariv-border-strong);
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text);
+    overflow-y: auto;
+  }
+
+  .mobile-nav-drawer::backdrop {
+    background: rgba(5, 6, 8, 0.7);
+    backdrop-filter: blur(4px);
+  }
+
+  .mobile-drawer-header {
+    position: sticky;
+    top: 0;
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(148, 163, 184, 0.12);
-    border-radius: 12px;
-    color: inherit;
-    cursor: pointer;
-    transition:
-      background-color 0.2s ease,
-      border-color 0.2s ease,
-      transform 0.2s ease;
+    justify-content: space-between;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--kanariv-border);
+    background: var(--kanariv-surface);
   }
 
-  .theme-toggle:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    transform: rotate(-12deg) scale(1.05);
+  .mobile-drawer-title {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--kanariv-text-muted);
   }
 
-  [data-theme="light"] .theme-toggle {
-    background: rgba(248, 250, 252, 0.7);
-    border-color: rgba(226, 232, 240, 0.6);
-    color: #0f172a;
+  .mobile-drawer-body {
+    padding: 1rem;
   }
 
-  .theme-icon {
-    display: block;
-    width: 18px;
-    height: 18px;
-  }
-
-  .theme-icon.moon {
-    display: none;
-  }
-
-  [data-theme="dark"] .theme-icon.moon {
-    display: block;
-  }
-
-  [data-theme="dark"] .theme-icon.sun {
-    display: none;
-  }
-
-  /* ── TOC toggle ── */
-  .toc-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(148, 163, 184, 0.12);
-    border-radius: 12px;
-    color: inherit;
-    cursor: pointer;
-    transition:
-      background-color 0.2s ease,
-      border-color 0.2s ease,
-      transform 0.2s ease;
-  }
-
-  .toc-toggle:hover {
-    background-color: rgba(255, 255, 255, 0.1);
-    border-color: var(--kanariv-brand);
-    transform: rotate(-12deg) scale(1.05);
-  }
-
-  [data-theme="light"] .toc-toggle {
-    background: rgba(248, 250, 252, 0.7);
-    border-color: rgba(226, 232, 240, 0.6);
-    color: #0f172a;
-  }
-
-  .toc-icon {
-    display: block;
-    width: 18px;
-    height: 18px;
-  }
-
-  .toc-icon.close {
-    display: none;
-  }
-
-  /* When TOC is open, show close icon instead of menu */
-  html[data-toc-open="true"] .toc-icon.menu {
-    display: none;
-  }
-  html[data-toc-open="true"] .toc-icon.close {
-    display: block;
-  }
-
-  /* ── Reduced motion ── */
-  @media (prefers-reduced-motion: reduce) {
-    .logo,
-    .tab-link,
-    .search-input,
-    .theme-toggle,
-    .search-results,
-    .tab-dropdown,
-    .dropdown-item {
-      transition-duration: 0.01ms !important;
-      animation-duration: 0.01ms !important;
-    }
-    .theme-toggle:hover,
-    .tab-wrap:hover .tab-dropdown,
-    .tab-wrap.active .tab-dropdown {
-      transform: none;
-    }
-  }
-
-  /* ── Mobile: hide tabs dropdowns on hover, show as stacked ── */
-  @media (max-width: 768px) {
-    .header-tabs {
+  @media (max-width: 1024px) {
+    .header-nav,
+    .toc-toggle {
       display: none;
     }
 
-    /* Keep the header aligned with the shared light/system theme tokens. */
-    .docs-header {
-      background: color-mix(in srgb, var(--kanariv-surface) 88%, transparent);
-      border-bottom-color: var(--kanariv-border);
-      color: var(--kanariv-text);
-      box-shadow: 0 1px 0 color-mix(in srgb, var(--kanariv-border) 70%, transparent);
+    .mobile-menu-btn {
+      display: inline-flex;
     }
-    .tab-link,
-    .dropdown-item,
-    .search-input,
-    .theme-toggle { color: var(--kanariv-text-muted); }
-    .tab-link:hover,
-    .dropdown-item:hover { color: var(--kanariv-text); background: var(--kanariv-surface-muted); }
-    .tab-link.active,
-    .dropdown-item.active { color: var(--kanariv-brand); background: var(--kanariv-brand-subtle); }
-    .tab-dropdown,
-    .search-results {
-      background: color-mix(in srgb, var(--kanariv-surface) 96%, transparent);
-      border-color: var(--kanariv-border);
-      box-shadow: var(--kanariv-shadow);
-    }
-    .search-input,
-    .theme-toggle { background: var(--kanariv-surface-muted); border-color: var(--kanariv-border); }
-    .search-input:focus { border-color: var(--kanariv-brand); background: var(--kanariv-surface); box-shadow: 0 0 0 4px color-mix(in srgb, var(--kanariv-brand) 16%, transparent); }
-    .search-icon { color: var(--kanariv-text-subtle); }
-    .search-wrap:focus-within .search-icon { color: var(--kanariv-brand); }
-    [data-theme="dark"] .docs-header {
-      background: color-mix(in srgb, var(--kanariv-surface) 90%, transparent);
-    }
-    .search-input {
-      width: 200px;
-    }
-    .search-input:focus {
-      width: 240px;
+
+    .icon-action,
+    .search-trigger {
+      min-width: 44px;
+      height: 44px;
     }
   }
 
-  /* Shared semantic surfaces apply in light mode, dark mode, and system mode. */
-  .docs-header {
-    background: color-mix(in srgb, var(--kanariv-surface) 88%, transparent);
-    border-bottom-color: var(--kanariv-border);
-    color: var(--kanariv-text);
-    box-shadow: 0 1px 0 color-mix(in srgb, var(--kanariv-border) 70%, transparent);
+  @media (max-width: 560px) {
+    .search-trigger-label,
+    .search-trigger-kbd {
+      display: none;
+    }
+
+    .github-link {
+      display: none;
+    }
   }
-  .tab-link,
-  .dropdown-item,
-  .search-input,
-  .theme-toggle { color: var(--kanariv-text-muted); }
-  .tab-link:hover,
-  .dropdown-item:hover { color: var(--kanariv-text); background: var(--kanariv-surface-muted); }
-  .tab-link.active,
-  .dropdown-item.active { color: var(--kanariv-brand); background: var(--kanariv-brand-subtle); }
-  .tab-dropdown,
-  .search-results {
-    background: color-mix(in srgb, var(--kanariv-surface) 96%, transparent);
-    border-color: var(--kanariv-border);
-    box-shadow: var(--kanariv-shadow);
-  }
-  .search-input,
-  .theme-toggle { background: var(--kanariv-surface-muted); border-color: var(--kanariv-border); }
-  .search-input:focus { border-color: var(--kanariv-brand); background: var(--kanariv-surface); box-shadow: 0 0 0 4px color-mix(in srgb, var(--kanariv-brand) 16%, transparent); }
-  .search-icon { color: var(--kanariv-text-subtle); }
-  .search-wrap:focus-within .search-icon { color: var(--kanariv-brand); }
 </style>
 
 <script>
-  // Theme toggle logic
+  const STORAGE_KEY = 'color-scheme';
+  const metaColorScheme = document.querySelector('meta[name="color-scheme"]');
+  const metaThemeColor = document.querySelector('meta[name="theme-color"]');
   const themeToggle = document.getElementById('theme-toggle');
-  const sunIcon = themeToggle.querySelector('.sun');
-  const moonIcon = themeToggle.querySelector('.moon');
+  const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-  function setTheme(theme) {
-    if (theme === 'dark') {
-      document.documentElement.setAttribute('data-theme', 'dark');
-      localStorage.setItem('theme', 'dark');
-      sunIcon.style.display = 'none';
-      moonIcon.style.display = 'block';
-    } else {
-      document.documentElement.setAttribute('data-theme', 'light');
-      localStorage.setItem('theme', 'light');
-      sunIcon.style.display = 'block';
-      moonIcon.style.display = 'none';
+  function getStoredScheme(): string | null {
+    try {
+      const val = localStorage.getItem(STORAGE_KEY);
+      return val === 'light' || val === 'dark' ? val : null;
+    } catch {
+      return null;
     }
   }
 
-  // Initialize from localStorage or system preference
-  const savedTheme = localStorage.getItem('theme');
-  if (savedTheme) {
-    setTheme(savedTheme);
-  } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-    setTheme('dark');
+  function getRenderedScheme(): 'light' | 'dark' {
+    const stored = getStoredScheme();
+    if (stored) return stored;
+    return darkQuery.matches ? 'dark' : 'light';
   }
 
-  themeToggle.addEventListener('click', () => {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    setTheme(isDark ? 'light' : 'dark');
+  function syncThemeMeta(scheme: string | null) {
+    const content = scheme === 'light' || scheme === 'dark' ? scheme : 'light dark';
+    if (metaColorScheme) metaColorScheme.setAttribute('content', content);
+    const resolved = scheme === 'light' || scheme === 'dark' ? scheme : darkQuery.matches ? 'dark' : 'light';
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute('content', resolved === 'dark' ? '#0a0b0d' : '#f8f7f4');
+    }
+  }
+
+  syncThemeMeta(getStoredScheme());
+
+  themeToggle?.addEventListener('click', () => {
+    const current = getRenderedScheme();
+    const target = current === 'dark' ? 'light' : 'dark';
+    const system = darkQuery.matches ? 'dark' : 'light';
+
+    try {
+      if (target === system) {
+        localStorage.removeItem(STORAGE_KEY);
+        syncThemeMeta(null);
+      } else {
+        localStorage.setItem(STORAGE_KEY, target);
+        syncThemeMeta(target);
+      }
+    } catch {
+      syncThemeMeta(target);
+    }
   });
 
-  // Search toggle
-  const searchInput = document.getElementById('doc-search');
-  const searchResults = document.getElementById('search-results');
+  darkQuery.addEventListener('change', () => {
+    if (!getStoredScheme()) {
+      syncThemeMeta(null);
+    }
+  });
 
-  const basePath = document.documentElement.dataset.base?.replace(/\/$/, '') || '';
-  let searchIndexPromise;
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY) {
+      syncThemeMeta(getStoredScheme());
+    }
+  });
 
-  const loadSearchIndex = () => {
-    searchIndexPromise ??= fetch(`${basePath}/search-index.json`)
-      .then((response) => {
-        if (!response.ok) throw new Error(`Search index request failed (${response.status})`);
-        return response.json();
-      });
-    return searchIndexPromise;
+  // Desktop TOC toggle
+  const tocToggle = document.getElementById('toc-toggle');
+  const updateTocButton = () => {
+    const isOpen = document.documentElement.dataset.tocOpen !== 'false';
+    tocToggle?.setAttribute('aria-expanded', String(isOpen));
   };
+  updateTocButton();
 
-  searchInput.addEventListener('focus', () => {
-    if (searchInput.value.trim()) searchResults.classList.add('open');
+  tocToggle?.addEventListener('click', () => {
+    const isOpen = document.documentElement.dataset.tocOpen !== 'false';
+    const next = !isOpen;
+    document.documentElement.dataset.tocOpen = String(next);
+    try {
+      localStorage.setItem('kanariv-toc', next ? 'open' : 'closed');
+    } catch {
+      // ignore storage errors
+    }
+    updateTocButton();
   });
 
-  searchInput.addEventListener('blur', () => {
-    setTimeout(() => searchResults.classList.remove('open'), 200);
-  });
-
-  searchInput.addEventListener('input', (e) => {
-    const query = e.target.value.toLowerCase().trim();
-    if (!query) {
-      searchResults.innerHTML = '';
-      searchResults.classList.remove('open');
-      return;
-    }
-    searchResults.innerHTML = '<div class="search-status">Searching…</div>';
-    searchResults.classList.add('open');
-    loadSearchIndex()
-      .then((index) => {
-        const terms = query.normalize('NFKD').replace(/[^\p{Letter}\p{Number}]+/gu, ' ').trim().split(/\s+/);
-        const matches = index
-          .map((item) => {
-            const title = item.title.toLowerCase();
-            const text = item.searchText || `${title} ${item.description || ''} ${item.content || ''}`.toLowerCase();
-            const score = terms.reduce((total, term) => total + (title.includes(term) ? 5 : 0) + (text.includes(term) ? 1 : 0), 0);
-            return { item, score };
-          })
-          .filter(({ score }) => score === terms.length * 1 || score > terms.length)
-          .sort((a, b) => b.score - a.score)
-          .map(({ item }) => item)
-          .slice(0, 8);
-        searchResults.innerHTML = matches.length ? matches
-          .map(
-            (item) => `
-          <a href="${basePath}${item.url}" class="search-result-item">
-            <span class="result-title">${item.title}</span>
-            <span class="result-desc">${item.description || ''}</span>
-          </a>
-        `
-          )
-          .join('') : '<div class="search-status">No matching pages</div>';
-      })
-      .catch(() => {
-        searchResults.innerHTML = '<div class="search-status">Search is unavailable right now.</div>';
-      });
-  });
-
-  // Keyboard navigation for search
-  searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      searchResults.classList.remove('open');
-      searchInput.blur();
-    }
-    if (e.key === 'Enter' && searchInput.value.trim()) {
-      e.preventDefault();
-      window.location.href = `${basePath}/search/?q=${encodeURIComponent(searchInput.value.trim())}`;
-    }
+  // Open Cmd+K Search Dialog
+  const openSearchBtn = document.getElementById('open-search-btn');
+  openSearchBtn?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('kanariv:open-search'));
   });
 </script>

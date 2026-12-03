@@ -1,0 +1,152 @@
+/*
+ * Dual-theme semantic design tokens for kanariv docs.
+ * Obsidian Dark (from AhmedowM.github.io) + Warm Paper Light.
+ * Follows Modern Web Guidance: <meta name="color-scheme"> + light-dark() + fallback.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Raw palette tokens */
+  --raw-bg-light: #f8f7f4;
+  --raw-bg-dark: #0a0b0d;
+
+  --raw-surface-light: #ffffff;
+  --raw-surface-dark: #111318;
+
+  --raw-elevated-light: #f1efe9;
+  --raw-elevated-dark: #161921;
+
+  --raw-hover-light: #e8e5dd;
+  --raw-hover-dark: #1b1f29;
+
+  --raw-text-light: #14161a;
+  --raw-text-dark: #f2f0eb;
+
+  --raw-text-sec-light: #4b515e;
+  --raw-text-sec-dark: #a8adb8;
+
+  --raw-text-muted-light: #616875;
+  --raw-text-muted-dark: #8a919e;
+
+  --raw-border-light: rgba(20, 22, 26, 0.1);
+  --raw-border-dark: rgba(255, 255, 255, 0.085);
+
+  --raw-border-strong-light: rgba(20, 22, 26, 0.18);
+  --raw-border-strong-dark: rgba(255, 255, 255, 0.16);
+
+  --raw-accent-light: #a85d0a;
+  --raw-accent-dark: #e59a3c;
+
+  --raw-accent-bright-light: #8c4b06;
+  --raw-accent-bright-dark: #f5b056;
+
+  --raw-accent-soft-light: rgba(168, 93, 10, 0.1);
+  --raw-accent-soft-dark: rgba(229, 154, 60, 0.12);
+
+  --raw-accent-border-light: rgba(168, 93, 10, 0.35);
+  --raw-accent-border-dark: rgba(229, 154, 60, 0.42);
+
+  --raw-emerald-light: #15803d;
+  --raw-emerald-dark: #4ade80;
+
+  --raw-danger-light: #b91c1c;
+  --raw-danger-dark: #f87171;
+
+  /* Semantic tokens — fallback defaults (light) */
+  --kanariv-bg: var(--raw-bg-light);
+  --kanariv-surface: var(--raw-surface-light);
+  --kanariv-surface-elevated: var(--raw-elevated-light);
+  --kanariv-surface-hover: var(--raw-hover-light);
+  --kanariv-text: var(--raw-text-light);
+  --kanariv-text-secondary: var(--raw-text-sec-light);
+  --kanariv-text-muted: var(--raw-text-muted-light);
+  --kanariv-border: var(--raw-border-light);
+  --kanariv-border-strong: var(--raw-border-strong-light);
+  --kanariv-accent: var(--raw-accent-light);
+  --kanariv-accent-bright: var(--raw-accent-bright-light);
+  --kanariv-accent-soft: var(--raw-accent-soft-light);
+  --kanariv-accent-border: var(--raw-accent-border-light);
+  --kanariv-accent-contrast: #ffffff;
+  --kanariv-emerald: var(--raw-emerald-light);
+  --kanariv-danger: var(--raw-danger-light);
+
+  /* Code blocks stay dark in both themes for consistent syntax legibility */
+  --kanariv-code-bg: #0d0f14;
+  --kanariv-code-header: #13161e;
+  --kanariv-code-text: #eceaf4;
+  --kanariv-code-muted: #8a919e;
+  --kanariv-code-border: rgba(255, 255, 255, 0.1);
+
+  /* Typography & geometry */
+  --font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-base: 220ms;
+
+  --header-height: 60px;
+  --sidebar-width: 260px;
+  --toc-width: 240px;
+  --prose-max: 72ch;
+
+  --scrollbar-thumb: light-dark(#b7b4ab, #2c313f);
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Explicit meta-driven color-scheme overrides */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+/* Fallback for browsers without light-dark() */
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --kanariv-bg: var(--raw-bg-dark);
+    --kanariv-surface: var(--raw-surface-dark);
+    --kanariv-surface-elevated: var(--raw-elevated-dark);
+    --kanariv-surface-hover: var(--raw-hover-dark);
+    --kanariv-text: var(--raw-text-dark);
+    --kanariv-text-secondary: var(--raw-text-sec-dark);
+    --kanariv-text-muted: var(--raw-text-muted-dark);
+    --kanariv-border: var(--raw-border-dark);
+    --kanariv-border-strong: var(--raw-border-strong-dark);
+    --kanariv-accent: var(--raw-accent-dark);
+    --kanariv-accent-bright: var(--raw-accent-bright-dark);
+    --kanariv-accent-soft: var(--raw-accent-soft-dark);
+    --kanariv-accent-border: var(--raw-accent-border-dark);
+    --kanariv-accent-contrast: #0a0b0d;
+    --kanariv-emerald: var(--raw-emerald-dark);
+    --kanariv-danger: var(--raw-danger-dark);
+  }
+}
+
+/* Modern light-dark() resolution (responds instantaneously to color-scheme changes) */
+@supports (color: light-dark(white, black)) {
+  :root {
+    --kanariv-bg: light-dark(var(--raw-bg-light), var(--raw-bg-dark));
+    --kanariv-surface: light-dark(var(--raw-surface-light), var(--raw-surface-dark));
+    --kanariv-surface-elevated: light-dark(var(--raw-elevated-light), var(--raw-elevated-dark));
+    --kanariv-surface-hover: light-dark(var(--raw-hover-light), var(--raw-hover-dark));
+    --kanariv-text: light-dark(var(--raw-text-light), var(--raw-text-dark));
+    --kanariv-text-secondary: light-dark(var(--raw-text-sec-light), var(--raw-text-sec-dark));
+    --kanariv-text-muted: light-dark(var(--raw-text-muted-light), var(--raw-text-muted-dark));
+    --kanariv-border: light-dark(var(--raw-border-light), var(--raw-border-dark));
+    --kanariv-border-strong: light-dark(var(--raw-border-strong-light), var(--raw-border-strong-dark));
+    --kanariv-accent: light-dark(var(--raw-accent-light), var(--raw-accent-dark));
+    --kanariv-accent-bright: light-dark(var(--raw-accent-bright-light), var(--raw-accent-bright-dark));
+    --kanariv-accent-soft: light-dark(var(--raw-accent-soft-light), var(--raw-accent-soft-dark));
+    --kanariv-accent-border: light-dark(var(--raw-accent-border-light), var(--raw-accent-border-dark));
+    --kanariv-accent-contrast: light-dark(#ffffff, #0a0b0d);
+    --kanariv-emerald: light-dark(var(--raw-emerald-light), var(--raw-emerald-dark));
+    --kanariv-danger: light-dark(var(--raw-danger-light), var(--raw-danger-dark));
+  }
+}

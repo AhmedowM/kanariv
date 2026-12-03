@@ -250,9 +250,11 @@ const aliases = [
   ['utils', 'Utils', 'Errors, logging, JSON, queues, threads, and versioning'],
   ['types', 'Types', 'Shared value types and wire structures'],
   ['contracts', 'Contracts', 'Backend-neutral persistence interfaces'],
+  ['dsp', 'DSP', 'Signal processing, FFT plans, windowing, and EBU R128 loudness'],
   ['media', 'Media', 'Reading, decoding, metadata, and library discovery'],
   ['player', 'Player', 'Audio output and playback primitives'],
   ['db', 'Database', 'SQLite storage and full-text search'],
+  ['library', 'Library', 'Database-coupled library scanner and ReplayGain analysis'],
   ['engine', 'Engine', 'Queue, shuffle, repeat, history, and playback state'],
   ['ipc', 'IPC', 'Daemon protocol, framing, and configuration'],
   ['client', 'Client', 'Daemon client and output formatting'],
@@ -322,7 +324,6 @@ function build() {
   writeFileSync(outputFile, JSON.stringify({
     schemaVersion: 3,
     generated: existsSync(xmlRoot),
-    source: xmlRoot,
     aliases: aliases.map(([id, name, description]) => ({ id, name, description })),
     compounds: allSymbols,
   }, null, 2));

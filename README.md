@@ -1,4 +1,8 @@
-# kanariv
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img alt="kanariv" src="docs/assets/logo-light.svg" height="44" />
+</picture>
 
 [![CI](https://github.com/AhmedowM/kanariv/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedowM/kanariv/actions/workflows/ci.yml)
 [![Version](https://img.shields.io/github/v/release/AhmedowM/kanariv)](CHANGELOG.md)

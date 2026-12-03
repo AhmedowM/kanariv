@@ -33,6 +33,8 @@ Thumbs.db
 # Generated search index (built at build time)
 public/search-index.json
 src/data/doxygen-api.json
+src/data/project-meta.json
+src/data/release-artifacts.json
 
 # TypeScript
 *.tsbuildinfo

@@ -5,7 +5,7 @@ description: C++23 library API reference for all kanariv components
 
 # API Reference
 
-kanariv provides nine installable library components plus an optional CLI.
+kanariv provides thirteen installable library components plus an optional CLI.
 Public headers under `include/kanariv/` are canonical, with opt-in C++23
 modules that mirror them.
 
@@ -21,9 +21,11 @@ return documentation are rendered in the same shell as the rest of this site.
 | [Utils](/reference/api/utils) | Errors, logging, JSON, queues, threads, versioning |
 | [Types](/reference/api/types) | Shared value types (TrackRow, Playlist, QueueItem, etc.) |
 | [Contracts](/reference/api/contracts) | Backend-neutral persistence interface |
-| [Media](/reference/api/media) | Reading, decoding, metadata, library discovery |
+| [DSP](/reference/api/dsp) | Signal processing, FFT plans, windowing, EBU R128 loudness |
+| [Media](/reference/api/media) | Reading, decoding, metadata, library discovery, ReplayGain 2.0 |
 | [Player](/reference/api/player) | Audio output and playback primitives |
 | [Database](/reference/api/db) | SQLite storage and FTS5 search |
+| [Library](/reference/api/library) | Database-coupled library scanner and ReplayGain analysis |
 | [Engine](/reference/api/engine) | Queue, shuffle, repeat, history, playback state |
 | [IPC](/reference/api/ipc) | Daemon protocol, framing, configuration |
 | [Client](/reference/api/client) | Daemon client and output formatting |

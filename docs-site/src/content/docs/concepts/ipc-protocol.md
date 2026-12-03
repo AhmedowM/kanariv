@@ -86,7 +86,6 @@ Commands are organized by group:
 | `device` | list devices |
 | `history` | list, clear |
 | `tag` | batch operations |
-| `system` | shutdown |
 
 ## Error codes
 

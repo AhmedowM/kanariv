@@ -1,24 +1,550 @@
 ---
-// src/pages/index.astro
-import { getCollection, render } from 'astro:content';
 import Layout from '../layouts/Layout.astro';
+import CliSimulator from '../components/CliSimulator.astro';
+import projectMeta from '../data/project-meta.json';
 
-const docs = await getCollection('docs');
-const homeDoc = docs.find((d) => d.slug === 'index');
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-if (!homeDoc) {
-  throw new Error('Home page not found in content collection');
-}
+const capabilities = [
+  {
+    name: 'Gapless Playback',
+    tag: 'player · engine',
+    detail: 'Sample-accurate seeking, lock-free ring buffer, and seamless track transitions via miniaudio.',
+  },
+  {
+    name: 'FFmpeg + ReplayGain 2.0',
+    tag: 'media · dsp',
+    detail: 'Broad codec decoding (FLAC, Opus, MP3, AAC, Vorbis, WAV) plus EBU R128 loudness and true-peak analysis.',
+  },
+  {
+    name: 'SQLite FTS5 Library',
+    tag: 'db · library',
+    detail: 'WAL-mode local persistence for tracks, ratings, playlists, bookmarks, play history, and instant full-text search.',
+  },
+  {
+    name: 'JSON IPC + StatusWait',
+    tag: 'ipc · service',
+    detail: '4-byte big-endian framed protocol with request IDs and event-driven StatusWait snapshots without polling.',
+  },
+  {
+    name: 'C++23 Modules & Rust Backend',
+    tag: '13 targets · rust',
+    detail: 'Thirteen installable CMake library targets, opt-in C++23 named modules, and a parity Rust daemon/CLI backend.',
+  },
+  {
+    name: 'Desktop, Android & WASM',
+    tag: 'cross-platform',
+    detail: 'Linux, Windows, macOS, FreeBSD, Android in-process Host + SAF descriptors, and Emscripten WebAssembly.',
+  },
+];
 
-const { Content, headings } = await render(homeDoc);
+const platforms = [
+  { name: 'Linux', detail: 'GCC 13+ (headers), GCC 14+ or Clang 19+ (modules)' },
+  { name: 'Windows', detail: 'MSVC 2022 / Clang-cl · Ninja + vcvars' },
+  { name: 'macOS 15+', detail: 'Xcode 26 AppleClang or Homebrew LLVM' },
+  { name: 'FreeBSD 15.1', detail: 'GCC 14 + system FFmpeg' },
+  { name: 'Android', detail: 'NDK native libraries + Java daemon Host + MediaSession' },
+  { name: 'WebAssembly', detail: 'Emscripten single-threaded .js/.wasm + IDBFS + MemorySource' },
+];
 ---
 
 <Layout
   currentSection=""
   currentPage="index"
-  title={homeDoc.data.title}
-  description={homeDoc.data.description}
-  headings={headings}
+  title="kanariv"
+  description="A local-first, headless music player, daemon, and reusable C++23 / Rust audio library."
+  fullBleed={true}
 >
-  <Content />
+  <div class="landing-shell" id="landing-shell">
+    <div class="landing-grid-bg" aria-hidden="true"></div>
+    <div class="landing-spotlight" aria-hidden="true"></div>
+    <div class="landing-grain" aria-hidden="true"></div>
+
+    <!-- Hero -->
+    <section class="hero-section">
+      <div class="landing-container hero-grid">
+        <div class="hero-copy">
+          <h1 class="hero-title">A local-first music engine for your terminal and C++23 stack.</h1>
+          <p class="hero-subtitle">
+            <strong>kanariv</strong> is a headless audio player, daemon, and modular C++23 / Rust library.
+            It decodes with FFmpeg, indexes your library in SQLite FTS5, and streams state over framed JSON IPC—with no GUI and no cloud account.
+          </p>
+
+          <div class="hero-meta">
+            <span class="status-pill">
+              <span class="status-pulse" aria-hidden="true"></span>
+              {projectMeta.tag} · MIT License
+            </span>
+            <span>Linux · Windows · macOS · FreeBSD · Android · WASM</span>
+          </div>
+
+          <div class="hero-cta-row">
+            <a href={`${BASE}/getting-started/quickstart`} class="btn-primary">
+              <span>Start with the CLI</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a href={`${BASE}/reference/api/`} class="btn-secondary">
+              <span>Embed the Library</span>
+            </a>
+            <a href={`${BASE}/concepts/architecture`} class="btn-ghost">
+              Architecture
+            </a>
+          </div>
+        </div>
+
+        <div class="hero-widget">
+          <CliSimulator />
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities Ledger -->
+    <section class="landing-section">
+      <div class="landing-container">
+        <h2 class="section-heading">Built for automation and embedding</h2>
+        <p class="section-lead">
+          Use the thin CLI against a persistent local daemon, or link only the library targets your application needs.
+        </p>
+
+        <div class="ledger-list">
+          {capabilities.map((cap) => (
+            <div class="ledger-row">
+              <div class="ledger-left">
+                <h3 class="ledger-title">{cap.name}</h3>
+                <span class="ledger-tag">{cap.tag}</span>
+              </div>
+              <p class="ledger-detail">{cap.detail}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Platform Matrix + Quick Build -->
+    <section class="landing-section landing-section-last">
+      <div class="landing-container matrix-grid">
+        <div class="matrix-panel">
+          <h2 class="matrix-title">Tested Platforms</h2>
+          <div class="matrix-rows">
+            {platforms.map((p) => (
+              <div class="matrix-item">
+                <span class="matrix-name">{p.name}</span>
+                <span class="matrix-detail">{p.detail}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div class="matrix-panel">
+          <h2 class="matrix-title">Build &amp; Run in 60 Seconds</h2>
+          <pre class="landing-pre"><code>git clone https://github.com/AhmedowM/kanariv.git
+cd kanariv
+python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
+./build/dev/kanariv library scan --path ~/Music
+./build/dev/kanariv play</code></pre>
+          <div class="matrix-links">
+            <a href={`${BASE}/getting-started/installation`}>Full installation guide →</a>
+            <a href={`${BASE}/guides/build-from-source`}>Build options &amp; Rust / WASM →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
 </Layout>
+
+<style>
+  .landing-shell {
+    position: relative;
+    overflow: hidden;
+    --mx: 50%;
+    --my: 22%;
+  }
+
+  .landing-grid-bg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, var(--kanariv-border) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--kanariv-border) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 85% 65% at 50% 18%, #000 30%, transparent 100%);
+    opacity: 0.65;
+  }
+
+  .landing-spotlight {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      520px circle at var(--mx) var(--my),
+      var(--kanariv-accent-soft),
+      transparent 70%
+    );
+    transition: opacity 0.3s ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .landing-shell.is-pointer-active .landing-spotlight {
+      opacity: 1;
+    }
+  }
+
+  .landing-grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.028;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .landing-container {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 1220px;
+    margin-inline: auto;
+    padding-inline: clamp(1.25rem, 3.5vw, 2.5rem);
+  }
+
+  /* Hero */
+  .hero-section {
+    padding-block: clamp(3.5rem, 7vw, 6rem) clamp(3.5rem, 6vw, 5rem);
+    border-bottom: 1px solid var(--kanariv-border);
+  }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: clamp(2rem, 4.5vw, 3.5rem);
+    align-items: center;
+  }
+
+  .hero-title {
+    margin: 0;
+    font-size: clamp(2.35rem, 4.5vw, 3.85rem);
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.035em;
+    color: var(--kanariv-text);
+    text-wrap: balance;
+  }
+
+  .hero-subtitle {
+    margin: 1.25rem 0 0;
+    max-width: 58ch;
+    font-size: clamp(1rem, 1.3vw, 1.125rem);
+    line-height: 1.6;
+    color: var(--kanariv-text-secondary);
+  }
+
+  .hero-subtitle strong {
+    color: var(--kanariv-text);
+  }
+
+  .hero-meta {
+    margin-top: 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.15rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--kanariv-text-muted);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--kanariv-accent-border);
+    border-radius: 999px;
+    background: var(--kanariv-accent-soft);
+    color: var(--kanariv-accent);
+    font-weight: 500;
+  }
+
+  .status-pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--kanariv-emerald);
+  }
+
+  .hero-cta-row {
+    margin-top: 2rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.65rem 1.2rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition:
+      transform var(--duration-fast) var(--ease-out-expo),
+      background-color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease,
+      color var(--duration-fast) ease;
+  }
+
+  .btn-primary {
+    background: var(--kanariv-accent);
+    color: var(--kanariv-accent-contrast);
+    border: 1px solid var(--kanariv-accent);
+  }
+
+  .btn-primary:hover {
+    background: var(--kanariv-accent-bright);
+    color: var(--kanariv-accent-contrast);
+    text-decoration: none;
+    transform: translateY(-1px);
+  }
+
+  .btn-secondary {
+    background: var(--kanariv-surface);
+    color: var(--kanariv-text);
+    border: 1px solid var(--kanariv-border-strong);
+  }
+
+  .btn-secondary:hover {
+    border-color: var(--kanariv-accent-border);
+    background: var(--kanariv-surface-elevated);
+    color: var(--kanariv-text);
+    text-decoration: none;
+    transform: translateY(-1px);
+  }
+
+  .btn-ghost {
+    color: var(--kanariv-text-secondary);
+    border: 1px solid transparent;
+    padding-inline: 0.85rem;
+  }
+
+  .btn-ghost:hover {
+    color: var(--kanariv-accent);
+    text-decoration: none;
+  }
+
+  /* Capabilities Ledger */
+  .landing-section {
+    padding-block: clamp(3.5rem, 6vw, 5rem);
+    border-bottom: 1px solid var(--kanariv-border);
+  }
+
+  .landing-section-last {
+    border-bottom: 0;
+  }
+
+  .section-heading {
+    margin: 0;
+    font-size: clamp(1.65rem, 3vw, 2.25rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--kanariv-text);
+  }
+
+  .section-lead {
+    margin: 0.75rem 0 0;
+    max-width: 62ch;
+    color: var(--kanariv-text-secondary);
+    font-size: 1rem;
+  }
+
+  .ledger-list {
+    margin-top: 2.25rem;
+    border-top: 1px solid var(--kanariv-border);
+  }
+
+  .ledger-row {
+    display: grid;
+    grid-template-columns: 0.9fr 1.3fr;
+    gap: 1rem 2rem;
+    padding: 1.35rem 0.5rem;
+    border-bottom: 1px solid var(--kanariv-border);
+    align-items: baseline;
+    transition: background-color var(--duration-fast) ease;
+  }
+
+  .ledger-row:hover {
+    background: var(--kanariv-surface);
+  }
+
+  .ledger-title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--kanariv-text);
+  }
+
+  .ledger-tag {
+    display: inline-block;
+    margin-top: 0.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--kanariv-accent);
+  }
+
+  .ledger-detail {
+    margin: 0;
+    color: var(--kanariv-text-secondary);
+    font-size: 0.95rem;
+  }
+
+  /* Matrix Grid */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-surface);
+    overflow: hidden;
+  }
+
+  .matrix-panel {
+    padding: clamp(1.5rem, 3vw, 2rem);
+  }
+
+  .matrix-panel + .matrix-panel {
+    border-left: 1px solid var(--kanariv-border);
+  }
+
+  .matrix-title {
+    margin: 0 0 1.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--kanariv-accent);
+  }
+
+  .matrix-rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .matrix-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding-block: 0.75rem;
+    border-top: 1px solid var(--kanariv-border);
+  }
+
+  .matrix-name {
+    font-family: var(--font-mono);
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--kanariv-text);
+    white-space: nowrap;
+  }
+
+  .matrix-detail {
+    font-size: 0.85rem;
+    color: var(--kanariv-text-secondary);
+    text-align: right;
+  }
+
+  .landing-pre {
+    margin: 0;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--kanariv-code-border);
+    border-radius: var(--radius-md);
+    background: var(--kanariv-code-bg);
+    color: var(--kanariv-code-text);
+    font-size: 0.82rem;
+    line-height: 1.65;
+    overflow-x: auto;
+  }
+
+  .matrix-links {
+    margin-top: 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 1.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+  }
+
+  @media (max-width: 960px) {
+    .hero-grid,
+    .matrix-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .matrix-panel + .matrix-panel {
+      border-left: 0;
+      border-top: 1px solid var(--kanariv-border);
+    }
+
+    .ledger-row {
+      grid-template-columns: 1fr;
+      gap: 0.45rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .matrix-item {
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .matrix-detail {
+      text-align: left;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn-primary:hover,
+    .btn-secondary:hover {
+      transform: none;
+    }
+  }
+</style>
+
+<script>
+  const shell = document.getElementById('landing-shell');
+  const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  if (shell && finePointer.matches && !reducedMotion.matches) {
+    let rafId = 0;
+    let nextX = 0;
+    let nextY = 0;
+
+    shell.addEventListener(
+      'pointermove',
+      (e) => {
+        const rect = shell.getBoundingClientRect();
+        nextX = e.clientX - rect.left;
+        nextY = e.clientY - rect.top;
+        shell.classList.add('is-pointer-active');
+        if (!rafId) {
+          rafId = window.requestAnimationFrame(() => {
+            shell.style.setProperty('--mx', `${nextX}px`);
+            shell.style.setProperty('--my', `${nextY}px`);
+            rafId = 0;
+          });
+        }
+      },
+      { passive: true }
+    );
+
+    shell.addEventListener('pointerleave', () => {
+      shell.classList.remove('is-pointer-active');
+    });
+  }
+</script>

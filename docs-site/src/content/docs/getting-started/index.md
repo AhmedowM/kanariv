@@ -53,25 +53,28 @@ service.
 - **Queues, playlists, shuffle, repeat, history, bookmarks, and statistics**
 - **JSON IPC** with 4-byte big-endian framing
 - **Status streaming over IPC** (`StatusWait`) without polling
-- **Nine installable libraries**, an optional CLI, and opt-in C++23 modules
+- **ReplayGain 2.0** loudness and true-peak analysis (`dsp`, `library`)
+- **Thirteen installable libraries**, an optional CLI, opt-in C++23 modules, and a parity Rust backend
 
 ## Supported platforms
 
 See the [Installation guide](/getting-started/installation) for the full
-support matrix and toolchain requirements.
+support matrix (Linux, Windows, macOS, FreeBSD, Android, and WebAssembly).
 
 ## Library components
 
-kanariv provides nine installable library targets plus an optional CLI:
+kanariv provides thirteen installable library targets plus an optional CLI:
 
 | Target | Responsibility |
 |---|---|
 | `kanariv::utils` | Errors, logging, JSON, queues, threads, and versioning |
 | `kanariv::types` | Shared value types |
 | `kanariv::contracts` | Backend-neutral interfaces |
-| `kanariv::media` | Reading, decoding, metadata, and library discovery |
+| `kanariv::dsp` | Signal processing (`FftPlan`, windowing, EBU R128 loudness/true peak) |
+| `kanariv::media` | Reading, decoding, metadata, library discovery, and ReplayGain 2.0 analysis |
 | `kanariv::player` | Audio output and playback primitives |
 | `kanariv::db` | SQLite storage and FTS5 search |
+| `kanariv::library` | DB-coupled library scan and ReplayGain analysis (`Scanner`, `Analyzer`) |
 | `kanariv::engine` | Queue, shuffle, repeat, history, and playback state |
 | `kanariv::ipc` | Daemon protocol, framing, and configuration |
 | `kanariv::client` | Daemon client and output formatting |
@@ -81,9 +84,9 @@ kanariv provides nine installable library targets plus an optional CLI:
 ## C++23 modules
 
 Modules are opt-in and mirror the public library targets. Available named
-modules include `kanariv`, `kanariv.utils`, `kanariv.media`, `kanariv.player`,
-`kanariv.db`, `kanariv.engine`, `kanariv.ipc`, `kanariv.service`, and
-`kanariv.client`.
+modules include `kanariv`, `kanariv.utils`, `kanariv.dsp`, `kanariv.media`,
+`kanariv.player`, `kanariv.db`, `kanariv.engine`, `kanariv.ipc`,
+`kanariv.service`, and `kanariv.client`.
 
 Configure with:
 

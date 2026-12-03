@@ -10,7 +10,7 @@ client-daemon architecture.
 
 ## Component graph
 
-<div class="architecture-diagram" role="img" aria-label="kanariv client daemon architecture">
+<figure class="architecture-diagram" aria-label="kanariv client daemon architecture">
   <div class="architecture-node"><strong>kanariv CLI</strong><small>CLI11, JSON IPC, output formatting</small></div>
   <div class="architecture-arrow" aria-hidden="true">↓ JSON IPC · 4-byte big-endian framing</div>
   <div class="architecture-node">
@@ -27,7 +27,8 @@ client-daemon architecture.
   </div>
   <div class="architecture-arrow" aria-hidden="true">↓ StatusWait · event-driven</div>
   <div class="architecture-node"><strong>Status snapshots</strong><small>Clients receive the next state change over IPC</small></div>
-</div>
+  <figcaption class="sr-only">Architecture diagram showing kanariv CLI communicating via framed JSON IPC with the Daemon/Service (Engine, Database, Player, IPC, Media, Config), which emits event-driven StatusWait snapshots.</figcaption>
+</figure>
 
 ## Library targets
 

@@ -96,7 +96,6 @@ async function build() {
     index.push({
       title,
       description,
-      content: body,
       url,
       section: slug.split('/')[0],
       searchText: normalize(`${title} ${description} ${body}`),
@@ -106,16 +105,29 @@ async function build() {
   if (existsSync(apiCatalogPath)) {
     const apiCatalog = JSON.parse(readFileSync(apiCatalogPath, 'utf8'));
     for (const compound of apiCatalog.compounds || []) {
+      const memberText = (compound.members || [])
+        .map((member) => `${member.name || ''} ${member.brief || ''}`)
+        .join(' ');
       index.push({
         title: `${compound.name} API`,
         description: compound.brief || `Generated ${compound.kind || 'API'} reference`,
-        content: compound.members.map((member) => `${member.name} ${member.brief}`).join(' '),
-        searchText: normalize(`${compound.name} ${compound.brief} ${compound.members.map((member) => `${member.name} ${member.brief}`).join(' ')}`),
+        searchText: normalize(`${compound.name} ${memberText}`),
         url: `/reference/api/${compound.id}/`,
         section: 'reference',
         kind: 'doxygen',
       });
     }
+  }
+
+  // Ensure Astro page routes without a matching Markdown file stay indexed
+  if (!index.some((entry) => entry.url === '/download/')) {
+    index.push({
+      title: 'Download',
+      description: 'Download prebuilt kanariv binaries, release archives, SHA256 checksums, or build from source.',
+      url: '/download/',
+      section: 'download',
+      searchText: normalize('Download kanariv binaries Linux macOS Windows tar.gz zip SHA256 build from source'),
+    });
   }
 
   if (!existsSync(publicDir)) {
@@ -124,7 +136,7 @@ async function build() {
 
   writeFileSync(
     join(publicDir, 'search-index.json'),
-    JSON.stringify(index, null, 2),
+    JSON.stringify(index),
     'utf-8'
   );
 
