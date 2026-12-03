@@ -51,20 +51,6 @@ int fseek64(FILE* f, int64_t off, int whence) noexcept {
 #endif
 }
 
-int64_t fileSizeInner(FILE* f) noexcept {
-    int64_t cur = ftell64(f);
-    if (cur < 0)
-        return -1;
-    if (fseek64(f, 0, SEEK_END) != 0)
-        return -1;
-    int64_t sz = ftell64(f);
-    if (sz < 0)
-        return -1;
-    if (fseek64(f, cur, SEEK_SET) != 0)
-        return -1;
-    return sz;
-}
-
 // Descriptor helpers (TU-local; POSIX/Windows CRT only, no Android headers).
 int64_t fdTell64(int fd) noexcept {
 #if defined(_WIN32)

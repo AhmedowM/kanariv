@@ -61,15 +61,6 @@ struct KANARIV_API DatabaseAccess {
      * @return Reference to the mutex guarding the handle, statement cache and tables.
      */
     static std::mutex& mutex(Database& db) noexcept;
-    /**
-     * @brief Forwards to Database::getCachedForUse().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param sql SQL text used as cache key.
-     * @return Prepared statement pointer, or Error (Internal) if prepare fails.
-     */
-    static kanariv::utils::Expected<SqliteStatement*> getCachedForUse(Database& db,
-                                                                      std::string_view sql);
 
     // --- TrackRow / library locked helpers ---
     /**
@@ -90,15 +81,6 @@ struct KANARIV_API DatabaseAccess {
      */
     static kanariv::utils::Expected<kanariv::types::TrackRow>
     findByFingerprintLocked(Database& db, const std::array<uint8_t, 32>& fp);
-    /**
-     * @brief Forwards to Database::getTrackLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param id TrackRow id.
-     * @return TrackRow or Error.
-     */
-    static kanariv::utils::Expected<kanariv::types::TrackRow> getTrackLocked(Database& db,
-                                                                             int64_t id);
     /**
      * @brief Forwards to Database::insertTrackLocked().
      * @ingroup kanariv_db
@@ -139,14 +121,6 @@ struct KANARIV_API DatabaseAccess {
      */
     static kanariv::utils::Expected<void> deleteTrackLocked(Database& db, int64_t id);
     /**
-     * @brief Forwards to Database::libraryListLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @return Vector of libraries or Error.
-     */
-    static kanariv::utils::Expected<std::vector<kanariv::types::Library>>
-    libraryListLocked(Database& db);
-    /**
      * @brief Forwards to Database::libraryUpdateLocked().
      * @ingroup kanariv_db
      * @param db Database instance.
@@ -156,51 +130,6 @@ struct KANARIV_API DatabaseAccess {
     static kanariv::utils::Expected<void> libraryUpdateLocked(Database& db,
                                                               const kanariv::types::Library& l);
 
-    // --- Playlist / queue locked helpers ---
-    /**
-     * @brief Forwards to Database::createPlaylistLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param name Playlist name.
-     * @param type Playlist type (0 = manual).
-     * @param smart_query Smart filter (empty for manual).
-     * @return New id or Error InvalidArg/Internal.
-     */
-    static kanariv::utils::Expected<int64_t>
-    createPlaylistLocked(Database& db, std::string_view name, int type = 0,
-                         std::string_view smart_query = {});
-    /**
-     * @brief Forwards to Database::playlistAddTrackLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param pid Playlist id.
-     * @param tid TrackRow id.
-     * @param pos Position (-1 = append).
-     * @return Success or Error.
-     */
-    static kanariv::utils::Expected<void> playlistAddTrackLocked(Database& db, int64_t pid,
-                                                                 int64_t tid, int64_t pos = -1);
-    /**
-     * @brief Forwards to Database::queueEnqueueLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param qid kanariv::types::Queue id (0 -> defaultQueueId).
-     * @param tid TrackRow id.
-     * @param index Zero-based insertion index, or appendIndex (-1) to append.
-     * @return Success or Error.
-     */
-    static kanariv::utils::Expected<void>
-    queueEnqueueLocked(Database& db, int64_t qid, int64_t tid,
-                       int64_t index = kanariv::db::appendIndex);
-    /**
-     * @brief Forwards to Database::queueDequeueLocked().
-     * @ingroup kanariv_db
-     * @param db Database instance.
-     * @param qid kanariv::types::Queue id.
-     * @return QueueItem or Error NotFound.
-     */
-    static kanariv::utils::Expected<kanariv::types::QueueItem> queueDequeueLocked(Database& db,
-                                                                                  int64_t qid);
     /**
      * @brief Executes @p fn inside a SQLite transaction while holding `mutex(db)`.
      * @ingroup kanariv_db

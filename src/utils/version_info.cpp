@@ -1,6 +1,5 @@
-#include <kanariv/version.hpp>
-
 #include <format>
+#include <kanariv/version.hpp>
 #include <string>
 #include <string_view>
 
@@ -59,29 +58,13 @@ constexpr std::string_view kBuild = "debug";
 } // namespace
 
 extern "C" KANARIV_API const char* kanariv_build_info_json() noexcept {
-    static const std::string kIdent = std::format(
-        "@(#)kanariv {} ({}) backend={} linkage={} build={} compiler={}",
-        kanariv::version::version(),
-        kanariv::version::versionCommit(),
-        kanariv::version::versionBackend(),
-        kanariv::version::versionLinkage(),
-        kBuild,
-        kCompilerName);
     static const std::string kJson = [] {
-        (void)kIdent.size();
         return std::format(
             R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","backend":"{}","linkage":"{}","build":"{}","os":"{}","arch":"{}"}})",
-            kanariv::version::version(),
-            kanariv::version::shortVersion(),
-            kanariv::version::versionCommit(),
-            kCompilerName,
-            __cplusplus,
-            kRuntime,
-            kanariv::version::versionBackend(),
-            kanariv::version::versionLinkage(),
-            kBuild,
-            kPlatform,
-            kArch);
+            kanariv::version::version(), kanariv::version::shortVersion(),
+            kanariv::version::versionCommit(), kCompilerName, __cplusplus, kRuntime,
+            kanariv::version::versionBackend(), kanariv::version::versionLinkage(), kBuild,
+            kPlatform, kArch);
     }();
     return kJson.c_str();
 }
