@@ -687,10 +687,25 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     const double dur = eng->duration();
     REQUIRE(dur == Catch::Approx(2.5).margin(0.01));
     REQUIRE(eng->seek(dur - 0.45).has_value()); // remaining 0.45 s < window
-    busyWaitUntil([&] { return eng->currentTrackId() == ids[1]; }, std::chrono::milliseconds(8000),
-                  std::chrono::milliseconds(20));
-    REQUIRE(eng->currentTrackId() == ids[1]);
-    REQUIRE(eng->duration() == Catch::Approx(0.2).margin(0.01));
+    // The incoming track is only 0.2 s long, so under load playback can publish
+    // it and finish to Stopped (currentTrackId() == 0) between poll ticks.
+    // Observe the TrackStarted event instead of racing the post-EOF reset.
+    std::optional<kanariv::engine::EngineEvent> startedIncoming;
+    busyWaitUntil(
+        [&] {
+            for (const auto& ev : eng->drainAll()) {
+                if (ev.type == kanariv::engine::EngineEventType::TrackStarted &&
+                    ev.track_id == ids[1]) {
+                    startedIncoming = ev;
+                    return true;
+                }
+            }
+            return false;
+        },
+        std::chrono::milliseconds(8000), std::chrono::milliseconds(10));
+    REQUIRE(startedIncoming.has_value());
+    REQUIRE(startedIncoming->track_id == ids[1]);
+    REQUIRE(startedIncoming->duration == Catch::Approx(0.2).margin(0.01));
     eng.reset();
     safeRemoveDb(dbPath);
 }
