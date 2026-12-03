@@ -383,8 +383,8 @@ Database::listTracks(std::optional<kanariv::types::TrackQuery> q) {
         }
     }
     sql += orderBy;
-    bool has_limit = q && q->limit > 0;
-    bool has_offset = q && q->offset > 0;
+    bool has_limit = q && q->limit.has_value();
+    bool has_offset = q && q->offset.value_or(0) > 0;
     if (has_limit) {
         sql += " LIMIT ?";
         if (has_offset)
@@ -432,11 +432,11 @@ Database::listTracks(std::optional<kanariv::types::TrackQuery> q) {
             st.bindText(idx++, likePat);
         }
         if (has_limit) {
-            st.bindInt(idx++, q->limit);
+            st.bindInt(idx++, static_cast<int64_t>(*q->limit));
             if (has_offset)
-                st.bindInt(idx++, q->offset);
+                st.bindInt(idx++, static_cast<int64_t>(*q->offset));
         } else if (has_offset)
-            st.bindInt(idx++, q->offset);
+            st.bindInt(idx++, static_cast<int64_t>(*q->offset));
     }
     std::vector<kanariv::types::TrackRow> out;
     while (st.step()) {

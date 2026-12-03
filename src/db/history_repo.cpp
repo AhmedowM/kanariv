@@ -40,8 +40,8 @@ Database::queryHistory(const kanariv::types::HistoryQuery* q) {
     if (q && q->queue_id)
         sql += " AND queue_id=?";
     sql += " ORDER BY started_at DESC";
-    bool has_lim = q && q->limit > 0;
-    bool has_off = q && q->offset > 0;
+    bool has_lim = q && q->limit.has_value();
+    bool has_off = q && q->offset.value_or(0) > 0;
     if (has_lim) {
         sql += " LIMIT ?";
         if (has_off)
@@ -58,11 +58,11 @@ Database::queryHistory(const kanariv::types::HistoryQuery* q) {
         if (q->queue_id)
             st.bindInt(idx++, *q->queue_id);
         if (has_lim) {
-            st.bindInt(idx++, q->limit);
+            st.bindInt(idx++, static_cast<int64_t>(*q->limit));
             if (has_off)
-                st.bindInt(idx++, q->offset);
+                st.bindInt(idx++, static_cast<int64_t>(*q->offset));
         } else if (has_off)
-            st.bindInt(idx++, q->offset);
+            st.bindInt(idx++, static_cast<int64_t>(*q->offset));
     }
     std::vector<kanariv::types::HistoryEntry> out;
     while (st.step()) {

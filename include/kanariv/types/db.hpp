@@ -76,8 +76,8 @@ struct PlaybackStats {
  * @brief Filter for listing tracks.
  * @ingroup kanariv_types
  * @details All fields are optional filters combined with AND. `search`
- * maps to a LIKE on title/artist/album/genre. `limit == 0` means no limit;
- * `offset` requires `LIMIT -1` when no limit is set. Range fields are
+ * maps to a LIKE on title/artist/album/genre. an unset `limit` means no limit
+ * (`limit == 0` returns no rows); an `offset` without a limit is supported. Range fields are
  * inclusive; omit either bound for a one-sided range.
  * @par Ownership
  * String filters are owned by the query object. Passing an empty string or
@@ -97,8 +97,8 @@ struct TrackQuery {
     std::optional<int64_t> play_count_max{}; ///< Maximum play count (inclusive).
     std::optional<double> duration_min{};    ///< Minimum duration in seconds (inclusive).
     std::optional<double> duration_max{};    ///< Maximum duration in seconds (inclusive).
-    int limit{};                             ///< Max rows (0 = unlimited).
-    int offset{};                            ///< Row offset.
+    std::optional<std::size_t> limit{};      ///< Max rows (nullopt = unlimited).
+    std::optional<std::size_t> offset{};     ///< Rows to skip (nullopt = none).
     std::string search;                      ///< Substring search across title/artist/album/genre.
     std::string sort;                        ///< Sort field: id, title, artist, album, year,
                                              ///< rating, play_count, duration, date_added.
@@ -109,16 +109,16 @@ struct TrackQuery {
 /**
  * @brief Filter for listing history entries.
  * @ingroup kanariv_types
- * @details Filters are combined with AND. A zero `limit` means no limit;
+ * @details Filters are combined with AND. An unset `limit` means no limit;
  * `offset` is applied by the database listing operation.
  * @par Ownership
  * The query owns all filter values and can be reused for another listing call.
  */
 struct HistoryQuery {
-    std::optional<int64_t> track_id{}; ///< Filter by track.
-    std::optional<int64_t> queue_id{}; ///< Filter by queue.
-    int limit{};                       ///< Max rows (0 = unlimited).
-    int offset{};                      ///< Row offset.
+    std::optional<int64_t> track_id{};   ///< Filter by track.
+    std::optional<int64_t> queue_id{};   ///< Filter by queue.
+    std::optional<std::size_t> limit{};  ///< Max rows (nullopt = unlimited).
+    std::optional<std::size_t> offset{}; ///< Rows to skip (nullopt = none).
 };
 
 /**
