@@ -1,0 +1,45 @@
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "5";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
+    > /etc/apt/apt.conf.d/99kanariv-ci
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    ccache \
+    cmake \
+    curl \
+    dbus-x11 \
+    doxygen \
+    ffmpeg \
+    git \
+    gnupg \
+    graphviz \
+    libavcodec-dev \
+    libavformat-dev \
+    libavutil-dev \
+    libdbus-1-dev \
+    libglib2.0-bin \
+    libswresample-dev \
+    libswscale-dev \
+    make \
+    nasm \
+    ninja-build \
+    patchelf \
+    pkg-config \
+    python3 \
+    software-properties-common \
+    sudo \
+    zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    for i in 1 2 3 4 5; do add-apt-repository ppa:ubuntu-toolchain-r/test -y && break || sleep 10; done; \
+    for i in 1 2 3 4 5; do apt-get update && break || sleep 10; done; \
+    for i in 1 2 3 4 5; do apt-get install -y --fix-missing gcc-16 g++-16 && break || sleep 10; done; \
+    update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 100 \
+      --slave /usr/bin/g++ g++ /usr/bin/g++-16 \
+      --slave /usr/bin/gcov gcov /usr/bin/gcov-16; \
+    update-alternatives --set gcc /usr/bin/gcc-16; \
+    rm -rf /var/lib/apt/lists/*
