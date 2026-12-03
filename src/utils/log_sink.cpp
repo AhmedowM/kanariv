@@ -118,7 +118,8 @@ void FileLogSink::Impl::writeLine(LogLevel lvl, std::string_view msg) {
         if (!valid)
             return;
         out << line;
-        out.flush();
+        if (lvl >= LogLevel::Warn)
+            out.flush();
         if (!out)
             valid = false;
         else
