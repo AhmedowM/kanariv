@@ -18,12 +18,11 @@
 
 #include <rust/cxx.h> // cxx's own header; the generated one comes from the .cpp
 
+#include <cstddef>
+#include <cstdint>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/player/player.hpp>
-
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -66,10 +65,10 @@ class CoreHost;
  * @brief Owning handle on the C++ core, held by the Rust daemon as a UniquePtr.
  */
 class CoreHost {
-public:
+  public:
     CoreHost(const CoreHost&) = delete;
     CoreHost& operator=(const CoreHost&) = delete;
-    ~CoreHost() = default;
+    ~CoreHost();
 
     /**
      * @brief Attaches an engine backed by Rust-owned persistence (`kanariv-db`).
@@ -201,7 +200,7 @@ public:
      */
     [[nodiscard]] LoudnessMeasurement analyze_loudness(rust::Str path) const;
 
-private:
+  private:
     friend std::unique_ptr<CoreHost> create_host();
 
     CoreHost() = default;
@@ -212,13 +211,15 @@ private:
     /// The engine, or the reason every control call is refused.
     [[nodiscard]] std::optional<std::string> require_engine() const;
 
-    std::shared_ptr<rust::Box<RustStorage>> rust_storage_;
-    kanariv::contracts::Storage storage_;
-    std::unique_ptr<kanariv::engine::Engine> engine_;
+    // Mutexes and state outlive `engine_` so teardown/SourceResolver never
+    // locks a destroyed mutex when `CoreHost` is dropped without `shutdown()`.
     mutable std::mutex mutex_;
     std::vector<std::uint64_t> realtime_;
     mutable std::mutex mem_mutex_;
     std::unordered_map<std::string, std::shared_ptr<std::vector<std::byte>>> mem_sources_;
+    std::shared_ptr<rust::Box<RustStorage>> rust_storage_;
+    kanariv::contracts::Storage storage_;
+    std::unique_ptr<kanariv::engine::Engine> engine_;
 };
 
 class PreviewHost;
@@ -230,7 +231,7 @@ class PreviewHost;
  * @brief Standalone `kanariv::player::Player` handle for `kanariv preview`.
  */
 class PreviewHost {
-public:
+  public:
     PreviewHost(const PreviewHost&) = delete;
     PreviewHost& operator=(const PreviewHost&) = delete;
     ~PreviewHost() = default;
@@ -239,7 +240,7 @@ public:
     [[nodiscard]] bool is_playing() const;
     void stop();
 
-private:
+  private:
     friend std::unique_ptr<PreviewHost> create_preview();
 
     PreviewHost() = default;

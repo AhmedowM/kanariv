@@ -172,6 +172,10 @@ Outcome CoreHost::attach(rust::Box<RustStorage> storage, bool simulated) {
     return success();
 }
 
+CoreHost::~CoreHost() {
+    shutdown();
+}
+
 void CoreHost::shutdown() {
     std::scoped_lock guard{mutex_};
     if (engine_) {
