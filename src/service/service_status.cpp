@@ -17,7 +17,7 @@
 #include <cstring>
 #endif
 
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine.hpp>
 #include <kanariv/fwd.hpp>

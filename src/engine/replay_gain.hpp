@@ -8,10 +8,9 @@
  * selection rule is unit-testable without an engine or an audio device.
  */
 
-#include <kanariv/types/engine.hpp>
-#include <kanariv/types/record.hpp>
-
 #include <cmath>
+#include <kanariv/types/record.hpp>
+#include <kanariv/types/wire.hpp>
 
 namespace kanariv::engine::detail {
 

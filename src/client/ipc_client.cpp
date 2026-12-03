@@ -15,7 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -291,15 +291,15 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
 #ifdef _WIN32
     std::wstring w;
     if (!path.empty()) {
-        const int needed = ::MultiByteToWideChar(
-            CP_UTF8, 0, path.data(), static_cast<int>(path.size()), nullptr, 0);
+        const int needed = ::MultiByteToWideChar(CP_UTF8, 0, path.data(),
+                                                 static_cast<int>(path.size()), nullptr, 0);
         if (needed <= 0) {
-            return std::unexpected{kanariv::utils::makeError(
-                kanariv::utils::StatusCode::InvalidArg, "invalid UTF-8 pipe path")};
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                             "invalid UTF-8 pipe path")};
         }
         w.resize(static_cast<std::size_t>(needed));
-        ::MultiByteToWideChar(
-            CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(), needed);
+        ::MultiByteToWideChar(CP_UTF8, 0, path.data(), static_cast<int>(path.size()), w.data(),
+                              needed);
     }
     HANDLE h = INVALID_HANDLE_VALUE;
     while (true) {

@@ -14,7 +14,7 @@
 #import <AppKit/AppKit.h>
 #import <MediaPlayer/MediaPlayer.h>
 
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/wire.hpp>
 #include <service/media_session.hpp>
 
 #include <catch2/catch_test_macros.hpp>

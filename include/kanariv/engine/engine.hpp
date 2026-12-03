@@ -55,9 +55,9 @@
 #include <expected>
 #include <functional>
 #include <kanariv/contracts/storage.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <string>
@@ -104,14 +104,15 @@ struct EngineAccess;
  * try_lock on fast paths and bounded-wait on transport commands, so callers
  * must still handle Busy (budget exceeded).
  * @see kanariv::types::PlaybackState
- * @see kanariv::types::EngineConfig
+ * @see kanariv::engine::EngineConfig
  */
 class KANARIV_API Engine final {
   public:
     using ExpectedVoid = kanariv::utils::Expected<void>; ///< Void or Error.
     using ExpectedEngine =
         kanariv::utils::Expected<std::unique_ptr<Engine>>; ///< Engine ptr or Error.
-    /// Host-supplied reader factory for non-filesystem tracks (e.g. WASM MemorySource or Android SAF).
+    /// Host-supplied reader factory for non-filesystem tracks (e.g. WASM MemorySource or Android
+    /// SAF).
     using SourceResolver =
         std::function<kanariv::utils::Expected<std::unique_ptr<kanariv::media::Reader>>(
             const kanariv::types::TrackRow&)>;
@@ -129,7 +130,7 @@ class KANARIV_API Engine final {
      * Thread-safe; constructs internal atomics/threads.
      * @see attachStorage
      */
-    static ExpectedEngine create(const kanariv::types::EngineConfig& cfg = {});
+    static ExpectedEngine create(const kanariv::engine::EngineConfig& cfg = {});
 
     /**
      * @brief Attaches already-open persistence ports.
@@ -455,14 +456,14 @@ class KANARIV_API Engine final {
     /**
      * @brief Sets runtime callbacks.
      * @ingroup kanariv_engine
-     * @param cbs New kanariv::types::EngineCallbacks struct (copied).
+     * @param cbs New kanariv::engine::EngineCallbacks struct (copied).
      * @return Success (always).
      * @par Thread safety
      * Thread-safe; locks cbMutex_.
-     * @see kanariv::types::EngineCallbacks
+     * @see kanariv::engine::EngineCallbacks
      * @see pushEvent
      */
-    ExpectedVoid setCallbacks(const kanariv::types::EngineCallbacks& cbs);
+    ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);
 
     /**
      * @brief Registers a host-supplied reader resolver for opening tracks.
@@ -485,15 +486,15 @@ class KANARIV_API Engine final {
     /**
      * @brief Pops one event from the MPSC queue (non-blocking).
      * @ingroup kanariv_engine
-     * @return `kanariv::utils::Expected<kanariv::types::EngineEvent>` -- event on success, NotFound
-     * if queue empty.
+     * @return `kanariv::utils::Expected<kanariv::engine::EngineEvent>` -- event on success,
+     * NotFound if queue empty.
      * @par Thread safety
      * Thread-safe; the event queue is a bounded MPSC.
      * @see drainEvents
      * @see drainAll
-     * @see kanariv::types::EngineEvent
+     * @see kanariv::engine::EngineEvent
      */
-    kanariv::utils::Expected<kanariv::types::EngineEvent> pollEvent();
+    kanariv::utils::Expected<kanariv::engine::EngineEvent> pollEvent();
 
     /**
      * @brief Drains up to cap events into a caller-provided buffer.
@@ -507,9 +508,9 @@ class KANARIV_API Engine final {
      * Thread-safe; pops from the event queue (bounded MPSC).
      * @see pollEvent
      * @see drainAll
-     * @see kanariv::types::EngineEvent
+     * @see kanariv::engine::EngineEvent
      */
-    ExpectedVoid drainEvents(kanariv::types::EngineEvent* buf, size_t cap, size_t* n);
+    ExpectedVoid drainEvents(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n);
 
     /**
      * @brief Drains all queued events into a vector.
@@ -519,9 +520,9 @@ class KANARIV_API Engine final {
      * Thread-safe; pops from the event queue (bounded MPSC).
      * @see pollEvent
      * @see drainEvents
-     * @see kanariv::types::EngineEvent
+     * @see kanariv::engine::EngineEvent
      */
-    std::vector<kanariv::types::EngineEvent> drainAll();
+    std::vector<kanariv::engine::EngineEvent> drainAll();
 
   private:
     // The members below are service-only: they are not part of the public
@@ -532,12 +533,12 @@ class KANARIV_API Engine final {
     /**
      * @brief Constructs Engine with config defaults applied.
      * @ingroup kanariv_engine
-     * @param cfg kanariv::types::EngineConfig; zero poll/gapless/history values are replaced by
+     * @param cfg kanariv::engine::EngineConfig; zero poll/gapless/history values are replaced by
      * defaults.
      * @details Applies defaults: pollMs 10, gaplessMs 300, historyThresholdPct 60,
      * historyThresholdSecs 90; initializes atomics and copies callbacks.
      */
-    explicit Engine(const kanariv::types::EngineConfig& cfg);
+    explicit Engine(const kanariv::engine::EngineConfig& cfg);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -1,5 +1,5 @@
 module;
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 
 export module kanariv.config;
 

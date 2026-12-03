@@ -14,15 +14,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/contracts/storage.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -159,11 +159,13 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
         if (auto lp = kanariv::config::logPathFor(dbPath))
             logFile = *lp;
     }
+    std::shared_ptr<kanariv::utils::FileLogSink> fileSink;
     if (!logFile.empty()) {
         kanariv::utils::FileSinkOptions sinkOpts;
         sinkOpts.teeStderr = cfg.logToStderr;
-        if (auto sink = kanariv::utils::FileLogSink::open(logFile, sinkOpts))
-            logCb = sink->callback();
+        fileSink = kanariv::utils::FileLogSink::open(logFile, sinkOpts);
+        if (fileSink)
+            logCb = fileSink->callback();
     }
     auto loggerPtr = std::make_unique<kanariv::utils::Logger>(
         std::move(logCb),
@@ -175,7 +177,7 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
         logger->warn("config: ignoring unknown key '{}'", key);
 
     // create Engine
-    kanariv::types::EngineConfig ecfg{};
+    kanariv::engine::EngineConfig ecfg{};
     ecfg.logger = logger;
     ecfg.autoResumeOnPlay = cfg.base.autoResumeOnPlay;
     ecfg.replayGain = cfg.base.replayGain;
@@ -244,6 +246,10 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
                                   kanariv::version::version(), pidStr, dbPath.generic_string(),
                                   spStr);
     }
+    // Info lines are buffered; make the startup line visible to tail -f and
+    // to anything probing the log for liveness.
+    if (fileSink)
+        fileSink->flush();
     return svc;
 }
 

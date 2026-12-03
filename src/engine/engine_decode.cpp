@@ -6,10 +6,10 @@
 #include <engine/history.hpp>
 #include <engine/transition_policy.hpp>
 #include <expected>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -131,8 +131,8 @@ void Engine::Impl::engineTick() {
     const uint64_t lastProgress = lastProgressMs_.load(std::memory_order_acquire);
     if (now - lastProgress >= 500) {
         lastProgressMs_.store(now, std::memory_order_release);
-        kanariv::types::EngineEvent ev;
-        ev.type = kanariv::types::EngineEventType::Progress;
+        kanariv::engine::EngineEvent ev;
+        ev.type = kanariv::engine::EngineEventType::Progress;
         ev.track_id = snap.trackId;
         ev.queue_id = snap.queueId ? snap.queueId : 1;
         ev.position = snap.position;
@@ -254,8 +254,8 @@ bool Engine::Impl::tryPublishCrossfade() {
 
     // Same event doPlayTrack() publishes: listeners learn the incoming track
     // took over (position restarts at 0 as documented for TrackStarted).
-    kanariv::types::EngineEvent ev;
-    ev.type = kanariv::types::EngineEventType::TrackStarted;
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::TrackStarted;
     ev.track_id = trackId;
     ev.queue_id = queueId;
     ev.duration = trackDuration;
@@ -281,7 +281,7 @@ void Engine::Impl::resetCrossfadeLocked() noexcept {
 void Engine::Impl::monitorLoop(std::stop_token st) {
     // Two-tier waits (C-1): the 10 ms cadence is only needed while playing
     // (300 ms gapless pre-roll window still gets ~12 looks at 25 ms).
-    // Idle backs off to 100 ms. An explicit kanariv::types::EngineConfig::pollMs override is
+    // Idle backs off to 100 ms. An explicit kanariv::engine::EngineConfig::pollMs override is
     // honored for the playing interval; idle is always >= 100 ms.
     int cfgPoll = cfg_.pollMs ? cfg_.pollMs : 10;
     if (cfgPoll <= 0)
@@ -559,8 +559,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             if (e.cfg_.logger)
                 e.cfg_.logger->warn("decode failed track_id={}",
                                     e.state_.currentTrackId.load(std::memory_order_relaxed));
-            kanariv::types::EngineEvent ev;
-            ev.type = kanariv::types::EngineEventType::Error;
+            kanariv::engine::EngineEvent ev;
+            ev.type = kanariv::engine::EngineEventType::Error;
             ev.msg = "decode error";
             e.pushEvent(ev);
         }

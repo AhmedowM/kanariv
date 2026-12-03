@@ -5,9 +5,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
@@ -23,16 +23,16 @@ using namespace kanariv::db;
 using namespace kanariv::test_helpers;
 
 TEST_CASE("MpscQueue push drop when full 64", "[engine_events]") {
-    MpscQueue<kanariv::types::EngineEvent> q{64};
+    MpscQueue<kanariv::engine::EngineEvent> q{64};
     for (int i = 0; i < 64; ++i) {
-        kanariv::types::EngineEvent ev;
-        ev.type = kanariv::types::EngineEventType::Progress;
+        kanariv::engine::EngineEvent ev;
+        ev.type = kanariv::engine::EngineEventType::Progress;
         ev.track_id = i;
         auto r = q.push(ev);
         REQUIRE(r.has_value());
     }
-    kanariv::types::EngineEvent extra;
-    extra.type = kanariv::types::EngineEventType::Progress;
+    kanariv::engine::EngineEvent extra;
+    extra.type = kanariv::engine::EngineEventType::Progress;
     extra.track_id = 999;
     auto r = q.push(extra);
     REQUIRE(!r.has_value());
@@ -54,7 +54,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     auto ins = db->insertTrack(t);
     REQUIRE(ins.has_value());
     REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -66,7 +66,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(eng->play(1).has_value());
     auto ev = eng->pollEvent();
     REQUIRE(ev.has_value());
-    REQUIRE(ev->type == kanariv::types::EngineEventType::TrackStarted);
+    REQUIRE(ev->type == kanariv::engine::EngineEventType::TrackStarted);
     // after poll, queue empty -> poll returns NotFound
     auto ev2 = eng->pollEvent();
     REQUIRE(!ev2.has_value());
@@ -105,7 +105,7 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
         REQUIRE(ins.has_value());
         REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -117,12 +117,12 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->next().has_value());
     // now we have 2 TrackStarted events
-    kanariv::types::EngineEvent buf[64];
+    kanariv::engine::EngineEvent buf[64];
     size_t n = 0;
     REQUIRE(eng->drainEvents(buf, 64, &n).has_value());
     REQUIRE(n == 2);
-    REQUIRE(buf[0].type == kanariv::types::EngineEventType::TrackStarted);
-    REQUIRE(buf[1].type == kanariv::types::EngineEventType::TrackStarted);
+    REQUIRE(buf[0].type == kanariv::engine::EngineEventType::TrackStarted);
+    REQUIRE(buf[1].type == kanariv::engine::EngineEventType::TrackStarted);
     // drain again should be 0
     size_t n2 = 99;
     REQUIRE(eng->drainEvents(buf, 64, &n2).has_value());
@@ -151,12 +151,12 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     REQUIRE(ins.has_value());
     REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
     std::atomic<int> startedCount{0};
-    kanariv::types::EngineCallbacks cbs;
+    kanariv::engine::EngineCallbacks cbs;
     cbs.on_track_started = [&](int64_t tid) {
         startedCount.fetch_add(1);
         REQUIRE(tid == *ins);
     };
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     cfg.callbacks = cbs;
@@ -196,7 +196,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     auto ins = db->insertTrack(t);
     REQUIRE(ins.has_value());
     REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
@@ -212,7 +212,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
         REQUIRE(eng->setShuffle(true).has_value());
     // The next push must fail, but the callback still has to be dispatched.
     std::atomic<int> changes{0};
-    REQUIRE(eng->setCallbacks(kanariv::types::EngineCallbacks{
+    REQUIRE(eng->setCallbacks(kanariv::engine::EngineCallbacks{
                                   .on_queue_changed = [&](int64_t) { changes.fetch_add(1); }})
                 .has_value());
     REQUIRE(eng->setShuffle(true).has_value());
@@ -227,7 +227,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
 }
 
 TEST_CASE("Engine drainEvents null checks", "[engine_events]") {
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);

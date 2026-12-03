@@ -1,4 +1,4 @@
-﻿#include <array>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -37,7 +37,7 @@
 #include <cstring>
 #endif
 
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 
 #include "ipc_io.hpp"
 #include "ipc_server.hpp"

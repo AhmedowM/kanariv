@@ -76,6 +76,14 @@ struct Storage;
 namespace kanariv::engine {
 /** @brief Playback engine. */
 class Engine;
+/** @brief Engine event category. */
+enum class EngineEventType : std::uint8_t;
+/** @brief Engine event payload. */
+struct EngineEvent;
+/** @brief Engine callback collection. */
+struct EngineCallbacks;
+/** @brief Engine construction options. */
+struct EngineConfig;
 } // namespace kanariv::engine
 
 namespace kanariv::media {
@@ -134,14 +142,8 @@ struct HistoryQuery;
 struct PlaybackStats;
 /** @brief Engine state snapshot. */
 struct EngineState;
-/** @brief Engine event category. */
-enum class EngineEventType : std::uint8_t;
-/** @brief Engine event payload. */
-struct EngineEvent;
-/** @brief Engine callback collection. */
-struct EngineCallbacks;
-/** @brief Engine construction options. */
-struct EngineConfig;
+/** @brief ReplayGain normalization mode. */
+enum class ReplayGainMode : std::uint8_t;
 } // namespace kanariv::types
 
 namespace kanariv::utils {

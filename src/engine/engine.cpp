@@ -3,10 +3,10 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -24,7 +24,7 @@
 
 namespace kanariv::engine {
 
-Engine::Engine(const kanariv::types::EngineConfig& cfg) : impl_(std::make_unique<Impl>(cfg)) {}
+Engine::Engine(const kanariv::engine::EngineConfig& cfg) : impl_(std::make_unique<Impl>(cfg)) {}
 
 Engine::ExpectedVoid Engine::attachStorage(kanariv::contracts::Storage storage) {
     return impl_->attachStorage(std::move(storage));
@@ -130,7 +130,7 @@ Engine::ExpectedVoid Engine::prev() {
     return impl_->prev();
 }
 
-Engine::ExpectedVoid Engine::setCallbacks(const kanariv::types::EngineCallbacks& cbs) {
+Engine::ExpectedVoid Engine::setCallbacks(const kanariv::engine::EngineCallbacks& cbs) {
     return impl_->setCallbacks(cbs);
 }
 
@@ -142,19 +142,19 @@ Engine::ExpectedVoid Engine::tick() {
     return impl_->tick();
 }
 
-kanariv::utils::Expected<kanariv::types::EngineEvent> Engine::pollEvent() {
+kanariv::utils::Expected<kanariv::engine::EngineEvent> Engine::pollEvent() {
     return impl_->pollEvent();
 }
 
-Engine::ExpectedVoid Engine::drainEvents(kanariv::types::EngineEvent* buf, size_t cap, size_t* n) {
+Engine::ExpectedVoid Engine::drainEvents(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n) {
     return impl_->drainEvents(buf, cap, n);
 }
 
-std::vector<kanariv::types::EngineEvent> Engine::drainAll() {
+std::vector<kanariv::engine::EngineEvent> Engine::drainAll() {
     return impl_->drainAll();
 }
 
-Engine::ExpectedEngine Engine::create(const kanariv::types::EngineConfig& cfg) {
+Engine::ExpectedEngine Engine::create(const kanariv::engine::EngineConfig& cfg) {
     auto e = std::unique_ptr<Engine>(new Engine(cfg));
     auto err = e->impl_->init();
     if (err)
@@ -209,7 +209,7 @@ void Engine::Impl::shutdown() {
     source_.reset();
 }
 
-Engine::Impl::Impl(const kanariv::types::EngineConfig& cfg) : cfg_(cfg), state_{}, queue_{} {
+Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_{}, queue_{} {
     cfg_.pollMs = cfg.pollMs ? cfg.pollMs : 10;
     cfg_.gaplessMs = cfg.gaplessMs ? cfg.gaplessMs : 300;
     cfg_.historyThresholdPct = cfg.historyThresholdPct ? cfg.historyThresholdPct : 60;

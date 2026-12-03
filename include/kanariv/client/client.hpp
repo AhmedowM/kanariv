@@ -6,12 +6,12 @@
  * @ingroup kanariv_client
  */
 
-#include <kanariv/config.hpp>
+#include <chrono>
+#include <filesystem>
+#include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
-#include <chrono>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>

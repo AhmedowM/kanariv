@@ -17,7 +17,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>

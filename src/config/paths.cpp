@@ -26,7 +26,7 @@
 #include <cstring>
 #endif
 
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/utils/error.hpp>
 
 #include "config_detail.hpp"

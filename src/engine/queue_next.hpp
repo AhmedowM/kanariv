@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <optional>
 #include <span>

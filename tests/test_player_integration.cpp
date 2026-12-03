@@ -7,13 +7,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <kanariv/db/database.hpp>
+#include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/player/player.hpp>
 #include <kanariv/types/db.hpp>
-#include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/ring.hpp>
 #include <kanariv/utils/status_format.hpp>
@@ -176,7 +176,7 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
         auto ins = db->insertTrack(t);
         REQUIRE(ins.has_value());
         REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
-        kanariv::types::EngineConfig cfg;
+        kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -212,7 +212,7 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
 }
 
 TEST_CASE("player state transitions invalid", "[player_integration]") {
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -252,7 +252,7 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     auto ins = db->insertTrack(t);
     REQUIRE(ins.has_value());
     REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     auto eRes = Engine::create(cfg);
@@ -308,7 +308,7 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     auto ins = db->insertTrack(t);
     REQUIRE(ins.has_value());
     REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 1;
     auto eRes = Engine::create(cfg);
@@ -407,7 +407,7 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
         REQUIRE(r.has_value());
         REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
     }
-    kanariv::types::EngineConfig cfg;
+    kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;

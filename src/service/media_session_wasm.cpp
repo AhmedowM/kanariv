@@ -1,7 +1,7 @@
 #include <emscripten/emscripten.h>
 
 #include <atomic>
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <string>
@@ -18,31 +18,32 @@ std::atomic<WasmImpl*> g_activeInstance{nullptr};
 
 // NOLINTBEGIN
 EM_JS(void, kanariv_ms_set_active, (int active), {
-    if (typeof navigator === 'undefined' || !navigator.mediaSession)
+    if (typeof navigator == = 'undefined' || !navigator.mediaSession)
         return;
     const ms = navigator.mediaSession;
     const actions = [
-        ['play', 0],
-        ['pause', 1],
-        ['stop', 2],
-        ['nexttrack', 3],
-        ['previoustrack', 4],
-        ['seekbackward', 5],
-        ['seekforward', 6],
-        ['seekto', 7],
+        [ 'play', 0 ],
+        [ 'pause', 1 ],
+        [ 'stop', 2 ],
+        [ 'nexttrack', 3 ],
+        [ 'previoustrack', 4 ],
+        [ 'seekbackward', 5 ],
+        [ 'seekforward', 6 ],
+        [ 'seekto', 7 ],
     ];
-    for (const [name, code] of actions) {
+    for (const[name, code] of actions) {
         try {
             if (active) {
-                ms.setActionHandler(name, (details) => {
-                    let arg = 0;
-                    if (details && typeof details.seekTime === 'number')
-                        arg = details.seekTime;
-                    else if (details && typeof details.seekOffset === 'number')
-                        arg = details.seekOffset;
-                    if (typeof _kanariv_cpp_ms_on_action === 'function')
-                        _kanariv_cpp_ms_on_action(code, arg);
-                });
+                ms.setActionHandler(
+                    name, (details) = > {
+                        let arg = 0;
+                        if (details&& typeof details.seekTime == = 'number')
+                            arg = details.seekTime;
+                        else if (details&& typeof details.seekOffset == = 'number')
+                            arg = details.seekOffset;
+                        if (typeof _kanariv_cpp_ms_on_action == = 'function')
+                            _kanariv_cpp_ms_on_action(code, arg);
+                    });
             } else {
                 ms.setActionHandler(name, null);
             }
@@ -55,24 +56,25 @@ EM_JS(void, kanariv_ms_set_active, (int active), {
 });
 
 EM_JS(void, kanariv_ms_set_metadata, (const char* title, const char* artist, const char* album), {
-    if (typeof navigator === 'undefined' || !navigator.mediaSession ||
-        typeof MediaMetadata === 'undefined')
+    if (typeof navigator == = 'undefined' || !navigator.mediaSession ||
+                              typeof MediaMetadata == = 'undefined')
         return;
     navigator.mediaSession.metadata = new MediaMetadata({
-        title: UTF8ToString(title),
-        artist: UTF8ToString(artist),
-        album: UTF8ToString(album),
+        title : UTF8ToString(title),
+        artist : UTF8ToString(artist),
+        album : UTF8ToString(album),
     });
 });
 
 EM_JS(void, kanariv_ms_set_state, (int state, double pos, double dur), {
-    if (typeof navigator === 'undefined' || !navigator.mediaSession)
+    if (typeof navigator == = 'undefined' || !navigator.mediaSession)
         return;
     const ms = navigator.mediaSession;
-    ms.playbackState = state === 1 ? 'playing' : (state === 2 ? 'paused' : 'none');
-    if (typeof ms.setPositionState === 'function' && dur > 0 && pos >= 0 && pos <= dur) {
+    ms.playbackState = state == = 1 ? 'playing' : (state == = 2 ? 'paused' : 'none');
+    if (typeof ms.setPositionState == = 'function' && dur > 0 && pos >= 0 && pos <= dur) {
         try {
-            ms.setPositionState({ duration: dur, playbackRate: state === 1 ? 1.0 : 0.0, position: pos });
+            ms.setPositionState(
+                {duration : dur, playbackRate : state == = 1 ? 1.0 : 0.0, position : pos});
         } catch (_e) {
         }
     }
@@ -83,7 +85,9 @@ class WasmImpl final : public Impl {
   public:
     explicit WasmImpl(bool enableMediaKeys) : enableMediaKeys_(enableMediaKeys) {}
 
-    ~WasmImpl() override { (void)deactivate(); }
+    ~WasmImpl() override {
+        (void)deactivate();
+    }
 
     kanariv::utils::Expected<void> activate() override {
         active_ = true;
@@ -115,9 +119,13 @@ class WasmImpl final : public Impl {
         return {};
     }
 
-    kanariv::utils::Expected<void> setVolume(float, bool) override { return {}; }
+    kanariv::utils::Expected<void> setVolume(float, bool) override {
+        return {};
+    }
 
-    bool active() const noexcept override { return active_; }
+    bool active() const noexcept override {
+        return active_;
+    }
 
   private:
     bool enableMediaKeys_{true};

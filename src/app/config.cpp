@@ -9,13 +9,13 @@
  */
 
 #include <app/app_impl.hpp>
+#include <expected>
+#include <format>
 #include <kanariv/app/app.hpp>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/utils/error.hpp>
-#include <expected>
-#include <format>
 #include <optional>
 #include <string>
 

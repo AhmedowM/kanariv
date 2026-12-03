@@ -1,13 +1,13 @@
-#include <catch2/catch_test_macros.hpp>
-#include <kanariv/config.hpp>
-#include <kanariv/types/wire.hpp>
-#include <kanariv/utils/error.hpp>
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <common.hpp>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <kanariv/config/config.hpp>
+#include <kanariv/types/wire.hpp>
+#include <kanariv/utils/error.hpp>
 #include <string>
 #include <system_error>
 

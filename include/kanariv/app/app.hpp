@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 /**
  * @file app.hpp
@@ -27,7 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <kanariv/config.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
