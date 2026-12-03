@@ -193,15 +193,15 @@ TEST_CASE("scanLibrary inserts and dedup by fingerprint", "[db_scan]") {
     Scanner scanner{db};
     auto sr = scanner.scanLibrary(libId);
     REQUIRE(sr.has_value());
-    auto stats = db->getStats();
+    auto stats = db->libraryStats();
     REQUIRE(stats.has_value());
-    REQUIRE(stats->num_tracks == 2);
+    REQUIRE(stats->tracks == 2);
     // second scan should dedup (same path+size+mtime -> skip) and not increase count
     auto sr2 = scanner.scanLibrary(libId);
     REQUIRE(sr2.has_value());
-    auto stats2 = db->getStats();
+    auto stats2 = db->libraryStats();
     REQUIRE(stats2.has_value());
-    REQUIRE(stats2->num_tracks == 2);
+    REQUIRE(stats2->tracks == 2);
     {
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);

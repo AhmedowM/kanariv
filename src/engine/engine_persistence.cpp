@@ -30,14 +30,11 @@ Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage sto
     return {};
 }
 
-kanariv::utils::Expected<kanariv::types::PlaybackStats> Engine::Impl::stats() {
+kanariv::utils::Expected<kanariv::types::LibraryStats> Engine::Impl::stats() {
     if (!hasDb())
         return std::unexpected(
             kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    auto ds = storage_.library->getStats();
-    if (!ds)
-        return std::unexpected(ds.error());
-    return *ds;
+    return storage_.library->libraryStats();
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>>

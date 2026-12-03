@@ -138,8 +138,6 @@ struct Library;
 struct TrackQuery;
 /** @brief History search query. */
 struct HistoryQuery;
-/** @brief Playback statistics. */
-struct PlaybackStats;
 /** @brief Engine state snapshot. */
 struct EngineState;
 /** @brief ReplayGain normalization mode. */

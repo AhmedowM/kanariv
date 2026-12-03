@@ -24,6 +24,7 @@
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
+#include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <span>
@@ -65,8 +66,8 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
             for (auto& l : *libs) {
                 if (kanariv::utils::detail::pathFromUtf8(l.path) == root) {
                     std::size_t before = 0;
-                    if (auto st = storage_.library->getStats())
-                        before = static_cast<std::size_t>(st->num_tracks);
+                    if (auto st = storage_.library->libraryStats())
+                        before = st->tracks;
                     const auto scanMode = cmd.full_hash ? kanariv::contracts::ScanMode::Full
                                                         : kanariv::contracts::ScanMode::Sampled;
                     auto sr = storage_.scanner->scanLibrary(l.id, {}, scanMode);
@@ -77,8 +78,8 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
                         return std::unexpected{sr.error()};
                     }
                     std::size_t after = before;
-                    if (auto st = storage_.library->getStats())
-                        after = static_cast<std::size_t>(st->num_tracks);
+                    if (auto st = storage_.library->libraryStats())
+                        after = st->tracks;
                     return Result{kanariv::ipc::ScanReport{after >= before ? after - before : 0}};
                 }
             }
@@ -238,7 +239,7 @@ Service::Impl::handle(const kanariv::ipc::LibraryAdd& cmd) {
             t.size = static_cast<int64_t>(sz);
         auto ftime = std::filesystem::last_write_time(fp, ec2);
         if (!ec2)
-            t.mtime = static_cast<int64_t>(ftime.time_since_epoch().count());
+            t.mtime = kanariv::utils::fileTimeToUnixSeconds(ftime);
         // Extract metadata (title, artist, album, etc.)
         if (auto meta = kanariv::media::extractMetadata(t.path); meta) {
             t.title = std::move(meta->title);

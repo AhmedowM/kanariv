@@ -31,6 +31,7 @@
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/math.hpp>
 #include <string>
 #include <system_error>
 
@@ -215,7 +216,7 @@ reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::Trac
     if (auto sz = std::filesystem::file_size(t.path, ec); !ec)
         t.size = static_cast<int64_t>(sz);
     if (auto mt = std::filesystem::last_write_time(t.path, ec); !ec)
-        t.mtime = static_cast<int64_t>(mt.time_since_epoch().count());
+        t.mtime = kanariv::utils::fileTimeToUnixSeconds(mt);
     if (auto meta = kanariv::media::extractMetadata(t.path); meta) {
         if (meta->duration > 0)
             t.duration = meta->duration;

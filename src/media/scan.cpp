@@ -10,6 +10,7 @@
 #include <kanariv/media/scan.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/generator.hpp>
+#include <kanariv/utils/math.hpp>
 #include <media/scan_walker.hpp>
 #include <optional>
 #include <string>
@@ -70,7 +71,7 @@ buildTrack(const std::filesystem::path& path, ScanMode mode,
         t.size = static_cast<int64_t>(size);
     const auto mtime = std::filesystem::last_write_time(path, ec);
     if (!ec)
-        t.mtime = static_cast<int64_t>(mtime.time_since_epoch().count());
+        t.mtime = kanariv::utils::fileTimeToUnixSeconds(mtime);
 
     auto fp = fingerprint(path, mode);
     if (!fp) {

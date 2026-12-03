@@ -4,7 +4,6 @@ module;
 export module kanariv.types:db;
 
 export namespace kanariv::types {
-using ::kanariv::types::PlaybackStats;
 using ::kanariv::types::HistoryQuery;
 using ::kanariv::types::Library;
 using ::kanariv::types::Queue;

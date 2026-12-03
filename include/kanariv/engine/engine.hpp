@@ -326,15 +326,13 @@ class KANARIV_API Engine final {
 
     // Database-backed history and statistics
     /**
-     * @brief Returns database statistics.
+     * @brief Returns library statistics.
      * @ingroup kanariv_engine
-     * @return `kanariv::utils::Expected<types::PlaybackStats>` -- stats on success, Error if no db.
+     * @return `kanariv::utils::Expected<types::LibraryStats>` -- totals on success, Error if no db.
      * @par Thread safety
-     * Thread-safe; delegates to Database::getStats() which takes the db lock.
-     * @see kanariv::db::Database::getStats
-     * @see kanariv::types::PlaybackStats
+     * Thread-safe; delegates to `ILibraryStore::libraryStats()`.
      */
-    kanariv::utils::Expected<kanariv::types::PlaybackStats> stats();
+    kanariv::utils::Expected<kanariv::types::LibraryStats> stats();
 
     /**
      * @brief Lists history entries.

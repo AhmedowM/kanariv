@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
@@ -23,6 +25,17 @@ namespace kanariv::utils {
  * @param v Volume value to clamp.
  * @return Clamped volume; 0.0 for NaN/infinity.
  */
+/**
+ * @brief Converts a filesystem timestamp to portable Unix epoch seconds.
+ * @ingroup kanariv_utils
+ */
+[[nodiscard]] inline std::int64_t
+fileTimeToUnixSeconds(std::filesystem::file_time_type ft) noexcept {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+               std::chrono::clock_cast<std::chrono::system_clock>(ft).time_since_epoch())
+        .count();
+}
+
 [[nodiscard]] inline float clampVolume(float v) noexcept {
     if (!std::isfinite(v))
         return 0.0f;

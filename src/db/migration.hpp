@@ -53,7 +53,7 @@ struct MigrationStep {
  * @brief Current schema version a fully migrated database reports.
  * @ingroup kanariv_db
  */
-inline constexpr int schemaVersion = 10;
+inline constexpr int schemaVersion = 11;
 
 /**
  * @brief Applies connection-level pragmas (WAL, busy timeout, foreign keys).

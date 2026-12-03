@@ -728,15 +728,6 @@ class KANARIV_API Database final : public kanariv::contracts::ITrackStore,
     kanariv::utils::Expected<void> libraryDelete(int64_t id) override;
 
     /**
-     * @brief Returns aggregate DB stats.
-     * @ingroup kanariv_db
-     * @return kanariv::types::PlaybackStats or Error.
-     * @par Thread safety
-     * Thread-safe: unique_lock on dbMutex_ (cached statements included).
-     */
-    kanariv::utils::Expected<kanariv::types::PlaybackStats> getStats() override;
-
-    /**
      * @brief Returns library stats (counts and totals, optionally top-N lists).
      * @ingroup kanariv_db
      * @param topTracks Omitted or non-positive = totals only; a value requests

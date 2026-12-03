@@ -330,22 +330,3 @@ pub struct LibraryReport {
     /// Optional top artists list.
     pub top_artists: Option<Vec<TopRow>>,
 }
-
-/// Aggregate database statistics, mirroring `types::PlaybackStats`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PlaybackStats {
-    /// Total tracks in the database.
-    pub num_tracks: i64,
-    /// Total playlists in the database.
-    pub num_playlists: i64,
-    /// Total queue items across all queues.
-    pub num_queue_items: i64,
-    /// Total playback history entries.
-    pub num_history: i64,
-    /// Total saved bookmarks.
-    pub num_bookmarks: i64,
-    /// Total configured libraries.
-    pub num_libraries: i64,
-    /// Sum of track durations in milliseconds.
-    pub total_duration_ms: i64,
-}
