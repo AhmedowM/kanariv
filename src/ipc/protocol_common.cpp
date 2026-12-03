@@ -84,19 +84,19 @@ kanariv::utils::Expected<kanariv::types::Playlist> playlistFromJson(const Json& 
     try {
         kanariv::types::Playlist p{};
         if (j.contains("id") && j["id"].isNumber())
-            p.id = j["id"].get<int64_t>();
+            p.id = j["id"].getOrThrow<int64_t>();
         if (j.contains("name") && j["name"].isString())
-            p.name = j["name"].get<std::string>();
+            p.name = j["name"].getOrThrow<std::string>();
         if (j.contains("type") && j["type"].isNumber())
-            p.type = j["type"].get<int32_t>();
+            p.type = j["type"].getOrThrow<int32_t>();
         if (j.contains("smart_query") && j["smart_query"].isString())
-            p.smart_query = j["smart_query"].get<std::string>();
+            p.smart_query = j["smart_query"].getOrThrow<std::string>();
         if (j.contains("created") && j["created"].isNumber())
-            p.created = j["created"].get<int64_t>();
+            p.created = j["created"].getOrThrow<int64_t>();
         if (j.contains("modified") && j["modified"].isNumber())
-            p.modified = j["modified"].get<int64_t>();
+            p.modified = j["modified"].getOrThrow<int64_t>();
         if (j.contains("library_id") && j["library_id"].isNumber())
-            p.library_id = j["library_id"].get<int64_t>();
+            p.library_id = j["library_id"].getOrThrow<int64_t>();
         return p;
     } catch (const std::exception& e) {
         return std::unexpected{
@@ -119,9 +119,9 @@ kanariv::utils::Expected<kanariv::utils::Error> errorFromJson(const Json& j) {
         std::string codeStr;
         std::string msg;
         if (j.contains("code") && j["code"].isString())
-            codeStr = j["code"].get<std::string>();
+            codeStr = j["code"].getOrThrow<std::string>();
         else if (j.contains("code_value") && j["code_value"].isNumber()) {
-            int v = j["code_value"].get<int>();
+            int v = j["code_value"].getOrThrow<int>();
             // map via to_underlying comparison
             for (auto c :
                  {kanariv::utils::StatusCode::Ok, kanariv::utils::StatusCode::InvalidArg,
@@ -138,7 +138,7 @@ kanariv::utils::Expected<kanariv::utils::Error> errorFromJson(const Json& j) {
             }
         }
         if (j.contains("message") && j["message"].isString())
-            msg = j["message"].get<std::string>();
+            msg = j["message"].getOrThrow<std::string>();
         if (codeStr.empty())
             codeStr = "Internal";
         auto rc = resultCodeFromString(codeStr);

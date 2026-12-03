@@ -180,7 +180,7 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
                                                              "config is not a JSON object")};
         }
         if (j.contains("dbPath") && j["dbPath"].isString()) {
-            std::string s = j["dbPath"].get<std::string>();
+            std::string s = j["dbPath"].getOrThrow<std::string>();
             if (!s.empty())
                 cfg.dbPath = kanariv::utils::detail::pathFromUtf8(s);
         }
@@ -188,51 +188,52 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
             // ignore - already set
         }
         if (j.contains("device") && j["device"].isString()) {
-            cfg.device = j["device"].get<std::string>();
+            cfg.device = j["device"].getOrThrow<std::string>();
         }
         if (j.contains("deviceName") && j["deviceName"].isString()) {
-            cfg.deviceName = j["deviceName"].get<std::string>();
+            cfg.deviceName = j["deviceName"].getOrThrow<std::string>();
         }
         if (j.contains("logLevel") && j["logLevel"].isInteger()) {
             // Clamp instead of rejecting: 9 must not silence logging.
             cfg.logLevel =
-                std::to_underlying(kanariv::utils::clampLogLevel(j["logLevel"].get<int>()));
+                std::to_underlying(kanariv::utils::clampLogLevel(j["logLevel"].getOrThrow<int>()));
         } else if (j.contains("logLevel") && j["logLevel"].isString()) {
             // Tolerate hand-written names ("info"); canonical form is numeric.
-            if (auto lvl = kanariv::utils::parseLogLevelValue(j["logLevel"].get<std::string>()))
+            if (auto lvl =
+                    kanariv::utils::parseLogLevelValue(j["logLevel"].getOrThrow<std::string>()))
                 cfg.logLevel = std::to_underlying(*lvl);
         }
         if (j.contains("socketPath") && j["socketPath"].isString()) {
-            std::string s = j["socketPath"].get<std::string>();
+            std::string s = j["socketPath"].getOrThrow<std::string>();
             if (!s.empty())
                 cfg.socketPath = s;
         }
         if (j.contains("autoResumeOnPlay") && j["autoResumeOnPlay"].isBoolean()) {
-            cfg.autoResumeOnPlay = j["autoResumeOnPlay"].get<bool>();
+            cfg.autoResumeOnPlay = j["autoResumeOnPlay"].getOrThrow<bool>();
         }
         if (j.contains("clearStopsPlayback") && j["clearStopsPlayback"].isBoolean()) {
-            cfg.clearStopsPlayback = j["clearStopsPlayback"].get<bool>();
+            cfg.clearStopsPlayback = j["clearStopsPlayback"].getOrThrow<bool>();
         }
         if (j.contains("repeatDefault") && j["repeatDefault"].isString()) {
-            cfg.repeatDefault = parseRepeatDefault(j["repeatDefault"].get<std::string>());
+            cfg.repeatDefault = parseRepeatDefault(j["repeatDefault"].getOrThrow<std::string>());
         }
         if (j.contains("autostart") && j["autostart"].isBoolean()) {
-            cfg.autostart = j["autostart"].get<bool>();
+            cfg.autostart = j["autostart"].getOrThrow<bool>();
         }
         if (j.contains("replayGain") && j["replayGain"].isString()) {
-            cfg.replayGain = parseReplayGain(j["replayGain"].get<std::string>());
+            cfg.replayGain = parseReplayGain(j["replayGain"].getOrThrow<std::string>());
         }
         if (j.contains("fadeInMs") && j["fadeInMs"].isInteger()) {
-            cfg.fadeInMs = j["fadeInMs"].get<int>();
+            cfg.fadeInMs = j["fadeInMs"].getOrThrow<int>();
         }
         if (j.contains("fadeOutMs") && j["fadeOutMs"].isInteger()) {
-            cfg.fadeOutMs = j["fadeOutMs"].get<int>();
+            cfg.fadeOutMs = j["fadeOutMs"].getOrThrow<int>();
         }
         if (j.contains("interTrackGapMs") && j["interTrackGapMs"].isInteger()) {
-            cfg.interTrackGapMs = j["interTrackGapMs"].get<int>();
+            cfg.interTrackGapMs = j["interTrackGapMs"].getOrThrow<int>();
         }
         if (j.contains("crossfadeMs") && j["crossfadeMs"].isInteger()) {
-            cfg.crossfadeMs = j["crossfadeMs"].get<int>();
+            cfg.crossfadeMs = j["crossfadeMs"].getOrThrow<int>();
         } else if (cfg.interTrackGapMs > 0) {
             // Legacy meaning: before the split, interTrackGapMs configured the
             // crossfade overlap. A config without crossfadeMs keeps the
@@ -242,16 +243,17 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
         }
         // legacy keys: db_path, log_level (applied only when modern keys are absent)
         if (!j.contains("dbPath") && j.contains("db_path") && j["db_path"].isString()) {
-            std::string s = j["db_path"].get<std::string>();
+            std::string s = j["db_path"].getOrThrow<std::string>();
             if (!s.empty())
                 cfg.dbPath = kanariv::utils::detail::pathFromUtf8(s);
         }
         if (!j.contains("logLevel") && j.contains("log_level") && j["log_level"].isInteger()) {
             cfg.logLevel =
-                std::to_underlying(kanariv::utils::clampLogLevel(j["log_level"].get<int>()));
+                std::to_underlying(kanariv::utils::clampLogLevel(j["log_level"].getOrThrow<int>()));
         } else if (!j.contains("logLevel") && j.contains("log_level") &&
                    j["log_level"].isString()) {
-            if (auto lvl = kanariv::utils::parseLogLevelValue(j["log_level"].get<std::string>()))
+            if (auto lvl =
+                    kanariv::utils::parseLogLevelValue(j["log_level"].getOrThrow<std::string>()))
                 cfg.logLevel = std::to_underlying(*lvl);
         }
         // Unknown keys are a typo signal, not an error: keep loading, but record

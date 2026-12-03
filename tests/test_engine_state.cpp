@@ -58,10 +58,10 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
     // verify the JSON sidecar record
     const auto doc = readStateSidecar(dbPath);
     REQUIRE(doc.has_value());
-    REQUIRE((*doc)["shuffle"].get<bool>());
-    REQUIRE((*doc)["repeat"].get<std::string>() == "all");
-    REQUIRE((*doc)["cursor"].get<int64_t>() >= 1);
-    const double vol = (*doc)["volume"].get<double>();
+    REQUIRE((*doc)["shuffle"].getOrThrow<bool>());
+    REQUIRE((*doc)["repeat"].getOrThrow<std::string>() == "all");
+    REQUIRE((*doc)["cursor"].getOrThrow<int64_t>() >= 1);
+    const double vol = (*doc)["volume"].getOrThrow<double>();
     REQUIRE(vol > 0.41);
     REQUIRE(vol < 0.43);
     const kanariv::utils::Json perm = (*doc)["shuffle_perm"];
@@ -155,7 +155,7 @@ TEST_CASE("engine state shuffle toggle clears perm", "[engine_state]") {
     REQUIRE(eng->setShuffle(false).has_value());
     const auto cleared = readStateSidecar(dbPath);
     REQUIRE(cleared.has_value());
-    REQUIRE((*cleared)["shuffle"].get<bool>() == false);
+    REQUIRE((*cleared)["shuffle"].getOrThrow<bool>() == false);
     REQUIRE((*cleared)["shuffle_perm"].size() == 0);
     eng.reset();
     safeRemoveDb(dbPath);
@@ -196,10 +196,10 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
     {
         const auto doc = readStateSidecar(dbPath);
         REQUIRE(doc.has_value());
-        const int64_t posMs = (*doc)["position_ms"].get<int64_t>();
+        const int64_t posMs = (*doc)["position_ms"].getOrThrow<int64_t>();
         REQUIRE(posMs >= 3900);
         REQUIRE(posMs <= 4500);
-        REQUIRE((*doc)["current_track_id"].get<int64_t>() == trackId);
+        REQUIRE((*doc)["current_track_id"].getOrThrow<int64_t>() == trackId);
     }
     {
         auto eRes = openEngineWithDatabase(

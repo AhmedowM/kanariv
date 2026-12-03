@@ -31,7 +31,7 @@ bool json_copy_after_move_construct() {
     assigned["other"] = true;
     source = assigned; // copy-assign into a null (moved-from) target
     const Json& view = source;
-    return view["other"].get<bool>() && moved.at("key")->get<int>() == 7;
+    return view["other"].getOrThrow<bool>() && moved.at("key")->getOrThrow<int>() == 7;
 }
 
 bool json_scalar_assign_after_move_assign() {
@@ -41,16 +41,16 @@ bool json_scalar_assign_after_move_assign() {
     if (!source.isNull())
         return false;
     source = 42;
-    if (!source.isNumber() || source.get<int>() != 42)
+    if (!source.isNumber() || source.getOrThrow<int>() != 42)
         return false;
     source = std::string("text");
-    if (!source.isString() || source.get<std::string>() != "text")
+    if (!source.isString() || source.getOrThrow<std::string>() != "text")
         return false;
     source = true;
-    if (!source.isBoolean() || !source.get<bool>())
+    if (!source.isBoolean() || !source.getOrThrow<bool>())
         return false;
     source = 3.5;
-    if (!source.isNumber() || source.get<double>() != 3.5)
+    if (!source.isNumber() || source.getOrThrow<double>() != 3.5)
         return false;
     source = nullptr;
     if (!source.isNull())
@@ -60,7 +60,7 @@ bool json_scalar_assign_after_move_assign() {
     Json nulled(std::move(source)); // source is null again
     source["fresh"] = 9;            // write through the moved-from value
     auto at = source.at("fresh");
-    return at.has_value() && at->get<int>() == 9 && nulled.at("key")->get<int>() == 7;
+    return at.has_value() && at->getOrThrow<int>() == 9 && nulled.at("key")->getOrThrow<int>() == 7;
 }
 
 bool json_reads_on_moved_from() {
@@ -117,7 +117,7 @@ TEST_CASE("Json tryParse reports Corrupt without terminating", "[utils][json]") 
     REQUIRE(bad.error().code == kanariv::utils::StatusCode::Corrupt);
     auto good = kanariv::utils::Json::tryParse(R"({"a":1})");
     REQUIRE(good.has_value());
-    REQUIRE(good->at("a")->get<int>() == 1);
+    REQUIRE(good->at("a")->getOrThrow<int>() == 1);
 }
 
 TEST_CASE("Json rejects nesting deeper than jsonMaxDepth", "[utils][json]") {
@@ -140,6 +140,24 @@ TEST_CASE("Json rejects nesting deeper than jsonMaxDepth", "[utils][json]") {
     REQUIRE(overLimit.error().code == kanariv::utils::StatusCode::Corrupt);
 
     // Brackets inside strings are data, not nesting.
-    auto quoted = Json::tryParse(R"({"a": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["})");
+    auto quoted = Json::tryParse(
+        R"({"a": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["})");
     REQUIRE(quoted.has_value());
+}
+
+TEST_CASE("Json get reports Corrupt instead of throwing", "[utils][json]") {
+    using kanariv::utils::Json;
+    auto doc = Json::tryParse(R"({"n": 300, "s": "x", "neg": -1})");
+    REQUIRE(doc.has_value());
+    auto n = doc->at("n");
+    REQUIRE(n.has_value());
+    REQUIRE(n->get<int>().value() == 300);
+    auto tooBig = n->get<std::uint8_t>();
+    REQUIRE(!tooBig.has_value());
+    REQUIRE(tooBig.error().code == kanariv::utils::StatusCode::Corrupt);
+    auto wrongType = doc->at("s")->get<int>();
+    REQUIRE(!wrongType.has_value());
+    REQUIRE(wrongType.error().code == kanariv::utils::StatusCode::Corrupt);
+    REQUIRE(!doc->at("neg")->get<std::size_t>().has_value());
+    REQUIRE_THROWS_AS(doc->at("s")->getOrThrow<int>(), kanariv::utils::JsonError);
 }

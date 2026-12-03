@@ -709,9 +709,9 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 // Legacy `id` alias: a track id as a JSON string or integer.
                 const Json id = j["id"];
                 if (id.isString())
-                    v.query = id.get<std::string>();
+                    v.query = id.getOrThrow<std::string>();
                 else if (id.isInteger() || id.isUnsigned())
-                    v.query = std::to_string(id.get<int64_t>());
+                    v.query = std::to_string(id.getOrThrow<int64_t>());
                 else
                     return std::unexpected{detail::typeMismatchError("id", "a string or integer")};
             } else {
@@ -925,7 +925,7 @@ kanariv::utils::Expected<Command> commandFromJson(const Json& j) {
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "missing type")};
         }
-        const std::string t = j["type"].get<std::string>();
+        const std::string t = j["type"].getOrThrow<std::string>();
         if (t == libraryStatsDetailedAlias) {
             auto detailed = parseCommandPayload<LibraryStats>(j);
             if (!detailed)

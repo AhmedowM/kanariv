@@ -1188,8 +1188,8 @@ TEST_CASE("JsonPlaybackStateStore round-trips the engine snapshot", "[db][state_
     // The document on disk is the versioned JSON format, not a default blob.
     const auto doc = readStateSidecar(dbPath);
     REQUIRE(doc.has_value());
-    CHECK((*doc)["version"].get<int>() == 1);
-    CHECK((*doc)["repeat"].get<std::string>() == "all");
+    CHECK((*doc)["version"].getOrThrow<int>() == 1);
+    CHECK((*doc)["repeat"].getOrThrow<std::string>() == "all");
 }
 
 TEST_CASE("JsonPlaybackStateStore keeps state in memory without a path", "[db][state_store]") {

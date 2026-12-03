@@ -141,13 +141,13 @@ std::optional<int> runTags(App& app, const Options& o) {
                     const kanariv::utils::Json& je = *jeExp;
                     kanariv::ipc::TagBatchEditEntry e{};
                     if (je.contains("id") && je["id"].isNumber())
-                        e.id = je["id"].get<int64_t>();
+                        e.id = je["id"].getOrThrow<int64_t>();
                     if (je.contains("path") && je["path"].isString())
-                        e.path = je["path"].get<std::string>();
+                        e.path = je["path"].getOrThrow<std::string>();
                     if (je.contains("field") && je["field"].isString())
-                        e.field = je["field"].get<std::string>();
+                        e.field = je["field"].getOrThrow<std::string>();
                     if (je.contains("value") && je["value"].isString())
-                        e.value = je["value"].get<std::string>();
+                        e.value = je["value"].getOrThrow<std::string>();
                     entries.push_back(std::move(e));
                 }
             } else {

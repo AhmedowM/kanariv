@@ -40,7 +40,7 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "missing id/cmd")};
         }
-        uint32_t id = j["id"].get<uint32_t>();
+        uint32_t id = j["id"].getOrThrow<uint32_t>();
         auto cmd = commandFromJson(j["cmd"]);
         if (!cmd)
             return std::unexpected{cmd.error()};
@@ -71,14 +71,14 @@ kanariv::utils::Expected<IpcReply> deserializeReply(std::string_view sv) {
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "missing id")};
         }
-        uint32_t id = j["id"].get<uint32_t>();
+        uint32_t id = j["id"].getOrThrow<uint32_t>();
         // Fail closed: a reply without an explicit boolean `ok` is corrupt, not
         // a success. The old fallback treated a missing `ok` as success.
         if (!j.contains("ok") || !j["ok"].isBoolean()) {
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
                                                              "missing boolean ok")};
         }
-        const bool ok = j["ok"].get<bool>();
+        const bool ok = j["ok"].getOrThrow<bool>();
 
         if (ok) {
             if (!j.contains("result")) {

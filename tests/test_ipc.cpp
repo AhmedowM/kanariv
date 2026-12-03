@@ -181,7 +181,7 @@ TEST_CASE("devices protocol roundtrip", "[ipc]") {
         kanariv::types::DeviceInfo{.id = "hw:1,0", .name = "USB Headset", .isDefault = false},
     }}};
     auto resJson = toJson(res);
-    REQUIRE(resJson["type"].snapshot().get<std::string>() == "Devices");
+    REQUIRE(resJson["type"].snapshot().getOrThrow<std::string>() == "Devices");
     auto resBack = resultFromJson(resJson);
     REQUIRE(resBack.has_value());
     auto* devices = std::get_if<Devices>(&*resBack);
@@ -208,7 +208,7 @@ TEST_CASE("library stats detailed protocol roundtrip", "[ipc]") {
                                      .total_play_time_ms = 7200000,
                                      .top_tracks = std::vector<kanariv::types::TrackRow>{track}}};
     auto resJson = toJson(res);
-    REQUIRE(resJson["type"].snapshot().get<std::string>() == "LibraryStats");
+    REQUIRE(resJson["type"].snapshot().getOrThrow<std::string>() == "LibraryStats");
     auto resBack = resultFromJson(resJson);
     REQUIRE(resBack.has_value());
     auto* stats = std::get_if<kanariv::types::LibraryStats>(&*resBack);
@@ -232,7 +232,7 @@ TEST_CASE("library stats summary protocol roundtrip", "[ipc]") {
                                             .total_play_time_ms = 7200000,
                                             .top_tracks = std::nullopt}};
     auto resJson = toJson(res);
-    REQUIRE(resJson["type"].snapshot().get<std::string>() == "LibraryStats");
+    REQUIRE(resJson["type"].snapshot().getOrThrow<std::string>() == "LibraryStats");
     CHECK_FALSE(resJson.contains("top_tracks"));
     auto resBack = resultFromJson(resJson);
     REQUIRE(resBack.has_value());
@@ -246,7 +246,7 @@ TEST_CASE("library stats summary protocol roundtrip", "[ipc]") {
 TEST_CASE("library analyze protocol roundtrip", "[ipc]") {
     Command analyze{LibraryAnalyze{.reanalyze = true, .library_id = 2}};
     auto json = toJson(analyze);
-    CHECK(json["type"].snapshot().get<std::string>() == "LibraryAnalyze");
+    CHECK(json["type"].snapshot().getOrThrow<std::string>() == "LibraryAnalyze");
     auto back = commandFromJson(json);
     REQUIRE(back.has_value());
     auto* val = std::get_if<LibraryAnalyze>(&*back);
@@ -279,12 +279,12 @@ TEST_CASE("library analyze protocol roundtrip", "[ipc]") {
 
 TEST_CASE("library stats command roundtrip", "[ipc]") {
     auto summary = toJson(Command{LibraryStats{}});
-    CHECK(summary["type"].snapshot().get<std::string>() == "LibraryStats");
+    CHECK(summary["type"].snapshot().getOrThrow<std::string>() == "LibraryStats");
     CHECK_FALSE(summary.contains("top_tracks"));
 
     auto detailed = toJson(Command{LibraryStats{5}});
     REQUIRE(detailed.contains("top_tracks"));
-    CHECK(detailed["top_tracks"].snapshot().get<int>() == 5);
+    CHECK(detailed["top_tracks"].snapshot().getOrThrow<int>() == 5);
     auto detailedBack = commandFromJson(detailed);
     REQUIRE(detailedBack.has_value());
     auto* detailedCmd = std::get_if<LibraryStats>(&*detailedBack);
@@ -308,8 +308,8 @@ TEST_CASE("library list sort and order cross the wire", "[ipc]") {
     // missing from both halves of the serializer, so a `library list --sort` request
     // silently answered in id order.
     auto sorted = toJson(Command{LibraryList{.sort = "title", .order = "desc"}});
-    CHECK(sorted["sort"].snapshot().get<std::string>() == "title");
-    CHECK(sorted["order"].snapshot().get<std::string>() == "desc");
+    CHECK(sorted["sort"].snapshot().getOrThrow<std::string>() == "title");
+    CHECK(sorted["order"].snapshot().getOrThrow<std::string>() == "desc");
     auto back = commandFromJson(sorted);
     REQUIRE(back.has_value());
     auto* cmd = std::get_if<LibraryList>(&*back);
@@ -319,8 +319,8 @@ TEST_CASE("library list sort and order cross the wire", "[ipc]") {
 
     // A default request writes both as empty rather than dropping them.
     auto plain = toJson(Command{LibraryList{}});
-    CHECK(plain["sort"].snapshot().get<std::string>().empty());
-    CHECK(plain["order"].snapshot().get<std::string>().empty());
+    CHECK(plain["sort"].snapshot().getOrThrow<std::string>().empty());
+    CHECK(plain["order"].snapshot().getOrThrow<std::string>().empty());
 
     // A payload from before the keys existed still parses, with the default ordering.
     Json legacy;
@@ -350,7 +350,7 @@ namespace {
 template <class T>
 bool commandRoundtrips() {
     auto json = toJson(Command{T{}});
-    const auto type = json["type"].snapshot().get<std::string>();
+    const auto type = json["type"].snapshot().getOrThrow<std::string>();
     const auto back = commandFromJson(json);
     return !type.empty() && back.has_value() && back->index() == Command{T{}}.index();
 }
@@ -435,10 +435,10 @@ TEST_CASE("reply decoding fails closed", "[ipc]") {
         const auto text = serializeReply(rep);
         const kanariv::utils::Json doc = kanariv::utils::Json::parse(text);
         const kanariv::utils::Json errObj = doc["error"];
-        CHECK(doc["ok"].get<bool>() == false);
+        CHECK(doc["ok"].getOrThrow<bool>() == false);
         CHECK_FALSE(doc.contains("result"));
-        CHECK(errObj["code"].get<std::string>() == "Busy");
-        CHECK(errObj["message"].get<std::string>() == "later");
+        CHECK(errObj["code"].getOrThrow<std::string>() == "Busy");
+        CHECK(errObj["message"].getOrThrow<std::string>() == "later");
         const auto back = deserializeReply(text);
         REQUIRE(back.has_value());
         REQUIRE_FALSE(back->result.has_value());
@@ -452,7 +452,7 @@ TEST_CASE("reply decoding fails closed", "[ipc]") {
         CHECK(rep.result.error().code == StatusCode::Internal);
         const auto text = serializeReply(rep);
         const kanariv::utils::Json doc = kanariv::utils::Json::parse(text);
-        CHECK(doc["ok"].get<bool>() == false);
+        CHECK(doc["ok"].getOrThrow<bool>() == false);
         CHECK_FALSE(doc.contains("result"));
     }
 
