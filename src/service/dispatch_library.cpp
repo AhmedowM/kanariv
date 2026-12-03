@@ -169,8 +169,11 @@ Service::Impl::handle(const kanariv::ipc::LibraryStats& cmd) {
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryList& cmd) {
     kanariv::types::TrackQuery q{};
-    q.limit = cmd.limit;
-    q.offset = cmd.offset;
+    // Non-positive wire values mean "unset" (no limit / no offset).
+    if (cmd.limit > 0)
+        q.limit = static_cast<std::size_t>(cmd.limit);
+    if (cmd.offset > 0)
+        q.offset = static_cast<std::size_t>(cmd.offset);
     q.sort = cmd.sort;
     q.order = cmd.order;
     if (cmd.query.has_value())

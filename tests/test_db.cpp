@@ -192,14 +192,14 @@ TEST_CASE("listTracks pagination limit/offset", "[db]") {
     auto l4 = db->listTracks(q);
     REQUIRE(l4.has_value());
     REQUIRE(l4->empty());
-    // limit 0 means no limit (all)
-    q.limit = 0;
-    q.offset = 0;
+    // unset limit means no limit (all)
+    q.limit.reset();
+    q.offset.reset();
     auto l5 = db->listTracks(q);
     REQUIRE(l5.has_value());
     REQUIRE(l5->size() == 5);
     // offset only (no limit)
-    q.limit = 0;
+    q.limit.reset();
     q.offset = 3;
     auto l6 = db->listTracks(q);
     REQUIRE(l6.has_value());
