@@ -19,11 +19,6 @@
 
 namespace kanariv::db {
 
-// TU-local row mapper (alias for internal::fillTrackFromStmt).
-static void fillTrackSearch(sqlite3_stmt* s, kanariv::types::TrackRow& out) {
-    internal::fillTrackFromStmt(s, out);
-}
-
 // TU-local single FTS5 MATCH query.
 static kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
 tryFtsQuery(sqlite3* h, std::string_view query, int limit) {
@@ -45,7 +40,7 @@ tryFtsQuery(sqlite3* h, std::string_view query, int limit) {
     std::vector<kanariv::types::TrackRow> out;
     while (st.step()) {
         kanariv::types::TrackRow t;
-        fillTrackSearch(st.get(), t);
+        internal::fillTrackFromStmt(st.get(), t);
         out.push_back(std::move(t));
     }
     return out;

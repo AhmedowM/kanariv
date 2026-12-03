@@ -169,10 +169,8 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
             setApeExtras(ape, t);
     }
     if (!id3v2Done) {
-        if (auto* t2 = dynamic_cast<TagLib::ID3v2::Tag*>(tag)) {
+        if (auto* t2 = dynamic_cast<TagLib::ID3v2::Tag*>(tag))
             setId3v2Extras(t2, t);
-            id3v2Done = true;
-        }
     }
     if (auto* m4 = dynamic_cast<TagLib::MP4::Tag*>(tag)) {
         if (t.album_artist.empty())

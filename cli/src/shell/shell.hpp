@@ -33,7 +33,6 @@ kanariv::utils::Expected<double> parseSeek(std::string_view s);
 /// @brief Parses `0-100`/`+n`/`-n`/`mute`/`unmute`/empty(show) into VolumeSet.
 kanariv::utils::Expected<kanariv::ipc::VolumeSet> parseVolume(std::string_view s);
 /// @brief parseTime result as a duration.
-std::chrono::duration<double> parseDuration(std::string_view s);
 
 } // namespace detail
 

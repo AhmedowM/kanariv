@@ -481,11 +481,6 @@ std::mutex& DatabaseAccess::mutex(Database& db) noexcept {
     return db.impl_->mutex();
 }
 
-kanariv::utils::Expected<SqliteStatement*> DatabaseAccess::getCachedForUse(Database& db,
-                                                                           std::string_view sql) {
-    return db.impl_->getCachedForUse(sql);
-}
-
 kanariv::utils::Expected<kanariv::types::TrackRow>
 DatabaseAccess::findByPathLocked(Database& db, std::string_view path) {
     return db.impl_->findByPathLocked(path);
@@ -494,11 +489,6 @@ DatabaseAccess::findByPathLocked(Database& db, std::string_view path) {
 kanariv::utils::Expected<kanariv::types::TrackRow>
 DatabaseAccess::findByFingerprintLocked(Database& db, const std::array<uint8_t, 32>& fp) {
     return db.impl_->findByFingerprintLocked(fp);
-}
-
-kanariv::utils::Expected<kanariv::types::TrackRow> DatabaseAccess::getTrackLocked(Database& db,
-                                                                                  int64_t id) {
-    return db.impl_->getTrackLocked(id);
 }
 
 kanariv::utils::Expected<int64_t>
@@ -521,35 +511,9 @@ kanariv::utils::Expected<void> DatabaseAccess::deleteTrackLocked(Database& db, i
     return db.impl_->deleteTrackLocked(id);
 }
 
-kanariv::utils::Expected<std::vector<kanariv::types::Library>>
-DatabaseAccess::libraryListLocked(Database& db) {
-    return db.impl_->libraryListLocked();
-}
-
 kanariv::utils::Expected<void>
 DatabaseAccess::libraryUpdateLocked(Database& db, const kanariv::types::Library& l) {
     return db.impl_->libraryUpdateLocked(l);
-}
-
-kanariv::utils::Expected<int64_t>
-DatabaseAccess::createPlaylistLocked(Database& db, std::string_view name, int type,
-                                     std::string_view smart_query) {
-    return db.impl_->createPlaylistLocked(name, type, smart_query);
-}
-
-kanariv::utils::Expected<void> DatabaseAccess::playlistAddTrackLocked(Database& db, int64_t pid,
-                                                                      int64_t tid, int64_t pos) {
-    return db.impl_->playlistAddTrackLocked(pid, tid, pos);
-}
-
-kanariv::utils::Expected<void> DatabaseAccess::queueEnqueueLocked(Database& db, int64_t qid,
-                                                                  int64_t tid, int64_t index) {
-    return db.impl_->queueEnqueueLocked(qid, tid, index);
-}
-
-kanariv::utils::Expected<kanariv::types::QueueItem>
-DatabaseAccess::queueDequeueLocked(Database& db, int64_t qid) {
-    return db.impl_->queueDequeueLocked(qid);
 }
 
 kanariv::utils::Expected<void>
