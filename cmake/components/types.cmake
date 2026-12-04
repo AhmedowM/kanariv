@@ -36,6 +36,9 @@ if(KANARIV_ENABLE_MODULES)
     FILES ${KANARIV_TYPES_MODULE_SOURCES})
   ca_set_warnings(types)
   ca_set_module_warnings(types)
+  if(MSVC AND KANARIV_BUILD_SHARED)
+    target_compile_options(types PRIVATE /wd4251 /wd4275)
+  endif()
   # No extra install(FILES ...) here: install(TARGETS ... FILE_SET CXX_MODULES)
   # in cmake/Install.cmake already ships these sources under modules/kanariv/
   # (a second rule would duplicate them under a flattened path).
