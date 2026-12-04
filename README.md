@@ -48,7 +48,7 @@ versions may work, but are not part of this compatibility statement.
 | --- | --- | --- |
 | Linux | GCC 13 | Supported for the traditional headers build |
 | Linux | LLVM Clang 19 | Supported for the traditional headers and modules builds |
-| Linux | GCC 14+ | Supported; GCC 14 is the minimum for the modules build |
+| Linux | GCC 15+ | Supported; GCC 15 is the minimum for the modules build |
 | Windows 2022 runner | MSVC 19.44 (Visual Studio 2022 toolset) | Supported |
 | macOS 15+ | Xcode 26 / AppleClang | Supported |
 | FreeBSD 15.1 | GCC 14 | Supported and tested |
@@ -56,7 +56,7 @@ versions may work, but are not part of this compatibility statement.
 | FreeBSD 15.1 | LLVM 21 packages | Not fully tested: the installed compiler still resolves against the system C++ headers |
 
 The C++23 modules build requires a compiler and generator with import-graph
-scanning. In practice, use GCC 14+, LLVM Clang 19+, or MSVC 2022. GCC 13 is
+scanning. In practice, use GCC 15+, LLVM Clang 19+, or MSVC 2022. GCC 13 is
 supported for the canonical headers build, but not for modules.
 
 ## Dependencies

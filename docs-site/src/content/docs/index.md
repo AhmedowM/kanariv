@@ -67,7 +67,7 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
 
 | Platform | Toolchain | Status |
 |---|---|---|
-| Linux | GCC 13+ or LLVM Clang 19+ | Supported; GCC 14+ for modules |
+| Linux | GCC 13+ or LLVM Clang 19+ | Supported; GCC 15+ for modules |
 | Windows | MSVC 2022 | Supported |
 | macOS | Xcode 26 / AppleClang | Supported |
 | FreeBSD 15.1 | GCC 14 | Supported |
