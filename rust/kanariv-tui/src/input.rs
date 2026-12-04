@@ -1,0 +1,195 @@
+//! Focus-aware keyboard and mouse input mapping (arrow-first, no vim bindings).
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+
+use crate::app::{Action, AppState, Modal, Tab};
+
+/// Maps a terminal [`Event`] to an [`Action`], respecting modals and text focus.
+#[must_use]
+pub fn map_event(event: &Event, state: &AppState) -> Option<Action> {
+    match *event {
+        Event::Resize(w, h) => Some(Action::Resize(w, h)),
+        Event::Key(key) => {
+            if key.kind == KeyEventKind::Release {
+                return None;
+            }
+            if state.splash_until.is_some() {
+                return Some(match key.code {
+                    KeyCode::Char('q') => Action::RequestQuit,
+                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Action::RequestQuit
+                    }
+                    _ => Action::DismissSplash,
+                });
+            }
+            map_key(key, state)
+        }
+        Event::Mouse(mouse) => map_mouse(mouse, state),
+        Event::FocusGained | Event::FocusLost | Event::Paste(_) => None,
+    }
+}
+
+fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
+    // Ctrl+C always exits cleanly.
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        return Some(Action::RequestQuit);
+    }
+
+    // Modal dialogs capture all input until dismissed.
+    if state.modal != Modal::None {
+        return match key.code {
+            KeyCode::Char('?') if state.modal == Modal::Help => Some(Action::CloseModal),
+            KeyCode::Char('!') if state.modal == Modal::ErrorLog => Some(Action::CloseModal),
+            KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(Action::ConfirmModal),
+            KeyCode::Esc | KeyCode::Char('q' | 'n' | 'N') => Some(Action::CloseModal),
+            _ => None,
+        };
+    }
+
+    // Focused search bar consumes printable keys so global shortcuts never hijack typing.
+    if state.search_focused && state.tab == Tab::Library {
+        return match key.code {
+            KeyCode::Esc | KeyCode::Enter => Some(Action::ExitSearch),
+            KeyCode::Backspace => Some(Action::SearchBackspace),
+            KeyCode::Up => Some(Action::MoveUp),
+            KeyCode::Down => Some(Action::MoveDown),
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(Action::SearchClear)
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(Action::SearchInput(c))
+            }
+            _ => None,
+        };
+    }
+
+    match key.code {
+        // Quit
+        KeyCode::Char('q') => Some(Action::RequestQuit),
+        KeyCode::Char('Q') => Some(Action::RequestQuitWithDaemon),
+
+        // Help & error log
+        KeyCode::Char('?') | KeyCode::F(1) => Some(Action::ToggleHelp),
+        KeyCode::Char('!') => Some(Action::ToggleErrorLog),
+
+        // Tabs
+        KeyCode::Char('1') => Some(Action::SelectTab(Tab::NowPlaying)),
+        KeyCode::Char('2') => Some(Action::SelectTab(Tab::Library)),
+        KeyCode::Char('3') => Some(Action::SelectTab(Tab::Playlists)),
+        KeyCode::Char('4') => Some(Action::SelectTab(Tab::Stats)),
+        KeyCode::Tab => Some(Action::ToggleFocus),
+        KeyCode::BackTab => Some(Action::PrevTab),
+
+        // Arrow-first list navigation
+        KeyCode::Up => Some(Action::MoveUp),
+        KeyCode::Down => Some(Action::MoveDown),
+        KeyCode::PageUp => Some(Action::PageUp),
+        KeyCode::PageDown => Some(Action::PageDown),
+        KeyCode::Home => Some(Action::MoveTop),
+        KeyCode::End => Some(Action::MoveBottom),
+        KeyCode::Enter => Some(Action::ActivateSelected),
+        KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
+        KeyCode::Char('a') => Some(Action::EnqueueSelected),
+        KeyCode::Char('/' | 'f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            Some(Action::EnterSearch)
+        }
+        KeyCode::Char('/') => Some(Action::EnterSearch),
+        KeyCode::Esc if state.tab == Tab::Library && !state.search_query.is_empty() => {
+            Some(Action::SearchClear)
+        }
+
+        // Media & transport controls
+        KeyCode::Char(' ') => Some(Action::TogglePlayPause),
+        KeyCode::Char('n' | '>') => Some(Action::NextTrack),
+        KeyCode::Char('p' | '<') => Some(Action::PrevTrack),
+        KeyCode::Right => Some(Action::SeekRelative(5.0)),
+        KeyCode::Left => Some(Action::SeekRelative(-5.0)),
+        KeyCode::Char('+' | '=') => Some(Action::VolumeStep(0.05)),
+        KeyCode::Char('-' | '_') => Some(Action::VolumeStep(-0.05)),
+        KeyCode::Char('m') => Some(Action::ToggleMute),
+        KeyCode::Char('s') => Some(Action::ToggleShuffle),
+        KeyCode::Char('r') => Some(Action::CycleRepeat),
+
+        // TUI visual toggles
+        KeyCode::Char('v') => Some(Action::ToggleVisualizer),
+        KeyCode::Char('V') => Some(Action::CycleVisualizerStyle),
+        KeyCode::Char('c') => Some(Action::CycleCoverMode),
+        KeyCode::Char('M') => Some(Action::ToggleMouse),
+        KeyCode::F(5) => Some(Action::RefreshCurrentTab),
+
+        _ => None,
+    }
+}
+
+fn map_mouse(mouse: MouseEvent, state: &AppState) -> Option<Action> {
+    if state.modal != Modal::None || !state.tui_config.mouse_enabled {
+        return None;
+    }
+    match mouse.kind {
+        MouseEventKind::ScrollUp => Some(Action::MoveUp),
+        MouseEventKind::ScrollDown => Some(Action::MoveDown),
+        MouseEventKind::Down(MouseButton::Left) => {
+            // Top tab bar is on row 0..=2.
+            if mouse.row <= 2 {
+                let x = mouse.column;
+                if x < 28 {
+                    return Some(Action::SelectTab(Tab::NowPlaying));
+                }
+                if x < 40 {
+                    return Some(Action::SelectTab(Tab::Library));
+                }
+                if x < 54 {
+                    return Some(Action::SelectTab(Tab::Playlists));
+                }
+                if x < 64 {
+                    return Some(Action::SelectTab(Tab::Stats));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::config::TuiConfig;
+
+    #[test]
+    fn search_focus_consumes_global_shortcut_letters() {
+        let mut state = AppState::new(TuiConfig::default(), Instant::now());
+        state.splash_until = None;
+        state.tab = Tab::Library;
+        state.search_focused = true;
+
+        let action = map_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            &state,
+        );
+        assert!(matches!(action, Some(Action::SearchInput('q'))));
+    }
+
+    #[test]
+    fn arrow_keys_navigate_and_vim_keys_do_not() {
+        let mut state = AppState::new(TuiConfig::default(), Instant::now());
+        state.splash_until = None;
+
+        assert!(matches!(
+            map_event(
+                &Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+                &state
+            ),
+            Some(Action::MoveDown)
+        ));
+        assert!(map_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+            &state
+        )
+        .is_none());
+    }
+}

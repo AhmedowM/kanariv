@@ -31,6 +31,7 @@ void declareLifecycle(CLI::App& cli, Options& o) {
     o.lifecycle.start = cli.add_subcommand("start", "Start daemon");
     o.lifecycle.start->add_flag("--foreground", o.lifecycle.startForeground, "Run in foreground");
     o.lifecycle.shutdown = cli.add_subcommand("shutdown", "Stop daemon");
+    o.lifecycle.tui = cli.add_subcommand("tui", "Launch interactive terminal UI");
 }
 
 void declareAll(CLI::App& cli, Options& o) {
@@ -120,12 +121,29 @@ std::optional<int> runDirectPlay(App& app, const CLI::App& cli, const Options& o
     return render(app.playFiles(files, o.global.save), false);
 }
 
+#ifdef KANARIV_ENABLE_TUI
+extern "C" int kanariv_tui_run(const char* config_path, const char* socket_path,
+                               const char* daemon_bin);
+#endif
+
 std::optional<int> runLifecycle(App& app, std::stop_token stop, const Options& o) {
     const auto& lc = o.lifecycle;
     if (lc.start->parsed())
         return render(app.startDaemon(lc.startForeground || o.global.foreground, stop), false);
     if (lc.shutdown->parsed())
         return render(app.shutdownDaemon(), false);
+    if (lc.tui->parsed()) {
+#ifdef KANARIV_ENABLE_TUI
+        (void)app;
+        const std::string& cfgPath = o.global.configPath;
+        return kanariv_tui_run(cfgPath.empty() ? nullptr : cfgPath.c_str(), nullptr, nullptr);
+#else
+        kanariv::println(
+            std::cerr,
+            "TUI support is not enabled in this build (reconfigure with -DKANARIV_ENABLE_TUI=ON).");
+        return 1;
+#endif
+    }
     return std::nullopt;
 }
 

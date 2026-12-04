@@ -1,0 +1,25 @@
+[package]
+name = "kanariv-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Terminal user interface for the kanariv music player"
+
+[[bin]]
+name = "kanariv-tui"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+crossterm = "0.28"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+kanariv-ipc = { path = "../kanariv-ipc" }
+kanariv-platform = { path = "../kanariv-platform" }
+ratatui = "0.29"
+ratatui-image = { version = "4", default-features = false, features = ["crossterm"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

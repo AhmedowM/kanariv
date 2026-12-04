@@ -67,6 +67,10 @@ add_executable(kanariv_cli
 )
 set_target_properties(kanariv_cli PROPERTIES OUTPUT_NAME kanariv)
 target_link_libraries(kanariv_cli PRIVATE kanariv_cli_shell)
+if(KANARIV_ENABLE_TUI AND NOT EMSCRIPTEN AND NOT ANDROID)
+  target_compile_definitions(kanariv_cli_shell PUBLIC KANARIV_ENABLE_TUI=1)
+  target_link_libraries(kanariv_cli_shell PUBLIC kanariv::tui_ffi)
+endif()
 # FFmpeg is not linked here: the decoding components (media) link it PRIVATE,
 # so it reaches the CLI as $<LINK_ONLY:...> through app's transitive deps
 # (app -> service -> media/player/engine/db).

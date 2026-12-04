@@ -269,6 +269,7 @@ Important cache options:
 | `KANARIV_TEST_NOAUDIO` | `OFF` | Skip tests that require an audio device |
 | `KANARIV_ENABLE_CLANG_TIDY` | `OFF` | Run clang-tidy during the build |
 | `KANARIV_USE_RUST_BACKEND` | `OFF` | Build `kanariv` and `libkanariv` with the Rust backend (`--backend rust`) |
+| `KANARIV_ENABLE_TUI` | `OFF` | Embed the Rust TUI (`kanariv tui`) into the single `kanariv` binary |
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use a decode-only trimmed FFmpeg build |
 | `KANARIV_ENABLE_TAG_WRITER` | `ON` (`OFF` on WASM) | Enable TagLib file-tag writing |
 | `KANARIV_WASM_PTHREADS` | `OFF` | Enable Emscripten `-pthread` instead of single-threaded `Engine::tick()` |

@@ -1,0 +1,1008 @@
+//! Pure TUI state machine, actions, and side-effect descriptions.
+//!
+//! No terminal or network I/O lives in this module; [`update`] mutates
+//! [`AppState`] deterministically and returns [`Effect`] values for the
+//! runtime shell to execute.
+
+use std::time::{Duration, Instant};
+
+use kanariv_ipc::model::{
+    HistoryEntry, LibraryStats, PlaybackState, Playlist, QueueEntry, RepeatMode, Track,
+};
+use kanariv_ipc::reply::Status;
+
+use crate::config::{CoverMode, TuiConfig};
+
+/// Top-level navigation tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    NowPlaying,
+    Library,
+    Playlists,
+    Stats,
+}
+
+impl Tab {
+    pub const ALL: [Self; 4] = [
+        Self::NowPlaying,
+        Self::Library,
+        Self::Playlists,
+        Self::Stats,
+    ];
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::NowPlaying => "Now Playing",
+            Self::Library => "Library",
+            Self::Playlists => "Playlists",
+            Self::Stats => "Stats",
+        }
+    }
+
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::NowPlaying => 0,
+            Self::Library => 1,
+            Self::Playlists => 2,
+            Self::Stats => 3,
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::NowPlaying => Self::Library,
+            Self::Library => Self::Playlists,
+            Self::Playlists => Self::Stats,
+            Self::Stats => Self::NowPlaying,
+        }
+    }
+
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::NowPlaying => Self::Stats,
+            Self::Library => Self::NowPlaying,
+            Self::Playlists => Self::Library,
+            Self::Stats => Self::Playlists,
+        }
+    }
+}
+
+/// Logical focus target inside the active tab.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FocusPane {
+    #[default]
+    Primary,
+    Secondary,
+}
+
+/// Active modal dialog overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Modal {
+    #[default]
+    None,
+    Help,
+    ConfirmQuitDaemon,
+    ErrorLog,
+}
+
+/// Cover art payload ready for decoding/rendering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoverPayload {
+    pub track_id: i64,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Snapshot of the entire TUI application state.
+#[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct AppState {
+    pub tui_config: TuiConfig,
+    pub tab: Tab,
+    pub focus: FocusPane,
+    pub modal: Modal,
+    pub prior_focus: FocusPane,
+    pub should_quit: bool,
+    pub stop_daemon_on_quit: bool,
+
+    pub daemon_connected: bool,
+    pub daemon_status_text: String,
+    pub splash_until: Option<Instant>,
+
+    // Playback & Queue
+    pub status: Status,
+    pub last_status_at: Instant,
+    pub queue: Vec<Track>,
+    pub queue_cursor: Option<usize>,
+    pub queue_selected: usize,
+    pub queue_selected_id: Option<i64>,
+    pub queues: Vec<QueueEntry>,
+
+    // Cover art
+    pub cover_track_id: i64,
+    pub cover_req_id: u64,
+
+    // Visualizer
+    pub spectrum_bands: Vec<f32>,
+    pub spectrum_peaks: Vec<f32>,
+    pub spectrum_active: bool,
+    pub active_vis_backend: &'static str,
+
+    // Library & Search
+    pub library_tracks: Vec<Track>,
+    pub library_selected: usize,
+    pub library_selected_id: Option<i64>,
+    pub search_query: String,
+    pub search_focused: bool,
+    pub search_req_id: u64,
+
+    // Playlists
+    pub playlists: Vec<Playlist>,
+    pub playlist_selected: usize,
+    pub playlist_selected_id: Option<i64>,
+    pub playlist_tracks: Vec<Track>,
+    pub playlist_track_selected: usize,
+    pub playlist_tracks_req_id: u64,
+
+    // Stats & History
+    pub stats: Option<LibraryStats>,
+    pub history: Vec<HistoryEntry>,
+    pub history_selected: usize,
+
+    // Errors & notifications
+    pub errors: Vec<String>,
+    pub error_scroll: usize,
+    pub status_banner: Option<(String, Instant)>,
+
+    // Layout rects recorded during render for mouse hit-testing
+    pub viewport_width: u16,
+    pub viewport_height: u16,
+}
+
+impl AppState {
+    /// Creates initial state with optional startup splash deadline.
+    #[must_use]
+    pub fn new(tui_config: TuiConfig, now: Instant) -> Self {
+        let splash_until = if tui_config.show_splash && !tui_config.reduced_motion {
+            Some(now + Duration::from_millis(1200))
+        } else {
+            None
+        };
+        Self {
+            tui_config,
+            tab: Tab::NowPlaying,
+            focus: FocusPane::Primary,
+            modal: Modal::None,
+            prior_focus: FocusPane::Primary,
+            should_quit: false,
+            stop_daemon_on_quit: false,
+            daemon_connected: false,
+            daemon_status_text: "connecting to daemon...".to_string(),
+            splash_until,
+            status: Status::default(),
+            last_status_at: now,
+            queue: Vec::new(),
+            queue_cursor: None,
+            queue_selected: 0,
+            queue_selected_id: None,
+            queues: Vec::new(),
+            cover_track_id: 0,
+            cover_req_id: 0,
+            spectrum_bands: vec![0.0; 32],
+            spectrum_peaks: vec![0.0; 32],
+            spectrum_active: false,
+            active_vis_backend: "fft",
+            library_tracks: Vec::new(),
+            library_selected: 0,
+            library_selected_id: None,
+            search_query: String::new(),
+            search_focused: false,
+            search_req_id: 0,
+            playlists: Vec::new(),
+            playlist_selected: 0,
+            playlist_selected_id: None,
+            playlist_tracks: Vec::new(),
+            playlist_track_selected: 0,
+            playlist_tracks_req_id: 0,
+            stats: None,
+            history: Vec::new(),
+            history_selected: 0,
+            errors: Vec::new(),
+            error_scroll: 0,
+            status_banner: None,
+            viewport_width: 80,
+            viewport_height: 24,
+        }
+    }
+
+    /// Interpolated playback position in seconds, clamped to duration.
+    #[must_use]
+    pub fn interpolated_position(&self, now: Instant) -> f64 {
+        let base = self.status.pos.max(0.0);
+        let pos = if self.status.state == PlaybackState::Playing {
+            base + now
+                .saturating_duration_since(self.last_status_at)
+                .as_secs_f64()
+        } else {
+            base
+        };
+        if self.status.dur > 0.0 {
+            pos.min(self.status.dur)
+        } else {
+            pos
+        }
+    }
+
+    /// Returns true if the startup splash is still active.
+    #[must_use]
+    pub fn is_splash_active(&self, now: Instant) -> bool {
+        self.splash_until.is_some_and(|until| now < until)
+    }
+
+    /// Records a durable error message (capped to 100 entries).
+    pub fn push_error(&mut self, msg: impl Into<String>, now: Instant) {
+        let msg = msg.into();
+        if self.errors.len() >= 100 {
+            self.errors.remove(0);
+        }
+        self.errors.push(msg.clone());
+        self.status_banner = Some((msg, now + Duration::from_secs(4)));
+    }
+}
+
+/// Input or async event delivered to [`update`].
+#[derive(Clone, Debug)]
+pub enum Action {
+    Tick(Instant),
+    DismissSplash,
+    Resize(u16, u16),
+
+    // Navigation & UI
+    SelectTab(Tab),
+    NextTab,
+    PrevTab,
+    ToggleFocus,
+    MoveUp,
+    MoveDown,
+    PageUp,
+    PageDown,
+    MoveTop,
+    MoveBottom,
+    ActivateSelected,
+    DeleteSelected,
+    EnqueueSelected,
+
+    // Search input
+    EnterSearch,
+    ExitSearch,
+    SearchInput(char),
+    SearchBackspace,
+    SearchClear,
+
+    // Modals
+    ToggleHelp,
+    ToggleErrorLog,
+    CloseModal,
+    RequestQuit,
+    RequestQuitWithDaemon,
+    ConfirmModal,
+
+    // Playback & TUI toggles
+    TogglePlayPause,
+    NextTrack,
+    PrevTrack,
+    SeekRelative(f64),
+    VolumeStep(f32),
+    ToggleMute,
+    ToggleShuffle,
+    CycleRepeat,
+    ToggleVisualizer,
+    CycleVisualizerStyle,
+    CycleCoverMode,
+    ToggleMouse,
+    RefreshCurrentTab,
+
+    // Async responses from ports
+    DaemonConnected(String),
+    DaemonDisconnected(String),
+    StatusUpdated {
+        status: Status,
+        now: Instant,
+    },
+    QueueLoaded {
+        tracks: Vec<Track>,
+        cursor: Option<usize>,
+    },
+    LibraryLoaded {
+        req_id: u64,
+        tracks: Vec<Track>,
+    },
+    PlaylistsLoaded(Vec<Playlist>),
+    PlaylistTracksLoaded {
+        req_id: u64,
+        tracks: Vec<Track>,
+    },
+    StatsLoaded {
+        stats: LibraryStats,
+        history: Vec<HistoryEntry>,
+    },
+    CoverLoaded {
+        req_id: u64,
+        payload: Option<CoverPayload>,
+    },
+    SpectrumUpdated {
+        active: bool,
+        bands: Vec<u8>,
+        backend: &'static str,
+    },
+    ErrorOccurred {
+        message: String,
+        now: Instant,
+    },
+}
+
+/// Side effects requested by [`update`] and executed by the runtime shell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    SendTogglePlayPause,
+    SendNext,
+    SendPrev,
+    SendSeekBy(f64),
+    SendVolumeDelta(i32),
+    SendToggleMute,
+    SendToggleShuffle,
+    SendSetRepeat(RepeatMode),
+    SendPlayQueueIndex(usize),
+    SendRemoveQueueTrack(i64),
+    SendClearQueue,
+    SendPlayTrackId(i64),
+    SendEnqueueTrackId(i64),
+    SendLoadPlaylist(i64),
+    SendShutdownDaemon,
+    FetchQueue,
+    FetchLibrary { req_id: u64, query: String },
+    FetchPlaylists,
+    FetchPlaylistTracks { req_id: u64, playlist_id: i64 },
+    FetchStatsAndHistory,
+    FetchCover { req_id: u64, track_id: i64 },
+    DecodeCover(CoverPayload),
+    ClearCover,
+    SetMouseCapture(bool),
+    SaveTuiConfig(TuiConfig),
+}
+
+/// Pure state transition function.
+#[allow(clippy::too_many_lines)]
+pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
+    let mut effects = Vec::new();
+
+    match action {
+        Action::Tick(now) => {
+            if state.splash_until.is_some_and(|until| now >= until) {
+                state.splash_until = None;
+            }
+            if state
+                .status_banner
+                .as_ref()
+                .is_some_and(|(_, until)| now >= *until)
+            {
+                state.status_banner = None;
+            }
+            if !state.tui_config.reduced_motion && !state.spectrum_active {
+                for band in &mut state.spectrum_bands {
+                    *band *= 0.80;
+                }
+                for peak in &mut state.spectrum_peaks {
+                    *peak *= 0.90;
+                }
+            }
+        }
+        Action::DismissSplash => {
+            state.splash_until = None;
+        }
+        Action::Resize(w, h) => {
+            state.viewport_width = w;
+            state.viewport_height = h;
+            clamp_selections(state);
+        }
+        Action::SelectTab(tab) => {
+            state.tab = tab;
+            state.search_focused = false;
+            effects.extend(refresh_for_tab(state));
+        }
+        Action::NextTab => {
+            state.tab = state.tab.next();
+            state.search_focused = false;
+            effects.extend(refresh_for_tab(state));
+        }
+        Action::PrevTab => {
+            state.tab = state.tab.prev();
+            state.search_focused = false;
+            effects.extend(refresh_for_tab(state));
+        }
+        Action::ToggleFocus => {
+            state.focus = match state.focus {
+                FocusPane::Primary => FocusPane::Secondary,
+                FocusPane::Secondary => FocusPane::Primary,
+            };
+        }
+        Action::MoveUp => move_selection(state, -1, &mut effects),
+        Action::MoveDown => move_selection(state, 1, &mut effects),
+        Action::PageUp => move_selection(state, -10, &mut effects),
+        Action::PageDown => move_selection(state, 10, &mut effects),
+        Action::MoveTop => jump_selection(state, true, &mut effects),
+        Action::MoveBottom => jump_selection(state, false, &mut effects),
+        Action::ActivateSelected => match state.tab {
+            Tab::NowPlaying => {
+                if !state.queue.is_empty() && state.queue_selected < state.queue.len() {
+                    effects.push(Effect::SendPlayQueueIndex(state.queue_selected));
+                }
+            }
+            Tab::Library => {
+                if let Some(track) = state.library_tracks.get(state.library_selected) {
+                    effects.push(Effect::SendPlayTrackId(track.id));
+                }
+            }
+            Tab::Playlists => match state.focus {
+                FocusPane::Primary => {
+                    if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                        effects.push(Effect::SendLoadPlaylist(pl.id));
+                    }
+                }
+                FocusPane::Secondary => {
+                    if let Some(track) = state.playlist_tracks.get(state.playlist_track_selected) {
+                        effects.push(Effect::SendPlayTrackId(track.id));
+                    }
+                }
+            },
+            Tab::Stats => {
+                if let Some(entry) = state.history.get(state.history_selected) {
+                    if entry.track_id > 0 {
+                        effects.push(Effect::SendPlayTrackId(entry.track_id));
+                    }
+                }
+            }
+        },
+        Action::DeleteSelected => {
+            if state.tab == Tab::NowPlaying {
+                if let Some(track) = state.queue.get(state.queue_selected) {
+                    effects.push(Effect::SendRemoveQueueTrack(track.id));
+                }
+            }
+        }
+        Action::EnqueueSelected => match state.tab {
+            Tab::Library => {
+                if let Some(track) = state.library_tracks.get(state.library_selected) {
+                    effects.push(Effect::SendEnqueueTrackId(track.id));
+                }
+            }
+            Tab::Playlists if state.focus == FocusPane::Secondary => {
+                if let Some(track) = state.playlist_tracks.get(state.playlist_track_selected) {
+                    effects.push(Effect::SendEnqueueTrackId(track.id));
+                }
+            }
+            _ => {}
+        },
+        Action::EnterSearch => {
+            state.tab = Tab::Library;
+            state.search_focused = true;
+            if state.library_tracks.is_empty() {
+                effects.extend(refresh_for_tab(state));
+            }
+        }
+        Action::ExitSearch => {
+            state.search_focused = false;
+        }
+        Action::SearchInput(ch) => {
+            state.search_query.push(ch);
+            state.search_req_id = state.search_req_id.wrapping_add(1);
+            effects.push(Effect::FetchLibrary {
+                req_id: state.search_req_id,
+                query: state.search_query.clone(),
+            });
+        }
+        Action::SearchBackspace => {
+            if state.search_query.pop().is_some() {
+                state.search_req_id = state.search_req_id.wrapping_add(1);
+                effects.push(Effect::FetchLibrary {
+                    req_id: state.search_req_id,
+                    query: state.search_query.clone(),
+                });
+            }
+        }
+        Action::SearchClear => {
+            if !state.search_query.is_empty() {
+                state.search_query.clear();
+                state.search_req_id = state.search_req_id.wrapping_add(1);
+                effects.push(Effect::FetchLibrary {
+                    req_id: state.search_req_id,
+                    query: String::new(),
+                });
+            }
+            state.search_focused = false;
+        }
+        Action::ToggleHelp => toggle_modal(state, Modal::Help),
+        Action::ToggleErrorLog => toggle_modal(state, Modal::ErrorLog),
+        Action::CloseModal => {
+            if state.modal != Modal::None {
+                state.modal = Modal::None;
+                state.focus = state.prior_focus;
+            }
+        }
+        Action::RequestQuit => {
+            state.stop_daemon_on_quit = false;
+            state.should_quit = true;
+        }
+        Action::RequestQuitWithDaemon => {
+            state.prior_focus = state.focus;
+            state.modal = Modal::ConfirmQuitDaemon;
+        }
+        Action::ConfirmModal => {
+            if state.modal == Modal::ConfirmQuitDaemon {
+                state.modal = Modal::None;
+                state.stop_daemon_on_quit = true;
+                state.should_quit = true;
+                effects.push(Effect::SendShutdownDaemon);
+            } else {
+                state.modal = Modal::None;
+                state.focus = state.prior_focus;
+            }
+        }
+        Action::TogglePlayPause => effects.push(Effect::SendTogglePlayPause),
+        Action::NextTrack => effects.push(Effect::SendNext),
+        Action::PrevTrack => effects.push(Effect::SendPrev),
+        Action::SeekRelative(delta) => effects.push(Effect::SendSeekBy(delta)),
+        Action::VolumeStep(delta) => {
+            let pct = (delta * 100.0).round() as i32;
+            effects.push(Effect::SendVolumeDelta(pct));
+        }
+        Action::ToggleMute => effects.push(Effect::SendToggleMute),
+        Action::ToggleShuffle => effects.push(Effect::SendToggleShuffle),
+        Action::CycleRepeat => {
+            let next = match state.status.repeat {
+                RepeatMode::Off => RepeatMode::All,
+                RepeatMode::All => RepeatMode::One,
+                RepeatMode::One | RepeatMode::Unknown => RepeatMode::Off,
+            };
+            effects.push(Effect::SendSetRepeat(next));
+        }
+        Action::ToggleVisualizer => {
+            state.tui_config.visualizer_enabled = !state.tui_config.visualizer_enabled;
+            effects.push(Effect::SaveTuiConfig(state.tui_config));
+        }
+        Action::CycleVisualizerStyle => {
+            state.tui_config.visualizer_style = state.tui_config.visualizer_style.next();
+            effects.push(Effect::SaveTuiConfig(state.tui_config));
+        }
+        Action::CycleCoverMode => {
+            state.tui_config.cover_mode = state.tui_config.cover_mode.next();
+            effects.push(Effect::SaveTuiConfig(state.tui_config));
+            if state.tui_config.cover_mode == CoverMode::Off {
+                effects.push(Effect::ClearCover);
+            } else if state.status.track_id > 0 {
+                state.cover_req_id = state.cover_req_id.wrapping_add(1);
+                effects.push(Effect::FetchCover {
+                    req_id: state.cover_req_id,
+                    track_id: state.status.track_id,
+                });
+            }
+        }
+        Action::ToggleMouse => {
+            state.tui_config.mouse_enabled = !state.tui_config.mouse_enabled;
+            effects.push(Effect::SetMouseCapture(state.tui_config.mouse_enabled));
+            effects.push(Effect::SaveTuiConfig(state.tui_config));
+        }
+        Action::RefreshCurrentTab => {
+            effects.extend(refresh_for_tab(state));
+        }
+        Action::DaemonConnected(detail) => {
+            state.daemon_connected = true;
+            state.daemon_status_text = detail;
+            effects.push(Effect::FetchQueue);
+            effects.extend(refresh_for_tab(state));
+        }
+        Action::DaemonDisconnected(reason) => {
+            state.daemon_connected = false;
+            state.daemon_status_text = reason;
+        }
+        Action::StatusUpdated { status, now } => {
+            let prev_track = state.status.track_id;
+            let prev_q_size = state.status.q_size;
+            let prev_q_idx = state.status.q_idx;
+            state.status = status;
+            state.last_status_at = now;
+            state.daemon_connected = true;
+
+            if state.status.track_id != prev_track {
+                if state.status.track_id > 0 && state.tui_config.cover_mode != CoverMode::Off {
+                    state.cover_req_id = state.cover_req_id.wrapping_add(1);
+                    effects.push(Effect::FetchCover {
+                        req_id: state.cover_req_id,
+                        track_id: state.status.track_id,
+                    });
+                } else {
+                    state.cover_track_id = 0;
+                    effects.push(Effect::ClearCover);
+                }
+            }
+            if state.status.q_size != prev_q_size || state.status.q_idx != prev_q_idx {
+                effects.push(Effect::FetchQueue);
+            }
+        }
+        Action::QueueLoaded { tracks, cursor } => {
+            state.queue_selected =
+                restore_selection(&tracks, state.queue_selected_id, state.queue_selected);
+            state.queue_selected_id = tracks.get(state.queue_selected).map(|t| t.id);
+            state.queue = tracks;
+            state.queue_cursor = cursor;
+        }
+        Action::LibraryLoaded { req_id, tracks } => {
+            if req_id != state.search_req_id {
+                return effects;
+            }
+            state.library_selected =
+                restore_selection(&tracks, state.library_selected_id, state.library_selected);
+            state.library_selected_id = tracks.get(state.library_selected).map(|t| t.id);
+            state.library_tracks = tracks;
+        }
+        Action::PlaylistsLoaded(playlists) => {
+            state.playlist_selected = restore_playlist_selection(
+                &playlists,
+                state.playlist_selected_id,
+                state.playlist_selected,
+            );
+            state.playlist_selected_id = playlists.get(state.playlist_selected).map(|p| p.id);
+            state.playlists = playlists;
+            if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                state.playlist_tracks_req_id = state.playlist_tracks_req_id.wrapping_add(1);
+                effects.push(Effect::FetchPlaylistTracks {
+                    req_id: state.playlist_tracks_req_id,
+                    playlist_id: pl.id,
+                });
+            } else {
+                state.playlist_tracks.clear();
+                state.playlist_track_selected = 0;
+            }
+        }
+        Action::PlaylistTracksLoaded { req_id, tracks } => {
+            if req_id != state.playlist_tracks_req_id {
+                return effects;
+            }
+            state.playlist_tracks = tracks;
+            if state.playlist_tracks.is_empty() {
+                state.playlist_track_selected = 0;
+            } else {
+                state.playlist_track_selected = state
+                    .playlist_track_selected
+                    .min(state.playlist_tracks.len() - 1);
+            }
+        }
+        Action::StatsLoaded { stats, history } => {
+            state.stats = Some(stats);
+            state.history = history;
+            if state.history.is_empty() {
+                state.history_selected = 0;
+            } else {
+                state.history_selected = state.history_selected.min(state.history.len() - 1);
+            }
+        }
+        Action::CoverLoaded { req_id, payload } => {
+            if req_id != state.cover_req_id {
+                return effects;
+            }
+            if let Some(p) = payload {
+                state.cover_track_id = p.track_id;
+                effects.push(Effect::DecodeCover(p));
+            } else {
+                state.cover_track_id = 0;
+                effects.push(Effect::ClearCover);
+            }
+        }
+        Action::SpectrumUpdated {
+            active,
+            bands,
+            backend,
+        } => {
+            state.spectrum_active = active;
+            state.active_vis_backend = backend;
+            if bands.is_empty() {
+                return effects;
+            }
+            if state.spectrum_bands.len() != bands.len() {
+                state.spectrum_bands.resize(bands.len(), 0.0);
+                state.spectrum_peaks.resize(bands.len(), 0.0);
+            }
+            let attack = if state.tui_config.reduced_motion {
+                1.0
+            } else {
+                0.65
+            };
+            let decay = if state.tui_config.reduced_motion {
+                0.0
+            } else {
+                0.82
+            };
+            for (idx, &raw) in bands.iter().enumerate() {
+                let target = f32::from(raw) / 255.0;
+                let cur = state.spectrum_bands[idx];
+                let next = if target >= cur {
+                    cur + (target - cur) * attack
+                } else {
+                    (cur * decay).max(target)
+                };
+                state.spectrum_bands[idx] = next;
+                state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
+            }
+        }
+        Action::ErrorOccurred { message, now } => {
+            state.push_error(message, now);
+        }
+    }
+
+    effects
+}
+
+fn toggle_modal(state: &mut AppState, target: Modal) {
+    if state.modal == target {
+        state.modal = Modal::None;
+        state.focus = state.prior_focus;
+    } else {
+        if state.modal == Modal::None {
+            state.prior_focus = state.focus;
+        }
+        state.modal = target;
+    }
+}
+
+fn refresh_for_tab(state: &mut AppState) -> Vec<Effect> {
+    match state.tab {
+        Tab::NowPlaying => vec![Effect::FetchQueue],
+        Tab::Library => {
+            state.search_req_id = state.search_req_id.wrapping_add(1);
+            vec![Effect::FetchLibrary {
+                req_id: state.search_req_id,
+                query: state.search_query.clone(),
+            }]
+        }
+        Tab::Playlists => vec![Effect::FetchPlaylists],
+        Tab::Stats => vec![Effect::FetchStatsAndHistory],
+    }
+}
+
+fn move_selection(state: &mut AppState, delta: isize, effects: &mut Vec<Effect>) {
+    match state.tab {
+        Tab::NowPlaying => {
+            state.queue_selected = step_index(state.queue_selected, state.queue.len(), delta);
+            state.queue_selected_id = state.queue.get(state.queue_selected).map(|t| t.id);
+        }
+        Tab::Library => {
+            state.library_selected =
+                step_index(state.library_selected, state.library_tracks.len(), delta);
+            state.library_selected_id = state
+                .library_tracks
+                .get(state.library_selected)
+                .map(|t| t.id);
+        }
+        Tab::Playlists => match state.focus {
+            FocusPane::Primary => {
+                let prev = state.playlist_selected;
+                state.playlist_selected =
+                    step_index(state.playlist_selected, state.playlists.len(), delta);
+                state.playlist_selected_id =
+                    state.playlists.get(state.playlist_selected).map(|p| p.id);
+                if state.playlist_selected != prev {
+                    if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                        state.playlist_tracks_req_id = state.playlist_tracks_req_id.wrapping_add(1);
+                        effects.push(Effect::FetchPlaylistTracks {
+                            req_id: state.playlist_tracks_req_id,
+                            playlist_id: pl.id,
+                        });
+                    }
+                }
+            }
+            FocusPane::Secondary => {
+                state.playlist_track_selected = step_index(
+                    state.playlist_track_selected,
+                    state.playlist_tracks.len(),
+                    delta,
+                );
+            }
+        },
+        Tab::Stats => {
+            state.history_selected = step_index(state.history_selected, state.history.len(), delta);
+        }
+    }
+}
+
+fn jump_selection(state: &mut AppState, top: bool, effects: &mut Vec<Effect>) {
+    let pick = |len: usize| if top || len == 0 { 0 } else { len - 1 };
+    match state.tab {
+        Tab::NowPlaying => {
+            state.queue_selected = pick(state.queue.len());
+            state.queue_selected_id = state.queue.get(state.queue_selected).map(|t| t.id);
+        }
+        Tab::Library => {
+            state.library_selected = pick(state.library_tracks.len());
+            state.library_selected_id = state
+                .library_tracks
+                .get(state.library_selected)
+                .map(|t| t.id);
+        }
+        Tab::Playlists => match state.focus {
+            FocusPane::Primary => {
+                let prev = state.playlist_selected;
+                state.playlist_selected = pick(state.playlists.len());
+                state.playlist_selected_id =
+                    state.playlists.get(state.playlist_selected).map(|p| p.id);
+                if state.playlist_selected != prev {
+                    if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                        state.playlist_tracks_req_id = state.playlist_tracks_req_id.wrapping_add(1);
+                        effects.push(Effect::FetchPlaylistTracks {
+                            req_id: state.playlist_tracks_req_id,
+                            playlist_id: pl.id,
+                        });
+                    }
+                }
+            }
+            FocusPane::Secondary => {
+                state.playlist_track_selected = pick(state.playlist_tracks.len());
+            }
+        },
+        Tab::Stats => {
+            state.history_selected = pick(state.history.len());
+        }
+    }
+}
+
+fn clamp_selections(state: &mut AppState) {
+    state.queue_selected = clamp_idx(state.queue_selected, state.queue.len());
+    state.library_selected = clamp_idx(state.library_selected, state.library_tracks.len());
+    state.playlist_selected = clamp_idx(state.playlist_selected, state.playlists.len());
+    state.playlist_track_selected =
+        clamp_idx(state.playlist_track_selected, state.playlist_tracks.len());
+    state.history_selected = clamp_idx(state.history_selected, state.history.len());
+}
+
+const fn clamp_idx(idx: usize, len: usize) -> usize {
+    if len == 0 {
+        0
+    } else if idx >= len {
+        len - 1
+    } else {
+        idx
+    }
+}
+
+fn step_index(current: usize, len: usize, delta: isize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    if delta < 0 {
+        current.saturating_sub(delta.unsigned_abs())
+    } else {
+        current.saturating_add(delta.unsigned_abs()).min(len - 1)
+    }
+}
+
+fn restore_selection(tracks: &[Track], prev_id: Option<i64>, prev_idx: usize) -> usize {
+    if tracks.is_empty() {
+        return 0;
+    }
+    if let Some(id) = prev_id {
+        if let Some(pos) = tracks.iter().position(|t| t.id == id) {
+            return pos;
+        }
+    }
+    prev_idx.min(tracks.len() - 1)
+}
+
+fn restore_playlist_selection(
+    playlists: &[Playlist],
+    prev_id: Option<i64>,
+    prev_idx: usize,
+) -> usize {
+    if playlists.is_empty() {
+        return 0;
+    }
+    if let Some(id) = prev_id {
+        if let Some(pos) = playlists.iter().position(|p| p.id == id) {
+            return pos;
+        }
+    }
+    prev_idx.min(playlists.len() - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track_with_id(id: i64, title: &str) -> Track {
+        Track {
+            id,
+            title: title.to_string(),
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn stale_search_results_are_discarded() {
+        let now = Instant::now();
+        let mut state = AppState::new(TuiConfig::default(), now);
+        let eff1 = update(&mut state, Action::SearchInput('a'));
+        assert_eq!(eff1.len(), 1);
+        let req1 = state.search_req_id;
+
+        let _eff2 = update(&mut state, Action::SearchInput('b'));
+        let req2 = state.search_req_id;
+        assert_ne!(req1, req2);
+
+        // Stale reply for req1 must be ignored.
+        update(
+            &mut state,
+            Action::LibraryLoaded {
+                req_id: req1,
+                tracks: vec![track_with_id(1, "Old")],
+            },
+        );
+        assert!(state.library_tracks.is_empty());
+
+        // Current reply for req2 is applied.
+        update(
+            &mut state,
+            Action::LibraryLoaded {
+                req_id: req2,
+                tracks: vec![track_with_id(2, "New")],
+            },
+        );
+        assert_eq!(state.library_tracks.len(), 1);
+        assert_eq!(state.library_tracks[0].title, "New");
+    }
+
+    #[test]
+    fn queue_selection_tracks_identity_across_refresh() {
+        let now = Instant::now();
+        let mut state = AppState::new(TuiConfig::default(), now);
+        update(
+            &mut state,
+            Action::QueueLoaded {
+                tracks: vec![
+                    track_with_id(10, "A"),
+                    track_with_id(20, "B"),
+                    track_with_id(30, "C"),
+                ],
+                cursor: Some(0),
+            },
+        );
+        update(&mut state, Action::MoveDown);
+        assert_eq!(state.queue_selected, 1);
+        assert_eq!(state.queue_selected_id, Some(20));
+
+        // Track 10 was removed; track 20 shifted to index 0.
+        update(
+            &mut state,
+            Action::QueueLoaded {
+                tracks: vec![track_with_id(20, "B"), track_with_id(30, "C")],
+                cursor: Some(0),
+            },
+        );
+        assert_eq!(state.queue_selected, 0);
+        assert_eq!(state.queue_selected_id, Some(20));
+    }
+
+    #[test]
+    fn modal_restores_prior_focus_on_close() {
+        let now = Instant::now();
+        let mut state = AppState::new(TuiConfig::default(), now);
+        state.focus = FocusPane::Secondary;
+        update(&mut state, Action::ToggleHelp);
+        assert_eq!(state.modal, Modal::Help);
+        update(&mut state, Action::CloseModal);
+        assert_eq!(state.modal, Modal::None);
+        assert_eq!(state.focus, FocusPane::Secondary);
+    }
+}

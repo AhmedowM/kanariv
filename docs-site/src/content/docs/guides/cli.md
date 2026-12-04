@@ -24,6 +24,18 @@ kanariv [global options] <command> [command options]
 
 ## Commands
 
+### `tui`
+
+Launch the interactive terminal user interface (`kanariv tui`). Automatically
+attaches to a running daemon or spawns one in the background.
+
+```sh
+kanariv tui
+```
+
+- **Tabs:** `1` Now Playing, `2` Library (`/` live FTS5 search), `3` Playlists, `4` Stats & History.
+- **Controls:** Arrow keys + `Enter` to navigate/play, `Space` play/pause, `n`/`p` next/prev, `Left`/`Right` seek, `+`/`-`/`m` volume/mute, `s`/`r` shuffle/repeat, `v`/`V` toggle/cycle visualizer (built-in daemon FFT or `cava`), `c` cycle cover art mode (Kitty/Sixel/iTerm2/Halfblocks/ASCII/Off), `?` help, `q` quit (keeps daemon running), `Q` quit and stop daemon.
+
 ### `library scan`
 
 Scan a directory and add tracks to the library database.

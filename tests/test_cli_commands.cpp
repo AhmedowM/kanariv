@@ -41,6 +41,7 @@ TEST_CASE("declareAll matches the documented leaf vocabulary", "[cli][commands]"
     const std::set<std::string> expected{
         "start",
         "shutdown",
+        "tui",
         "play",
         "pause",
         "resume",

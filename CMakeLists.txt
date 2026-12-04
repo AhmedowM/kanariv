@@ -83,6 +83,10 @@ option(KANARIV_ENABLE_RUST_DB "build/check the experimental Rust DB crate (optio
 # Unified Rust backend: produces `kanariv` executable and `kanariv.dll`/`.so`/`.dylib`
 # via Cargo while linking only the C++ audio/media core (`utils..engine`).
 option(KANARIV_USE_RUST_BACKEND "build kanariv executable and shared library with the Rust backend" OFF)
+# Interactive TUI (rust/kanariv-tui): embedded into the single `kanariv` binary
+# via `kanariv-tui-ffi` staticlib when using the C++ backend, or via Cargo when
+# KANARIV_USE_RUST_BACKEND=ON.
+option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" OFF)
 # Shared mode builds per-component DLLs/import libraries by default.
 # KANARIV_BUILD_STATIC can be enabled to build the static component libraries too.
 option(KANARIV_BUILD_SHARED "build per-component shared libraries" ON)
@@ -654,7 +658,7 @@ endif()
 # Unified Rust backend or optional experimental Rust components. Isolated under
 # rust/ so the C++ component graph is unaffected when disabled. Placed after
 # Tests.cmake so `enable_testing()` is active for Rust CTest entries.
-if(KANARIV_USE_RUST_BACKEND OR KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB)
+if(KANARIV_USE_RUST_BACKEND OR KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB OR (KANARIV_ENABLE_TUI AND NOT EMSCRIPTEN AND NOT ANDROID))
   add_subdirectory(rust)
 endif()
 
