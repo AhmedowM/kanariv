@@ -34,7 +34,9 @@ concurrency:
 jobs:
   build:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/ahmedowm/kanariv-ci:ubuntu24.04-gcc16
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -44,13 +46,8 @@ jobs:
 
       # The API reference is generated from Doxygen XML, so the docs job needs a
       # configured build tree even though it never compiles the project.
-      - name: Configure apt timeouts and IPv4
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/configure-apt
-      - name: Install docs toolchain
+      - name: Check docs toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build doxygen graphviz
           cmake --version
           doxygen --version
 

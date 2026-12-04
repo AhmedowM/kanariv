@@ -16,7 +16,7 @@ intent-driven configure script, which keeps local builds aligned with CI.
 | Ninja | 1.11+ | Required for C++23 modules; recommended for all builds |
 | Python | 3.9+ | For `scripts/configure.py` |
 | Git | 2.30+ | For version stamping from `git describe --tags` |
-| Compiler | GCC 13+, LLVM Clang 19+, AppleClang (Xcode 26), or MSVC 2022 | C++23 required; GCC 14+ for modules |
+| Compiler | GCC 13+, LLVM Clang 19+, AppleClang (Xcode 26), or MSVC 2022 | C++23 required; GCC 15+ for modules |
 | FFmpeg | Recent dev packages | `libavformat`, `libavcodec`, `libavutil`, `libswresample` |
 | Doxygen | 1.9+ | Only required for `KANARIV_BUILD_DOCS=ON` |
 

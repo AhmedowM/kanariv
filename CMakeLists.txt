@@ -31,10 +31,11 @@ if(EMSCRIPTEN)
   endif()
 endif()
 if(KANARIV_ENABLE_MODULES)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
     message(FATAL_ERROR
-      "KANARIV_ENABLE_MODULES requires GCC 14 or newer; GCC ${CMAKE_CXX_COMPILER_VERSION} "
-      "does not provide the C++ module import-graph scanner required by CMake.")
+      "KANARIV_ENABLE_MODULES requires GCC 15 or newer; GCC ${CMAKE_CXX_COMPILER_VERSION} "
+      "is not supported (GCC 14 has a module-partition GCM bug and older GCC lacks "
+      "the C++ module import-graph scanner required by CMake).")
   endif()
   set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 else()

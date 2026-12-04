@@ -6,7 +6,7 @@
 
 | Tool | Minimum Version | Notes |
 |---|---|---|
-| **Compiler** | GCC 13+ / LLVM Clang 19+ / AppleClang from Xcode 26 | GCC 13 supports the headers build; GCC 14+ is required for modules. C++23 is required. |
+| **Compiler** | GCC 13+ / LLVM Clang 19+ / AppleClang from Xcode 26 | GCC 13 supports the headers build; GCC 15+ is required for modules. C++23 is required. |
 | **CMake** | 3.31+ | Required for module dependency scanning and `FILE_SET CXX_MODULES` |
 | **Ninja** | 1.11+ | **Required** -- C++23 modules only work reliably with Ninja generator |
 | **FFmpeg** | recent (tools + dev packages) | `libavformat`, `libavcodec`, `libavutil`, `libswresample`. CI uses Ubuntu system FFmpeg; auto-fetched if not found when `KANARIV_WITH_FETCH_FFMPEG=ON` |
@@ -33,7 +33,7 @@ cd kanariv
 # Recommended: development build with examples, tests, and four jobs
 python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
 
-# Optional modules build (GCC 14+, LLVM Clang 19+, or MSVC 2022)
+# Optional modules build (GCC 15+, LLVM Clang 19+, or MSVC 2022)
 python scripts/configure.py modules --toolchain clang --build
 
 # Build the Android FFmpeg dependency, then the native kanariv library

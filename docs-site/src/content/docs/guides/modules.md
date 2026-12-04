@@ -7,7 +7,7 @@ description: Using kanariv as C++23 modules instead of traditional headers
 
 kanariv provides opt-in C++23 modules that mirror the public library headers.
 Modules are available for compilers with import-graph scanning support
-(GCC 14+, LLVM Clang 19+, MSVC 2022).
+(GCC 15+, LLVM Clang 19+, MSVC 2022).
 
 ## Building modules
 
