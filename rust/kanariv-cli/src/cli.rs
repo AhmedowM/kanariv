@@ -65,6 +65,8 @@ pub enum Command {
     },
     /// Stop daemon
     Shutdown,
+    /// Launch interactive terminal UI
+    Tui,
     /// Play current queue
     Play {
         #[arg(long)]

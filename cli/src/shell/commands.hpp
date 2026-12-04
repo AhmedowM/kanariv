@@ -41,6 +41,7 @@ struct LifecycleOptions {
     CLI::App* start = nullptr;
     bool startForeground = false;
     CLI::App* shutdown = nullptr;
+    CLI::App* tui = nullptr;
     CLI::App* version = nullptr;
     bool versionJson = false;
 };

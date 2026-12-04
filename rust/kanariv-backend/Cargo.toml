@@ -11,7 +11,7 @@ name = "kanariv"
 crate-type = ["cdylib"]
 
 [dependencies]
-kanariv-cli = { path = "../kanariv-cli", features = ["core"] }
+kanariv-cli = { path = "../kanariv-cli", features = ["core", "tui"] }
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-service = { path = "../kanariv-service", features = ["core"] }

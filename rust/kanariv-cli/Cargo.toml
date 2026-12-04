@@ -20,12 +20,14 @@ kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
 kanariv-platform = { path = "../kanariv-platform" }
 kanariv-service = { path = "../kanariv-service" }
+kanariv-tui = { path = "../kanariv-tui", optional = true }
 serde_json.workspace = true
 
 [features]
 # The daemon hosts a real C++ engine for the transport commands and local file
 # preview. Off by default so `cargo test --workspace` needs no C++ build tree.
 core = ["kanariv-service/core", "dep:kanariv-core-bridge"]
+tui = ["dep:kanariv-tui"]
 
 [lints]
 workspace = true

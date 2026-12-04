@@ -1,0 +1,155 @@
+//! Modal overlays: Help/About (with big-font logo), Quit confirmation, and Error log.
+
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::Frame;
+
+use crate::app::{AppState, Modal};
+use crate::theme::Theme;
+use crate::ui::logo;
+
+/// Renders the active modal overlay, if any.
+pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    match state.modal {
+        Modal::None => {}
+        Modal::Help => render_help(frame, area, theme),
+        Modal::ConfirmQuitDaemon => render_confirm_quit(frame, area, theme),
+        Modal::ErrorLog => render_error_log(frame, area, state, theme),
+    }
+}
+
+fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let popup = centered_rect(area, 76, 82);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(
+            " kanariv TUI — Help & Shortcuts (Esc to close) ",
+            theme.accent(),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(7), Constraint::Min(6)])
+        .split(inner);
+
+    logo::render_full(
+        frame,
+        chunks[0],
+        theme,
+        Some("headless local audio · C++23 & Rust"),
+    );
+
+    let help_lines = vec![
+        Line::from(Span::styled("Navigation", theme.accent())),
+        Line::from("  1..4           Switch tabs (Now Playing / Library / Playlists / Stats)"),
+        Line::from("  Up / Down      Move selection (PgUp/PgDn, Home/End)"),
+        Line::from("  Tab / Enter    Switch pane focus / Play or load selected item"),
+        Line::from("  /              Search library (FTS5); Esc finishes typing"),
+        Line::from("  a / Del        Enqueue selected track / Remove from queue"),
+        Line::default(),
+        Line::from(Span::styled("Playback", theme.accent())),
+        Line::from("  Space          Play / Pause"),
+        Line::from("  n / p          Next / Previous track"),
+        Line::from("  Left / Right   Seek -5s / +5s"),
+        Line::from("  + / - / m      Volume +5% / -5% / Mute"),
+        Line::from("  s / r          Toggle shuffle / Cycle repeat (Off -> All -> One)"),
+        Line::default(),
+        Line::from(Span::styled("Display & Session", theme.accent())),
+        Line::from("  v / V          Toggle visualizer / Cycle style (bars / mirror / braille)"),
+        Line::from("  c / M / !      Cycle cover mode / Toggle mouse / View error log"),
+        Line::from("  q / Q          Quit TUI (keep daemon) / Quit TUI & stop daemon"),
+    ];
+    frame.render_widget(
+        Paragraph::new(help_lines).wrap(Wrap { trim: false }),
+        chunks[1],
+    );
+}
+
+fn render_confirm_quit(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+    let popup = centered_rect(area, 56, 30);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(" Stop Daemon & Quit? ", theme.accent()));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let lines = vec![
+        Line::default(),
+        Line::from("Stop the background kanariv daemon and exit the TUI?"),
+        Line::from(Span::styled(
+            "(Press 'q' normally to leave music playing in the background.)",
+            theme.muted(),
+        )),
+        Line::default(),
+        Line::from(vec![
+            Span::styled("[Enter / y]", theme.accent()),
+            Span::raw(" Stop daemon & quit    "),
+            Span::styled("[Esc / n]", theme.accent()),
+            Span::raw(" Cancel"),
+        ]),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        inner,
+    );
+}
+
+fn render_error_log(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = centered_rect(area, 72, 65);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(
+            format!(" Error Log ({}) — Esc to close ", state.errors.len()),
+            theme.accent(),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let lines: Vec<Line<'_>> = if state.errors.is_empty() {
+        vec![Line::from(Span::styled(
+            "No errors recorded.",
+            theme.muted(),
+        ))]
+    } else {
+        state
+            .errors
+            .iter()
+            .rev()
+            .map(|e| Line::from(Span::styled(format!("• {e}"), theme.text())))
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn centered_rect(area: Rect, pct_x: u16, pct_y: u16) -> Rect {
+    let v = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - pct_y) / 2),
+            Constraint::Percentage(pct_y),
+            Constraint::Percentage((100 - pct_y) / 2),
+        ])
+        .split(area);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - pct_x) / 2),
+            Constraint::Percentage(pct_x),
+            Constraint::Percentage((100 - pct_x) / 2),
+        ])
+        .split(v[1])[1]
+}

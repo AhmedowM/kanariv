@@ -145,11 +145,34 @@ pub fn run() -> i32 {
     code
 }
 
+fn run_tui(cfg: &config::Config) -> i32 {
+    #[cfg(feature = "tui")]
+    {
+        let opts = kanariv_tui::LaunchOptions {
+            config_path: Some(cfg.config_path.clone()),
+            socket_path: Some(cfg.socket_path.clone()),
+            daemon_bin: None,
+        };
+        if let Err(err) = kanariv_tui::run(opts) {
+            eprintln!("kanariv tui: {err}");
+            return 1;
+        }
+        0
+    }
+    #[cfg(not(feature = "tui"))]
+    {
+        let _ = cfg;
+        eprintln!("TUI support is not enabled in this build (rebuild with --features tui).");
+        1
+    }
+}
+
 fn dispatch(app: &App, command: Command) -> i32 {
     match command {
         Command::Version { .. } => 0,
         Command::Start { foreground } => render(daemon::start(app.config(), foreground), false),
         Command::Shutdown => render_outcome(&daemon::shutdown(app.config()), false),
+        Command::Tui => run_tui(app.config()),
         Command::Play { json } => render(app.play(), json),
         Command::Pause { json } => render(app.pause(), json),
         Command::Resume { json } => render(app.resume(), json),

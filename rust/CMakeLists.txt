@@ -12,7 +12,7 @@
 find_program(CARGO_EXECUTABLE cargo)
 if(NOT CARGO_EXECUTABLE)
   message(FATAL_ERROR
-    "KANARIV_USE_RUST_BACKEND/KANARIV_ENABLE_RUST_CLI/KANARIV_ENABLE_RUST_DB require cargo on PATH "
+    "KANARIV_USE_RUST_BACKEND/KANARIV_ENABLE_RUST_CLI/KANARIV_ENABLE_RUST_DB/KANARIV_ENABLE_TUI require cargo on PATH "
     "(install the Rust toolchain or disable the options)")
 endif()
 
@@ -290,6 +290,62 @@ if(KANARIV_USE_RUST_BACKEND)
     set_tests_properties(rust_workspace_tests rust_core_tests PROPERTIES
       RESOURCE_LOCK cargo_target)
   endif()
+endif()
+
+if(KANARIV_ENABLE_TUI AND NOT KANARIV_USE_RUST_BACKEND)
+  file(GLOB_RECURSE KANARIV_RUST_TUI_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui-ffi/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/src/*.rs")
+
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(_kanariv_tui_profile_dir "debug")
+    set(_kanariv_tui_profile_flags)
+  else()
+    set(_kanariv_tui_profile_dir "release")
+    set(_kanariv_tui_profile_flags "--release")
+  endif()
+
+  if(WIN32 AND NOT MINGW)
+    set(_kanariv_tui_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_tui_profile_dir}/kanariv_tui_ffi.lib")
+  else()
+    set(_kanariv_tui_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_tui_profile_dir}/libkanariv_tui_ffi.a")
+  endif()
+
+  add_custom_command(
+    OUTPUT "${_kanariv_tui_lib}"
+    COMMAND ${KANARIV_RUST_CARGO_ENV}
+            "${CARGO_EXECUTABLE}" build ${_kanariv_tui_profile_flags} -p kanariv-tui-ffi
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    DEPENDS
+      ${KANARIV_RUST_WORKSPACE_FILES}
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui-ffi/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/Cargo.toml"
+      ${KANARIV_RUST_TUI_SOURCES}
+    COMMENT "Building embedded Rust TUI staticlib (kanariv-tui-ffi)"
+    VERBATIM
+  )
+
+  add_custom_target(kanariv_tui_ffi_build DEPENDS "${_kanariv_tui_lib}")
+
+  add_library(kanariv_tui_ffi STATIC IMPORTED GLOBAL)
+  set_target_properties(kanariv_tui_ffi PROPERTIES
+    IMPORTED_LOCATION "${_kanariv_tui_lib}")
+  add_dependencies(kanariv_tui_ffi kanariv_tui_ffi_build)
+  if(WIN32)
+    set_property(TARGET kanariv_tui_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES ws2_32 userenv bcrypt ntdll advapi32 propsys runtimeobject)
+  elseif(APPLE)
+    set_property(TARGET kanariv_tui_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES "-framework Security" "-framework Foundation" pthread dl)
+  elseif(UNIX)
+    set_property(TARGET kanariv_tui_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES pthread dl m)
+  endif()
+  add_library(kanariv::tui_ffi ALIAS kanariv_tui_ffi)
 endif()
 
 if(KANARIV_ENABLE_RUST_CLI)
