@@ -78,6 +78,10 @@ double Engine::position() const noexcept {
     return impl_->position();
 }
 
+bool Engine::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {
+    return impl_->copyRecentPcm(out, sampleRateOut);
+}
+
 int64_t Engine::currentTrackId() const noexcept {
     return impl_->currentTrackId();
 }

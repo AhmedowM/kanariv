@@ -10,8 +10,10 @@
  * `Error` alternative in the variant.
  */
 
+#include <cstdint>
 #include <kanariv/fwd.hpp>
 #include <variant>
+#include <vector>
 
 namespace kanariv::ipc {
 
@@ -24,5 +26,15 @@ namespace kanariv::ipc {
  * @ingroup kanariv_ipc
  */
 using Empty = std::monostate;
+
+/**
+ * @struct Spectrum
+ * @brief Real-time frequency spectrum snapshot for the active playback stream.
+ * @ingroup kanariv_ipc
+ */
+struct Spectrum final {
+    bool active{false};
+    std::vector<std::uint8_t> bands{};
+};
 
 } // namespace kanariv::ipc

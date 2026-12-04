@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <kanariv/dsp/fft.hpp>
 #include <kanariv/media/decoder.hpp>     // extractMetadata: the FFmpeg probe
 #include <kanariv/media/fingerprint.hpp> // computeFingerprint: the BLAKE3 pass
 #include <kanariv/media/loudness.hpp>    // analyzeLoudness: ReplayGain 2.0 decode pass
@@ -226,6 +227,54 @@ HostStatus CoreHost::status() const {
     out.shuffle = engine_->shuffle();
     out.repeat = std::to_underlying(engine_->repeat());
     out.audio_thread_id = 0; // No engine accessor reports it yet; §15.1's spike.
+    return out;
+}
+
+SpectrumSnapshot CoreHost::spectrum_bands(std::uint16_t bands) const {
+    std::scoped_lock guard{mutex_};
+    SpectrumSnapshot out{};
+    out.code = k_code_ok;
+    if (const auto blocked = violation("spectrum_bands")) {
+        out.code = k_code_state;
+        out.message = rust::String::lossy(*blocked);
+        return out;
+    }
+    const std::size_t band_count = std::clamp<std::size_t>(bands == 0 ? 32 : bands, 1, 128);
+    if (!engine_) {
+        out.bands.reserve(band_count);
+        for (std::size_t i = 0; i < band_count; ++i)
+            out.bands.push_back(0);
+        return out;
+    }
+    std::array<float, 2048> pcm{};
+    std::uint32_t sample_rate = 48000;
+    if (!engine_->copyRecentPcm(pcm, sample_rate)) {
+        out.active = false;
+        out.bands.reserve(band_count);
+        for (std::size_t i = 0; i < band_count; ++i)
+            out.bands.push_back(0);
+        return out;
+    }
+    thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;
+    if (!plan) {
+        auto created = kanariv::dsp::fft::FftPlan::createR2C(pcm.size());
+        if (!created) {
+            out.code = std::to_underlying(created.error().code);
+            out.message = rust::String::lossy(created.error().message);
+            return out;
+        }
+        plan = std::move(*created);
+    }
+    auto computed = kanariv::dsp::fft::computeSpectrumBands(pcm, sample_rate, band_count, *plan);
+    if (!computed) {
+        out.code = std::to_underlying(computed.error().code);
+        out.message = rust::String::lossy(computed.error().message);
+        return out;
+    }
+    out.active = true;
+    out.bands.reserve(computed->size());
+    for (const std::uint8_t b : *computed)
+        out.bands.push_back(b);
     return out;
 }
 

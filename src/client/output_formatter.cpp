@@ -561,6 +561,10 @@ void OutputFormatter::print(const kanariv::ipc::Result& r, std::ostream& os) con
                                      er.ok ? "" : er.error);
                 }
             },
+            [&os](const kanariv::ipc::Spectrum& sp) {
+                kanariv::println(os, "Spectrum: active={} bands={}", sp.active ? "true" : "false",
+                                 sp.bands.size());
+            },
             [&os](const std::monostate&) { kanariv::println(os, "OK"); }},
         r);
 }

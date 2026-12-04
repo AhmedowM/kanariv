@@ -38,6 +38,7 @@ namespace kanariv::core {
 // and a value return type may stay incomplete across a declaration.
 struct Outcome;
 struct HostStatus;
+struct SpectrumSnapshot;
 struct RowMeasure;
 struct Reregistered;
 struct SuspendPoint;
@@ -82,6 +83,9 @@ class CoreHost {
 
     /** @brief Snapshot of the core, in the shape the daemon polls. */
     [[nodiscard]] HostStatus status() const;
+
+    /** @brief Real-time FFT spectrum snapshot from the active audio tap. */
+    [[nodiscard]] SpectrumSnapshot spectrum_bands(std::uint16_t bands) const;
 
     [[nodiscard]] Outcome play(std::int64_t queue_id);
 

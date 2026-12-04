@@ -437,4 +437,14 @@ pub enum Command {
         /// Rating value.
         rating: i32,
     },
+    /// Request real-time frequency spectrum bands for the active playback stream.
+    SpectrumReq {
+        /// Number of output bands (`1..=128`, default 32).
+        #[serde(default = "default_spectrum_bands")]
+        bands: u16,
+    },
+}
+
+const fn default_spectrum_bands() -> u16 {
+    32
 }

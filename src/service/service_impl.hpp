@@ -169,6 +169,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Seek& s);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SeekBy& s);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Shutdown&);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SpectrumReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusReq&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusWait&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Stop&);

@@ -4,6 +4,7 @@ module;
 export module kanariv.dsp;
 
 export namespace kanariv::dsp::fft {
+using ::kanariv::dsp::fft::computeSpectrumBands;
 using ::kanariv::dsp::fft::FftPlan;
 using ::kanariv::dsp::fft::fftReal;
 using ::kanariv::dsp::fft::ifftReal;

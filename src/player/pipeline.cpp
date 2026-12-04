@@ -477,6 +477,15 @@ std::size_t Pipeline::bufferedFrames() const noexcept {
     return ring_ ? ring_->availableRead() : 0;
 }
 
+bool Pipeline::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {
+    if (state_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing)
+        return false;
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!output_)
+        return false;
+    return output_->copyRecentPcm(out, sampleRateOut);
+}
+
 void Pipeline::failLocked(std::string_view reason) {
     // Generation and state move together (see seek()); a parked or in-flight
     // producer can no longer write once the graph is in Error.

@@ -29,6 +29,7 @@ using ::kanariv::ipc::Result;
 using ::kanariv::ipc::ScanReport;
 using ::kanariv::ipc::SearchResults;
 using ::kanariv::ipc::SingleTrack;
+using ::kanariv::ipc::Spectrum;
 using ::kanariv::ipc::Status;
 using ::kanariv::ipc::TrackInfo;
 using ::kanariv::ipc::Tracks;

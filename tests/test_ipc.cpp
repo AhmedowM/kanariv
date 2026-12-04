@@ -1016,3 +1016,29 @@ TEST_CASE("daemon library list rating filter and maintenance", "[ipc][cli]") {
     std::filesystem::remove(dbPath.string() + "-shm", ec);
     std::filesystem::remove(cfg.base.configPath, ec);
 }
+
+TEST_CASE("SpectrumReq and Spectrum JSON round-trip", "[ipc]") {
+    const Command cmd = SpectrumReq{.bands = 48};
+    const auto cmdJson = toJson(cmd);
+    REQUIRE(cmdJson.contains("type"));
+    CHECK(cmdJson["type"].getOrThrow<std::string>() == "SpectrumReq");
+    CHECK(cmdJson["bands"].getOrThrow<int>() == 48);
+
+    const auto parsedCmd = commandFromJson(cmdJson);
+    REQUIRE(parsedCmd.has_value());
+    const auto* req = std::get_if<SpectrumReq>(&*parsedCmd);
+    REQUIRE(req != nullptr);
+    CHECK(req->bands == 48);
+
+    const Result res = Spectrum{.active = true, .bands = {0, 128, 255}};
+    const auto resJson = toJson(res);
+    CHECK(resJson["type"].getOrThrow<std::string>() == "Spectrum");
+    CHECK(resJson["active"].getOrThrow<bool>() == true);
+
+    const auto parsedRes = resultFromJson(resJson);
+    REQUIRE(parsedRes.has_value());
+    const auto* sp = std::get_if<Spectrum>(&*parsedRes);
+    REQUIRE(sp != nullptr);
+    CHECK(sp->active);
+    CHECK(sp->bands == std::vector<std::uint8_t>{0, 128, 255});
+}

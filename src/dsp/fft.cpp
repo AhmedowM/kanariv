@@ -1,9 +1,11 @@
 #include <kiss_fft.h>
 #include <kiss_fftr.h>
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/fwd.hpp>
@@ -264,6 +266,59 @@ kanariv::utils::Expected<std::vector<float>> ifftReal(std::span<const std::compl
     for (std::size_t i = 0; i < n; ++i)
         real[i] = out[i].real();
     return real;
+}
+
+kanariv::utils::Expected<std::vector<std::uint8_t>> computeSpectrumBands(std::span<const float> pcm,
+                                                                         std::uint32_t sampleRate,
+                                                                         std::size_t bandCount,
+                                                                         FftPlan& plan) {
+    const std::size_t n = plan.length();
+    if (n == 0 || pcm.size() != n)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "pcm size must match FFT plan length")};
+
+    const std::size_t bands = std::clamp<std::size_t>(bandCount, 1, 128);
+    const float sr = static_cast<float>(sampleRate == 0 ? 48000 : sampleRate);
+
+    std::vector<float> windowed(pcm.begin(), pcm.end());
+    auto win = window::hann(n);
+    if (auto r = window::applyInPlace(windowed, win); !r)
+        return std::unexpected{r.error()};
+
+    std::vector<std::complex<float>> bins(plan.outputBins());
+    if (auto r = plan.executeR2C(windowed, bins); !r)
+        return std::unexpected{r.error()};
+
+    const float fMin = 30.0f;
+    const float fMax = std::max(fMin * 2.0f, std::min(16000.0f, 0.45f * sr));
+    const float ratio = fMax / fMin;
+    const float binHz = sr / static_cast<float>(n);
+    const std::size_t maxBin = bins.size() > 1 ? bins.size() - 1 : 0;
+    const float normScale = 2.0f / static_cast<float>(n);
+
+    std::vector<std::uint8_t> out(bands, 0);
+    for (std::size_t b = 0; b < bands; ++b) {
+        const float t0 = static_cast<float>(b) / static_cast<float>(bands);
+        const float t1 = static_cast<float>(b + 1) / static_cast<float>(bands);
+        const float loHz = fMin * std::pow(ratio, t0);
+        const float hiHz = fMin * std::pow(ratio, t1);
+
+        std::size_t loBin = static_cast<std::size_t>(std::floor(loHz / binHz));
+        std::size_t hiBin = static_cast<std::size_t>(std::ceil(hiHz / binHz));
+        loBin = std::clamp<std::size_t>(loBin, 1, maxBin);
+        hiBin = std::clamp<std::size_t>(std::max(hiBin, loBin), loBin, maxBin);
+
+        float peak = 0.0f;
+        for (std::size_t k = loBin; k <= hiBin; ++k) {
+            const float mag = std::abs(bins[k]) * normScale;
+            if (mag > peak)
+                peak = mag;
+        }
+        const float db = 20.0f * std::log10(std::max(peak, 1e-6f));
+        const float level = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
+        out[b] = static_cast<std::uint8_t>(std::lround(level * 255.0f));
+    }
+    return out;
 }
 
 } // namespace kanariv::dsp::fft

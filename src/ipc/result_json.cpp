@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -361,6 +362,17 @@ Json toJson(const Result& r) {
             } else if constexpr (std::is_same_v<T, Empty>) {
                 Json j;
                 j["type"] = "Empty";
+                return j;
+            } else if constexpr (std::is_same_v<T, Spectrum>) {
+                Json j;
+                j["type"] = "Spectrum";
+                j["active"] = v.active;
+                j["bands"] = Json::array();
+                for (const std::uint8_t b : v.bands) {
+                    Json jb;
+                    jb = static_cast<int>(b);
+                    j["bands"].push_back(jb);
+                }
                 return j;
             } else {
                 Json j;
@@ -965,6 +977,25 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         }
         if (t == "Empty") {
             return Result{Empty{}};
+        }
+        if (t == "Spectrum") {
+            Spectrum sp{};
+            if (j.contains("active") && j["active"].isBoolean())
+                sp.active = j["active"].getOrThrow<bool>();
+            if (j.contains("bands") && j["bands"].isArray()) {
+                const Json bands = j["bands"];
+                sp.bands.reserve(bands.size());
+                for (std::size_t bi = 0, bn = bands.size(); bi < bn; ++bi) {
+                    auto jbExp = bands.at(bi);
+                    if (!jbExp)
+                        return std::unexpected{jbExp.error()};
+                    if (jbExp->isNumber()) {
+                        const int val = jbExp->getOrThrow<int>();
+                        sp.bands.push_back(static_cast<std::uint8_t>(std::clamp(val, 0, 255)));
+                    }
+                }
+            }
+            return Result{std::move(sp)};
         }
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "unknown Result type: " + t)};

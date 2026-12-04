@@ -517,6 +517,10 @@ fn device_and_preview_commands_match_cpp_schema() {
         },
         json!({"type": "DeviceTest", "id": null, "tone": false}),
     );
+    check(
+        Command::SpectrumReq { bands: 48 },
+        json!({"type": "SpectrumReq", "bands": 48}),
+    );
 }
 
 #[test]

@@ -219,6 +219,12 @@ impl Core {
         self.synced(|host| host.shuffle_perm(queue_id))
     }
 
+    /// Real-time FFT spectrum bands from the active audio tap, or `None` when
+    /// running without a core.
+    pub(crate) fn spectrum_bands(&self, bands: u16) -> Option<Result<(bool, Vec<u8>), String>> {
+        self.synced(|host| host.spectrum_bands(bands).map_err(|e| e.to_string()))
+    }
+
     /// The unmute restore level, so the record the engine persists carries the daemon's.
     pub(crate) fn set_pre_mute_volume(&self, gain: f32) -> Option<Call> {
         self.transport(move |host| host.set_pre_mute_volume(gain))
@@ -551,6 +557,10 @@ impl Core {
     pub(crate) fn note_queue_moved(&self, _queue_id: i64, _from: usize, _to: usize) {}
 
     pub(crate) fn shuffle_perm(&self, _queue_id: i64) -> Option<Vec<i64>> {
+        None
+    }
+
+    pub(crate) fn spectrum_bands(&self, _bands: u16) -> Option<Result<(bool, Vec<u8>), String>> {
         None
     }
 

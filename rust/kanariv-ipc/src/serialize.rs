@@ -234,6 +234,13 @@ pub fn result(reply: &Reply) -> Option<Value> {
             Some(Value::Object(body))
         }
         Reply::Devices(devices) => Some(list("Devices", "devices", devices, device_json)),
+        Reply::Spectrum { active, bands } => {
+            let mut body = object();
+            body.insert("type".to_string(), json!("Spectrum"));
+            body.insert("active".to_string(), json!(active));
+            body.insert("bands".to_string(), json!(bands));
+            Some(Value::Object(body))
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }
