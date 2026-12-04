@@ -44,7 +44,8 @@ using Result =
                  PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
-                 TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices>;
+                 TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
+                 Spectrum>;
 
 /**
  * @brief Expected type for replies that can fail.

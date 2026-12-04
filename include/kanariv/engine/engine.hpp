@@ -60,6 +60,7 @@
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -311,6 +312,11 @@ class KANARIV_API Engine final {
      * clock, clamped to the duration).
      * Takes `decodeMtx_` briefly; queue-lock state is never read without it. */
     double position() const noexcept;
+    /** @brief Copies recent mono PCM samples from the active audio tap. @ingroup kanariv_engine
+     * @param out Destination buffer (up to 2048 samples).
+     * @param sampleRateOut Output sample rate in Hz when active.
+     * @return True when playback is active and samples were copied; false otherwise. */
+    bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
     /** @brief Returns current track id (or persisted one if no current). @ingroup kanariv_engine
      * @return TrackRow id if hasCurrent_, else state_.currentTrackId (persisted).
      * Lock-free: reads the atomic published by the queue-lock writer. */

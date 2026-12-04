@@ -1,8 +1,11 @@
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <engine/engine_access.hpp>
 #include <expected>
+#include <kanariv/dsp/fft.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
@@ -272,6 +275,36 @@ Service::Impl::handle(const kanariv::ipc::VolumeSet& v) {
         noteStateChanged();
     kanariv::ipc::VolumeInfo vi{engine_->volume(), engine_->volume() == 0.0f};
     return Result{vi};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
+    Spectrum sp{};
+    const std::size_t bandCount = std::clamp<std::size_t>(req.bands == 0 ? 32 : req.bands, 1, 128);
+    if (!engine_) {
+        sp.bands.assign(bandCount, 0);
+        return Result{std::move(sp)};
+    }
+    std::array<float, 2048> pcm{};
+    std::uint32_t sampleRate = 48000;
+    if (!engine_->copyRecentPcm(pcm, sampleRate)) {
+        sp.active = false;
+        sp.bands.assign(bandCount, 0);
+        return Result{std::move(sp)};
+    }
+    thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;
+    if (!plan) {
+        auto created = kanariv::dsp::fft::FftPlan::createR2C(pcm.size());
+        if (!created)
+            return std::unexpected{created.error()};
+        plan = std::move(*created);
+    }
+    auto bands = kanariv::dsp::fft::computeSpectrumBands(pcm, sampleRate, bandCount, *plan);
+    if (!bands)
+        return std::unexpected{bands.error()};
+    sp.active = true;
+    sp.bands = std::move(*bands);
+    return Result{std::move(sp)};
 }
 
 } // namespace kanariv::service

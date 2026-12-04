@@ -1,6 +1,8 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <expected>
@@ -243,6 +245,30 @@ struct AudioOutput::Impl {
     /// Serializes init/start/stop/shutdown transitions. The real-time data
     /// callback never takes this mutex.
     std::mutex stateMutex;
+
+    /// Lock-free mono PCM tap for spectrum visualization (written on audio thread).
+    static constexpr std::size_t kTapCapacity = 2048;
+    std::array<float, kTapCapacity> tapRing{};
+    std::atomic<std::uint64_t> tapSeq{0};
+    std::atomic<std::uint64_t> tapWritePos{0};
+
+    void pushTap(const float* interleaved, ma_uint32 frameCount, ma_uint32 channels) noexcept {
+        if (!interleaved || frameCount == 0 || channels == 0)
+            return;
+        tapSeq.fetch_add(1, std::memory_order_release);
+        std::uint64_t pos = tapWritePos.load(std::memory_order_relaxed);
+        const float invCh = 1.0f / static_cast<float>(channels);
+        for (ma_uint32 f = 0; f < frameCount; ++f) {
+            float sum = 0.0f;
+            const std::size_t base = static_cast<std::size_t>(f) * channels;
+            for (ma_uint32 c = 0; c < channels; ++c)
+                sum += interleaved[base + c];
+            tapRing[pos & (kTapCapacity - 1)] = sum * invCh;
+            ++pos;
+        }
+        tapWritePos.store(pos, std::memory_order_relaxed);
+        tapSeq.fetch_add(1, std::memory_order_release);
+    }
 
     /// Audio-thread entry point (backend trampoline).
     static void dataCallback(ma_device* pDevice, void* pOutput, const void* pInput,
@@ -503,6 +529,35 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     // lock-free, no allocation
     detail::fillFromRing(std::span<float>(output, totalSamples), self->cfg.ring, channels,
                          vol * gain);
+    self->pushTap(output, frameCount, channels);
+}
+
+bool AudioOutput::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {
+    if (out.empty() || !impl_->running.load(std::memory_order_acquire))
+        return false;
+    const std::size_t count = (std::min)(out.size(), Impl::kTapCapacity);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const std::uint64_t s1 = impl_->tapSeq.load(std::memory_order_acquire);
+        if ((s1 & 1u) != 0)
+            continue;
+        const std::uint64_t end = impl_->tapWritePos.load(std::memory_order_relaxed);
+        if (end == 0)
+            return false;
+        const std::uint64_t avail = (std::min)(end, static_cast<std::uint64_t>(count));
+        const std::uint64_t start = end - avail;
+        const std::size_t pad = count - static_cast<std::size_t>(avail);
+        for (std::size_t i = 0; i < pad; ++i)
+            out[i] = 0.0f;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(avail); ++i)
+            out[pad + i] = impl_->tapRing[(start + i) & (Impl::kTapCapacity - 1)];
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint64_t s2 = impl_->tapSeq.load(std::memory_order_acquire);
+        if (s1 == s2) {
+            sampleRateOut = impl_->cfg.sampleRate;
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace kanariv::player

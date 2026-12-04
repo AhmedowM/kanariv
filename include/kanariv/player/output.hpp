@@ -35,6 +35,7 @@
 #include <kanariv/types/record.hpp>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -320,6 +321,17 @@ class KANARIV_API AudioOutput {
      * - Format: ma_format_f32 (float32)
      */
     ExpectedVoid init(const Config& cfg);
+
+    /**
+     * @brief Copy the most recent mono-mixed PCM samples from the audio tap.
+     * @param out Destination buffer (at most 2048 samples are filled).
+     * @param sampleRateOut Receives the output sample rate in hertz when active.
+     * @return True when playback is active and samples were copied; false otherwise.
+     *
+     * @par Thread safety
+     * Lock-free and safe to call from any thread concurrently with the audio callback.
+     */
+    bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
 
   private:
     /// Opaque audio backend (miniaudio device) and mutable state, defined in output.cpp.

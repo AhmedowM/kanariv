@@ -314,6 +314,13 @@ pub enum Reply {
     },
     /// Available audio output devices.
     Devices(Vec<DeviceInfo>),
+    /// Real-time frequency spectrum snapshot.
+    Spectrum {
+        /// Whether playback is actively producing audio.
+        active: bool,
+        /// Normalized `0..=255` band levels.
+        bands: Vec<u8>,
+    },
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -456,6 +463,10 @@ impl Reply {
                 results: array(j, "results")?,
             }),
             "Devices" => Ok(Self::Devices(array(j, "devices")?)),
+            "Spectrum" => Ok(Self::Spectrum {
+                active: bool_field(j, "active").unwrap_or(false),
+                bands: array(j, "bands")?,
+            }),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),
         }

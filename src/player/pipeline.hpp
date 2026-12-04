@@ -304,12 +304,12 @@ class KANARIV_API Pipeline {
     /// an owner can keep one position source for device and simulated playback.
     [[nodiscard]] std::chrono::duration<double> position() const noexcept;
 
-    /**
-     * @brief Frames currently buffered in the ring (0 when clock-only).
-     * @details The owner-side drain check: a tail that has not been consumed
-     * yet means the audible end of the track has not been reached.
-     */
+    /// @brief Frames currently buffered in the ring (0 when clock-only).
     [[nodiscard]] std::size_t bufferedFrames() const noexcept;
+
+    /// @brief Copies recent mono PCM samples from the active output tap.
+    [[nodiscard]] bool copyRecentPcm(std::span<float> out,
+                                     std::uint32_t& sampleRateOut) const noexcept;
 
     /**
      * @brief Synchronously decodes up to @p maxChunks into the ring buffer.

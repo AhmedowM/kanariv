@@ -30,6 +30,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
 #include <memory>
@@ -174,5 +175,18 @@ fftReal(std::span<const float> samples);
  */
 KANARIV_API kanariv::utils::Expected<std::vector<float>>
 ifftReal(std::span<const std::complex<float>> bins);
+
+/**
+ * @brief Compute log-spaced magnitude spectrum bands normalized to `[0, 255]`.
+ * @ingroup kanariv_dsp_fft
+ * @param pcm Mono PCM input samples (length must equal `plan.length()`).
+ * @param sampleRate Output sample rate in Hz (falls back to 48000 if 0).
+ * @param bandCount Number of output bands (clamped to `[1, 128]`).
+ * @param plan Reusable real-to-complex FFT plan of length `pcm.size()`.
+ * @return Vector of `bandCount` normalized band levels (`0`..`255`), or `Error`.
+ */
+KANARIV_API kanariv::utils::Expected<std::vector<std::uint8_t>>
+computeSpectrumBands(std::span<const float> pcm, std::uint32_t sampleRate, std::size_t bandCount,
+                     FftPlan& plan);
 
 } // namespace kanariv::dsp::fft

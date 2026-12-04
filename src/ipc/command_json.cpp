@@ -144,6 +144,7 @@ constexpr std::array commandSchemas{
     commandSchema<LibraryMaintenance>("LibraryMaintenance", TransportPolicy::Batch),
     commandSchema<StatusWait>("StatusWait"),
     commandSchema<TagBatchEdit>("TagBatchEdit", TransportPolicy::Batch),
+    commandSchema<SpectrumReq>("SpectrumReq"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -446,6 +447,8 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, TrackRate>) {
                 j["track_id"] = v.track_id;
                 j["rating"] = v.rating;
+            } else if constexpr (std::is_same_v<T, SpectrumReq>) {
+                j["bands"] = v.bands;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -907,6 +910,15 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredNumber(j, "rating", v.rating); !r)
                 return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, SpectrumReq>) {
+            SpectrumReq v{};
+            if (j.contains("bands") && !j["bands"].isNull()) {
+                std::uint16_t b = 32;
+                if (auto r = detail::requiredNumber(j, "bands", b); !r)
+                    return std::unexpected{std::move(r.error())};
+                v.bands = b;
+            }
             return v;
         } else {
             static_assert(alwaysFalse<T>, "Command alternative has no JSON parser");

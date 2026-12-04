@@ -326,6 +326,20 @@ impl CoreHost {
         })
     }
 
+    /// Computes real-time FFT spectrum bands from the active audio tap.
+    ///
+    /// # Errors
+    /// [`BridgeError`] if called from the realtime audio thread or if FFT setup fails.
+    pub fn spectrum_bands(&self, bands: u16) -> Result<(bool, Vec<u8>), BridgeError> {
+        let host = self
+            .inner
+            .as_ref()
+            .expect("create_host always returns a host");
+        let raw = host.spectrum_bands(bands);
+        check(raw.code, &raw.message)?;
+        Ok((raw.active, raw.bands))
+    }
+
     /// Starts the queue, resuming a persisted position when the core is
     /// configured to.
     ///

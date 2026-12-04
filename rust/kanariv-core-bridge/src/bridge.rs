@@ -61,6 +61,18 @@ pub(crate) mod ffi {
         audio_thread_id: u64,
     }
 
+    /// Real-time FFT spectrum snapshot from the core audio tap.
+    struct SpectrumSnapshot {
+        /// Wire `kanariv::types::StatusCode` number; 0 means the core answered.
+        code: i32,
+        /// Diagnostic text, empty on success.
+        message: String,
+        /// Whether playback is actively producing audio.
+        active: bool,
+        /// Normalized `0..=255` band levels.
+        bands: Vec<u8>,
+    }
+
     /// A row's measured half, which is what the audio side is asked to re-read after the
     /// daemon rewrote the file with `kanariv-tag`. No tag text crosses: writing tags is Rust.
     struct RowMeasure {
@@ -291,6 +303,9 @@ pub(crate) mod ffi {
 
         /// Polls the core. Never blocks on a realtime lock.
         fn status(self: &CoreHost) -> HostStatus;
+
+        /// Computes real-time spectrum bands from the active audio tap.
+        fn spectrum_bands(self: &CoreHost, bands: u16) -> SpectrumSnapshot;
 
         /// Starts the active queue from its cursor.
         fn play(self: Pin<&mut CoreHost>, queue_id: i64) -> Outcome;

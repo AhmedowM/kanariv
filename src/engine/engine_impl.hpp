@@ -266,6 +266,7 @@ struct Engine::Impl {
     kanariv::types::PlaybackState state() const noexcept;
     double duration() const noexcept;
     double position() const noexcept;
+    bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
     int64_t currentTrackId() const noexcept;
     /**
      * @brief Position estimate from the transport state.

@@ -6,6 +6,7 @@
  * @ingroup kanariv_ipc
  */
 
+#include <cstdint>
 #include <string>
 
 namespace kanariv::ipc {
@@ -51,6 +52,19 @@ struct Preview final {
      * @brief Path to audio file.
      */
     std::string file{};
+};
+
+/**
+ * @struct SpectrumReq
+ * @brief Request real-time frequency spectrum bands for the active playback stream.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "SpectrumReq", "bands": 32}
+ *
+ * @return Spectrum result containing `active` flag and normalized `0..255` band levels.
+ */
+struct SpectrumReq final {
+    std::uint16_t bands{32};
 };
 
 } // namespace kanariv::ipc

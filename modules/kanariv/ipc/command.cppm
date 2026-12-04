@@ -60,6 +60,7 @@ using ::kanariv::ipc::Resume;
 using ::kanariv::ipc::Seek;
 using ::kanariv::ipc::SeekBy;
 using ::kanariv::ipc::Shutdown;
+using ::kanariv::ipc::SpectrumReq;
 using ::kanariv::ipc::StatusReq;
 using ::kanariv::ipc::Stop;
 using ::kanariv::ipc::TagEdit;

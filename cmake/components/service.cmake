@@ -38,7 +38,7 @@ elseif(UNIX)
   list(APPEND KANARIV_SERVICE_SOURCES src/service/media_session_linux.cpp)
 endif()
 
-set(_kanariv_service_private_deps kanariv::engine kanariv::db kanariv::media kanariv::player)
+set(_kanariv_service_private_deps kanariv::engine kanariv::db kanariv::media kanariv::player kanariv::dsp)
 set(_kanariv_service_includes vendor)
 if(KANARIV_ENABLE_TAG_WRITER)
   list(APPEND _kanariv_service_private_deps tag)

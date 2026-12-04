@@ -483,6 +483,11 @@ double Engine::Impl::position() const noexcept {
     return currentPositionLocked();
 }
 
+bool Engine::Impl::copyRecentPcm(std::span<float> out,
+                                 std::uint32_t& sampleRateOut) const noexcept {
+    return pipeline_ && pipeline_->copyRecentPcm(out, sampleRateOut);
+}
+
 int64_t Engine::Impl::currentTrackId() const noexcept {
     // state_.currentTrackId is the published id: doPlayTrack() and the
     // crossfade publication write it whenever currentTrack_ changes, so the
