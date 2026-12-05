@@ -366,26 +366,37 @@ fn execute_effect(
             }
         }
         Effect::SendPlayTrackId(track_id) => {
+            if send_command(
+                socket_path,
+                &Command::QueueJump { track_id },
+                DEFAULT_TIMEOUT,
+            )
+            .is_ok()
+            {
+                execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx);
+                return;
+            }
             let cmd = Command::QueueAdd {
                 query: track_id.to_string(),
-                search: true,
+                search: false,
             };
             if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
                 return;
             }
-            if let Err(err) = send_command(
+            match send_command(
                 socket_path,
                 &Command::QueueJump { track_id },
                 DEFAULT_TIMEOUT,
             ) {
-                report_err(err);
+                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+                Err(err) => report_err(err),
             }
         }
         Effect::SendEnqueueTrackId(track_id) => {
             let cmd = Command::QueueAdd {
                 query: track_id.to_string(),
-                search: true,
+                search: false,
             };
             match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
