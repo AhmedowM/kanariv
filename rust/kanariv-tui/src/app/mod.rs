@@ -993,16 +993,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.spectrum_bands.resize(bands.len(), 0.0);
                 state.spectrum_peaks.resize(bands.len(), 0.0);
             }
-            let attack = if state.tui_config.reduced_motion {
-                1.0
-            } else {
-                0.65
-            };
-            let decay = if state.tui_config.reduced_motion {
-                0.0
-            } else {
-                0.82
-            };
+            let direct = state.tui_config.reduced_motion || backend == "cava";
+            let attack = if direct { 1.0 } else { 0.65 };
+            let decay = if direct { 0.0 } else { 0.82 };
             for (idx, &raw) in bands.iter().enumerate() {
                 let target = f32::from(raw) / 255.0;
                 let cur = state.spectrum_bands[idx];

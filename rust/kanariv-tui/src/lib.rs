@@ -209,10 +209,12 @@ fn run_loop(
             last_clock_draw = now;
         }
 
-        let poll_ms = if resize_quiet_until.is_some()
-            || (state.tui_config.visualizer_enabled && state.status.state == PlaybackState::Playing)
-        {
+        let poll_ms = if resize_quiet_until.is_some() {
             33
+        } else if state.tui_config.visualizer_enabled
+            && state.status.state == PlaybackState::Playing
+        {
+            (1000 / u64::from(state.tui_config.visualizer_fps.clamp(5, 60))).min(33)
         } else {
             100
         };

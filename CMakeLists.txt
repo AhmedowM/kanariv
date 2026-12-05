@@ -533,7 +533,7 @@ unset(_taglib_hdrs)
 FetchContent_Declare(
   cava
   GIT_REPOSITORY https://github.com/karlstav/cava.git
-  GIT_TAG        1800ced16ea38ce630cd6de938295c8f85ccf722
+  GIT_TAG        505cbf6dc19be0e0aaf082b5b35f1031102c5e97
   SOURCE_SUBDIR  _kanariv_no_cmake
 )
 FetchContent_MakeAvailable(cava)
