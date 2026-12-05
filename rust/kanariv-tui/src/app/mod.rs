@@ -88,6 +88,7 @@ pub enum Modal {
     Help,
     ConfirmQuitDaemon,
     ErrorLog,
+    SwitchQueue,
 }
 
 /// Cover art payload ready for decoding/rendering.
@@ -122,6 +123,7 @@ pub struct AppState {
     pub queue_selected: usize,
     pub queue_selected_id: Option<i64>,
     pub queues: Vec<QueueEntry>,
+    pub queue_modal_selected: usize,
 
     // Cover art
     pub cover_track_id: i64,
@@ -191,6 +193,7 @@ impl AppState {
             queue_selected: 0,
             queue_selected_id: None,
             queues: Vec::new(),
+            queue_modal_selected: 0,
             cover_track_id: 0,
             cover_req_id: 0,
             spectrum_bands: vec![0.0; 32],
@@ -287,6 +290,7 @@ pub enum Action {
     // Modals
     ToggleHelp,
     ToggleErrorLog,
+    OpenQueueSwitcher,
     CloseModal,
     RequestQuit,
     RequestQuitWithDaemon,
@@ -318,6 +322,7 @@ pub enum Action {
         tracks: Vec<Track>,
         cursor: Option<usize>,
     },
+    QueuesLoaded(Vec<QueueEntry>),
     LibraryLoaded {
         req_id: u64,
         tracks: Vec<Track>,
@@ -357,7 +362,8 @@ pub enum Effect {
     SendToggleMute,
     SendToggleShuffle,
     SendSetRepeat(RepeatMode),
-    SendPlayQueueIndex(usize),
+    SendJumpQueueTrack(i64),
+    SendSwitchQueue(i64),
     SendRemoveQueueTrack(i64),
     SendClearQueue,
     SendPlayTrackId(i64),
@@ -365,6 +371,7 @@ pub enum Effect {
     SendLoadPlaylist(i64),
     SendShutdownDaemon,
     FetchQueue,
+    FetchQueues,
     FetchLibrary { req_id: u64, query: String },
     FetchPlaylists,
     FetchPlaylistTracks { req_id: u64, playlist_id: i64 },
@@ -431,16 +438,30 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 FocusPane::Secondary => FocusPane::Primary,
             };
         }
-        Action::MoveUp => move_selection(state, -1, &mut effects),
-        Action::MoveDown => move_selection(state, 1, &mut effects),
+        Action::MoveUp => {
+            if state.modal == Modal::SwitchQueue {
+                state.queue_modal_selected =
+                    step_index(state.queue_modal_selected, state.queues.len(), -1);
+            } else {
+                move_selection(state, -1, &mut effects);
+            }
+        }
+        Action::MoveDown => {
+            if state.modal == Modal::SwitchQueue {
+                state.queue_modal_selected =
+                    step_index(state.queue_modal_selected, state.queues.len(), 1);
+            } else {
+                move_selection(state, 1, &mut effects);
+            }
+        }
         Action::PageUp => move_selection(state, -10, &mut effects),
         Action::PageDown => move_selection(state, 10, &mut effects),
         Action::MoveTop => jump_selection(state, true, &mut effects),
         Action::MoveBottom => jump_selection(state, false, &mut effects),
         Action::ActivateSelected => match state.tab {
             Tab::NowPlaying => {
-                if !state.queue.is_empty() && state.queue_selected < state.queue.len() {
-                    effects.push(Effect::SendPlayQueueIndex(state.queue_selected));
+                if let Some(track) = state.queue.get(state.queue_selected) {
+                    effects.push(Effect::SendJumpQueueTrack(track.id));
                 }
             }
             Tab::Library => {
@@ -528,6 +549,12 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::ToggleHelp => toggle_modal(state, Modal::Help),
         Action::ToggleErrorLog => toggle_modal(state, Modal::ErrorLog),
+        Action::OpenQueueSwitcher => {
+            toggle_modal(state, Modal::SwitchQueue);
+            if state.modal == Modal::SwitchQueue {
+                effects.push(Effect::FetchQueues);
+            }
+        }
         Action::CloseModal => {
             if state.modal != Modal::None {
                 state.modal = Modal::None;
@@ -542,17 +569,25 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.prior_focus = state.focus;
             state.modal = Modal::ConfirmQuitDaemon;
         }
-        Action::ConfirmModal => {
-            if state.modal == Modal::ConfirmQuitDaemon {
+        Action::ConfirmModal => match state.modal {
+            Modal::ConfirmQuitDaemon => {
                 state.modal = Modal::None;
                 state.stop_daemon_on_quit = true;
                 state.should_quit = true;
                 effects.push(Effect::SendShutdownDaemon);
-            } else {
+            }
+            Modal::SwitchQueue => {
+                if let Some(q) = state.queues.get(state.queue_modal_selected) {
+                    effects.push(Effect::SendSwitchQueue(q.id));
+                }
                 state.modal = Modal::None;
                 state.focus = state.prior_focus;
             }
-        }
+            _ => {
+                state.modal = Modal::None;
+                state.focus = state.prior_focus;
+            }
+        },
         Action::TogglePlayPause => effects.push(Effect::SendTogglePlayPause),
         Action::NextTrack => effects.push(Effect::SendNext),
         Action::PrevTrack => effects.push(Effect::SendPrev),
@@ -640,6 +675,11 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.queue_selected_id = tracks.get(state.queue_selected).map(|t| t.id);
             state.queue = tracks;
             state.queue_cursor = cursor;
+        }
+        Action::QueuesLoaded(queues) => {
+            let active_idx = queues.iter().position(|q| q.active).unwrap_or(0);
+            state.queue_modal_selected = active_idx;
+            state.queues = queues;
         }
         Action::LibraryLoaded { req_id, tracks } => {
             if req_id != state.search_req_id {

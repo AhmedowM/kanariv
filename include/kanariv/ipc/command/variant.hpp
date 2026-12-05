@@ -54,7 +54,7 @@ using Command =
                  ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList, HistoryClear,
                  BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
                  LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info,
-                 TrackRate, LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq>;
+                 TrackRate, LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump>;
 
 // helper concepts
 namespace detail {

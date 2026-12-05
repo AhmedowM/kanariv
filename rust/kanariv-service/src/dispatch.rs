@@ -692,6 +692,9 @@ impl Daemon {
             Command::Stop => self.transported("", self.core.stop()),
             Command::Next => self.transported("", self.core.next()),
             Command::Prev => self.transported("", self.core.prev()),
+            Command::QueueJump { track_id } => {
+                self.transported("started", self.core.play_track(*track_id))
+            }
             Command::Seek { seconds } => self.seek(*seconds),
             Command::SeekBy { delta } => self.seek_by(*delta),
             Command::DeviceList | Command::DeviceSet { .. } | Command::DeviceTest { .. } => {

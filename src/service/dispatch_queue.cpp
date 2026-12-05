@@ -389,6 +389,15 @@ Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::QueueJump& qj) {
+    auto pr = engine_->playTrack(qj.track_id);
+    if (!pr)
+        return std::unexpected{pr.error()};
+    requestMediaSessionRefresh();
+    return statusAfterChange("started");
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
     int64_t qid = engine_->activeQueueId();
     auto q = storage_.queues->getQueue(qid);
