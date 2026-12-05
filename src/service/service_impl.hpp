@@ -236,6 +236,7 @@ struct Service::Impl {
 
     std::mutex cavaMtx_;
     std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
+    std::uint64_t cavaCursor_{0};
 };
 
 } // namespace kanariv::service

@@ -286,22 +286,30 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
     }
-    std::array<float, 2048> pcm{};
-    std::uint32_t sampleRate = 48000;
-    if (!engine_->copyRecentPcm(pcm, sampleRate)) {
-        sp.active = false;
-        sp.bands.assign(bandCount, 0);
-        return Result{std::move(sp)};
-    }
     const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
     if (useCava) {
+        std::array<float, 4096> pcm{};
+        std::uint32_t sampleRate = 48000;
+        std::size_t newSamples = 0;
         std::scoped_lock lock(cavaMtx_);
+        if (!engine_->copyPcmSince(pcm, sampleRate, cavaCursor_, newSamples)) {
+            sp.active = false;
+            sp.bands.assign(bandCount, 0);
+            return Result{std::move(sp)};
+        }
         if (!cava_ || cava_->bands() != bandCount || cava_->sampleRate() != sampleRate) {
             cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
                 static_cast<std::uint16_t>(bandCount), sampleRate);
         }
         sp.active = true;
-        sp.bands = cava_->execute(pcm);
+        sp.bands = cava_->execute(std::span<const float>(pcm.data(), newSamples));
+        return Result{std::move(sp)};
+    }
+    std::array<float, 2048> pcm{};
+    std::uint32_t sampleRate = 48000;
+    if (!engine_->copyRecentPcm(pcm, sampleRate)) {
+        sp.active = false;
+        sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
     }
     thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;

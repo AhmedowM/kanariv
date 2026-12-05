@@ -486,6 +486,17 @@ bool Pipeline::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut)
     return output_->copyRecentPcm(out, sampleRateOut);
 }
 
+bool Pipeline::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                            std::uint64_t& cursor, std::size_t& countOut) const noexcept {
+    countOut = 0;
+    if (state_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing)
+        return false;
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!output_)
+        return false;
+    return output_->copyPcmSince(out, sampleRateOut, cursor, countOut);
+}
+
 void Pipeline::failLocked(std::string_view reason) {
     // Generation and state move together (see seek()); a parked or in-flight
     // producer can no longer write once the graph is in Error.
