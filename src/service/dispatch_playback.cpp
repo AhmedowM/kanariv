@@ -295,13 +295,13 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     }
     const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
     if (useCava) {
-        thread_local std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava;
-        if (!cava || cava->bands() != bandCount || cava->sampleRate() != sampleRate) {
-            cava = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
+        std::scoped_lock lock(cavaMtx_);
+        if (!cava_ || cava_->bands() != bandCount || cava_->sampleRate() != sampleRate) {
+            cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
                 static_cast<std::uint16_t>(bandCount), sampleRate);
         }
         sp.active = true;
-        sp.bands = cava->execute(pcm);
+        sp.bands = cava_->execute(pcm);
         return Result{std::move(sp)};
     }
     thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;
