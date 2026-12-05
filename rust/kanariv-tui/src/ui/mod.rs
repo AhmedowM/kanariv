@@ -76,9 +76,20 @@ fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
     let mut spans = logo::header_spans(theme);
     spans.push(Span::styled("│ ", theme.muted()));
 
+    let compact_tabs = area.width < 88;
     for (idx, tab) in Tab::ALL.iter().enumerate() {
         let active = state.tab == *tab;
-        let label = format!("[{}] {}", idx + 1, tab.title());
+        let name = if compact_tabs {
+            match tab {
+                Tab::NowPlaying => "Play",
+                Tab::Library => "Lib",
+                Tab::Playlists => "List",
+                Tab::Stats => "Stats",
+            }
+        } else {
+            tab.title()
+        };
+        let label = format!("[{}] {}", idx + 1, name);
         spans.push(Span::styled(
             label,
             if active {
@@ -87,7 +98,7 @@ fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
                 theme.muted()
             },
         ));
-        spans.push(Span::raw("  "));
+        spans.push(Span::raw(if compact_tabs { " " } else { "  " }));
     }
 
     let right_badge = if state.daemon_connected {

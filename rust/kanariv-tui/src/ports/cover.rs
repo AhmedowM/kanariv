@@ -25,10 +25,19 @@ pub struct CoverRenderer {
 }
 
 impl CoverRenderer {
-    /// Initializes protocol detection via stdio query, falling back to halfblocks.
+    /// Initializes protocol detection from environment hints (avoiding blocking
+    /// stdio queries on terminals/PTYs that do not answer Kitty/DA1 probes).
     #[must_use]
     pub fn detect() -> Self {
-        let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize((8, 16)));
+        let mut picker = Picker::from_fontsize((8, 16));
+        if std::env::var_os("KITTY_WINDOW_ID").is_some() {
+            picker.set_protocol_type(ProtocolType::Kitty);
+        } else if let Ok(prog) = std::env::var("TERM_PROGRAM") {
+            let lower = prog.to_ascii_lowercase();
+            if lower.contains("iterm") || lower.contains("wezterm") || lower.contains("ghostty") {
+                picker = Picker::from_query_stdio().unwrap_or(picker);
+            }
+        }
         Self {
             picker,
             image: None,

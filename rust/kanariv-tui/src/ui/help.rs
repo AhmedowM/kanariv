@@ -20,7 +20,7 @@ pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
 }
 
 fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let popup = centered_rect(area, 76, 82);
+    let popup = fixed_or_pct_rect(area, 82, 29, 78, 92);
     frame.render_widget(Clear, popup);
 
     let block = Block::default()
@@ -72,7 +72,7 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 }
 
 fn render_confirm_quit(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
-    let popup = centered_rect(area, 56, 30);
+    let popup = fixed_or_pct_rect(area, 62, 9, 60, 40);
     frame.render_widget(Clear, popup);
 
     let block = Block::default()
@@ -152,4 +152,13 @@ fn centered_rect(area: Rect, pct_x: u16, pct_y: u16) -> Rect {
             Constraint::Percentage((100 - pct_x) / 2),
         ])
         .split(v[1])[1]
+}
+
+fn fixed_or_pct_rect(area: Rect, target_w: u16, target_h: u16, pct_x: u16, pct_y: u16) -> Rect {
+    if area.width >= target_w + 4 && area.height >= target_h + 2 {
+        let h_margin = (area.width - target_w) / 2;
+        let v_margin = (area.height - target_h) / 2;
+        return Rect::new(area.x + h_margin, area.y + v_margin, target_w, target_h);
+    }
+    centered_rect(area, pct_x, pct_y)
 }
