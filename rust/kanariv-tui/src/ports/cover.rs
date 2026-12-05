@@ -121,37 +121,47 @@ impl CoverRenderer {
         self.image.is_some()
     }
 
-    /// Renders the cover art into `area`, filling the box consistently.
+    /// Renders the cover art into `area`, scaled to fill and centered.
     pub fn render(&mut self, frame: &mut Frame<'_>, area: Rect, mode: CoverMode, theme: Theme) {
         if area.width < 4 || area.height < 2 || mode == CoverMode::Off {
             return;
         }
+        let target = centered_image_rect(area, self.image.as_deref(), self.picker.font_size());
         if mode == CoverMode::Ascii {
             if let Some(img) = self.image.as_ref() {
-                let target = centered_image_rect(area, Some(img.as_ref()));
                 render_ascii(frame, target, img.as_ref(), theme);
             }
             return;
         }
         if let Some(proto) = self.protocol.as_mut() {
-            let widget = StatefulImage::default().resize(Resize::Fit(Some(FilterType::Triangle)));
-            frame.render_stateful_widget(widget, area, proto);
+            let widget = StatefulImage::default().resize(Resize::Scale(Some(FilterType::Triangle)));
+            frame.render_stateful_widget(widget, target, proto);
         }
     }
 }
 
-fn centered_image_rect(area: Rect, image: Option<&DynamicImage>) -> Rect {
+fn centered_image_rect(area: Rect, image: Option<&DynamicImage>, font_size: (u16, u16)) -> Rect {
     let (img_w, img_h) = image.map_or((1, 1), |img| {
         let (w, h) = img.dimensions();
         (w.max(1), h.max(1))
     });
-    // Terminal cells are ~1:2 (width:height), so a square image is ~2x wider in cells.
-    let ideal_w = (u32::from(area.height) * 2 * img_w / img_h).max(1);
-    let fit_w = u16::try_from(ideal_w).unwrap_or(area.width).min(area.width);
-    let ideal_h = (u32::from(fit_w) * img_h / (2 * img_w)).max(1);
-    let fit_h = u16::try_from(ideal_h)
-        .unwrap_or(area.height)
-        .min(area.height);
+    let fw = u32::from(font_size.0.max(1));
+    let fh = u32::from(font_size.1.max(1));
+    let box_px_w = u32::from(area.width) * fw;
+    let box_px_h = u32::from(area.height) * fh;
+
+    let (fit_w, fit_h) = if box_px_w * img_h >= box_px_h * img_w {
+        let ideal_w = ((box_px_h * img_w) / (img_h * fw)).max(1);
+        let w = u16::try_from(ideal_w).unwrap_or(area.width).min(area.width);
+        (w, area.height)
+    } else {
+        let ideal_h = ((box_px_w * img_h) / (img_w * fh)).max(1);
+        let h = u16::try_from(ideal_h)
+            .unwrap_or(area.height)
+            .min(area.height);
+        (area.width, h)
+    };
+
     let x = area.x + (area.width.saturating_sub(fit_w)) / 2;
     let y = area.y + (area.height.saturating_sub(fit_h)) / 2;
     Rect::new(x, y, fit_w, fit_h)
