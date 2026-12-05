@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::{AppState, FocusPane};
+use crate::app::{AppState, PaneId};
 use crate::config::CoverMode;
 use crate::ports::cover::CoverRenderer;
 use crate::theme::Theme;
@@ -19,6 +19,7 @@ pub fn render(
     state: &AppState,
     cover: &mut CoverRenderer,
     theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
 ) {
     if area.width < 72 {
         // Narrow terminal: focus on queue or cover/metadata without cramping.
@@ -45,7 +46,7 @@ pub fn render(
         .constraints([Constraint::Length(left_w), Constraint::Min(30)])
         .split(area);
 
-    render_left_column(frame, cols[0], art_height, state, cover, theme);
+    render_left_column(frame, cols[0], art_height, state, cover, theme, hitboxes);
     render_right_column(frame, cols[1], state, theme);
 }
 
@@ -56,6 +57,7 @@ fn render_left_column(
     state: &AppState,
     cover: &mut CoverRenderer,
     theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
 ) {
     let show_cover = state.tui_config.cover_mode != CoverMode::Off && cover.has_cover();
 
@@ -64,11 +66,10 @@ fn render_left_column(
         .constraints([Constraint::Length(art_height), Constraint::Min(5)])
         .split(area);
 
-    let art_title = format!(" Cover [{}] ", state.tui_config.cover_mode.label());
     let art_block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(false))
-        .title(Span::styled(art_title, theme.muted()));
+        .title(Span::styled(" Cover ", theme.muted()));
     let art_inner = art_block.inner(rows[0]);
     frame.render_widget(art_block, rows[0]);
 
@@ -83,6 +84,7 @@ fn render_left_column(
         logo::render_full(frame, art_inner, theme, Some("local · gapless · headless"));
     }
 
+    hitboxes.push((PaneId::Queue, rows[1]));
     render_queue(frame, rows[1], state, theme);
 }
 
@@ -213,8 +215,8 @@ fn format_audio_info(t: &kanariv_ipc::Track) -> String {
 }
 
 fn render_queue(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
-    let focused = state.focus == FocusPane::Primary;
-    let title = format!(" Up Next ({}) · [u] Switch Queue ", state.queue.len());
+    let focused = state.focused_pane == PaneId::Queue;
+    let title = format!(" Up Next ({}) ", state.queue.len());
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(focused))

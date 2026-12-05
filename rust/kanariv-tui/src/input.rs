@@ -4,7 +4,7 @@ use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-use crate::app::{Action, AppState, Modal, Tab};
+use crate::app::{Action, AppState, Modal, PaneId, Tab};
 
 /// Maps a terminal [`Event`] to an [`Action`], respecting modals and text focus.
 #[must_use]
@@ -71,17 +71,49 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         };
     }
 
+    map_tab_key(key, state).or_else(|| map_global_key(key))
+}
+
+fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
+    match state.tab {
+        Tab::NowPlaying => match key.code {
+            KeyCode::Char('u') => Some(Action::OpenQueueSwitcher),
+            KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
+            KeyCode::Char('v') => Some(Action::ToggleVisualizer),
+            KeyCode::Char('V') => Some(Action::CycleVisualizerStyle),
+            KeyCode::Char('c') => Some(Action::CycleCoverMode),
+            _ => None,
+        },
+        Tab::Library => match key.code {
+            KeyCode::Char('/' | 'f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                Some(Action::EnterSearch)
+            }
+            KeyCode::Char('/') => Some(Action::EnterSearch),
+            KeyCode::Esc if !state.search_query.is_empty() => Some(Action::SearchClear),
+            KeyCode::Char('a') => Some(Action::EnqueueSelected),
+            _ => None,
+        },
+        Tab::Playlists => match key.code {
+            KeyCode::Char('a') if state.focused_pane == PaneId::PlaylistTracks => {
+                Some(Action::EnqueueSelected)
+            }
+            _ => None,
+        },
+        Tab::Stats => None,
+    }
+}
+
+fn map_global_key(key: KeyEvent) -> Option<Action> {
     match key.code {
         // Quit
         KeyCode::Char('q') => Some(Action::RequestQuit),
         KeyCode::Char('Q') => Some(Action::RequestQuitWithDaemon),
 
-        // Help & error log & queue switcher
+        // Help & error log
         KeyCode::Char('?') | KeyCode::F(1) => Some(Action::ToggleHelp),
         KeyCode::Char('!') => Some(Action::ToggleErrorLog),
-        KeyCode::Char('u') => Some(Action::OpenQueueSwitcher),
 
-        // Tabs
+        // Tabs & focus
         KeyCode::Char('1') => Some(Action::SelectTab(Tab::NowPlaying)),
         KeyCode::Char('2') => Some(Action::SelectTab(Tab::Library)),
         KeyCode::Char('3') => Some(Action::SelectTab(Tab::Playlists)),
@@ -97,15 +129,6 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Home => Some(Action::MoveTop),
         KeyCode::End => Some(Action::MoveBottom),
         KeyCode::Enter => Some(Action::ActivateSelected),
-        KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
-        KeyCode::Char('a') => Some(Action::EnqueueSelected),
-        KeyCode::Char('/' | 'f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-            Some(Action::EnterSearch)
-        }
-        KeyCode::Char('/') => Some(Action::EnterSearch),
-        KeyCode::Esc if state.tab == Tab::Library && !state.search_query.is_empty() => {
-            Some(Action::SearchClear)
-        }
 
         // Media & transport controls
         KeyCode::Char(' ') => Some(Action::TogglePlayPause),
@@ -119,10 +142,7 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Char('s') => Some(Action::ToggleShuffle),
         KeyCode::Char('r') => Some(Action::CycleRepeat),
 
-        // TUI visual toggles
-        KeyCode::Char('v') => Some(Action::ToggleVisualizer),
-        KeyCode::Char('V') => Some(Action::CycleVisualizerStyle),
-        KeyCode::Char('c') => Some(Action::CycleCoverMode),
+        // Mouse & refresh
         KeyCode::Char('M') => Some(Action::ToggleMouse),
         KeyCode::F(5) => Some(Action::RefreshCurrentTab),
 
@@ -130,13 +150,31 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
     }
 }
 
+fn pane_at(state: &AppState, col: u16, row: u16) -> Option<PaneId> {
+    state
+        .pane_hitboxes
+        .iter()
+        .find(|(_, r)| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height)
+        .map(|(pane, _)| *pane)
+}
+
 fn map_mouse(mouse: MouseEvent, state: &AppState) -> Option<Action> {
     if state.modal != Modal::None || !state.tui_config.mouse_enabled {
         return None;
     }
     match mouse.kind {
-        MouseEventKind::ScrollUp => Some(Action::MoveUp),
-        MouseEventKind::ScrollDown => Some(Action::MoveDown),
+        MouseEventKind::Moved => {
+            let pane = pane_at(state, mouse.column, mouse.row)?;
+            (pane != state.focused_pane).then_some(Action::FocusPane(pane))
+        }
+        MouseEventKind::ScrollUp => {
+            let pane = pane_at(state, mouse.column, mouse.row)?;
+            Some(Action::ScrollPane { pane, delta: -1 })
+        }
+        MouseEventKind::ScrollDown => {
+            let pane = pane_at(state, mouse.column, mouse.row)?;
+            Some(Action::ScrollPane { pane, delta: 1 })
+        }
         MouseEventKind::Down(MouseButton::Left) => {
             // Top tab bar is on row 0..=2.
             if mouse.row <= 2 {
@@ -153,8 +191,10 @@ fn map_mouse(mouse: MouseEvent, state: &AppState) -> Option<Action> {
                 if x < 64 {
                     return Some(Action::SelectTab(Tab::Stats));
                 }
+                return None;
             }
-            None
+            let pane = pane_at(state, mouse.column, mouse.row)?;
+            (pane != state.focused_pane).then_some(Action::FocusPane(pane))
         }
         _ => None,
     }
@@ -195,6 +235,40 @@ mod tests {
         ));
         assert!(map_event(
             &Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
+            &state
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn tab_local_shortcuts_do_not_fire_on_other_tabs() {
+        let mut state = AppState::new(TuiConfig::default(), Instant::now());
+        state.splash_until = None;
+        state.tab = Tab::Library;
+
+        assert!(map_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)),
+            &state
+        )
+        .is_none());
+        assert!(matches!(
+            map_event(
+                &Event::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
+                &state
+            ),
+            Some(Action::EnterSearch)
+        ));
+
+        state.tab = Tab::NowPlaying;
+        assert!(matches!(
+            map_event(
+                &Event::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE)),
+                &state
+            ),
+            Some(Action::OpenQueueSwitcher)
+        ));
+        assert!(map_event(
+            &Event::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE)),
             &state
         )
         .is_none());

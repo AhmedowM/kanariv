@@ -208,9 +208,11 @@ fn run_loop(
             needs_redraw = true;
         }
         if needs_redraw {
+            let mut hitboxes = Vec::new();
             terminal
-                .draw(|frame| ui::render(frame, &state, cover, theme, now))
+                .draw(|frame| hitboxes = ui::render(frame, &state, cover, theme, now))
                 .map_err(|e| format!("render failed: {e}"))?;
+            state.pane_hitboxes = hitboxes;
             needs_redraw = false;
             last_clock_draw = now;
         }

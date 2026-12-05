@@ -19,15 +19,10 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         return;
     }
 
-    let title = format!(
-        " Visualizer [{} · {}] ",
-        state.tui_config.visualizer_style.label(),
-        state.active_vis_backend
-    );
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(false))
-        .title(Span::styled(title, theme.muted()));
+        .title(Span::styled(" Visualizer ", theme.muted()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

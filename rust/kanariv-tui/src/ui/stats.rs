@@ -5,12 +5,18 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-use crate::app::AppState;
+use crate::app::{AppState, PaneId};
 use crate::theme::Theme;
 use crate::ui::format_duration;
 
 /// Renders the Stats & History tab.
-pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+pub fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
+) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(5), Constraint::Min(6)])
@@ -23,9 +29,11 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(67), Constraint::Percentage(33)])
             .split(rows[1]);
-        render_top_grid(frame, cols[0], state, theme);
+        render_top_grid(frame, cols[0], state, theme, hitboxes);
+        hitboxes.push((PaneId::StatsHistory, cols[1]));
         render_history(frame, cols[1], state, theme);
     } else {
+        hitboxes.push((PaneId::StatsHistory, rows[1]));
         render_history(frame, rows[1], state, theme);
     }
 }
@@ -66,7 +74,13 @@ fn render_summary(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Th
     frame.render_widget(Paragraph::new(summary_lines), summary_inner);
 }
 
-fn render_top_grid(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+fn render_top_grid(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
+) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -102,26 +116,44 @@ fn render_top_grid(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: T
         })
         .unwrap_or_default();
 
-    render_top_panel(frame, top_cols[0], " Top Tracks ", &tracks_rows, theme);
+    hitboxes.push((PaneId::StatsTopTracks, top_cols[0]));
+    render_top_panel(
+        frame,
+        top_cols[0],
+        " Top Tracks ",
+        &tracks_rows,
+        state.focused_pane == PaneId::StatsTopTracks,
+        state.stats_top_tracks_selected,
+        theme,
+    );
+    hitboxes.push((PaneId::StatsTopArtists, top_cols[1]));
     render_top_panel(
         frame,
         top_cols[1],
         " Top Artists ",
         &entity_rows(lib_stats.and_then(|s| s.top_artists.as_deref())),
+        state.focused_pane == PaneId::StatsTopArtists,
+        state.stats_top_artists_selected,
         theme,
     );
+    hitboxes.push((PaneId::StatsTopAlbums, bot_cols[0]));
     render_top_panel(
         frame,
         bot_cols[0],
         " Top Albums ",
         &entity_rows(lib_stats.and_then(|s| s.top_albums.as_deref())),
+        state.focused_pane == PaneId::StatsTopAlbums,
+        state.stats_top_albums_selected,
         theme,
     );
+    hitboxes.push((PaneId::StatsTopGenres, bot_cols[1]));
     render_top_panel(
         frame,
         bot_cols[1],
         " Top Genres ",
         &entity_rows(lib_stats.and_then(|s| s.top_genres.as_deref())),
+        state.focused_pane == PaneId::StatsTopGenres,
+        state.stats_top_genres_selected,
         theme,
     );
 }
@@ -146,12 +178,21 @@ fn render_top_panel(
     area: Rect,
     title: &'static str,
     rows: &[(String, String)],
+    focused: bool,
+    selected: usize,
     theme: Theme,
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(theme.border(false))
-        .title(Span::styled(title, theme.accent()));
+        .border_style(theme.border(focused))
+        .title(Span::styled(
+            title,
+            if focused {
+                theme.accent()
+            } else {
+                theme.muted()
+            },
+        ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -174,16 +215,30 @@ fn render_top_panel(
             ]))
         })
         .collect();
-    frame.render_widget(List::new(items), inner);
+    if focused {
+        let mut ls = ListState::default().with_selected(Some(selected));
+        frame.render_stateful_widget(
+            List::new(items).highlight_style(theme.selection()),
+            inner,
+            &mut ls,
+        );
+    } else {
+        frame.render_widget(List::new(items), inner);
+    }
 }
 
 fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let focused = state.focused_pane == PaneId::StatsHistory || state.viewport_width < 72;
     let hist_block = Block::default()
         .borders(Borders::ALL)
-        .border_style(theme.border(true))
+        .border_style(theme.border(focused))
         .title(Span::styled(
             format!(" Recent History ({}) ", state.history.len()),
-            theme.accent(),
+            if focused {
+                theme.accent()
+            } else {
+                theme.muted()
+            },
         ));
     let hist_inner = hist_block.inner(area);
     frame.render_widget(hist_block, area);
