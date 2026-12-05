@@ -4,7 +4,10 @@
 //! [`AppState`] deterministically and returns [`Effect`] values for the
 //! runtime shell to execute.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use image::DynamicImage;
 
 use kanariv_ipc::model::{
     HistoryEntry, LibraryStats, PlaybackState, Playlist, QueueEntry, RepeatMode, Track,
@@ -91,12 +94,11 @@ pub enum Modal {
     SwitchQueue,
 }
 
-/// Cover art payload ready for decoding/rendering.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Pre-decoded cover art payload ready for terminal protocol encoding.
+#[derive(Clone, Debug, PartialEq)]
 pub struct CoverPayload {
     pub track_id: i64,
-    pub mime: String,
-    pub bytes: Vec<u8>,
+    pub image: Arc<DynamicImage>,
 }
 
 /// Snapshot of the entire TUI application state.
@@ -164,6 +166,7 @@ pub struct AppState {
     // Layout rects recorded during render for mouse hit-testing
     pub viewport_width: u16,
     pub viewport_height: u16,
+    pub resize_settling: bool,
 }
 
 impl AppState {
@@ -220,6 +223,7 @@ impl AppState {
             status_banner: None,
             viewport_width: 80,
             viewport_height: 24,
+            resize_settling: false,
         }
     }
 
