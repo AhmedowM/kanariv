@@ -284,6 +284,9 @@ fn apply_action(
                 cover.set_cover(payload.track_id, payload.image, state.tui_config.cover_mode);
             }
             Effect::ClearCover => cover.clear(),
+            Effect::RebuildCoverProtocol => {
+                cover.rebuild_protocol(state.tui_config.cover_mode);
+            }
             Effect::SetMouseCapture(enable) => guard.set_mouse(enable),
             other => bridge.dispatch(other),
         }

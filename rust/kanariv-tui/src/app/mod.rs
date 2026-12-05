@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 use image::DynamicImage;
 
 use kanariv_ipc::model::{
-    HistoryEntry, LibraryStats, PlaybackState, Playlist, QueueEntry, RepeatMode, Track,
+    ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, PlaybackState, Playlist, QueueEntry,
+    RepeatMode, Track,
 };
 use kanariv_ipc::reply::Status;
 
-use crate::config::{CoverMode, TuiConfig};
+use crate::config::{CoverMode, TuiConfig, VisualizerBackend};
 
 /// Top-level navigation tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,14 +25,16 @@ pub enum Tab {
     Library,
     Playlists,
     Stats,
+    Settings,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::NowPlaying,
         Self::Library,
         Self::Playlists,
         Self::Stats,
+        Self::Settings,
     ];
 
     #[must_use]
@@ -41,6 +44,7 @@ impl Tab {
             Self::Library => "Library",
             Self::Playlists => "Playlists",
             Self::Stats => "Stats",
+            Self::Settings => "Settings",
         }
     }
 
@@ -51,6 +55,7 @@ impl Tab {
             Self::Library => 1,
             Self::Playlists => 2,
             Self::Stats => 3,
+            Self::Settings => 4,
         }
     }
 
@@ -60,17 +65,19 @@ impl Tab {
             Self::NowPlaying => Self::Library,
             Self::Library => Self::Playlists,
             Self::Playlists => Self::Stats,
-            Self::Stats => Self::NowPlaying,
+            Self::Stats => Self::Settings,
+            Self::Settings => Self::NowPlaying,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::NowPlaying => Self::Stats,
+            Self::NowPlaying => Self::Settings,
             Self::Library => Self::NowPlaying,
             Self::Playlists => Self::Library,
             Self::Stats => Self::Playlists,
+            Self::Settings => Self::Stats,
         }
     }
 }
@@ -96,6 +103,36 @@ pub enum PaneId {
     StatsTopAlbums,
     StatsTopGenres,
     StatsHistory,
+    SettingsCategories,
+    SettingsItems,
+}
+
+/// Categories on the Settings tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsCategory {
+    Interface,
+    AudioDevices,
+    EngineConfig,
+    Shortcuts,
+}
+
+impl SettingsCategory {
+    pub const ALL: [Self; 4] = [
+        Self::Interface,
+        Self::AudioDevices,
+        Self::EngineConfig,
+        Self::Shortcuts,
+    ];
+
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Interface => "Interface",
+            Self::AudioDevices => "Audio Devices",
+            Self::EngineConfig => "Engine Config",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
 }
 
 impl PaneId {
@@ -112,6 +149,7 @@ impl PaneId {
                 Self::StatsTopGenres,
                 Self::StatsHistory,
             ],
+            Tab::Settings => &[Self::SettingsCategories, Self::SettingsItems],
         }
     }
 }
@@ -196,6 +234,12 @@ pub struct AppState {
     pub history: Vec<HistoryEntry>,
     pub history_selected: usize,
 
+    // Settings
+    pub settings_category: usize,
+    pub settings_item_selected: usize,
+    pub devices: Vec<DeviceInfo>,
+    pub daemon_config: Vec<ConfigValue>,
+
     // Errors & notifications
     pub errors: Vec<String>,
     pub error_scroll: usize,
@@ -262,6 +306,10 @@ impl AppState {
             stats_top_genres_selected: 0,
             history: Vec::new(),
             history_selected: 0,
+            settings_category: 0,
+            settings_item_selected: 0,
+            devices: Vec::new(),
+            daemon_config: Vec::new(),
             errors: Vec::new(),
             error_scroll: 0,
             status_banner: None,
@@ -331,6 +379,7 @@ pub enum Action {
     MoveTop,
     MoveBottom,
     ActivateSelected,
+    AdjustSetting(isize),
     DeleteSelected,
     EnqueueSelected,
 
@@ -390,6 +439,10 @@ pub enum Action {
         stats: LibraryStats,
         history: Vec<HistoryEntry>,
     },
+    SettingsLoaded {
+        devices: Vec<DeviceInfo>,
+        config: Vec<ConfigValue>,
+    },
     CoverLoaded {
         req_id: u64,
         payload: Option<CoverPayload>,
@@ -430,6 +483,10 @@ pub enum Effect {
     FetchPlaylists,
     FetchPlaylistTracks { req_id: u64, playlist_id: i64 },
     FetchStatsAndHistory,
+    FetchSettings,
+    SendSetDevice(String),
+    SendSetConfig { key: String, value: String },
+    RebuildCoverProtocol,
     FetchCover { req_id: u64, track_id: i64 },
     DecodeCover(CoverPayload),
     ClearCover,
@@ -573,7 +630,19 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 }
                 _ => {}
             },
+            Tab::Settings => {
+                if state.focused_pane == PaneId::SettingsCategories {
+                    set_focused_pane(state, PaneId::SettingsItems);
+                } else {
+                    activate_setting(state, 1, &mut effects);
+                }
+            }
         },
+        Action::AdjustSetting(delta) => {
+            if state.tab == Tab::Settings && state.focused_pane == PaneId::SettingsItems {
+                activate_setting(state, delta, &mut effects);
+            }
+        }
         Action::DeleteSelected => {
             if state.tab == Tab::NowPlaying {
                 if let Some(track) = state.queue.get(state.queue_selected) {
@@ -816,6 +885,11 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.history_selected = state.history_selected.min(state.history.len() - 1);
             }
         }
+        Action::SettingsLoaded { devices, config } => {
+            state.devices = devices;
+            state.daemon_config = config;
+            clamp_selections(state);
+        }
         Action::CoverLoaded { req_id, payload } => {
             if req_id != state.cover_req_id {
                 return effects;
@@ -896,6 +970,7 @@ fn refresh_for_tab(state: &mut AppState) -> Vec<Effect> {
         }
         Tab::Playlists => vec![Effect::FetchPlaylists],
         Tab::Stats => vec![Effect::FetchStatsAndHistory],
+        Tab::Settings => vec![Effect::FetchSettings],
     }
 }
 
@@ -980,6 +1055,19 @@ fn move_selection(state: &mut AppState, delta: isize, effects: &mut Vec<Effect>)
                     step_index(state.history_selected, state.history.len(), delta);
             }
         },
+        Tab::Settings => {
+            if state.focused_pane == PaneId::SettingsCategories {
+                let prev = state.settings_category;
+                state.settings_category =
+                    step_index(state.settings_category, SettingsCategory::ALL.len(), delta);
+                if state.settings_category != prev {
+                    state.settings_item_selected = 0;
+                }
+            } else {
+                let len = settings_item_len(state);
+                state.settings_item_selected = step_index(state.settings_item_selected, len, delta);
+            }
+        }
     }
 }
 
@@ -1054,6 +1142,17 @@ fn jump_selection(state: &mut AppState, top: bool, effects: &mut Vec<Effect>) {
                 state.history_selected = pick(state.history.len());
             }
         },
+        Tab::Settings => {
+            if state.focused_pane == PaneId::SettingsCategories {
+                let prev = state.settings_category;
+                state.settings_category = pick(SettingsCategory::ALL.len());
+                if state.settings_category != prev {
+                    state.settings_item_selected = 0;
+                }
+            } else {
+                state.settings_item_selected = pick(settings_item_len(state));
+            }
+        }
     }
 }
 
@@ -1082,12 +1181,153 @@ fn clamp_selections(state: &mut AppState) {
             s.top_genres.as_ref().map_or(0, Vec::len),
         );
     }
+    state.settings_category = clamp_idx(state.settings_category, SettingsCategory::ALL.len());
+    state.settings_item_selected =
+        clamp_idx(state.settings_item_selected, settings_item_len(state));
+}
+
+pub const SHORTCUT_ENTRIES: &[(&str, &str, &str)] = &[
+    (
+        "Global",
+        "1..5",
+        "Switch tabs (Now Playing / Library / Playlists / Stats / Settings)",
+    ),
+    (
+        "Global",
+        "Tab / Shift+Tab",
+        "Switch focused pane / Previous tab",
+    ),
+    (
+        "Global",
+        "↑ / ↓ / PgUp / PgDn",
+        "Scroll focused list (or hover + mouse wheel)",
+    ),
+    ("Global", "Enter", "Play, jump, or toggle selected item"),
+    (
+        "Global",
+        "Space / n / p",
+        "Play/Pause, Next, Previous track",
+    ),
+    ("Global", "← / →", "Seek -5s / +5s"),
+    ("Global", "+ / - / m", "Volume +5% / -5% / Mute"),
+    ("Global", "s / r", "Toggle Shuffle / Cycle Repeat"),
+    ("Global", "M / F5", "Toggle Mouse / Refresh current tab"),
+    ("Global", "? / !", "Help overlay / Error log"),
+    (
+        "Global",
+        "q / Q",
+        "Quit TUI (keep daemon) / Quit & stop daemon",
+    ),
+    ("Now Playing", "u", "Open Switch Queue modal"),
+    (
+        "Now Playing",
+        "Del / Backspace",
+        "Remove selected track from queue",
+    ),
+    (
+        "Now Playing",
+        "v / V",
+        "Toggle Visualizer / Cycle Visualizer style",
+    ),
+    ("Now Playing", "c", "Cycle Cover Art mode"),
+    ("Library", "/ / Ctrl+F / Esc", "Focus search / Clear search"),
+    ("Library", "a", "Enqueue selected track without playing"),
+    (
+        "Playlists",
+        "a",
+        "Enqueue selected playlist track (Tracks pane)",
+    ),
+    (
+        "Settings",
+        "← / → / Enter",
+        "Adjust or toggle selected setting",
+    ),
+];
+
+#[must_use]
+pub fn current_settings_category(state: &AppState) -> SettingsCategory {
+    SettingsCategory::ALL
+        .get(state.settings_category)
+        .copied()
+        .unwrap_or(SettingsCategory::Interface)
+}
+
+fn settings_item_len(state: &AppState) -> usize {
+    match current_settings_category(state) {
+        SettingsCategory::Interface => 8,
+        SettingsCategory::AudioDevices => state.devices.len(),
+        SettingsCategory::EngineConfig => state.daemon_config.len(),
+        SettingsCategory::Shortcuts => SHORTCUT_ENTRIES.len(),
+    }
+}
+
+fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect>) {
+    match current_settings_category(state) {
+        SettingsCategory::Interface => {
+            match state.settings_item_selected {
+                0 => {
+                    state.tui_config.cover_mode = state.tui_config.cover_mode.next();
+                    effects.push(Effect::RebuildCoverProtocol);
+                }
+                1 => {
+                    state.tui_config.visualizer_enabled = !state.tui_config.visualizer_enabled;
+                }
+                2 => {
+                    state.tui_config.visualizer_style = state.tui_config.visualizer_style.next();
+                }
+                3 => {
+                    state.tui_config.visualizer_backend = match state.tui_config.visualizer_backend
+                    {
+                        VisualizerBackend::Auto => VisualizerBackend::DaemonFft,
+                        VisualizerBackend::DaemonFft => VisualizerBackend::Cava,
+                        VisualizerBackend::Cava => VisualizerBackend::Auto,
+                    };
+                }
+                4 => {
+                    let step = if delta < 0 { -5_i16 } else { 5_i16 };
+                    let next = (i16::from(state.tui_config.visualizer_fps) + step).clamp(5, 60);
+                    state.tui_config.visualizer_fps = u8::try_from(next).unwrap_or(30);
+                }
+                5 => {
+                    state.tui_config.mouse_enabled = !state.tui_config.mouse_enabled;
+                    effects.push(Effect::SetMouseCapture(state.tui_config.mouse_enabled));
+                }
+                6 => state.tui_config.show_splash = !state.tui_config.show_splash,
+                7 => state.tui_config.reduced_motion = !state.tui_config.reduced_motion,
+                _ => return,
+            }
+            effects.push(Effect::SaveTuiConfig(state.tui_config));
+        }
+        SettingsCategory::AudioDevices => {
+            if let Some(dev) = state.devices.get(state.settings_item_selected) {
+                effects.push(Effect::SendSetDevice(dev.id.clone()));
+            }
+        }
+        SettingsCategory::EngineConfig => {
+            if let Some(entry) = state.daemon_config.get(state.settings_item_selected) {
+                if entry.value.eq_ignore_ascii_case("true") {
+                    effects.push(Effect::SendSetConfig {
+                        key: entry.key.clone(),
+                        value: "false".to_string(),
+                    });
+                } else if entry.value.eq_ignore_ascii_case("false") {
+                    effects.push(Effect::SendSetConfig {
+                        key: entry.key.clone(),
+                        value: "true".to_string(),
+                    });
+                }
+            }
+        }
+        SettingsCategory::Shortcuts => {}
+    }
 }
 
 const fn set_focused_pane(state: &mut AppState, pane: PaneId) {
     state.focused_pane = pane;
     state.focus = match pane {
-        PaneId::PlaylistTracks | PaneId::StatsHistory => FocusPane::Secondary,
+        PaneId::PlaylistTracks | PaneId::StatsHistory | PaneId::SettingsItems => {
+            FocusPane::Secondary
+        }
         _ => FocusPane::Primary,
     };
 }
