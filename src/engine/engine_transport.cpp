@@ -488,6 +488,12 @@ bool Engine::Impl::copyRecentPcm(std::span<float> out,
     return pipeline_ && pipeline_->copyRecentPcm(out, sampleRateOut);
 }
 
+bool Engine::Impl::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                std::uint64_t& cursor, std::size_t& countOut) const noexcept {
+    countOut = 0;
+    return pipeline_ && pipeline_->copyPcmSince(out, sampleRateOut, cursor, countOut);
+}
+
 int64_t Engine::Impl::currentTrackId() const noexcept {
     // state_.currentTrackId is the published id: doPlayTrack() and the
     // crossfade publication write it whenever currentTrack_ changes, so the

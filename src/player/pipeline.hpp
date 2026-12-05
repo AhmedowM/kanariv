@@ -311,6 +311,10 @@ class KANARIV_API Pipeline {
     [[nodiscard]] bool copyRecentPcm(std::span<float> out,
                                      std::uint32_t& sampleRateOut) const noexcept;
 
+    /// @brief Copies only new mono PCM samples written since @p cursor.
+    [[nodiscard]] bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                    std::uint64_t& cursor, std::size_t& countOut) const noexcept;
+
     /**
      * @brief Synchronously decodes up to @p maxChunks into the ring buffer.
      * @details Used when `Config::enableProducerThread` is false (e.g. single-threaded WASM).

@@ -333,6 +333,14 @@ class KANARIV_API AudioOutput {
      */
     bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
 
+    /**
+     * @brief Copies only new mono PCM samples written since @p cursor.
+     * @details Updates @p cursor to the latest tap write position and sets
+     * @p countOut to the number of samples written to @p out.
+     */
+    bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
+                      std::size_t& countOut) const noexcept;
+
   private:
     /// Opaque audio backend (miniaudio device) and mutable state, defined in output.cpp.
     struct Impl;

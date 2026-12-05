@@ -317,6 +317,9 @@ class KANARIV_API Engine final {
      * @param sampleRateOut Output sample rate in Hz when active.
      * @return True when playback is active and samples were copied; false otherwise. */
     bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
+    /** @brief Copies only new mono PCM samples written since @p cursor. @ingroup kanariv_engine */
+    bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
+                      std::size_t& countOut) const noexcept;
     /** @brief Returns current track id (or persisted one if no current). @ingroup kanariv_engine
      * @return TrackRow id if hasCurrent_, else state_.currentTrackId (persisted).
      * Lock-free: reads the atomic published by the queue-lock writer. */

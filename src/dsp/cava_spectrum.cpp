@@ -41,20 +41,17 @@ CavaAnalyzer& CavaAnalyzer::operator=(CavaAnalyzer&&) noexcept = default;
 
 std::vector<std::uint8_t> CavaAnalyzer::execute(std::span<const float> pcm) {
     std::vector<std::uint8_t> result(bands_, 0);
-    if (!impl_ || !impl_->plan || pcm.empty()) {
+    if (!impl_ || !impl_->plan) {
         return result;
     }
-    // Feed ~1 frame at 30fps (e.g. 1470 samples at 44.1kHz) so cavacore's internal
-    // framerate estimate and gravity/integral smoothing match the TUI's 30fps poll.
-    const std::size_t targetSlice = std::max<std::size_t>(sampleRate_ / 30, 512);
-    const std::size_t feedLen = std::min<std::size_t>(pcm.size(), targetSlice);
-    const auto tail = pcm.subspan(pcm.size() - feedLen);
-    impl_->in.resize(feedLen);
-    for (std::size_t i = 0; i < feedLen; ++i) {
-        // cavacore's internal EQ normalization expects 16-bit PCM scale (-32768..32767).
-        impl_->in[i] = static_cast<double>(tail[i]) * 32768.0;
+    if (!pcm.empty()) {
+        impl_->in.resize(pcm.size());
+        for (std::size_t i = 0; i < pcm.size(); ++i) {
+            // cavacore's internal EQ normalization expects 16-bit PCM scale (-32768..32767).
+            impl_->in[i] = static_cast<double>(pcm[i]) * 32768.0;
+        }
+        cava_execute(impl_->in.data(), static_cast<int>(pcm.size()), impl_->out.data(), impl_->plan);
     }
-    cava_execute(impl_->in.data(), static_cast<int>(feedLen), impl_->out.data(), impl_->plan);
     for (std::size_t i = 0; i < bands_; ++i) {
         const double v = std::clamp(impl_->out[i], 0.0, 1.0);
         result[i] = static_cast<std::uint8_t>(std::lround(v * 255.0));

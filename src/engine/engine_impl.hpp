@@ -267,6 +267,8 @@ struct Engine::Impl {
     double duration() const noexcept;
     double position() const noexcept;
     bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
+    bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
+                      std::size_t& countOut) const noexcept;
     int64_t currentTrackId() const noexcept;
     /**
      * @brief Position estimate from the transport state.

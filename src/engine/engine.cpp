@@ -82,6 +82,11 @@ bool Engine::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) c
     return impl_->copyRecentPcm(out, sampleRateOut);
 }
 
+bool Engine::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
+                          std::size_t& countOut) const noexcept {
+    return impl_->copyPcmSince(out, sampleRateOut, cursor, countOut);
+}
+
 int64_t Engine::currentTrackId() const noexcept {
     return impl_->currentTrackId();
 }

@@ -560,4 +560,35 @@ bool AudioOutput::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateO
     return false;
 }
 
+bool AudioOutput::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                               std::uint64_t& cursor, std::size_t& countOut) const noexcept {
+    countOut = 0;
+    if (out.empty() || !impl_->running.load(std::memory_order_acquire))
+        return false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const std::uint64_t s1 = impl_->tapSeq.load(std::memory_order_acquire);
+        if ((s1 & 1u) != 0)
+            continue;
+        const std::uint64_t end = impl_->tapWritePos.load(std::memory_order_relaxed);
+        if (end == 0)
+            return false;
+        const std::uint64_t oldest = end > Impl::kTapCapacity ? end - Impl::kTapCapacity : 0;
+        const std::uint64_t start = (cursor > end || cursor < oldest) ? oldest : cursor;
+        const std::size_t avail = static_cast<std::size_t>(
+            (std::min)(end - start, static_cast<std::uint64_t>(out.size())));
+        const std::uint64_t readStart = end - avail;
+        for (std::size_t i = 0; i < avail; ++i)
+            out[i] = impl_->tapRing[(readStart + i) & (Impl::kTapCapacity - 1)];
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint64_t s2 = impl_->tapSeq.load(std::memory_order_acquire);
+        if (s1 == s2) {
+            cursor = end;
+            countOut = avail;
+            sampleRateOut = impl_->cfg.sampleRate;
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace kanariv::player
