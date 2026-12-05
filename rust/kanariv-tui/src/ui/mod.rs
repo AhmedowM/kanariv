@@ -17,21 +17,23 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Gauge, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{AppState, Tab};
+use crate::app::{AppState, PaneId, Tab};
 use crate::ports::cover::CoverRenderer;
 use crate::theme::Theme;
 
-/// Renders the complete TUI frame from an immutable [`AppState`] snapshot.
+/// Renders the complete TUI frame from an immutable [`AppState`] snapshot
+/// and returns scrollable pane hitboxes for mouse hover/scroll targeting.
 pub fn render(
     frame: &mut Frame<'_>,
     state: &AppState,
     cover: &mut CoverRenderer,
     theme: Theme,
     now: Instant,
-) {
+) -> Vec<(PaneId, Rect)> {
     let area = frame.area();
+    let mut hitboxes = Vec::new();
     if area.width == 0 || area.height == 0 {
-        return;
+        return hitboxes;
     }
 
     if state.is_splash_active(now) {
@@ -41,7 +43,7 @@ pub fn render(
             theme,
             Some("starting kanariv... (press any key)"),
         );
-        return;
+        return hitboxes;
     }
 
     let root = Layout::default()
@@ -56,14 +58,15 @@ pub fn render(
     render_header(frame, root[0], state, theme);
 
     match state.tab {
-        Tab::NowPlaying => now_playing::render(frame, root[1], state, cover, theme),
-        Tab::Library => library::render(frame, root[1], state, theme),
-        Tab::Playlists => playlists::render(frame, root[1], state, theme),
-        Tab::Stats => stats::render(frame, root[1], state, theme),
+        Tab::NowPlaying => now_playing::render(frame, root[1], state, cover, theme, &mut hitboxes),
+        Tab::Library => library::render(frame, root[1], state, theme, &mut hitboxes),
+        Tab::Playlists => playlists::render(frame, root[1], state, theme, &mut hitboxes),
+        Tab::Stats => stats::render(frame, root[1], state, theme, &mut hitboxes),
     }
 
     render_footer(frame, root[2], state, theme, now);
     help::render_modal(frame, area, state, theme);
+    hitboxes
 }
 
 fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
@@ -215,7 +218,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
         ))
     } else {
         Line::from(Span::styled(
-            "Space:Play/Pause  n/p:Next/Prev  ←/→:Seek  +/-:Vol  /:Search  v/V:Vis  c:Cover  ?:Help  q:Quit  Q:Stop",
+            "[1-4] Tabs  ↑/↓:Scroll  Enter:Select  Space:Play/Pause  ?:Help  q:Quit",
             theme.muted(),
         ))
     };
@@ -265,8 +268,10 @@ mod tests {
         let theme = Theme::for_support(ColorSupport::TrueColor);
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("test backend");
-        terminal
-            .draw(|f| render(f, &state, &mut cover, theme, now))
+        let _ = terminal
+            .draw(|f| {
+                let _ = render(f, &state, &mut cover, theme, now);
+            })
             .expect("draw");
         let buf = terminal.backend().buffer();
         let mut out = String::new();

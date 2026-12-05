@@ -5,12 +5,18 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::AppState;
+use crate::app::{AppState, PaneId};
 use crate::theme::Theme;
 use crate::ui::format_duration;
 
 /// Renders the Library tab.
-pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+pub fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
+) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Min(5)])
@@ -50,6 +56,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
             .split(rows[1]);
+        hitboxes.push((PaneId::LibraryList, cols[0]));
         render_track_list(frame, cols[0], state, theme);
         render_track_details(frame, cols[1], state, theme);
     } else {
@@ -57,17 +64,26 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
             .direction(Direction::Vertical)
             .constraints([Constraint::Min(6), Constraint::Length(8)])
             .split(rows[1]);
+        hitboxes.push((PaneId::LibraryList, split[0]));
         render_track_list(frame, split[0], state, theme);
         render_track_details(frame, split[1], state, theme);
     }
 }
 
 fn render_track_list(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let focused = !state.search_focused && state.focused_pane == PaneId::LibraryList;
     let list_title = format!(" Library ({} tracks) ", state.library_tracks.len());
     let list_block = Block::default()
         .borders(Borders::ALL)
-        .border_style(theme.border(!state.search_focused))
-        .title(Span::styled(list_title, theme.accent()));
+        .border_style(theme.border(focused))
+        .title(Span::styled(
+            list_title,
+            if focused {
+                theme.accent()
+            } else {
+                theme.muted()
+            },
+        ));
     let inner = list_block.inner(area);
     frame.render_widget(list_block, area);
 

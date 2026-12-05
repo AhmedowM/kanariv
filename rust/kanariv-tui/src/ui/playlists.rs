@@ -5,12 +5,18 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{AppState, FocusPane};
+use crate::app::{AppState, PaneId};
 use crate::theme::Theme;
 use crate::ui::format_duration;
 
 /// Renders the Playlists tab.
-pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+pub fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    theme: Theme,
+    hitboxes: &mut Vec<(PaneId, Rect)>,
+) {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints(if area.width < 72 {
@@ -20,7 +26,10 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         })
         .split(area);
 
-    let left_focused = state.focus == FocusPane::Primary;
+    hitboxes.push((PaneId::Playlists, cols[0]));
+    hitboxes.push((PaneId::PlaylistTracks, cols[1]));
+
+    let left_focused = state.focused_pane == PaneId::Playlists;
     let left_block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(left_focused))
@@ -60,12 +69,12 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         );
     }
 
-    let right_focused = state.focus == FocusPane::Secondary;
+    let right_focused = state.focused_pane == PaneId::PlaylistTracks;
     let right_block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(right_focused))
         .title(Span::styled(
-            format!(" Tracks ({}) · Tab to focus ", state.playlist_tracks.len()),
+            format!(" Tracks ({}) ", state.playlist_tracks.len()),
             if right_focused {
                 theme.accent()
             } else {

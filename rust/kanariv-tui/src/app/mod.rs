@@ -83,6 +83,39 @@ pub enum FocusPane {
     Secondary,
 }
 
+/// Specific scrollable/focusable panel identifier for mouse hover & focus cycling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneId {
+    #[default]
+    Queue,
+    LibraryList,
+    Playlists,
+    PlaylistTracks,
+    StatsTopTracks,
+    StatsTopArtists,
+    StatsTopAlbums,
+    StatsTopGenres,
+    StatsHistory,
+}
+
+impl PaneId {
+    #[must_use]
+    pub const fn cycle_for_tab(tab: Tab) -> &'static [Self] {
+        match tab {
+            Tab::NowPlaying => &[Self::Queue],
+            Tab::Library => &[Self::LibraryList],
+            Tab::Playlists => &[Self::Playlists, Self::PlaylistTracks],
+            Tab::Stats => &[
+                Self::StatsTopTracks,
+                Self::StatsTopArtists,
+                Self::StatsTopAlbums,
+                Self::StatsTopGenres,
+                Self::StatsHistory,
+            ],
+        }
+    }
+}
+
 /// Active modal dialog overlay.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Modal {
@@ -108,6 +141,7 @@ pub struct AppState {
     pub tui_config: TuiConfig,
     pub tab: Tab,
     pub focus: FocusPane,
+    pub focused_pane: PaneId,
     pub modal: Modal,
     pub prior_focus: FocusPane,
     pub should_quit: bool,
@@ -155,6 +189,10 @@ pub struct AppState {
 
     // Stats & History
     pub stats: Option<LibraryStats>,
+    pub stats_top_tracks_selected: usize,
+    pub stats_top_artists_selected: usize,
+    pub stats_top_albums_selected: usize,
+    pub stats_top_genres_selected: usize,
     pub history: Vec<HistoryEntry>,
     pub history_selected: usize,
 
@@ -164,6 +202,7 @@ pub struct AppState {
     pub status_banner: Option<(String, Instant)>,
 
     // Layout rects recorded during render for mouse hit-testing
+    pub pane_hitboxes: Vec<(PaneId, ratatui::layout::Rect)>,
     pub viewport_width: u16,
     pub viewport_height: u16,
     pub resize_settling: bool,
@@ -182,6 +221,7 @@ impl AppState {
             tui_config,
             tab: Tab::NowPlaying,
             focus: FocusPane::Primary,
+            focused_pane: PaneId::Queue,
             modal: Modal::None,
             prior_focus: FocusPane::Primary,
             should_quit: false,
@@ -216,11 +256,16 @@ impl AppState {
             playlist_track_selected: 0,
             playlist_tracks_req_id: 0,
             stats: None,
+            stats_top_tracks_selected: 0,
+            stats_top_artists_selected: 0,
+            stats_top_albums_selected: 0,
+            stats_top_genres_selected: 0,
             history: Vec::new(),
             history_selected: 0,
             errors: Vec::new(),
             error_scroll: 0,
             status_banner: None,
+            pane_hitboxes: Vec::new(),
             viewport_width: 80,
             viewport_height: 24,
             resize_settling: false,
@@ -274,6 +319,11 @@ pub enum Action {
     NextTab,
     PrevTab,
     ToggleFocus,
+    FocusPane(PaneId),
+    ScrollPane {
+        pane: PaneId,
+        delta: isize,
+    },
     MoveUp,
     MoveDown,
     PageUp,
@@ -424,23 +474,41 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::SelectTab(tab) => {
             state.tab = tab;
             state.search_focused = false;
+            set_focused_pane(state, PaneId::cycle_for_tab(tab)[0]);
             effects.extend(refresh_for_tab(state));
         }
         Action::NextTab => {
             state.tab = state.tab.next();
             state.search_focused = false;
+            set_focused_pane(state, PaneId::cycle_for_tab(state.tab)[0]);
             effects.extend(refresh_for_tab(state));
         }
         Action::PrevTab => {
             state.tab = state.tab.prev();
             state.search_focused = false;
+            set_focused_pane(state, PaneId::cycle_for_tab(state.tab)[0]);
             effects.extend(refresh_for_tab(state));
         }
         Action::ToggleFocus => {
-            state.focus = match state.focus {
-                FocusPane::Primary => FocusPane::Secondary,
-                FocusPane::Secondary => FocusPane::Primary,
-            };
+            let cycle = PaneId::cycle_for_tab(state.tab);
+            if cycle.len() > 1 {
+                let idx = cycle
+                    .iter()
+                    .position(|p| *p == state.focused_pane)
+                    .unwrap_or(0);
+                set_focused_pane(state, cycle[(idx + 1) % cycle.len()]);
+            }
+        }
+        Action::FocusPane(pane) => {
+            if PaneId::cycle_for_tab(state.tab).contains(&pane) {
+                set_focused_pane(state, pane);
+            }
+        }
+        Action::ScrollPane { pane, delta } => {
+            if PaneId::cycle_for_tab(state.tab).contains(&pane) {
+                set_focused_pane(state, pane);
+                move_selection(state, delta, &mut effects);
+            }
         }
         Action::MoveUp => {
             if state.modal == Modal::SwitchQueue {
@@ -485,13 +553,26 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     }
                 }
             },
-            Tab::Stats => {
-                if let Some(entry) = state.history.get(state.history_selected) {
-                    if entry.track_id > 0 {
-                        effects.push(Effect::SendPlayTrackId(entry.track_id));
+            Tab::Stats => match state.focused_pane {
+                PaneId::StatsTopTracks => {
+                    if let Some(track) = state
+                        .stats
+                        .as_ref()
+                        .and_then(|s| s.top_tracks.as_ref())
+                        .and_then(|v| v.get(state.stats_top_tracks_selected))
+                    {
+                        effects.push(Effect::SendPlayTrackId(track.id));
                     }
                 }
-            }
+                PaneId::StatsHistory => {
+                    if let Some(entry) = state.history.get(state.history_selected) {
+                        if entry.track_id > 0 {
+                            effects.push(Effect::SendPlayTrackId(entry.track_id));
+                        }
+                    }
+                }
+                _ => {}
+            },
         },
         Action::DeleteSelected => {
             if state.tab == Tab::NowPlaying {
@@ -857,9 +938,48 @@ fn move_selection(state: &mut AppState, delta: isize, effects: &mut Vec<Effect>)
                 );
             }
         },
-        Tab::Stats => {
-            state.history_selected = step_index(state.history_selected, state.history.len(), delta);
-        }
+        Tab::Stats => match state.focused_pane {
+            PaneId::StatsTopTracks => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_tracks.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_tracks_selected =
+                    step_index(state.stats_top_tracks_selected, len, delta);
+            }
+            PaneId::StatsTopArtists => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_artists.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_artists_selected =
+                    step_index(state.stats_top_artists_selected, len, delta);
+            }
+            PaneId::StatsTopAlbums => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_albums.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_albums_selected =
+                    step_index(state.stats_top_albums_selected, len, delta);
+            }
+            PaneId::StatsTopGenres => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_genres.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_genres_selected =
+                    step_index(state.stats_top_genres_selected, len, delta);
+            }
+            _ => {
+                state.history_selected =
+                    step_index(state.history_selected, state.history.len(), delta);
+            }
+        },
     }
 }
 
@@ -897,9 +1017,43 @@ fn jump_selection(state: &mut AppState, top: bool, effects: &mut Vec<Effect>) {
                 state.playlist_track_selected = pick(state.playlist_tracks.len());
             }
         },
-        Tab::Stats => {
-            state.history_selected = pick(state.history.len());
-        }
+        Tab::Stats => match state.focused_pane {
+            PaneId::StatsTopTracks => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_tracks.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_tracks_selected = pick(len);
+            }
+            PaneId::StatsTopArtists => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_artists.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_artists_selected = pick(len);
+            }
+            PaneId::StatsTopAlbums => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_albums.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_albums_selected = pick(len);
+            }
+            PaneId::StatsTopGenres => {
+                let len = state
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.top_genres.as_ref())
+                    .map_or(0, Vec::len);
+                state.stats_top_genres_selected = pick(len);
+            }
+            _ => {
+                state.history_selected = pick(state.history.len());
+            }
+        },
     }
 }
 
@@ -910,6 +1064,32 @@ fn clamp_selections(state: &mut AppState) {
     state.playlist_track_selected =
         clamp_idx(state.playlist_track_selected, state.playlist_tracks.len());
     state.history_selected = clamp_idx(state.history_selected, state.history.len());
+    if let Some(s) = &state.stats {
+        state.stats_top_tracks_selected = clamp_idx(
+            state.stats_top_tracks_selected,
+            s.top_tracks.as_ref().map_or(0, Vec::len),
+        );
+        state.stats_top_artists_selected = clamp_idx(
+            state.stats_top_artists_selected,
+            s.top_artists.as_ref().map_or(0, Vec::len),
+        );
+        state.stats_top_albums_selected = clamp_idx(
+            state.stats_top_albums_selected,
+            s.top_albums.as_ref().map_or(0, Vec::len),
+        );
+        state.stats_top_genres_selected = clamp_idx(
+            state.stats_top_genres_selected,
+            s.top_genres.as_ref().map_or(0, Vec::len),
+        );
+    }
+}
+
+const fn set_focused_pane(state: &mut AppState, pane: PaneId) {
+    state.focused_pane = pane;
+    state.focus = match pane {
+        PaneId::PlaylistTracks | PaneId::StatsHistory => FocusPane::Secondary,
+        _ => FocusPane::Primary,
+    };
 }
 
 const fn clamp_idx(idx: usize, len: usize) -> usize {
