@@ -98,6 +98,11 @@ pub enum Command {
         /// Target queue identifier.
         qid: i64,
     },
+    /// Jump to and play a specific track within the active queue.
+    QueueJump {
+        /// Target track identifier.
+        track_id: i64,
+    },
     /// Add a single path or library search match to the active queue.
     QueueAdd {
         /// File path or search query.

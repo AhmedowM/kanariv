@@ -2,7 +2,7 @@
 
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::app::{AppState, Modal};
@@ -16,6 +16,7 @@ pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
         Modal::Help => render_help(frame, area, theme),
         Modal::ConfirmQuitDaemon => render_confirm_quit(frame, area, theme),
         Modal::ErrorLog => render_error_log(frame, area, state, theme),
+        Modal::SwitchQueue => render_switch_queue(frame, area, state, theme),
     }
 }
 
@@ -51,6 +52,7 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         Line::from("  Up / Down      Move selection (PgUp/PgDn, Home/End)"),
         Line::from("  Tab / Enter    Switch pane focus / Play or load selected item"),
         Line::from("  /              Search library (FTS5); Esc finishes typing"),
+        Line::from("  u              Switch active queue"),
         Line::from("  a / Del        Enqueue selected track / Remove from queue"),
         Line::default(),
         Line::from(Span::styled("Playback", theme.accent())),
@@ -133,6 +135,58 @@ fn render_error_log(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
             .collect()
     };
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+fn render_switch_queue(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = fixed_or_pct_rect(area, 60, 14, 65, 50);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(
+            " Switch Queue (Enter to switch · Esc to close) ",
+            theme.accent(),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    if state.queues.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled("Loading queues...", theme.muted())),
+            inner,
+        );
+        return;
+    }
+
+    let items: Vec<ListItem<'_>> = state
+        .queues
+        .iter()
+        .map(|q| {
+            let marker = if q.active { "* " } else { "  " };
+            let temp_tag = if q.temp { " [temp]" } else { "" };
+            ListItem::new(Line::from(vec![
+                Span::styled(
+                    marker,
+                    if q.active {
+                        theme.accent()
+                    } else {
+                        theme.muted()
+                    },
+                ),
+                Span::styled(
+                    format!("{} ({} tracks){temp_tag}", q.name, q.tracks),
+                    theme.text(),
+                ),
+            ]))
+        })
+        .collect();
+    let mut ls = ListState::default().with_selected(Some(state.queue_modal_selected));
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(theme.selection()),
+        inner,
+        &mut ls,
+    );
 }
 
 fn centered_rect(area: Rect, pct_x: u16, pct_y: u16) -> Rect {

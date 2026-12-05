@@ -26,9 +26,19 @@ pub fn render(
         return;
     }
 
+    // Size left column to match the square cover aspect ratio (2 cols per row + 2 border cols)
+    // so there is no awkward horizontal gap beside the cover art.
+    let art_rows = if area.height >= 16 {
+        area.height.saturating_sub(7)
+    } else {
+        area.height / 2
+    };
+    let left_w =
+        (art_rows.saturating_sub(2).saturating_mul(2) + 2).clamp(24, (area.width * 45) / 100);
+
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(38), Constraint::Percentage(62)])
+        .constraints([Constraint::Length(left_w), Constraint::Min(30)])
         .split(area);
 
     render_left_column(frame, cols[0], state, cover, theme);
@@ -125,7 +135,7 @@ fn render_right_column(frame: &mut Frame<'_>, area: Rect, state: &AppState, them
 
 fn render_queue(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     let focused = state.focus == FocusPane::Primary;
-    let title = format!(" Up Next ({}) ", state.queue.len());
+    let title = format!(" Up Next ({}) · [u] Switch Queue ", state.queue.len());
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(focused))

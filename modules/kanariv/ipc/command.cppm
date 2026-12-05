@@ -47,6 +47,7 @@ using ::kanariv::ipc::QueueAddBatch;
 using ::kanariv::ipc::QueueClear;
 using ::kanariv::ipc::QueueCreate;
 using ::kanariv::ipc::QueueDelete;
+using ::kanariv::ipc::QueueJump;
 using ::kanariv::ipc::QueueList;
 using ::kanariv::ipc::QueueMove;
 using ::kanariv::ipc::QueueQueues;

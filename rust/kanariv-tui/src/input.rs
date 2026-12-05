@@ -42,7 +42,13 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         return match key.code {
             KeyCode::Char('?') if state.modal == Modal::Help => Some(Action::CloseModal),
             KeyCode::Char('!') if state.modal == Modal::ErrorLog => Some(Action::CloseModal),
-            KeyCode::Enter | KeyCode::Char('y' | 'Y') => Some(Action::ConfirmModal),
+            KeyCode::Char('u') if state.modal == Modal::SwitchQueue => Some(Action::CloseModal),
+            KeyCode::Up if state.modal == Modal::SwitchQueue => Some(Action::MoveUp),
+            KeyCode::Down if state.modal == Modal::SwitchQueue => Some(Action::MoveDown),
+            KeyCode::Enter => Some(Action::ConfirmModal),
+            KeyCode::Char('y' | 'Y') if state.modal != Modal::SwitchQueue => {
+                Some(Action::ConfirmModal)
+            }
             KeyCode::Esc | KeyCode::Char('q' | 'n' | 'N') => Some(Action::CloseModal),
             _ => None,
         };
@@ -70,9 +76,10 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
         KeyCode::Char('q') => Some(Action::RequestQuit),
         KeyCode::Char('Q') => Some(Action::RequestQuitWithDaemon),
 
-        // Help & error log
+        // Help & error log & queue switcher
         KeyCode::Char('?') | KeyCode::F(1) => Some(Action::ToggleHelp),
         KeyCode::Char('!') => Some(Action::ToggleErrorLog),
+        KeyCode::Char('u') => Some(Action::OpenQueueSwitcher),
 
         // Tabs
         KeyCode::Char('1') => Some(Action::SelectTab(Tab::NowPlaying)),

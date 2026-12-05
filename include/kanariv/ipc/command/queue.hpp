@@ -123,6 +123,23 @@ struct QueueSwitch final {
 };
 
 /**
+ * @struct QueueJump
+ * @brief Jump to and play a specific track within the active queue.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "QueueJump", "track_id": 42}
+ *
+ * @param track_id Track ID in the active queue.
+ * @return Status object with updated playback state.
+ */
+struct QueueJump final {
+    /**
+     * @brief Track ID in the active queue.
+     */
+    int64_t track_id{0};
+};
+
+/**
  * @struct QueueAdd
  * @brief Add track(s) to the active queue.
  *

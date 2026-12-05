@@ -145,6 +145,7 @@ constexpr std::array commandSchemas{
     commandSchema<StatusWait>("StatusWait"),
     commandSchema<TagBatchEdit>("TagBatchEdit", TransportPolicy::Batch),
     commandSchema<SpectrumReq>("SpectrumReq"),
+    commandSchema<QueueJump>("QueueJump"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -227,6 +228,8 @@ Json toJson(const Command& cmd) {
                 j["save"] = v.save;
             } else if constexpr (std::is_same_v<T, QueueSwitch>) {
                 j["qid"] = v.qid;
+            } else if constexpr (std::is_same_v<T, QueueJump>) {
+                j["track_id"] = v.track_id;
             } else if constexpr (std::is_same_v<T, QueueAdd>) {
                 j["query"] = v.query;
                 j["search"] = v.search;
@@ -534,6 +537,11 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             // Same fail-closed rule as QueueDelete: `qid` is mandatory.
             QueueSwitch v{};
             if (auto r = detail::requiredNumber(j, "qid", v.qid); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, QueueJump>) {
+            QueueJump v{};
+            if (auto r = detail::requiredNumber(j, "track_id", v.track_id); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, QueueAdd>) {

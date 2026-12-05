@@ -156,6 +156,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueClear&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueCreate& qc);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueDelete& qd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueJump& qj);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueList&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueMove& qm);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::QueueQueues&);

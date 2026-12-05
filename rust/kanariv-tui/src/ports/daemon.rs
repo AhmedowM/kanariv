@@ -332,25 +332,17 @@ fn execute_effect(
                 report_err(err);
             }
         }
-        Effect::SendPlayQueueIndex(index) => {
-            if let Ok(payload) = send_command(
-                socket_path,
-                &Command::QueueList {
-                    order: "playback".to_string(),
-                },
-                DEFAULT_TIMEOUT,
-            ) {
-                if let Reply::QueueTracks(tracks) = payload.reply {
-                    if let Some(t) = tracks.get(index) {
-                        let cmd = Command::PlayFiles {
-                            paths: vec![t.path.clone()],
-                            save: false,
-                        };
-                        if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
-                            report_err(err);
-                        }
-                    }
-                }
+        Effect::SendJumpQueueTrack(track_id) => {
+            let cmd = Command::QueueJump { track_id };
+            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+                report_err(err);
+            }
+        }
+        Effect::SendSwitchQueue(qid) => {
+            let cmd = Command::QueueSwitch { qid };
+            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+                Err(err) => report_err(err),
             }
         }
         Effect::SendRemoveQueueTrack(track_id) => {
@@ -377,7 +369,11 @@ fn execute_effect(
                 report_err(err);
                 return;
             }
-            if let Err(err) = send_command(socket_path, &Command::Play, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_command(
+                socket_path,
+                &Command::QueueJump { track_id },
+                DEFAULT_TIMEOUT,
+            ) {
                 report_err(err);
             }
         }
@@ -415,6 +411,16 @@ fn execute_effect(
                             tracks,
                             cursor: None,
                         });
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::FetchQueues => {
+            match send_command(socket_path, &Command::QueueQueues, DEFAULT_TIMEOUT) {
+                Ok(payload) => {
+                    if let Reply::Queues(queues) = payload.reply {
+                        let _ = action_tx.send(Action::QueuesLoaded(queues));
                     }
                 }
                 Err(err) => report_err(err),
