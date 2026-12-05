@@ -26,11 +26,10 @@ const fn encode_backend(b: VisualizerBackend) -> u8 {
     }
 }
 
-const fn decode_backend(raw: u8) -> (&'static str, &'static str) {
+const fn decode_backend(raw: u8) -> (Option<&'static str>, &'static str) {
     match raw {
-        BACKEND_FFT => ("fft", "fft"),
-        BACKEND_CAVA => ("cava", "cava"),
-        _ => ("auto", "cava"),
+        BACKEND_FFT => (None, "fft"),
+        _ => (Some("cava"), "cava"),
     }
 }
 
@@ -73,14 +72,25 @@ impl SpectrumWorker {
                 }
 
                 let (req_backend, label) = decode_backend(w_backend.load(Ordering::Acquire));
-                match send_command(
+                let res = send_command(
                     &socket_path,
                     &Command::SpectrumReq {
                         bands: BAND_COUNT,
-                        backend: Some(req_backend.to_string()),
+                        backend: req_backend.map(str::to_string),
                     },
                     Duration::from_millis(150),
-                ) {
+                )
+                .or_else(|_| {
+                    send_command(
+                        &socket_path,
+                        &Command::SpectrumReq {
+                            bands: BAND_COUNT,
+                            backend: None,
+                        },
+                        Duration::from_millis(150),
+                    )
+                });
+                match res {
                     Ok(payload) => {
                         if let Reply::Spectrum { active, bands } = payload.reply {
                             let _ = action_tx.send(Action::SpectrumUpdated {
