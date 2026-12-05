@@ -139,7 +139,7 @@ impl Default for TuiConfig {
             visualizer_enabled: true,
             visualizer_backend: VisualizerBackend::Auto,
             visualizer_style: VisualizerStyle::Bars,
-            visualizer_fps: 30,
+            visualizer_fps: 60,
             show_splash: true,
             mouse_enabled: true,
             reduced_motion: env_truthy("NO_MOTION")

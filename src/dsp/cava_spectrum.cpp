@@ -14,7 +14,7 @@ struct CavaAnalyzer::Impl {
     Impl(std::uint16_t bands, std::uint32_t sampleRate) {
         const int nBars = std::clamp<int>(bands, 1, 128);
         const unsigned int rate = std::max<unsigned int>(sampleRate, 8000);
-        plan = cava_init(nBars, rate, 1, 1, 0.77, 50, 10000);
+        plan = cava_init(nBars, rate, 1, 1, 0.77, 50, 10000, CAVA_SCALING_DECIBEL);
         if (plan && plan->status != 0) {
             cava_destroy(plan);
             plan = nullptr;
