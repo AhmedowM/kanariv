@@ -75,7 +75,8 @@ impl VisualizerBackend {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Auto | Self::DaemonFft => "fft",
+            Self::Auto => "auto",
+            Self::DaemonFft => "fft",
             Self::Cava => "cava",
         }
     }

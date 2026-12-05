@@ -44,9 +44,10 @@ std::vector<std::uint8_t> CavaAnalyzer::execute(std::span<const float> pcm) {
     if (!impl_ || !impl_->plan || pcm.empty()) {
         return result;
     }
-    // Feed a responsive slice (512 samples) so cavacore's integral/gravity filters
-    // advance smoothly per frame without overflowing its internal ring.
-    const std::size_t feedLen = std::min<std::size_t>(pcm.size(), 512);
+    // Feed ~1 frame at 30fps (e.g. 1470 samples at 44.1kHz) so cavacore's internal
+    // framerate estimate and gravity/integral smoothing match the TUI's 30fps poll.
+    const std::size_t targetSlice = std::max<std::size_t>(sampleRate_ / 30, 512);
+    const std::size_t feedLen = std::min<std::size_t>(pcm.size(), targetSlice);
     const auto tail = pcm.subspan(pcm.size() - feedLen);
     impl_->in.resize(feedLen);
     for (std::size_t i = 0; i < feedLen; ++i) {
