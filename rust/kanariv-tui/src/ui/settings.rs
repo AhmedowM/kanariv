@@ -83,6 +83,7 @@ fn render_items(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Them
         SettingsCategory::AudioDevices => device_rows(state, theme),
         SettingsCategory::EngineConfig => config_rows(state, theme),
         SettingsCategory::Shortcuts => shortcut_rows(theme),
+        SettingsCategory::About => about_rows(state, theme),
     };
 
     if items.is_empty() {
@@ -167,6 +168,31 @@ fn shortcut_rows(theme: Theme) -> Vec<ListItem<'static>> {
                 Span::styled(format!("[{scope:<11}] "), theme.muted()),
                 Span::styled(format!("{key:<20} "), theme.accent()),
                 Span::styled(*desc, theme.text()),
+            ]))
+        })
+        .collect()
+}
+
+fn about_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
+    let b = &state.build_info;
+    let rows = [
+        ("Version", b.version.clone()),
+        ("Commit", b.commit.clone()),
+        ("Compiler", b.compiler.clone()),
+        ("C++ Standard", b.std.clone()),
+        ("C++ Runtime", b.runtime.clone()),
+        ("Backend", b.backend.clone()),
+        ("Linkage", b.linkage.clone()),
+        ("Build Profile", b.build.clone()),
+        ("Platform", format!("{} / {}", b.os, b.arch)),
+        ("GitHub", "https://github.com/AhmedowM/kanariv".to_string()),
+        ("Website", "https://ahmedowm.github.io/kanariv".to_string()),
+    ];
+    rows.into_iter()
+        .map(|(k, v)| {
+            ListItem::new(Line::from(vec![
+                Span::styled(format!("{k:<16} "), theme.muted()),
+                Span::styled(v, theme.text()),
             ]))
         })
         .collect()

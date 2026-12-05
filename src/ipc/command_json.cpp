@@ -452,6 +452,8 @@ Json toJson(const Command& cmd) {
                 j["rating"] = v.rating;
             } else if constexpr (std::is_same_v<T, SpectrumReq>) {
                 j["bands"] = v.bands;
+                if (v.backend)
+                    j["backend"] = *v.backend;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -927,6 +929,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                     return std::unexpected{std::move(r.error())};
                 v.bands = b;
             }
+            if (auto r = detail::optionalString(j, "backend", v.backend); !r)
+                return std::unexpected{std::move(r.error())};
             return v;
         } else {
             static_assert(alwaysFalse<T>, "Command alternative has no JSON parser");

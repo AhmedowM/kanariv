@@ -122,8 +122,9 @@ std::optional<int> runDirectPlay(App& app, const CLI::App& cli, const Options& o
 }
 
 #ifdef KANARIV_ENABLE_TUI
+extern "C" const char* kanariv_build_info_json() noexcept;
 extern "C" int kanariv_tui_run(const char* config_path, const char* socket_path,
-                               const char* daemon_bin);
+                               const char* daemon_bin, const char* build_info_json);
 #endif
 
 std::optional<int> runLifecycle(App& app, std::stop_token stop, const Options& o) {
@@ -136,7 +137,8 @@ std::optional<int> runLifecycle(App& app, std::stop_token stop, const Options& o
 #ifdef KANARIV_ENABLE_TUI
         (void)app;
         const std::string& cfgPath = o.global.configPath;
-        return kanariv_tui_run(cfgPath.empty() ? nullptr : cfgPath.c_str(), nullptr, nullptr);
+        return kanariv_tui_run(cfgPath.empty() ? nullptr : cfgPath.c_str(), nullptr, nullptr,
+                               kanariv_build_info_json());
 #else
         kanariv::println(
             std::cerr,

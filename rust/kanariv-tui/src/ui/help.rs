@@ -13,14 +13,14 @@ use crate::ui::logo;
 pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     match state.modal {
         Modal::None => {}
-        Modal::Help => render_help(frame, area, theme),
+        Modal::Help => render_help(frame, area, state, theme),
         Modal::ConfirmQuitDaemon => render_confirm_quit(frame, area, theme),
         Modal::ErrorLog => render_error_log(frame, area, state, theme),
         Modal::SwitchQueue => render_switch_queue(frame, area, state, theme),
     }
 }
 
-fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
+fn render_help(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     let popup = fixed_or_pct_rect(area, 82, 29, 78, 92);
     frame.render_widget(Clear, popup);
 
@@ -39,12 +39,11 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
         .constraints([Constraint::Length(8), Constraint::Min(6)])
         .split(inner);
 
-    logo::render_full(
-        frame,
-        chunks[0],
-        theme,
-        Some("headless local audio · C++23 & Rust"),
+    let subtitle = format!(
+        "v{} · headless local audio · C++23 & Rust",
+        state.build_info.short
     );
+    logo::render_full(frame, chunks[0], theme, Some(&subtitle));
 
     let help_lines = vec![
         Line::from(Span::styled("Navigation", theme.accent())),

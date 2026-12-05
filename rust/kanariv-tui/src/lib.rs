@@ -40,6 +40,8 @@ pub struct LaunchOptions {
     pub socket_path: Option<String>,
     /// Optional path to the `kanariv` daemon executable for auto-spawning.
     pub daemon_bin: Option<PathBuf>,
+    /// Optional JSON string from `kanariv_build_info_json()`.
+    pub build_info_json: Option<String>,
 }
 
 /// Scoped owner for raw mode, alternate screen, bracketed paste, and mouse capture.
@@ -144,6 +146,7 @@ pub fn run(options: LaunchOptions) -> Result<(), String> {
         &mut cover,
         &target,
         tui_config,
+        options.build_info_json.as_deref(),
         theme,
     );
     guard.restore();
@@ -156,9 +159,11 @@ fn run_loop(
     cover: &mut CoverRenderer,
     target: &RuntimeTarget,
     tui_config: TuiConfig,
+    build_info_json: Option<&str>,
     theme: Theme,
 ) -> Result<(), String> {
     let mut state = AppState::new(tui_config, Instant::now());
+    state.build_info = app::BuildInfo::from_json(build_info_json);
     if let Ok(sz) = terminal.size() {
         state.viewport_width = sz.width;
         state.viewport_height = sz.height;
@@ -166,20 +171,7 @@ fn run_loop(
     let (action_tx, action_rx) = mpsc::channel::<Action>();
 
     // Attach or auto-spawn daemon in a background thread so the splash/UI renders immediately.
-    let init_tx = action_tx.clone();
-    let init_target = target.clone();
-    std::thread::spawn(move || match ensure_daemon(&init_target) {
-        Ok(detail) => {
-            let _ = init_tx.send(Action::DaemonConnected(detail));
-        }
-        Err(err) => {
-            let _ = init_tx.send(Action::DaemonDisconnected(err.clone()));
-            let _ = init_tx.send(Action::ErrorOccurred {
-                message: err,
-                now: Instant::now(),
-            });
-        }
-    });
+    spawn_daemon_connector(target, &action_tx);
 
     let spectrum = SpectrumWorker::spawn(
         target.socket_path.clone(),
@@ -263,11 +255,29 @@ fn run_loop(
 
         let is_playing = state.status.state == PlaybackState::Playing;
         spectrum.set_active(state.tui_config.visualizer_enabled, is_playing);
+        spectrum.set_backend(state.tui_config.visualizer_backend);
     }
 
     // Restore terminal immediately before dropping background workers.
     guard.restore();
     Ok(())
+}
+
+fn spawn_daemon_connector(target: &RuntimeTarget, action_tx: &mpsc::Sender<Action>) {
+    let init_tx = action_tx.clone();
+    let init_target = target.clone();
+    std::thread::spawn(move || match ensure_daemon(&init_target) {
+        Ok(detail) => {
+            let _ = init_tx.send(Action::DaemonConnected(detail));
+        }
+        Err(err) => {
+            let _ = init_tx.send(Action::DaemonDisconnected(err.clone()));
+            let _ = init_tx.send(Action::ErrorOccurred {
+                message: err,
+                now: Instant::now(),
+            });
+        }
+    });
 }
 
 fn apply_action(
