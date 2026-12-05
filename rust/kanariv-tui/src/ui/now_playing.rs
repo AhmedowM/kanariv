@@ -26,15 +26,19 @@ pub fn render(
         return;
     }
 
-    // Size left column to match the square cover aspect ratio (2 cols per row + 2 border cols)
-    // so there is no awkward horizontal gap beside the cover art.
+    // Size left column using the terminal's actual cell pixel ratio (font_size)
+    // so the cover box is square in pixels and fills cleanly even when maximized.
     let art_rows = if area.height >= 16 {
         area.height.saturating_sub(7)
     } else {
         area.height / 2
     };
-    let left_w =
-        (art_rows.saturating_sub(2).saturating_mul(2) + 2).clamp(24, (area.width * 45) / 100);
+    let (fw, fh) = cover.font_size();
+    let fw = u32::from(fw.max(1));
+    let fh = u32::from(fh.max(1));
+    let inner_rows = u32::from(art_rows.saturating_sub(2).max(1));
+    let square_cols = u16::try_from((inner_rows * fh) / fw + 2).unwrap_or(40);
+    let left_w = square_cols.clamp(24, (area.width * 48) / 100);
 
     let cols = Layout::default()
         .direction(Direction::Horizontal)
@@ -72,8 +76,13 @@ fn render_left_column(
     let art_inner = art_block.inner(rows[0]);
     frame.render_widget(art_block, rows[0]);
 
-    if show_cover {
+    if show_cover && !state.resize_settling {
         cover.render(frame, art_inner, state.tui_config.cover_mode, theme);
+    } else if show_cover {
+        frame.render_widget(
+            Paragraph::new(Span::styled("Resizing...", theme.muted())),
+            art_inner,
+        );
     } else {
         logo::render_full(frame, art_inner, theme, Some("local · gapless · headless"));
     }

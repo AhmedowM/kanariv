@@ -10,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use image::imageops::FilterType;
 use kanariv_ipc::command::Command;
 use kanariv_ipc::encode_request;
 use kanariv_ipc::frame::encode;
@@ -516,19 +517,20 @@ fn execute_effect(
             match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     let cover = match payload.reply {
-                        Reply::SingleTrack {
-                            cover_mime,
-                            cover_data,
-                            ..
-                        } => cover_data.and_then(|b64| {
-                            base64::engine::general_purpose::STANDARD
+                        Reply::SingleTrack { cover_data, .. } => cover_data.and_then(|b64| {
+                            let bytes = base64::engine::general_purpose::STANDARD
                                 .decode(b64.trim())
-                                .ok()
-                                .map(|bytes| CoverPayload {
-                                    track_id,
-                                    mime: cover_mime.unwrap_or_default(),
-                                    bytes,
-                                })
+                                .ok()?;
+                            let img = image::load_from_memory(&bytes).ok()?;
+                            let img = if img.width() > 512 || img.height() > 512 {
+                                img.resize(512, 512, FilterType::Triangle)
+                            } else {
+                                img
+                            };
+                            Some(CoverPayload {
+                                track_id,
+                                image: Arc::new(img),
+                            })
                         }),
                         _ => None,
                     };

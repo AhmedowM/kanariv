@@ -299,13 +299,8 @@ if(KANARIV_ENABLE_TUI AND NOT KANARIV_USE_RUST_BACKEND)
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/src/*.rs")
 
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(_kanariv_tui_profile_dir "debug")
-    set(_kanariv_tui_profile_flags)
-  else()
-    set(_kanariv_tui_profile_dir "release")
-    set(_kanariv_tui_profile_flags "--release")
-  endif()
+  set(_kanariv_tui_profile_dir "release")
+  set(_kanariv_tui_profile_flags "--release")
 
   if(WIN32 AND NOT MINGW)
     set(_kanariv_tui_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_tui_profile_dir}/kanariv_tui_ffi.lib")

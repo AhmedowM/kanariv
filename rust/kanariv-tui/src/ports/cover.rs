@@ -1,5 +1,7 @@
 //! Cover art decoding, terminal image protocol detection, and ASCII fallback.
 
+use std::sync::Arc;
+
 use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView};
 use ratatui::layout::Rect;
@@ -9,7 +11,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
-use ratatui_image::StatefulImage;
+use ratatui_image::{Resize, StatefulImage};
 
 use crate::config::CoverMode;
 use crate::theme::Theme;
@@ -19,7 +21,7 @@ const ASCII_RAMP: &[u8] = b" .:-=+*#%@";
 /// Holds the terminal image protocol picker and the currently decoded cover art.
 pub struct CoverRenderer {
     picker: Picker,
-    image: Option<DynamicImage>,
+    image: Option<Arc<DynamicImage>>,
     protocol: Option<StatefulProtocol>,
     cached_track_id: i64,
 }
@@ -71,12 +73,14 @@ impl CoverRenderer {
         }
     }
 
-    /// Decodes raw image bytes and prepares the protocol state for `mode`.
-    pub fn set_cover(&mut self, track_id: i64, bytes: &[u8], mode: CoverMode) {
-        let Ok(img) = image::load_from_memory(bytes) else {
-            self.clear();
-            return;
-        };
+    /// Returns the detected terminal cell pixel dimensions `(width, height)`.
+    #[must_use]
+    pub fn font_size(&self) -> (u16, u16) {
+        self.picker.font_size()
+    }
+
+    /// Stores a pre-decoded cover image and prepares the protocol state for `mode`.
+    pub fn set_cover(&mut self, track_id: i64, img: Arc<DynamicImage>, mode: CoverMode) {
         self.cached_track_id = track_id;
         self.image = Some(img);
         self.rebuild_protocol(mode);
@@ -101,7 +105,7 @@ impl CoverRenderer {
             CoverMode::Halfblocks => picker.set_protocol_type(ProtocolType::Halfblocks),
             CoverMode::Ascii | CoverMode::Off => unreachable!(),
         }
-        self.protocol = Some(picker.new_resize_protocol(img.clone()));
+        self.protocol = Some(picker.new_resize_protocol(img.as_ref().clone()));
     }
 
     /// Clears the current cover art.
@@ -117,21 +121,21 @@ impl CoverRenderer {
         self.image.is_some()
     }
 
-    /// Renders the cover art into `area`, centered to preserve aspect ratio.
+    /// Renders the cover art into `area`, filling the box consistently.
     pub fn render(&mut self, frame: &mut Frame<'_>, area: Rect, mode: CoverMode, theme: Theme) {
         if area.width < 4 || area.height < 2 || mode == CoverMode::Off {
             return;
         }
-        let target = centered_image_rect(area, self.image.as_ref());
         if mode == CoverMode::Ascii {
             if let Some(img) = self.image.as_ref() {
-                render_ascii(frame, target, img, theme);
+                let target = centered_image_rect(area, Some(img.as_ref()));
+                render_ascii(frame, target, img.as_ref(), theme);
             }
             return;
         }
         if let Some(proto) = self.protocol.as_mut() {
-            let widget = StatefulImage::default();
-            frame.render_stateful_widget(widget, target, proto);
+            let widget = StatefulImage::default().resize(Resize::Fit(Some(FilterType::Triangle)));
+            frame.render_stateful_widget(widget, area, proto);
         }
     }
 }

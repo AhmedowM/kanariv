@@ -189,31 +189,63 @@ fn run_loop(
         action_tx.clone(),
     );
     let bridge = DaemonBridge::spawn(target, action_tx);
+    let mut needs_redraw = true;
+    let mut resize_quiet_until: Option<Instant> = None;
+    let mut last_clock_draw = Instant::now();
 
     while !state.should_quit {
         let now = Instant::now();
-        terminal
-            .draw(|frame| ui::render(frame, &state, cover, theme, now))
-            .map_err(|e| format!("render failed: {e}"))?;
+        if let Some(until) = resize_quiet_until {
+            if now >= until {
+                resize_quiet_until = None;
+                state.resize_settling = false;
+                needs_redraw = true;
+            }
+        }
+        if state.status.state == PlaybackState::Playing
+            && now.saturating_duration_since(last_clock_draw) >= Duration::from_millis(500)
+        {
+            needs_redraw = true;
+        }
+        if needs_redraw {
+            terminal
+                .draw(|frame| ui::render(frame, &state, cover, theme, now))
+                .map_err(|e| format!("render failed: {e}"))?;
+            needs_redraw = false;
+            last_clock_draw = now;
+        }
 
-        let poll_ms = if state.tui_config.visualizer_enabled
-            && state.status.state == PlaybackState::Playing
+        let poll_ms = if resize_quiet_until.is_some()
+            || (state.tui_config.visualizer_enabled && state.status.state == PlaybackState::Playing)
         {
             33
         } else {
             100
         };
         if event::poll(Duration::from_millis(poll_ms)).map_err(|e| format!("input poll: {e}"))? {
-            let ev = event::read().map_err(|e| format!("input read: {e}"))?;
-            if let Some(action) = input::map_event(&ev, &state) {
-                apply_action(action, &mut state, guard, cover, &bridge);
+            loop {
+                let ev = event::read().map_err(|e| format!("input read: {e}"))?;
+                if matches!(ev, event::Event::Resize(_, _)) {
+                    state.resize_settling = true;
+                    resize_quiet_until = Some(Instant::now() + Duration::from_millis(80));
+                }
+                if let Some(action) = input::map_event(&ev, &state) {
+                    apply_action(action, &mut state, guard, cover, &bridge);
+                    needs_redraw = true;
+                }
+                if !event::poll(Duration::ZERO).map_err(|e| format!("input poll: {e}"))? {
+                    break;
+                }
             }
         }
 
         while let Ok(action) = action_rx.try_recv() {
             apply_action(action, &mut state, guard, cover, &bridge);
+            needs_redraw = true;
         }
 
+        let had_splash = state.splash_until.is_some();
+        let had_banner = state.status_banner.is_some();
         apply_action(
             Action::Tick(Instant::now()),
             &mut state,
@@ -221,6 +253,11 @@ fn run_loop(
             cover,
             &bridge,
         );
+        if (had_splash && state.splash_until.is_none())
+            || (had_banner && state.status_banner.is_none())
+        {
+            needs_redraw = true;
+        }
 
         let is_playing = state.status.state == PlaybackState::Playing;
         spectrum.set_active(state.tui_config.visualizer_enabled, is_playing);
@@ -240,11 +277,7 @@ fn apply_action(
     for eff in effects {
         match eff {
             Effect::DecodeCover(payload) => {
-                cover.set_cover(
-                    payload.track_id,
-                    &payload.bytes,
-                    state.tui_config.cover_mode,
-                );
+                cover.set_cover(payload.track_id, payload.image, state.tui_config.cover_mode);
             }
             Effect::ClearCover => cover.clear(),
             Effect::SetMouseCapture(enable) => guard.set_mouse(enable),
