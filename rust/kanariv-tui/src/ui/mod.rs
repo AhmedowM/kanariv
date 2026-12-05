@@ -13,9 +13,9 @@ use std::time::Instant;
 
 use kanariv_ipc::model::{PlaybackState, RepeatMode};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Gauge, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{AppState, PaneId, Tab};
@@ -208,11 +208,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
     );
 
     let label = format!("{} / {}", format_duration(pos), format_duration(dur));
-    let gauge = Gauge::default()
-        .gauge_style(Style::new().fg(theme.accent))
-        .ratio(ratio)
-        .label(Span::styled(label, theme.text()));
-    frame.render_widget(gauge, rows[1]);
+    render_progress_bar(frame, rows[1], ratio, &label, theme);
 
     let hint_line = if let Some((msg, _)) = &state.status_banner {
         Line::from(Span::styled(
@@ -226,6 +222,42 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
         ))
     };
     frame.render_widget(Paragraph::new(hint_line), rows[2]);
+}
+
+fn render_progress_bar(frame: &mut Frame<'_>, area: Rect, ratio: f64, label: &str, theme: Theme) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let filled_cols =
+        ((ratio.clamp(0.0, 1.0) * f64::from(area.width)).round() as u16).min(area.width);
+    let chars: Vec<char> = label.chars().collect();
+    let label_len = u16::try_from(chars.len()).unwrap_or(area.width);
+    let label_start = area.width.saturating_sub(label_len) / 2;
+    let filled_fg = match theme.support {
+        crate::theme::ColorSupport::TrueColor => Color::Rgb(16, 16, 16),
+        _ => Color::Black,
+    };
+    let unfilled_fg = theme.text().fg.unwrap_or(Color::White);
+    let buf = frame.buffer_mut();
+
+    for col in 0..area.width {
+        let x = area.x + col;
+        let is_filled = col < filled_cols;
+        let ch = if col >= label_start && col < label_start + label_len {
+            chars[usize::from(col - label_start)]
+        } else {
+            ' '
+        };
+        let cell = &mut buf[(x, area.y)];
+        cell.set_char(ch);
+        if is_filled {
+            cell.set_bg(theme.accent);
+            cell.set_fg(filled_fg);
+        } else {
+            cell.set_bg(Color::Reset);
+            cell.set_fg(unfilled_fg);
+        }
+    }
 }
 
 /// Formats seconds as `MM:SS` or `H:MM:SS`.

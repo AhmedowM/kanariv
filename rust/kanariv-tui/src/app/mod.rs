@@ -114,14 +114,16 @@ pub enum SettingsCategory {
     AudioDevices,
     EngineConfig,
     Shortcuts,
+    About,
 }
 
 impl SettingsCategory {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Interface,
         Self::AudioDevices,
         Self::EngineConfig,
         Self::Shortcuts,
+        Self::About,
     ];
 
     #[must_use]
@@ -131,7 +133,80 @@ impl SettingsCategory {
             Self::AudioDevices => "Audio Devices",
             Self::EngineConfig => "Engine Config",
             Self::Shortcuts => "Shortcuts",
+            Self::About => "About / Build",
         }
+    }
+}
+
+/// Build and version metadata (populated from `kanariv_build_info_json()`).
+#[derive(Clone, Debug)]
+pub struct BuildInfo {
+    pub version: String,
+    pub short: String,
+    pub commit: String,
+    pub compiler: String,
+    pub std: String,
+    pub runtime: String,
+    pub backend: String,
+    pub linkage: String,
+    pub build: String,
+    pub os: String,
+    pub arch: String,
+}
+
+impl Default for BuildInfo {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            short: env!("CARGO_PKG_VERSION").to_string(),
+            commit: "unknown".to_string(),
+            compiler: "rustc".to_string(),
+            std: "—".to_string(),
+            runtime: "—".to_string(),
+            backend: "rust".to_string(),
+            linkage: "static".to_string(),
+            build: if cfg!(debug_assertions) {
+                "debug".to_string()
+            } else {
+                "release".to_string()
+            },
+            os: std::env::consts::OS.to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+        }
+    }
+}
+
+impl BuildInfo {
+    /// Parses `kanariv_build_info_json()`, falling back to defaults for missing fields.
+    #[must_use]
+    pub fn from_json(raw: Option<&str>) -> Self {
+        let mut info = Self::default();
+        let Some(raw) = raw else {
+            return info;
+        };
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw)
+        else {
+            return info;
+        };
+        let pick = |k: &str, target: &mut String| {
+            if let Some(s) = map.get(k).and_then(|v| v.as_str()) {
+                if !s.is_empty() {
+                    *target = s.to_string();
+                }
+            }
+        };
+        pick("version", &mut info.version);
+        pick("short", &mut info.short);
+        pick("commit", &mut info.commit);
+        pick("compiler", &mut info.compiler);
+        pick("std", &mut info.std);
+        pick("runtime", &mut info.runtime);
+        pick("backend", &mut info.backend);
+        pick("linkage", &mut info.linkage);
+        pick("build", &mut info.build);
+        pick("os", &mut info.os);
+        pick("arch", &mut info.arch);
+        info
     }
 }
 
@@ -234,11 +309,12 @@ pub struct AppState {
     pub history: Vec<HistoryEntry>,
     pub history_selected: usize,
 
-    // Settings
+    // Settings & Build Info
     pub settings_category: usize,
     pub settings_item_selected: usize,
     pub devices: Vec<DeviceInfo>,
     pub daemon_config: Vec<ConfigValue>,
+    pub build_info: BuildInfo,
 
     // Errors & notifications
     pub errors: Vec<String>,
@@ -310,6 +386,7 @@ impl AppState {
             settings_item_selected: 0,
             devices: Vec::new(),
             daemon_config: Vec::new(),
+            build_info: BuildInfo::default(),
             errors: Vec::new(),
             error_scroll: 0,
             status_banner: None,
@@ -1258,6 +1335,7 @@ fn settings_item_len(state: &AppState) -> usize {
         SettingsCategory::AudioDevices => state.devices.len(),
         SettingsCategory::EngineConfig => state.daemon_config.len(),
         SettingsCategory::Shortcuts => SHORTCUT_ENTRIES.len(),
+        SettingsCategory::About => 11,
     }
 }
 
@@ -1318,7 +1396,7 @@ fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect
                 }
             }
         }
-        SettingsCategory::Shortcuts => {}
+        SettingsCategory::Shortcuts | SettingsCategory::About => {}
     }
 }
 

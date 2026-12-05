@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <engine/engine_access.hpp>
 #include <expected>
+#include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
@@ -290,6 +291,17 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     if (!engine_->copyRecentPcm(pcm, sampleRate)) {
         sp.active = false;
         sp.bands.assign(bandCount, 0);
+        return Result{std::move(sp)};
+    }
+    const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
+    if (useCava) {
+        thread_local std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava;
+        if (!cava || cava->bands() != bandCount || cava->sampleRate() != sampleRate) {
+            cava = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
+                static_cast<std::uint16_t>(bandCount), sampleRate);
+        }
+        sp.active = true;
+        sp.bands = cava->execute(pcm);
         return Result{std::move(sp)};
     }
     thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;

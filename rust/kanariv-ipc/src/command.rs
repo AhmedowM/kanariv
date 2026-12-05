@@ -447,6 +447,9 @@ pub enum Command {
         /// Number of output bands (`1..=128`, default 32).
         #[serde(default = "default_spectrum_bands")]
         bands: u16,
+        /// Optional DSP backend override (`"auto"`, `"fft"`, or `"cava"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
     },
 }
 

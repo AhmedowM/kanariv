@@ -608,7 +608,7 @@ impl Daemon {
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
-            Command::SpectrumReq { bands } => {
+            Command::SpectrumReq { bands, .. } => {
                 let count = usize::from((*bands).clamp(1, 128));
                 match self.core.spectrum_bands(*bands) {
                     Some(Ok((active, data))) => reply(&kanariv_ipc::Reply::Spectrum {
