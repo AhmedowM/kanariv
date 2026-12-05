@@ -263,6 +263,8 @@ fn run_loop(
         spectrum.set_active(state.tui_config.visualizer_enabled, is_playing);
     }
 
+    // Restore terminal immediately before dropping background workers.
+    guard.restore();
     Ok(())
 }
 

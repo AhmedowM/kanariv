@@ -168,7 +168,7 @@ fn detach_process(_cmd: &mut ProcessCommand) {
 
 /// Manages background `StatusWait` streaming and async IPC command execution.
 pub struct DaemonBridge {
-    effect_tx: mpsc::Sender<Effect>,
+    effect_tx: Option<mpsc::Sender<Effect>>,
     stop: Arc<AtomicBool>,
     status_thread: Option<JoinHandle<()>>,
     worker_thread: Option<JoinHandle<()>>,
@@ -232,7 +232,7 @@ impl DaemonBridge {
         });
 
         Self {
-            effect_tx,
+            effect_tx: Some(effect_tx),
             stop,
             status_thread: Some(status_thread),
             worker_thread: Some(worker_thread),
@@ -241,13 +241,17 @@ impl DaemonBridge {
 
     /// Enqueues an effect for background execution.
     pub fn dispatch(&self, effect: Effect) {
-        let _ = self.effect_tx.send(effect);
+        if let Some(tx) = &self.effect_tx {
+            let _ = tx.send(effect);
+        }
     }
 }
 
 impl Drop for DaemonBridge {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // Drop the sender before joining so worker_thread wakes from recv() immediately.
+        drop(self.effect_tx.take());
         if let Some(h) = self.worker_thread.take() {
             let _ = h.join();
         }

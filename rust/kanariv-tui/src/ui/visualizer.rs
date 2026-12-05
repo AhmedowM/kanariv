@@ -45,13 +45,21 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
 fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
     let h = usize::from(area.height);
     let w = usize::from(area.width);
-    let resampled = resample(bands, w);
+    let (bar_w, gap_w) = bar_geometry(w);
+    let stride = bar_w + gap_w;
+    let num_bars = (w + gap_w) / stride;
+    let resampled = resample(bands, num_bars.max(1));
 
     let mut lines = Vec::with_capacity(h);
     for row in 0..h {
         let row_from_bottom = h - 1 - row;
         let mut spans = Vec::with_capacity(w);
-        for &val in &resampled {
+        let style = if row_from_bottom * 3 >= h * 2 {
+            Style::new().fg(theme.accent)
+        } else {
+            Style::new().fg(theme.accent_dim)
+        };
+        for (idx_bar, &val) in resampled.iter().enumerate() {
             let scaled = val.clamp(0.0, 1.0) * h as f32;
             let cell_fill = (scaled - row_from_bottom as f32).clamp(0.0, 1.0);
             let ch = if cell_fill <= 0.02 {
@@ -60,12 +68,11 @@ fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
                 let idx = ((cell_fill * 7.0).round() as usize).min(7);
                 BAR_GLYPHS[idx]
             };
-            let style = if row_from_bottom * 3 >= h * 2 {
-                Style::new().fg(theme.accent)
-            } else {
-                Style::new().fg(theme.accent_dim)
-            };
-            spans.push(Span::styled(ch.to_string(), style));
+            let bar_str: String = std::iter::repeat_n(ch, bar_w).collect();
+            spans.push(Span::styled(bar_str, style));
+            if idx_bar + 1 < resampled.len() && gap_w > 0 {
+                spans.push(Span::raw(" "));
+            }
         }
         lines.push(Line::from(spans));
     }
@@ -75,14 +82,22 @@ fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
 fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
     let h = usize::from(area.height);
     let w = usize::from(area.width);
-    let resampled = resample(bands, w);
+    let (bar_w, gap_w) = bar_geometry(w);
+    let stride = bar_w + gap_w;
+    let num_bars = (w + gap_w) / stride;
+    let resampled = resample(bands, num_bars.max(1));
     let mid = h as f32 / 2.0;
 
     let mut lines = Vec::with_capacity(h);
     for row in 0..h {
         let dist = ((row as f32 + 0.5) - mid).abs() / mid.max(1.0);
+        let style = if dist > 0.6 {
+            Style::new().fg(theme.accent)
+        } else {
+            Style::new().fg(theme.accent_dim)
+        };
         let mut spans = Vec::with_capacity(w);
-        for &val in &resampled {
+        for (idx_bar, &val) in resampled.iter().enumerate() {
             let amp = val.clamp(0.0, 1.0);
             let ch = if amp >= dist {
                 if amp - dist > 0.2 {
@@ -93,16 +108,25 @@ fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Them
             } else {
                 ' '
             };
-            let style = if dist > 0.6 {
-                Style::new().fg(theme.accent)
-            } else {
-                Style::new().fg(theme.accent_dim)
-            };
-            spans.push(Span::styled(ch.to_string(), style));
+            let bar_str: String = std::iter::repeat_n(ch, bar_w).collect();
+            spans.push(Span::styled(bar_str, style));
+            if idx_bar + 1 < resampled.len() && gap_w > 0 {
+                spans.push(Span::raw(" "));
+            }
         }
         lines.push(Line::from(spans));
     }
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+const fn bar_geometry(width: usize) -> (usize, usize) {
+    if width >= 12 {
+        (2, 1)
+    } else if width >= 6 {
+        (1, 1)
+    } else {
+        (1, 0)
+    }
 }
 
 fn render_braille(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
