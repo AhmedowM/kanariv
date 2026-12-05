@@ -36,7 +36,7 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(6)])
+        .constraints([Constraint::Length(8), Constraint::Min(6)])
         .split(inner);
 
     logo::render_full(
@@ -48,7 +48,9 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, theme: Theme) {
 
     let help_lines = vec![
         Line::from(Span::styled("Navigation", theme.accent())),
-        Line::from("  1..4           Switch tabs (Now Playing / Library / Playlists / Stats)"),
+        Line::from(
+            "  1..5           Switch tabs (Now Playing / Library / Playlists / Stats / Settings)",
+        ),
         Line::from("  Up / Down      Move selection (PgUp/PgDn, Home/End)"),
         Line::from("  Tab / Enter    Switch pane focus / Play or load selected item"),
         Line::from("  /              Search library (FTS5); Esc finishes typing"),

@@ -99,7 +99,12 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             }
             _ => None,
         },
-        Tab::Stats => None,
+        Tab::Settings if state.focused_pane == PaneId::SettingsItems => match key.code {
+            KeyCode::Left => Some(Action::AdjustSetting(-1)),
+            KeyCode::Right => Some(Action::AdjustSetting(1)),
+            _ => None,
+        },
+        Tab::Stats | Tab::Settings => None,
     }
 }
 
@@ -118,6 +123,7 @@ fn map_global_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('2') => Some(Action::SelectTab(Tab::Library)),
         KeyCode::Char('3') => Some(Action::SelectTab(Tab::Playlists)),
         KeyCode::Char('4') => Some(Action::SelectTab(Tab::Stats)),
+        KeyCode::Char('5') => Some(Action::SelectTab(Tab::Settings)),
         KeyCode::Tab => Some(Action::ToggleFocus),
         KeyCode::BackTab => Some(Action::PrevTab),
 
@@ -190,6 +196,9 @@ fn map_mouse(mouse: MouseEvent, state: &AppState) -> Option<Action> {
                 }
                 if x < 64 {
                     return Some(Action::SelectTab(Tab::Stats));
+                }
+                if x < 78 {
+                    return Some(Action::SelectTab(Tab::Settings));
                 }
                 return None;
             }

@@ -523,6 +523,47 @@ fn execute_effect(
                 (Err(e), _) | (_, Err(e)) => report_err(e),
             }
         }
+        Effect::FetchSettings => {
+            let dev_res = send_command(socket_path, &Command::DeviceList, DEFAULT_TIMEOUT);
+            let cfg_res = send_command(socket_path, &Command::ConfigList, DEFAULT_TIMEOUT);
+            let devices = match dev_res {
+                Ok(p) => match p.reply {
+                    Reply::Devices(d) => d,
+                    _ => Vec::new(),
+                },
+                Err(err) => {
+                    report_err(err);
+                    Vec::new()
+                }
+            };
+            let config = match cfg_res {
+                Ok(p) => match p.reply {
+                    Reply::ConfigValues(v) => v,
+                    _ => Vec::new(),
+                },
+                Err(err) => {
+                    report_err(err);
+                    Vec::new()
+                }
+            };
+            let _ = action_tx.send(Action::SettingsLoaded { devices, config });
+        }
+        Effect::SendSetDevice(id) => {
+            match send_command(socket_path, &Command::DeviceSet { id }, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchSettings, action_tx),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendSetConfig { key, value } => {
+            match send_command(
+                socket_path,
+                &Command::ConfigSet { key, value },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchSettings, action_tx),
+                Err(err) => report_err(err),
+            }
+        }
         Effect::FetchCover { req_id, track_id } => {
             let cmd = Command::TagGet {
                 id: Some(track_id),
@@ -563,6 +604,9 @@ fn execute_effect(
             }
         }
         Effect::SaveTuiConfig(cfg) => cfg.save_near(config_path),
-        Effect::DecodeCover(_) | Effect::ClearCover | Effect::SetMouseCapture(_) => {}
+        Effect::DecodeCover(_)
+        | Effect::ClearCover
+        | Effect::SetMouseCapture(_)
+        | Effect::RebuildCoverProtocol => {}
     }
 }

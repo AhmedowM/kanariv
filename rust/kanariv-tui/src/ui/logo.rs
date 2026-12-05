@@ -1,8 +1,4 @@
 //! Big-font `kanariv` block-art logo and compact header wordmark.
-//!
-//! Mirrors the brand mark in `docs/assets/logo-dark.svg`: a 4-bar waveform
-//! emblem in amber (`#e59a3c`) paired with bold lowercase `kanariv` and an
-//! amber dot above the `i`.
 
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::Modifier;
@@ -12,43 +8,29 @@ use ratatui::Frame;
 
 use crate::theme::Theme;
 
-/// Full Unicode half-block logo lines: `(emblem_part, word_part, dot_part)`.
+/// Full Unicode block-art logo lines: `(emblem_part, word_part, accent_tail)`.
 const UNICODE_LOGO: &[(&str, &str, &str)] = &[
-    (" ╭──────╮  ", " ██                        ", "██     "),
-    (
-        " │ █  ▄ │  ",
-        " ██  ▄█▀  ▄████▄  ████▄  ▄████▄ ████▄ ▄▄ ",
-        "  ▄▄  ▄▄ ",
-    ),
-    (
-        " │ █▄ █ │  ",
-        " ████▀   ██   ██ ██  ██ ██   ██ ██ ▀▀ ██ ",
-        "  ██  ██ ",
-    ),
-    (
-        " │ █ ██ │  ",
-        " ██ ▀█▄  ██▄▄▄██ ██  ██ ██▄▄▄██ ██    ██ ",
-        "  ▀████▀ ",
-    ),
-    (
-        " ╰──────╯  ",
-        " ██   ▀█▄ ▀███▀█ ██  ██  ▀███▀█ ██    ██ ",
-        "   ▀██▀  ",
-    ),
+    ("╭───────╮  ", "                              ", ""),
+    ("│ █   █ │  ", "█                       ", "♬     "),
+    ("│ █ █ ▀ │  ", "█  █ █▀▀█ █▀▀█ █▀▀█ █▀▀ █ █  █", ""),
+    ("│ █ █ ▄ │  ", "█▀▀▄ █  █ █  █ █  █ █   █ █  █", ""),
+    ("│ █   █ │  ", "█  █ █▄ █ █  █ █▄ █ █   █ █▄▀ ", ""),
+    ("╰───────╯  ", "                              ", ""),
 ];
 
 /// Pure-ASCII fallback logo for non-Unicode or narrow environments.
 const ASCII_LOGO: &[(&str, &str, &str)] = &[
-    (" .------.  ", " |                   ", "*      "),
-    (" | |  | |  ", " | /  __   _   __  _ |  ", "| |  | "),
-    (" | || | |  ", " |/  /  | | | /  | |/   ", "| |  | "),
-    (" | | || |  ", " |\\  \\_/| | | \\_/| |    ", "|  \\/  "),
-    (" '------'  ", " | \\    | | |    | |    ", "|  /   "),
+    (".-------.  ", "                              ", ""),
+    ("| |   | |  ", "|                       ", "*     "),
+    ("| | | ' |  ", "|  | .--. .--. .--. .-- | |  |", ""),
+    ("| | | . |  ", "|--. |  | |  | |  | |   | |  |", ""),
+    ("| |   | |  ", "|  | |__| |  | |__| |__ | |_/ ", ""),
+    ("'-------'  ", "                              ", ""),
 ];
 
 /// Minimum width and height to render the full big-font logo.
-pub const FULL_LOGO_MIN_WIDTH: u16 = 64;
-pub const FULL_LOGO_HEIGHT: u16 = 5;
+pub const FULL_LOGO_MIN_WIDTH: u16 = 44;
+pub const FULL_LOGO_HEIGHT: u16 = 6;
 
 /// Renders the centered big-font `kanariv` logo with an optional subtitle.
 pub fn render_full(frame: &mut Frame<'_>, area: Rect, theme: Theme, subtitle: Option<&str>) {
@@ -75,7 +57,7 @@ pub fn render_full(frame: &mut Frame<'_>, area: Rect, theme: Theme, subtitle: Op
         .iter()
         .enumerate()
         .map(|(idx, (emblem, word, tail))| {
-            let tail_style = if idx == 0 {
+            let tail_style = if idx == 1 {
                 theme.accent()
             } else {
                 theme.text().add_modifier(Modifier::BOLD)
@@ -104,7 +86,7 @@ pub fn render_ascii_only(frame: &mut Frame<'_>, area: Rect, theme: Theme, subtit
         .iter()
         .enumerate()
         .map(|(idx, (emblem, word, tail))| {
-            let tail_style = if idx == 0 {
+            let tail_style = if idx == 1 {
                 theme.accent()
             } else {
                 theme.text().add_modifier(Modifier::BOLD)
@@ -139,7 +121,7 @@ fn render_compact_centered(
         ])
         .split(area);
     let mut lines = vec![Line::from(vec![
-        Span::styled("▮▯▮ ", theme.accent()),
+        Span::styled("♬ ", theme.accent()),
         Span::styled("kanariv", theme.text().add_modifier(Modifier::BOLD)),
     ])];
     if let Some(sub) = subtitle {
@@ -152,7 +134,7 @@ fn render_compact_centered(
 #[must_use]
 pub fn header_spans(theme: Theme) -> Vec<Span<'static>> {
     vec![
-        Span::styled(" ▮▯▮ ", theme.accent()),
+        Span::styled(" ♬ ", theme.accent()),
         Span::styled("kanar", theme.text().add_modifier(Modifier::BOLD)),
         Span::styled("i", theme.accent()),
         Span::styled("v ", theme.text().add_modifier(Modifier::BOLD)),

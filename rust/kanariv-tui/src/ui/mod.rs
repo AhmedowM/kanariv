@@ -5,6 +5,7 @@ pub mod library;
 pub mod logo;
 pub mod now_playing;
 pub mod playlists;
+pub mod settings;
 pub mod stats;
 pub mod visualizer;
 
@@ -62,6 +63,7 @@ pub fn render(
         Tab::Library => library::render(frame, root[1], state, theme, &mut hitboxes),
         Tab::Playlists => playlists::render(frame, root[1], state, theme, &mut hitboxes),
         Tab::Stats => stats::render(frame, root[1], state, theme, &mut hitboxes),
+        Tab::Settings => settings::render(frame, root[1], state, theme, &mut hitboxes),
     }
 
     render_footer(frame, root[2], state, theme, now);
@@ -88,6 +90,7 @@ fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
                 Tab::Library => "Lib",
                 Tab::Playlists => "List",
                 Tab::Stats => "Stats",
+                Tab::Settings => "Set",
             }
         } else {
             tab.title()
@@ -218,7 +221,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
         ))
     } else {
         Line::from(Span::styled(
-            "[1-4] Tabs  ↑/↓:Scroll  Enter:Select  Space:Play/Pause  ?:Help  q:Quit",
+            "[1-5] Tabs  ↑/↓:Scroll  Enter:Select  Space:Play/Pause  ?:Help  q:Quit",
             theme.muted(),
         ))
     };
