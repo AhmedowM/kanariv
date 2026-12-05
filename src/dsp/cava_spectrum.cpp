@@ -50,7 +50,8 @@ std::vector<std::uint8_t> CavaAnalyzer::execute(std::span<const float> pcm) {
     const auto tail = pcm.subspan(pcm.size() - feedLen);
     impl_->in.resize(feedLen);
     for (std::size_t i = 0; i < feedLen; ++i) {
-        impl_->in[i] = static_cast<double>(tail[i]);
+        // cavacore's internal EQ normalization expects 16-bit PCM scale (-32768..32767).
+        impl_->in[i] = static_cast<double>(tail[i]) * 32768.0;
     }
     cava_execute(impl_->in.data(), static_cast<int>(feedLen), impl_->out.data(), impl_->plan);
     for (std::size_t i = 0; i < bands_; ++i) {
