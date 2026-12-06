@@ -161,8 +161,16 @@ fn device_world(tag: &str, core: CoreMode) -> (PathBuf, Daemon) {
 }
 
 fn ask(daemon: &Daemon, command: &Command) -> Reply {
-    let value = daemon.dispatch(command).expect("reply");
-    Payload::from_json(&value).expect("payload").reply
+    for attempt in 0..6 {
+        match daemon.dispatch(command) {
+            Ok(value) => return Payload::from_json(&value).expect("payload").reply,
+            Err(err) if err.code == StatusCode::Busy && attempt < 5 => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(err) => panic!("reply: {err:?}"),
+        }
+    }
+    unreachable!()
 }
 
 fn fail(daemon: &Daemon, command: &Command) -> (StatusCode, String) {
