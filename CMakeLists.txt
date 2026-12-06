@@ -539,13 +539,17 @@ FetchContent_Declare(
   SOURCE_SUBDIR  _kanariv_no_cmake
 )
 FetchContent_MakeAvailable(cava)
-add_library(cavacore STATIC "${cava_SOURCE_DIR}/cavacore.c")
+add_library(cavacore STATIC
+  "${cava_SOURCE_DIR}/cavacore.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/cava_fftw_shim.cpp"
+)
 target_include_directories(cavacore
   PUBLIC  $<BUILD_INTERFACE:${cava_SOURCE_DIR}>
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/cava_fftw_shim>
 )
+target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
-set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden)
+set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 message(STATUS "cavacore fetched (0.10.4): native Cava DSP enabled")
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers

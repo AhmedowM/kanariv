@@ -330,6 +330,9 @@ impl CoreHost {
     ///
     /// # Errors
     /// [`BridgeError`] if called from the realtime audio thread or if FFT setup fails.
+    ///
+    /// # Panics
+    /// Panics if the internal C++ host pointer is null.
     pub fn spectrum_bands(&self, bands: u16) -> Result<(bool, Vec<u8>), BridgeError> {
         let host = self
             .inner
