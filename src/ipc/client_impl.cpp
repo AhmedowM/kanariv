@@ -1,0 +1,184 @@
+#include <chrono>
+#include <expected>
+#include <filesystem>
+#include <kanariv/ipc/client.hpp>
+#include <kanariv/config/config.hpp>
+#include <kanariv/ipc/command.hpp>
+#include <kanariv/ipc/result.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/status_format.hpp>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+#include "ipc_client.hpp"
+
+namespace kanariv::ipc {
+
+namespace {
+
+/// @brief Transport headroom added on top of a `StatusWait`'s own daemon timeout.
+constexpr std::chrono::milliseconds statusWaitMargin{500};
+
+/// @brief Budget for the liveness probe (one connect, no command).
+constexpr std::chrono::milliseconds probeTimeout{400};
+
+/// @brief Budget for a command the caller left at its default.
+/// @details The class lives on the command's wire-schema row, so a command that
+/// legitimately runs for minutes (scan, import, batch writes) cannot be given
+/// the interactive budget by omission.
+std::chrono::milliseconds commandTimeout(const kanariv::ipc::Command& cmd) {
+    return kanariv::ipc::transportDeadline(kanariv::ipc::transportPolicyFor(cmd));
+}
+
+/**
+ * @brief Canonicalizes a database path before it is used for endpoint derivation.
+ * @details Socket/pid/lock names are a hash of the path spelling, so a relative
+ * path and the same file spelled absolutely used to derive different endpoints
+ * (a running daemon looked dead depending on the CWD). A relative path is
+ * resolved once here; an absolute path keeps its spelling because the daemon
+ * derives its endpoint from the configured spelling and the two must agree.
+ * `weakly_canonical` tolerates a not-yet-created database (probe must work
+ * before the first start); `absolute` is the fallback when even that fails.
+ */
+std::filesystem::path canonicalDbPath(const std::filesystem::path& dbPath) {
+    if (dbPath.is_absolute())
+        return dbPath;
+    std::error_code ec;
+    auto canonical = std::filesystem::weakly_canonical(dbPath, ec);
+    if (!ec && !canonical.empty())
+        return canonical;
+    ec.clear();
+    auto absolute = std::filesystem::absolute(dbPath, ec);
+    if (!ec && !absolute.empty())
+        return absolute;
+    return dbPath;
+}
+
+ClientConfig canonicalConfig(ClientConfig cfg) {
+    cfg.dbPath = canonicalDbPath(cfg.dbPath);
+    return cfg;
+}
+
+} // namespace
+
+Client::Client(ClientConfig cfg) : config_(canonicalConfig(std::move(cfg))) {}
+
+Client::Client(std::filesystem::path dbPath) : Client(ClientConfig{std::move(dbPath)}) {}
+
+Client::Client(std::filesystem::path dbPath, std::string_view socketPath)
+    : Client(ClientConfig{std::move(dbPath), std::string(socketPath)}) {}
+
+Client::Client(const kanariv::config::Config& cfg) : Client(ClientConfig{cfg.dbPath, cfg.socketPath}) {}
+
+const ClientConfig& Client::config() const noexcept {
+    return config_;
+}
+
+std::filesystem::path Client::dbPath() const noexcept {
+    return config_.dbPath;
+}
+
+bool Client::probe() const {
+    // Bounded: a wedged daemon must not stall "is it running?" on startup.
+    return IpcClient::connect(config_.dbPath, config_.socketPath,
+                              std::chrono::steady_clock::now() + probeTimeout)
+        .has_value();
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result> Client::send(const kanariv::ipc::Command& cmd,
+                                                            std::chrono::milliseconds timeout) {
+    const auto budget = timeout.count() > 0 ? timeout : commandTimeout(cmd);
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+
+    auto conn = IpcClient::connect(config_.dbPath, config_.socketPath, deadline);
+    if (!conn) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Timeout, "timeout")};
+        }
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "daemon not running")};
+    }
+    return conn->send(cmd, deadline);
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Client::waitForStatus(std::chrono::milliseconds timeout) {
+    // The daemon blocks for up to `timeout` before answering, so the transport
+    // must outwait it by a margin -- otherwise every default call reports a
+    // local timeout while the daemon is still waiting.
+    const auto daemonWait = std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count();
+    return send(kanariv::ipc::Command{kanariv::ipc::StatusWait{static_cast<int>(daemonWait)}},
+                timeout + statusWaitMargin);
+}
+
+struct Session::Impl {
+    ClientConfig config;
+    // One request at a time: the transport is a single stream without request
+    // pipelining, so the mutex serializes callers instead of interleaving them.
+    std::mutex mtx;
+    std::unique_ptr<IpcClient> conn;
+
+    explicit Impl(ClientConfig cfg) : config(canonicalConfig(std::move(cfg))) {}
+};
+
+Session::Session(ClientConfig cfg) : impl_(std::make_unique<Impl>(std::move(cfg))) {}
+
+Session::Session(std::filesystem::path dbPath) : Session(ClientConfig{std::move(dbPath)}) {}
+
+Session::Session(std::filesystem::path dbPath, std::string_view socketPath)
+    : Session(ClientConfig{std::move(dbPath), std::string(socketPath)}) {}
+
+Session::Session(const kanariv::config::Config& cfg)
+    : Session(ClientConfig{cfg.dbPath, cfg.socketPath}) {}
+
+Session::~Session() = default;
+
+Session::Session(Session&& other) noexcept = default;
+
+Session& Session::operator=(Session&& other) noexcept = default;
+
+const ClientConfig& Session::config() const noexcept {
+    return impl_->config;
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result> Session::send(const kanariv::ipc::Command& cmd,
+                                                             std::chrono::milliseconds timeout) {
+    const auto budget = timeout.count() > 0 ? timeout : commandTimeout(cmd);
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    std::lock_guard lk{impl_->mtx};
+    if (!impl_->conn) {
+        auto opened = IpcClient::connect(impl_->config.dbPath, impl_->config.socketPath, deadline);
+        if (!opened) {
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::State, "daemon not running")};
+        }
+        impl_->conn = std::make_unique<IpcClient>(std::move(*opened));
+    }
+    auto res = impl_->conn->send(cmd, deadline);
+    if (!res) {
+        // The daemon closes idle connections, so a failed transfer usually
+        // means the cached stream is stale. Drop it and let the caller's next
+        // call reconnect; retrying here could execute the command twice.
+        impl_->conn.reset();
+    }
+    return res;
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Session::waitForStatus(std::chrono::milliseconds timeout) {
+    const auto daemonWait = std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count();
+    return send(kanariv::ipc::Command{kanariv::ipc::StatusWait{static_cast<int>(daemonWait)}},
+                timeout + statusWaitMargin);
+}
+
+void Session::reset() noexcept {
+    std::lock_guard lk{impl_->mtx};
+    impl_->conn.reset();
+}
+
+} // namespace kanariv::ipc

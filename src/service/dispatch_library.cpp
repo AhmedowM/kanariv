@@ -7,6 +7,7 @@
  * `dispatch_lyrics_bookmark.cpp`.
  */
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -20,6 +21,7 @@
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/media/scan.hpp>
+#include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -28,6 +30,7 @@
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <span>
+#include <thread>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -377,7 +380,33 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
         kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", cmd.query))};
 }
 
-kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Preview&) {
+kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
+    if (cmd.file.empty()) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg, "preview: missing file path")};
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(std::filesystem::path{cmd.file}, ec)) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::NotFound,
+            std::format("preview: file not found {}", cmd.file))};
+    }
+    auto playerRes = kanariv::player::Player::create();
+    if (!playerRes) {
+        return std::unexpected{playerRes.error()};
+    }
+    auto& player = *playerRes.value();
+    auto openRes = player.open(cmd.file);
+    if (!openRes) {
+        return std::unexpected{openRes.error()};
+    }
+    auto playRes = player.play();
+    if (!playRes) {
+        return std::unexpected{playRes.error()};
+    }
+    while (player.state() == kanariv::player::State::Playing) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     return Result{Empty{}};
 }
 

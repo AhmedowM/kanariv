@@ -23,5 +23,3 @@ export import kanariv.engine;
 export import kanariv.config;
 export import kanariv.ipc;
 export import kanariv.service;
-export import kanariv.client;
-export import kanariv.app;

@@ -61,6 +61,13 @@ impl App {
         self.confirm(&Command::Info, None)
     }
 
+    pub fn preview(&self, file: &str) -> Result<Outcome> {
+        let _ = self.send_play(&Command::Preview {
+            file: file.to_string(),
+        })?;
+        Ok(Outcome::ok(None, Some(format!("previewed {file}"))))
+    }
+
     pub fn set_volume(
         &self,
         level: Option<f32>,

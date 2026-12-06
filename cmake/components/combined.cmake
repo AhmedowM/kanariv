@@ -39,18 +39,16 @@ if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
     $<TARGET_OBJECTS:engine_objects>
     $<TARGET_OBJECTS:ipc_objects>
     $<TARGET_OBJECTS:service_objects>
-    $<TARGET_OBJECTS:client_objects>
-    $<TARGET_OBJECTS:app_objects>
   )
   target_link_libraries(combined PRIVATE
-    kanariv::sqlite3
-    blake3
-    kissfft
-    cavacore
+    $<BUILD_INTERFACE:kanariv::sqlite3>
+    $<BUILD_INTERFACE:blake3>
+    $<BUILD_INTERFACE:kissfft>
+    $<BUILD_INTERFACE:cavacore>
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample
     Threads::Threads)
   if(KANARIV_ENABLE_TAG_WRITER)
-    target_link_libraries(combined PRIVATE tag)
+    target_link_libraries(combined PRIVATE $<BUILD_INTERFACE:tag>)
   endif()
   if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(combined PRIVATE rt)

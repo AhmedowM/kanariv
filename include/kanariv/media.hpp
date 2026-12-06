@@ -18,6 +18,5 @@
 
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/media/decoder.hpp>
-#include <kanariv/media/loudness.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/media/scan.hpp>

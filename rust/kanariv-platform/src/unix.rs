@@ -212,3 +212,20 @@ pub fn pid_alive(pid: u32) -> bool {
     let rc = unsafe { libc::kill(raw, 0) };
     rc == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
+
+/// Spawns a detached child process in its own process group with null stdio.
+///
+/// # Errors
+/// Returns an OS error if spawning fails.
+pub fn spawn_detached(exe: &Path, args: &[&str]) -> io::Result<()> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+    Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}

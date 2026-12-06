@@ -13,7 +13,7 @@
 #include <expected>
 #include <filesystem>
 #include <iostream>
-#include <kanariv/app/app.hpp>
+#include <app/app.hpp>
 #include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>

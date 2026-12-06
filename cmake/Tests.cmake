@@ -109,9 +109,11 @@ if(KANARIV_ENABLE_TESTS)
 
     kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
 
-    kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::client kanariv::ipc kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
-    kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::client kanariv::ipc kanariv::config kanariv::utils)
-    kanariv_add_catch_test(test_app_render tests/test_app_render.cpp LIBS kanariv::app kanariv::ipc kanariv::utils)
+    kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::db kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
+    kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
+    if(TARGET kanariv_cli_shell)
+      kanariv_add_catch_test(test_app_render tests/test_app_render.cpp LIBS kanariv_cli_shell)
+    endif()
 
     # CLI policy helpers (exit-code table, retry backoff, ANSI gate, stop-flag
     # polling): pure logic from cli/src/shell/cli_helpers.hpp, exercised without
@@ -146,5 +148,8 @@ if(KANARIV_ENABLE_TESTS)
   # only exists when KANARIV_BUILD_CLI is on.
   if(TARGET kanariv_cli)
     kanariv_add_catch_test(test_cli_golden tests/test_cli_golden.cpp LIBS Catch2::Catch2WithMain WITH_TEST_DATA TEST_CLI_BIN "$<TARGET_FILE:kanariv_cli>")
+    if(TARGET kanarivd)
+      add_dependencies(test_cli_golden kanarivd)
+    endif()
   endif()
 endif()

@@ -100,3 +100,11 @@ impl FileLock {
 pub fn pid_alive(_pid: u32) -> bool {
     false
 }
+
+/// Process spawning is unsupported on WebAssembly.
+///
+/// # Errors
+/// Always returns `Unsupported`.
+pub fn spawn_detached(_exe: &Path, _args: &[&str]) -> io::Result<()> {
+    Err(unsupported())
+}

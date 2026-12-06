@@ -11,10 +11,12 @@ name = "kanariv"
 crate-type = ["cdylib"]
 
 [dependencies]
-kanariv-cli = { path = "../kanariv-cli", features = ["core", "tui"] }
+ctrlc.workspace = true
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
+kanariv-platform = { path = "../kanariv-platform" }
 kanariv-service = { path = "../kanariv-service", features = ["core"] }
+serde_json.workspace = true
 
 [lints]
 rust = { unsafe_code = "deny" }

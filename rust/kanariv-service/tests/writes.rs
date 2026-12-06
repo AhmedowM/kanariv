@@ -948,15 +948,19 @@ fn loading_to_play_stays_with_the_engine() {
 }
 
 #[test]
-fn the_daemons_half_of_preview_is_an_acknowledgement() {
+fn preview_validates_on_daemon_without_touching_queue() {
     let (_root, daemon, _store) = world("preview");
-    // The local player runs in the CLI process; the C++ handler really does answer `Empty`.
-    ok(
-        &daemon,
-        &Command::Preview {
-            file: "C:/a.flac".to_string(),
-        },
-    );
+    let cmd = Command::Preview {
+        file: "C:/a.flac".to_string(),
+    };
+    if cfg!(feature = "core") {
+        let err = daemon
+            .dispatch(&cmd)
+            .expect_err("missing preview file should fail");
+        assert_eq!(err.code, kanariv_ipc::StatusCode::NotFound);
+    } else {
+        ok(&daemon, &cmd);
+    }
     assert_eq!(status(&daemon).q_size, 0);
 }
 

@@ -68,7 +68,7 @@ const std::filesystem::path& Database::path() const noexcept {
 }
 
 kanariv::utils::Expected<SqliteStatement*>
-Database::Impl::getCachedForUse(std::string_view sql) const {
+SqliteConnection::getCachedForUse(std::string_view sql) const {
     // Caller must hold dbMutex_; see method docs.
     auto it = stmtCache_.find(sql);
     if (it != stmtCache_.end()) {
@@ -123,15 +123,15 @@ kanariv::utils::Expected<std::unique_ptr<Database>> Database::open(std::string_v
     return db;
 }
 
-sqlite3* Database::Impl::handle() const noexcept {
+sqlite3* SqliteConnection::handle() const noexcept {
     return db_.get();
 }
 
-std::mutex& Database::Impl::mutex() const noexcept {
+std::mutex& SqliteConnection::mutex() const noexcept {
     return dbMutex_;
 }
 
-sqlite3* Database::Impl::handleLocked() const noexcept {
+sqlite3* SqliteConnection::handleLocked() const noexcept {
     return db_.get();
 }
 

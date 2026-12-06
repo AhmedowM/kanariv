@@ -39,11 +39,7 @@ pub(crate) fn dispatch(daemon: &Daemon, command: &Command) -> Dispatch {
             dry_run,
             library_id,
         } => library_maintenance(daemon, action, *dry_run, *library_id),
-        Command::Preview { .. } => {
-            // The daemon's half of `preview` really is an acknowledgement: the local player
-            // runs in the CLI process, so nothing here decodes the file.
-            reply(&kanariv_ipc::Reply::Empty)
-        }
+        Command::Preview { file } => preview_file(daemon, file),
         other => unreachable!("writes::dispatch got an unowned command: {other:?}"),
     }
 }
@@ -219,6 +215,33 @@ fn library_remove(daemon: &Daemon, query: &str) -> Dispatch {
 }
 
 use crate::util::{parse_id, separators, trim_ascii};
+
+#[cfg(feature = "core")]
+fn preview_file(_daemon: &Daemon, file: &str) -> Dispatch {
+    if file.is_empty() {
+        return Err(WireError::new(
+            StatusCode::InvalidArg,
+            "preview: missing file path",
+        ));
+    }
+    if !std::path::Path::new(file).exists() {
+        return Err(WireError::new(
+            StatusCode::NotFound,
+            format!("preview: file not found {file}"),
+        ));
+    }
+    let player = kanariv_core_bridge::PreviewPlayer::open(file)
+        .map_err(|err| WireError::new(StatusCode::Io, err.message))?;
+    while player.is_playing() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    reply(&kanariv_ipc::Reply::Empty)
+}
+
+#[cfg(not(feature = "core"))]
+fn preview_file(_daemon: &Daemon, _file: &str) -> Dispatch {
+    reply(&kanariv_ipc::Reply::Empty)
+}
 
 #[cfg(test)]
 mod tests {

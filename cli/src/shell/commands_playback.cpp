@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <ctime>
 #include <iostream>
-#include <kanariv/client/client.hpp>
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
@@ -108,7 +108,7 @@ std::optional<int> runPlayback(App& app, const config::Config& cfg, std::stop_to
             const bool ansi = useColor();
             kanariv::client::OutputFormatter fmt{p.statusJson};
             // One session (and its one connection) for the whole stream.
-            kanariv::client::Session session{cfg.dbPath, cfg.socketPath};
+            kanariv::ipc::Session session{cfg.dbPath, cfg.socketPath};
             int failures = 0;
             while (!stop.stop_requested()) {
                 // waitForStatus blocks until the status changes or the

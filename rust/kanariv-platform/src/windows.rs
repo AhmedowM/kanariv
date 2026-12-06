@@ -32,7 +32,10 @@ use windows_sys::Win32::System::Pipes::{
     SetNamedPipeHandleState, NAMED_PIPE_MODE, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, OpenProcess, WaitForSingleObject, DETACHED_PROCESS, PROCESS_INFORMATION,
+    STARTUPINFOW,
+};
 
 /// `pipeSddl`: owner, built-in administrators and system get `GENERIC_ALL`; the
 /// implicit terminator denies everyone else.
@@ -503,6 +506,54 @@ pub fn pid_alive(pid: u32) -> bool {
         CloseHandle(handle);
         state == WAIT_TIMEOUT
     }
+}
+
+/// Spawns a detached child process without inheriting parent stdio/pipe handles.
+///
+/// Mirrors `App::Impl::spawnDaemon` (`bInheritHandles = FALSE`, `DETACHED_PROCESS`).
+///
+/// # Errors
+/// Returns an OS error if `CreateProcessW` fails.
+pub fn spawn_detached(exe: &std::path::Path, args: &[&str]) -> io::Result<()> {
+    let quote = |s: &str| -> String {
+        if s.contains(' ') || s.contains('\t') || s.is_empty() {
+            format!("\"{s}\"")
+        } else {
+            s.to_string()
+        }
+    };
+    let mut cmdline = quote(&exe.to_string_lossy());
+    for arg in args {
+        cmdline.push(' ');
+        cmdline.push_str(&quote(arg));
+    }
+    let mut wcmd = wide(&cmdline);
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `wcmd` is NUL-terminated mutable UTF-16; `si` and `pi` are valid stack structs.
+    let ok = unsafe {
+        CreateProcessW(
+            std::ptr::null(),
+            wcmd.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            DETACHED_PROCESS,
+            std::ptr::null(),
+            std::ptr::null(),
+            &raw const si,
+            &raw mut pi,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    unsafe {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

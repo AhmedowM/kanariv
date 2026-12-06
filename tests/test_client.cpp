@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/client/client.hpp>
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
@@ -377,7 +377,7 @@ TEST_CASE("client reports a reply id mismatch as corrupt", "[client][c4]") {
     FakeDaemon daemon(endpoint, {.mode = FakeDaemon::Mode::WrongId});
     REQUIRE(daemon.ok());
 
-    kanariv::client::Client client(dir / "library.db", endpoint);
+    kanariv::ipc::Client client(dir / "library.db", endpoint);
     auto res =
         client.send(kanariv::ipc::Command{kanariv::ipc::StatusReq{}}, std::chrono::seconds{5});
     REQUIRE_FALSE(res.has_value());
@@ -393,7 +393,7 @@ TEST_CASE("waitForStatus forwards its timeout and outwaits the daemon", "[client
         endpoint, {.mode = FakeDaemon::Mode::Echo, .replyDelay = std::chrono::milliseconds{2200}});
     REQUIRE(daemon.ok());
 
-    kanariv::client::Client client(dir / "library.db", endpoint);
+    kanariv::ipc::Client client(dir / "library.db", endpoint);
     const auto start = Clock::now();
     auto res = client.waitForStatus(std::chrono::milliseconds{2000});
     const auto elapsed =
@@ -417,7 +417,7 @@ TEST_CASE("send times out and closes a stalled connection", "[client][c2]") {
     FakeDaemon daemon(endpoint, {.mode = FakeDaemon::Mode::Stall});
     REQUIRE(daemon.ok());
 
-    kanariv::client::Client client(dir / "library.db", endpoint);
+    kanariv::ipc::Client client(dir / "library.db", endpoint);
     const auto start = Clock::now();
     auto res = client.send(kanariv::ipc::Command{kanariv::ipc::StatusReq{}},
                            std::chrono::milliseconds{200});
@@ -447,7 +447,7 @@ TEST_CASE("a scan keeps its long default deadline", "[client][c2]") {
         endpoint, {.mode = FakeDaemon::Mode::Echo, .replyDelay = std::chrono::milliseconds{2300}});
     REQUIRE(daemon.ok());
 
-    kanariv::client::Client client(dir / "library.db", endpoint);
+    kanariv::ipc::Client client(dir / "library.db", endpoint);
     const auto start = Clock::now();
     auto res = client.send(kanariv::ipc::Command{kanariv::ipc::LibraryScan{}},
                            std::chrono::milliseconds{0});
@@ -494,7 +494,7 @@ TEST_CASE("transport policy classifies long-running commands", "[client][c2]") {
 TEST_CASE("probe returns false quickly when nothing listens", "[client][c3]") {
     auto dir = tempDirPath("client_probe_missing");
     const auto endpoint = uniqueEndpoint(dir, "no-listener");
-    kanariv::client::Client client(dir / "library.db", endpoint);
+    kanariv::ipc::Client client(dir / "library.db", endpoint);
 
     const auto start = Clock::now();
     REQUIRE_FALSE(client.probe());
@@ -509,11 +509,11 @@ TEST_CASE("relative database paths resolve like absolute ones", "[client][c6]") 
         std::ofstream f(dir / "library.db");
         REQUIRE(f);
     }
-    const kanariv::client::Client absoluteClient(dir / "library.db");
+    const kanariv::ipc::Client absoluteClient(dir / "library.db");
 
     CurrentPathGuard guard;
     std::filesystem::current_path(dir);
-    const kanariv::client::Client relativeClient(std::filesystem::path{"library.db"});
+    const kanariv::ipc::Client relativeClient(std::filesystem::path{"library.db"});
 
     REQUIRE(relativeClient.dbPath().is_absolute());
     REQUIRE(relativeClient.dbPath().filename() == "library.db");

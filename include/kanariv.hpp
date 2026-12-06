@@ -26,9 +26,7 @@
  * - @ref kanariv_engine "kanariv.engine" -- Playback engine: state machine, shuffle/repeat,
  *   gapless transition, history marking, persistence, event queue.
  * - @ref kanariv_ipc "kanariv.ipc" -- Daemon wire protocol: Command/Result
- *   variants, JSON serialization, length-prefixed framing.
- * - @ref kanariv_client "kanariv.client" -- Daemon SDK: Client, IPC transport,
- *   output formatting (used by the CLI and third-party frontends).
+ *   variants, JSON serialization, length-prefixed framing, Client/Session.
  * - @ref kanariv_service "kanariv.service" -- Daemon runtime: Service owning
  *   Engine, Database and the IPC server.
  * - config -- JSON config file, socket/pid/lock path derivation.
@@ -44,11 +42,8 @@
  * kanariv.db        (contracts, utils, types)
  * kanariv.library   (contracts, db, media, utils)
  * kanariv.engine    (contracts, utils, types; private: player, media)
- * kanariv.ipc       (utils, types)
- * kanariv.config    (types, utils)
- * kanariv.client    (config, ipc, utils)
+ * kanariv.ipc       (utils, types, config)
  * kanariv.service   (config, ipc, utils, contracts; private: engine, db, media, player)
- * kanariv.app       (config, ipc, utils; private: client, media, service, db, player, library)
  * @endcode
  *
  * Threading model:
@@ -76,13 +71,10 @@
  * @see kanariv.library
  * @see kanariv.engine
  * @see kanariv.ipc
- * @see kanariv.client
  * @see kanariv.service
  * @see kanariv.config
  */
 
-#include <kanariv/app.hpp>
-#include <kanariv/client.hpp>
 #include <kanariv/config.hpp>
 #include <kanariv/db.hpp>
 #include <kanariv/engine.hpp>

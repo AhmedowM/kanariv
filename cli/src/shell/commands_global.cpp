@@ -5,7 +5,7 @@
 
 #include <filesystem>
 #include <iostream>
-#include <kanariv/app/paths.hpp>
+#include <app/paths.hpp>
 #include <kanariv/utils/print.hpp>
 #include <string>
 #include <system_error>

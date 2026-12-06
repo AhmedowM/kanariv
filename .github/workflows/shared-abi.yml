@@ -340,13 +340,12 @@ jobs:
           set(CMAKE_CXX_STANDARD_REQUIRED ON)
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::app kanariv::utils)
+          target_link_libraries(smoke PRIVATE kanariv::combined)
           EOF
 
           # Calls one exported function per linked component, so the boundary
           # is exercised at link and at run time.
           cat > "$CONSUMER/main.cpp" <<'EOF'
-          #include <kanariv/app/paths.hpp>
           #include <kanariv/utils/error.hpp>
           #include <kanariv/utils/status_format.hpp>
           #include <kanariv/version.hpp>
@@ -354,9 +353,8 @@ jobs:
 
           int main() {
               const auto err = kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "shared-abi-smoke");
-              const bool glob = kanariv::app::hasGlobChars("*.mp3");
-              std::println("kanariv shared ABI smoke: {} glob={} error={}", kanariv::version::shortVersion(), glob, err);
-              return glob ? 0 : 1;
+              std::println("kanariv shared ABI smoke: {} error={}", kanariv::version::shortVersion(), err);
+              return 0;
           }
           EOF
 

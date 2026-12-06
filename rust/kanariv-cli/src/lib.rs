@@ -122,9 +122,13 @@ pub fn run() -> i32 {
     // defaults on the way out, after the lifecycle teardown, which erases whatever
     // the raw config store accumulated while it served.
     if daemon {
-        let outcome = daemon::host(&cfg);
-        save_first_run_defaults(config_missing && !cfg.config_path.exists(), &cfg);
-        return render_outcome(&outcome, false);
+        return match daemon::start(&cfg, true) {
+            Ok(outcome) => {
+                save_first_run_defaults(config_missing && !cfg.config_path.exists(), &cfg);
+                render_outcome(&outcome, false)
+            }
+            Err(err) => render_error(&err),
+        };
     }
     let persist_defaults = config_missing
         && match &command {
@@ -253,10 +257,7 @@ fn dispatch(app: &App, command: Command) -> i32 {
     }
 }
 
-#[cfg(feature = "core")]
 fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
-    use std::io::Write as _;
-
     if !std::path::Path::new(file).exists() {
         return render_outcome(
             &Outcome::fail(format!("preview: file not found {file}")),
@@ -282,48 +283,16 @@ fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
         false
     };
 
-    let mut player = match kanariv_core_bridge::PreviewPlayer::open(file) {
-        Ok(player) => player,
-        Err(err) => {
-            if ducked && daemon_state() == Some(ipc::PlaybackState::Paused) {
-                let _ = app.resume();
-            }
-            return render_outcome(&Outcome::fail(err.message), false);
-        }
-    };
-
-    println!("preview playing {file}");
-    let _ = std::io::stdout().flush();
-
-    let stop = live::StopFlag::install();
-    let mut interrupted = false;
-    while player.is_playing() {
-        if stop.requested() {
-            interrupted = true;
-            player.stop();
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    let res = app.preview(file);
 
     if ducked && daemon_state() == Some(ipc::PlaybackState::Paused) {
         let _ = app.resume();
     }
 
-    let line = if interrupted {
-        "preview stopped"
-    } else {
-        "preview done"
-    };
-    render_outcome(&Outcome::ok(None, Some(line.to_string())), false)
-}
-
-#[cfg(not(feature = "core"))]
-fn run_preview(_app: &App, _file: &str, _keep_playing: bool) -> i32 {
-    render_outcome(
-        &Outcome::fail("preview requires a build with the audio core enabled"),
-        false,
-    )
+    match res {
+        Ok(outcome) => render_outcome(&outcome, false),
+        Err(err) => render_error(&err),
+    }
 }
 
 fn save_first_run_defaults(enabled: bool, cfg: &config::Config) {

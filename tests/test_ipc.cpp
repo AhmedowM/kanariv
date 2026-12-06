@@ -25,13 +25,13 @@
 #include <variant>
 #include <vector>
 
-#include "../src/client/ipc_client.hpp"
+#include "../src/ipc/ipc_client.hpp"
 using namespace kanariv::ipc;
 using namespace kanariv::utils;
 using namespace kanariv::db;
 using namespace kanariv::engine;
 using namespace kanariv::service;
-using namespace kanariv::client;
+using namespace kanariv::ipc;
 using namespace kanariv::test_helpers;
 
 namespace {
