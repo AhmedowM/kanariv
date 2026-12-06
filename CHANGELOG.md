@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Interactive terminal UI (`kanariv tui`) built with Ratatui (`rust/kanariv-tui`) and embedded into the single `kanariv` executable via `kanariv-tui-ffi` (`KANARIV_ENABLE_TUI=ON`) (`94aaf21`, `535c602`, `258970c`, `ecd5f98`, `441161a`, `a281724`, `d4dfd66`, `e4f81b7`, `4d69dfe`, `66c3ed3`):
+  - **Now Playing tab:** Responsive Cover Art (Sixel / Halfblocks / ASCII / Off, upscaled & centered via `Resize::Scale`) or `logo.txt` fallback, Track Info, scrollable Up Next queue with `QueueJump` (`Enter`), queue switcher modal (`u`), and live audio spectrum visualizer (`Bars`, `Mirrored`, `Braille`) with full-body maximize (`f` / `Esc`) and cell-level progress bar contrast.
+  - **Library tab:** `40/60` split with live FTS5 search (`/` / `Ctrl+f`), enqueue (`a`), and direct play (`Enter` by track ID).
+  - **Playlists tab:** Playlist selector and track browser with enqueue/play controls.
+  - **Stats tab:** `2/3` Top Tracks/Artists/Albums/Genres + `1/3` History panes with hover/scroll focus.
+  - **Settings tab (`[5]`):** Live-editable `Interface` (theme, visualizer enabled/style/backend/FPS, cover mode, mouse, splash, reduced motion), `Audio Devices` selection, `Engine Config`, `Shortcuts`, and `About / Build` provenance (`kanariv_build_info_json()`).
+  - Hover/scroll pane focus (`PaneId` hitboxes), tab-local vs. global key separation, Help (`?`/`F1`), Error Log (`!`), and Quit confirmation (`Q` to stop daemon vs. `q` to detach).
+- Native `cavacore` DSP engine (`karlstav/cava`, compiled from source via CMake `FetchContent` with `cava_fftw_shim` over KissFFT) and `CavaAnalyzer` persisted across IPC connections, with cursor-based `copyPcmSince` for gapless 60 fps `cavacore` feeds, `CAVA_SCALING_LINEAR`, Monstercat smoothing, and live-swappable `Auto` / `Cava` / `FFT` backends (`599bca9`, `42819da`, `6b2ee64`, `00ca7a4`, `670fea3`, `e650c10`, `a660afb`, `55a6cdf`).
+- `SpectrumReq` IPC command/reply (with optional `backend` selector) and lock-free `copyRecentPcm` / `copyPcmSince` audio tap in `player` and `engine` (`599bca9`, `42819da`, `a660afb`).
+- `QueueJump` IPC command for jumping directly to a queued track by index (`6864a4e`).
+- `Json::getOrThrow` non-throwing/throwing accessor split in `utils` (`d89000d`).
+- Containerized `docs-site` build and GHCR `ubuntu-24.04` CI container leg (`ccae95c`, `c9d17be`, `278c630`, `a777b54`, `8543e09`).
+
+### Changed
+- **Database schema v11 & config split (`d3a9a1a`, `5bf08c5`, `7ff7482`):**
+  - Migrated `mtime` to Unix epoch integers, introduced export schema versioning, and split `Config`, `EngineConfig`, and `ReplayGainMode`.
+  - Replaced sentinel query limits/offsets with `std::optional` across `types` and `db`.
+- **Docs site & CI toolchain (`1b7d561`, `ccae95c`):**
+  - Overhauled `docs-site` UI, search, logo, and downloads.
+  - Bumped C++20/23 modules GCC floor to GCC 15 (`ccae95c`).
+- **TUI visualizer & IPC transport:**
+  - `SpectrumWorker` reuses a persistent keep-alive named-pipe/socket `Connection` and caches framed `SpectrumReq` payloads instead of reconnecting per frame.
+  - Visualizer smoothly decays bars and peaks to zero when paused or stopped instead of vanishing in one frame, while `fft` mode uses `0.12/0.76/0.12` spatial + `0.35` attack / `0.90` decay smoothing (`55a6cdf`).
+- **CMake & Rust backend linkage:**
+  - Exposed `cavacore` outside `KANARIV_ENABLE_TAG_WRITER` and linked `cavacore` into `combined` (`kanariv.dll`), `rust/CMakeLists.txt`, and `kanariv-core-bridge` so `KANARIV_USE_RUST_BACKEND=ON` builds with native `cavacore` and `tui` support.
+
+### Performance
+- Eliminated hot-path allocations and per-call thread spawns across `client`, `service`, `player`, `dsp`, and `db` (`f026dad`).
+- Moved preroll decoding onto the producer thread in `player` and `engine` (`8f23d7b`).
+- Flushed `FileLogSink` only on `Warn` and above (`8780e2a`).
+- Optimized TUI cover decoding (`1024 px` cap), Sixel resize debouncing, and release-profile `kanariv-tui-ffi` builds (`258970c`, `ecd5f98`).
+
+### Fixed
+- Fixed AVIO buffer leak, `scanTracks` lifetime, `SpscRing` RT wakeup, `Json` UB, and atomic config races (`7c83c94`, `76e6690`).
+- Fixed shutdown UAFs, data races, transition edge cases, queue prepend, `Scanner` lock scope, and search queries (`74a6063`, `a761a12`).
+- Fixed `StatusWait` deadlock, `MediaSession` UAFs, `CoreHost` teardown order (`Engine` destroyed before mutexes), daemon spawn, CLI parsing, CMake module `C4251`/`C4275` warnings, and WASM `EM_JS` syntax (`515d0a5`, `69f53ff`, `6c41076`, `8748c50`, `e4addbf`).
+- Fixed MSVC ref-qualifier, `libc++` mtime, GCC-16 volatile void cast, and early-EOF crossfade test timing (`3f50915`, `a86d540`, `45d99ee`).
+- Fixed TUI `q` quit deadlock (drop `effect_tx` before joining worker and immediate terminal restore) and blocking stdio image probe (`535c602`, `441161a`).
+- Fixed `kanariv-cli` missing `build_info_json` field in `LaunchOptions` when building `KANARIV_USE_RUST_BACKEND=ON`.
+
+### Removed
+- Dropped `PlaybackStats` table/struct in schema v11 (`d3a9a1a`).
+- Removed unused `SetupFFmpeg` CMake helper, dead engine state, and dead code in `db`, `utils`, and `cli` (`80401ab`, `ad93765`).
+
 ## [v3.0.0-rc1] - 2026-12-02
 
 ### Added
