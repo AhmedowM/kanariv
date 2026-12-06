@@ -152,6 +152,7 @@ fn run_tui(cfg: &config::Config) -> i32 {
             config_path: Some(cfg.config_path.clone()),
             socket_path: Some(cfg.socket_path.clone()),
             daemon_bin: None,
+            build_info_json: None,
         };
         if let Err(err) = kanariv_tui::run(opts) {
             eprintln!("kanariv tui: {err}");

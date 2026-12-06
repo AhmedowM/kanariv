@@ -527,6 +527,8 @@ foreach(_h IN LISTS _taglib_hdrs)
 endforeach()
 list(REMOVE_DUPLICATES KANARIV_TAGLIB_BUILD_INCLUDES)
 unset(_taglib_hdrs)
+unset(_d)
+endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER
 
 # Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
 # FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).
@@ -545,8 +547,6 @@ target_include_directories(cavacore
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden)
 message(STATUS "cavacore fetched (0.10.4): native Cava DSP enabled")
-unset(_d)
-endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
 # its target via kanariv_add_component; including them here builds the surface.

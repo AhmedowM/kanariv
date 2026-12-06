@@ -101,7 +101,8 @@ if(KANARIV_USE_RUST_BACKEND)
     player_static
     engine_static
     blake3
-    kissfft)
+    kissfft
+    cavacore)
 
   # Rust's linker (cc/ld.bfd/link.exe/Apple ld64) cannot consume cross-compiler
   # LTO bitcode/GIMPLE/MSVC-/GL objects stored in C++ static archives, so keep
@@ -114,7 +115,7 @@ if(KANARIV_USE_RUST_BACKEND)
       endif()
     endforeach()
   endforeach()
-  foreach(_vend IN ITEMS blake3 kissfft)
+  foreach(_vend IN ITEMS blake3 kissfft cavacore)
     if(TARGET "${_vend}")
       set_target_properties("${_vend}" PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION OFF)
