@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-backend"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "kanariv-cli",
  "kanariv-db",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-cli"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "chrono",
  "clap",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-core-bridge"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-db"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-ipc"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "kanariv-platform",
  "serde",
@@ -999,15 +999,15 @@ dependencies = [
 
 [[package]]
 name = "kanariv-launcher"
-version = "2.0.0"
+version = "3.0.0-rc1"
 
 [[package]]
 name = "kanariv-media"
-version = "2.0.0"
+version = "3.0.0-rc1"
 
 [[package]]
 name = "kanariv-media-session"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "block2",
  "cc",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-platform"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-service"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "kanariv-core-bridge",
  "kanariv-db",
@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-tag"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "lofty",
  "thiserror 2.0.21",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-tui"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
@@ -1065,14 +1065,14 @@ dependencies = [
 
 [[package]]
 name = "kanariv-tui-ffi"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "kanariv-tui",
 ]
 
 [[package]]
 name = "kanariv-wasm"
-version = "2.0.0"
+version = "3.0.0-rc1"
 dependencies = [
  "kanariv-db",
  "kanariv-ipc",

@@ -137,10 +137,16 @@ public C++ API changes are involved. This includes new or changed configuration
 paths and defaults, CLI or TUI commands, service behavior, IPC behavior,
 installation or build instructions, platform-specific behavior, and other
 features that users need to discover. **Every version bump commit** (`VERSION`
-or release tag prep) must also update `docs-site/` (release notes in
-`docs-site/src/content/docs/release-notes.md`, download/release links in
-`docs-site/src/content/docs/download.md`, and any affected guides), and run the
-site build before opening a pull request:
+or release tag prep) must also:
+
+- Update `[workspace.package].version` in `rust/Cargo.toml` and refresh
+  `rust/Cargo.lock` (all Rust workspace crates inherit `version.workspace = true`,
+  while `rust/kanariv-cli/build.rs` reads `VERSION` and `git describe --tags`
+  for `kanariv version`, falling back to `CARGO_PKG_VERSION`).
+- Update `docs-site/` (release notes in
+  `docs-site/src/content/docs/release-notes.md`, download/release links in
+  `docs-site/src/content/docs/download.md`, and any affected guides), and run the
+  site build before opening a pull request:
 
 ```sh
 cd docs-site
