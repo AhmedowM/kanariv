@@ -352,7 +352,7 @@ fn execute_effect(
         }
         Effect::SendRemoveQueueTrack(track_id) => {
             let cmd = Command::QueueRemove {
-                id_or_index: track_id.to_string(),
+                id_or_index: format!("#id:{track_id}"),
             };
             match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
