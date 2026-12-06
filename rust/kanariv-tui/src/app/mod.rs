@@ -283,6 +283,7 @@ pub struct AppState {
     pub spectrum_peaks: Vec<f32>,
     pub spectrum_active: bool,
     pub active_vis_backend: &'static str,
+    pub visualizer_maximized: bool,
 
     // Library & Search
     pub library_tracks: Vec<Track>,
@@ -363,6 +364,7 @@ impl AppState {
             spectrum_peaks: vec![0.0; 32],
             spectrum_active: false,
             active_vis_backend: "fft",
+            visualizer_maximized: false,
             library_tracks: Vec::new(),
             library_selected: 0,
             library_selected_id: None,
@@ -486,6 +488,7 @@ pub enum Action {
     ToggleShuffle,
     CycleRepeat,
     ToggleVisualizer,
+    ToggleVisualizerMaximize,
     CycleVisualizerStyle,
     CycleCoverMode,
     ToggleMouse,
@@ -588,12 +591,23 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             {
                 state.status_banner = None;
             }
-            if !state.tui_config.reduced_motion && !state.spectrum_active {
-                for band in &mut state.spectrum_bands {
-                    *band *= 0.80;
-                }
-                for peak in &mut state.spectrum_peaks {
-                    *peak *= 0.90;
+            if !state.spectrum_active || state.status.state != PlaybackState::Playing {
+                if state.tui_config.reduced_motion {
+                    state.spectrum_bands.fill(0.0);
+                    state.spectrum_peaks.fill(0.0);
+                } else {
+                    for band in &mut state.spectrum_bands {
+                        *band *= 0.86;
+                        if *band < 0.004 {
+                            *band = 0.0;
+                        }
+                    }
+                    for peak in &mut state.spectrum_peaks {
+                        *peak *= 0.90;
+                        if *peak < 0.004 {
+                            *peak = 0.0;
+                        }
+                    }
                 }
             }
         }
@@ -839,7 +853,16 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::ToggleVisualizer => {
             state.tui_config.visualizer_enabled = !state.tui_config.visualizer_enabled;
+            if !state.tui_config.visualizer_enabled {
+                state.visualizer_maximized = false;
+            }
             effects.push(Effect::SaveTuiConfig(state.tui_config));
+        }
+        Action::ToggleVisualizerMaximize => {
+            state.visualizer_maximized = !state.visualizer_maximized;
+            if state.visualizer_maximized && !state.tui_config.visualizer_enabled {
+                state.tui_config.visualizer_enabled = true;
+            }
         }
         Action::CycleVisualizerStyle => {
             state.tui_config.visualizer_style = state.tui_config.visualizer_style.next();
@@ -883,6 +906,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.status = status;
             state.last_status_at = now;
             state.daemon_connected = true;
+            if state.status.state != PlaybackState::Playing {
+                state.spectrum_active = false;
+            }
 
             if state.status.track_id != prev_track {
                 if state.status.track_id > 0 && state.tui_config.cover_mode != CoverMode::Off {
@@ -984,9 +1010,10 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             bands,
             backend,
         } => {
-            state.spectrum_active = active;
+            let is_playing = state.status.state == PlaybackState::Playing;
+            state.spectrum_active = active && is_playing;
             state.active_vis_backend = backend;
-            if bands.is_empty() {
+            if !state.spectrum_active || bands.is_empty() {
                 return effects;
             }
             if state.spectrum_bands.len() != bands.len() {
@@ -1546,5 +1573,38 @@ mod tests {
         update(&mut state, Action::CloseModal);
         assert_eq!(state.modal, Modal::None);
         assert_eq!(state.focus, FocusPane::Secondary);
+    }
+
+    #[test]
+    fn paused_visualizer_decays_smoothly_instead_of_vanishing() {
+        let now = Instant::now();
+        let mut state = AppState::new(TuiConfig::default(), now);
+        state.status.state = PlaybackState::Playing;
+        update(
+            &mut state,
+            Action::SpectrumUpdated {
+                active: true,
+                bands: vec![255, 128],
+                backend: "cava",
+            },
+        );
+        assert!(state.spectrum_bands[0] > 0.9);
+
+        // Pausing (either via StatusUpdated or inactive SpectrumUpdated) preserves
+        // bars and lets Tick decay them smoothly.
+        state.status.state = PlaybackState::Paused;
+        update(
+            &mut state,
+            Action::SpectrumUpdated {
+                active: false,
+                bands: vec![0, 0],
+                backend: "cava",
+            },
+        );
+        assert!(!state.spectrum_active);
+        assert!(state.spectrum_bands[0] > 0.9);
+
+        update(&mut state, Action::Tick(now));
+        assert!(state.spectrum_bands[0] > 0.7 && state.spectrum_bands[0] < 0.9);
     }
 }

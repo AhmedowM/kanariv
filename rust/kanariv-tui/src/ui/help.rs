@@ -64,7 +64,7 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme
         Line::from("  s / r          Toggle shuffle / Cycle repeat (Off -> All -> One)"),
         Line::default(),
         Line::from(Span::styled("Display & Session", theme.accent())),
-        Line::from("  v / V          Toggle visualizer / Cycle style (bars / mirror / braille)"),
+        Line::from("  v / V / f      Toggle visualizer / Cycle style / Maximize (Now Playing)"),
         Line::from("  c / M / !      Cycle cover mode / Toggle mouse / View error log"),
         Line::from("  q / Q          Quit TUI (keep daemon) / Quit TUI & stop daemon"),
     ];

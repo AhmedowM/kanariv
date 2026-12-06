@@ -6,11 +6,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kanariv_ipc::command::Command;
-use kanariv_ipc::reply::Reply;
+use kanariv_ipc::encode_request;
+use kanariv_ipc::frame::encode;
+use kanariv_ipc::reply::{parse_reply, Payload, Reply};
+use kanariv_ipc::transport::Connection;
 
 use crate::app::Action;
 use crate::config::VisualizerBackend;
-use crate::ports::daemon::send_command;
 
 const DEFAULT_BANDS: u16 = 32;
 
@@ -31,6 +33,39 @@ const fn decode_backend(raw: u8) -> (Option<&'static str>, &'static str) {
         BACKEND_FFT => (None, "fft"),
         _ => (Some("cava"), "cava"),
     }
+}
+
+fn encode_spectrum_req(bands: u16, backend: Option<&str>) -> Result<Vec<u8>, String> {
+    let cmd = Command::SpectrumReq {
+        bands,
+        backend: backend.map(str::to_string),
+    };
+    let req = encode_request(1, &cmd).map_err(|err| err.message)?;
+    let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
+    encode(&bytes).map_err(|err| err.message)
+}
+
+fn query_persistent(
+    conn: &mut Option<Connection>,
+    socket_path: &str,
+    framed: &[u8],
+) -> Result<Payload, String> {
+    let timeout = Duration::from_millis(150);
+    if let Some(c) = conn.as_mut() {
+        if let Ok(raw) = c.transact_until(framed, timeout) {
+            return parse_reply(&raw).map_err(|err| err.message);
+        }
+        *conn = None;
+    }
+
+    let mut fresh = Connection::connect_timeout(socket_path, timeout)
+        .map_err(|err| format!("daemon not reachable ({err})"))?;
+    let raw = fresh
+        .transact_until(framed, timeout)
+        .map_err(|err| format!("ipc transfer failed: {err}"))?;
+    let payload = parse_reply(&raw).map_err(|err| err.message)?;
+    *conn = Some(fresh);
+    Ok(payload)
 }
 
 /// Shared control flags for the background spectrum worker.
@@ -67,46 +102,55 @@ impl SpectrumWorker {
 
         let handle = thread::spawn(move || {
             let interval = Duration::from_millis(1000 / u64::from(fps.clamp(5, 60)));
+            let mut conn: Option<Connection> = None;
+            let mut cached_primary: Option<(u16, Option<&'static str>, Vec<u8>)> = None;
 
             while !w_stop.load(Ordering::Acquire) {
                 if !w_enabled.load(Ordering::Acquire) || !w_playing.load(Ordering::Acquire) {
+                    conn = None;
                     thread::sleep(Duration::from_millis(80));
                     continue;
                 }
 
                 let (req_backend, label) = decode_backend(w_backend.load(Ordering::Acquire));
                 let band_count = w_bars.load(Ordering::Acquire).clamp(1, 128);
-                let res = send_command(
-                    &socket_path,
-                    &Command::SpectrumReq {
-                        bands: band_count,
-                        backend: req_backend.map(str::to_string),
-                    },
-                    Duration::from_millis(150),
-                )
-                .or_else(|_| {
-                    send_command(
-                        &socket_path,
-                        &Command::SpectrumReq {
-                            bands: band_count,
-                            backend: None,
-                        },
-                        Duration::from_millis(150),
-                    )
-                });
-                match res {
-                    Ok(payload) => {
-                        if let Reply::Spectrum { active, bands } = payload.reply {
-                            let _ = action_tx.send(Action::SpectrumUpdated {
-                                active,
-                                bands,
-                                backend: label,
-                            });
-                        }
-                    }
-                    Err(_) => {
+
+                let needs_reencode = !matches!(
+                    cached_primary,
+                    Some((b, be, _)) if b == band_count && be == req_backend
+                );
+                if needs_reencode {
+                    if let Ok(bytes) = encode_spectrum_req(band_count, req_backend) {
+                        cached_primary = Some((band_count, req_backend, bytes));
+                    } else {
                         thread::sleep(Duration::from_millis(150));
+                        continue;
                     }
+                }
+
+                let Some((_, _, ref primary_bytes)) = cached_primary else {
+                    continue;
+                };
+
+                let res = query_persistent(&mut conn, &socket_path, primary_bytes).or_else(|_| {
+                    if req_backend.is_some() {
+                        let fallback = encode_spectrum_req(band_count, None)?;
+                        query_persistent(&mut conn, &socket_path, &fallback)
+                    } else {
+                        Err("spectrum request failed".to_string())
+                    }
+                });
+                if let Ok(payload) = res {
+                    if let Reply::Spectrum { active, bands } = payload.reply {
+                        let _ = action_tx.send(Action::SpectrumUpdated {
+                            active,
+                            bands,
+                            backend: label,
+                        });
+                    }
+                } else {
+                    conn = None;
+                    thread::sleep(Duration::from_millis(150));
                 }
                 thread::sleep(interval);
             }
