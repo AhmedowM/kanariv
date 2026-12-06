@@ -13,6 +13,25 @@ use crate::theme::Theme;
 
 const BAR_GLYPHS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
+/// Returns the exact number of visualizer bars that fit inside `area_width`.
+#[must_use]
+pub const fn bar_count_for_width(area_width: u16) -> u16 {
+    let inner_w = area_width.saturating_sub(2) as usize;
+    if inner_w < 4 {
+        return 32;
+    }
+    let (bar_w, gap_w) = bar_geometry(inner_w);
+    let stride = bar_w + gap_w;
+    let count = (inner_w + gap_w) / stride;
+    if count < 1 {
+        1
+    } else if count > 128 {
+        128
+    } else {
+        count as u16
+    }
+}
+
 /// Renders the visualizer panel into `area`.
 pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     if area.width < 10 || area.height < 4 {
@@ -152,10 +171,19 @@ fn resample(bands: &[f32], width: usize) -> Vec<f32> {
     if bands.is_empty() {
         return vec![0.0; width];
     }
+    if bands.len() == width {
+        return bands.to_vec();
+    }
+    if bands.len() == 1 {
+        return vec![bands[0]; width];
+    }
     (0..width)
         .map(|x| {
-            let idx = (x * bands.len()) / width;
-            bands[idx.min(bands.len() - 1)]
+            let pos = (x as f32) * ((bands.len() - 1) as f32) / ((width - 1).max(1) as f32);
+            let lo = (pos.floor() as usize).min(bands.len() - 1);
+            let hi = (lo + 1).min(bands.len() - 1);
+            let frac = pos - lo as f32;
+            bands[lo] + (bands[hi] - bands[lo]) * frac
         })
         .collect()
 }

@@ -1,6 +1,6 @@
 //! Native dual-backend audio spectrum source: daemon FFT + compiled-in `cavacore`.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -12,7 +12,7 @@ use crate::app::Action;
 use crate::config::VisualizerBackend;
 use crate::ports::daemon::send_command;
 
-const BAND_COUNT: u16 = 32;
+const DEFAULT_BANDS: u16 = 32;
 
 const BACKEND_AUTO: u8 = 0;
 const BACKEND_FFT: u8 = 1;
@@ -39,6 +39,7 @@ pub struct SpectrumWorker {
     enabled: Arc<AtomicBool>,
     playing: Arc<AtomicBool>,
     backend: Arc<AtomicU8>,
+    bars: Arc<AtomicU16>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -56,11 +57,13 @@ impl SpectrumWorker {
         let enabled = Arc::new(AtomicBool::new(initial_enabled));
         let playing = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(AtomicU8::new(encode_backend(initial_backend)));
+        let bars = Arc::new(AtomicU16::new(DEFAULT_BANDS));
 
         let w_stop = Arc::clone(&stop);
         let w_enabled = Arc::clone(&enabled);
         let w_playing = Arc::clone(&playing);
         let w_backend = Arc::clone(&backend);
+        let w_bars = Arc::clone(&bars);
 
         let handle = thread::spawn(move || {
             let interval = Duration::from_millis(1000 / u64::from(fps.clamp(5, 60)));
@@ -72,10 +75,11 @@ impl SpectrumWorker {
                 }
 
                 let (req_backend, label) = decode_backend(w_backend.load(Ordering::Acquire));
+                let band_count = w_bars.load(Ordering::Acquire).clamp(1, 128);
                 let res = send_command(
                     &socket_path,
                     &Command::SpectrumReq {
-                        bands: BAND_COUNT,
+                        bands: band_count,
                         backend: req_backend.map(str::to_string),
                     },
                     Duration::from_millis(150),
@@ -84,7 +88,7 @@ impl SpectrumWorker {
                     send_command(
                         &socket_path,
                         &Command::SpectrumReq {
-                            bands: BAND_COUNT,
+                            bands: band_count,
                             backend: None,
                         },
                         Duration::from_millis(150),
@@ -113,6 +117,7 @@ impl SpectrumWorker {
             enabled,
             playing,
             backend,
+            bars,
             handle: Some(handle),
         }
     }
@@ -127,6 +132,11 @@ impl SpectrumWorker {
     pub fn set_backend(&self, backend: VisualizerBackend) {
         self.backend
             .store(encode_backend(backend), Ordering::Release);
+    }
+
+    /// Updates the requested bar count to match the visualizer panel width.
+    pub fn set_bar_count(&self, bars: u16) {
+        self.bars.store(bars.clamp(1, 128), Ordering::Release);
     }
 }
 

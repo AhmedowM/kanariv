@@ -22,19 +22,29 @@ use crate::app::{AppState, PaneId, Tab};
 use crate::ports::cover::CoverRenderer;
 use crate::theme::Theme;
 
+/// Layout metadata returned by [`render`].
+pub struct RenderInfo {
+    pub hitboxes: Vec<(PaneId, Rect)>,
+    pub visualizer_bars: u16,
+}
+
 /// Renders the complete TUI frame from an immutable [`AppState`] snapshot
-/// and returns scrollable pane hitboxes for mouse hover/scroll targeting.
+/// and returns scrollable pane hitboxes and the active visualizer bar count.
 pub fn render(
     frame: &mut Frame<'_>,
     state: &AppState,
     cover: &mut CoverRenderer,
     theme: Theme,
     now: Instant,
-) -> Vec<(PaneId, Rect)> {
+) -> RenderInfo {
     let area = frame.area();
     let mut hitboxes = Vec::new();
+    let mut visualizer_bars = 32;
     if area.width == 0 || area.height == 0 {
-        return hitboxes;
+        return RenderInfo {
+            hitboxes,
+            visualizer_bars,
+        };
     }
 
     if state.is_splash_active(now) {
@@ -44,7 +54,10 @@ pub fn render(
             theme,
             Some("starting kanariv... (press any key)"),
         );
-        return hitboxes;
+        return RenderInfo {
+            hitboxes,
+            visualizer_bars,
+        };
     }
 
     let root = Layout::default()
@@ -59,7 +72,10 @@ pub fn render(
     render_header(frame, root[0], state, theme);
 
     match state.tab {
-        Tab::NowPlaying => now_playing::render(frame, root[1], state, cover, theme, &mut hitboxes),
+        Tab::NowPlaying => {
+            visualizer_bars =
+                now_playing::render(frame, root[1], state, cover, theme, &mut hitboxes);
+        }
         Tab::Library => library::render(frame, root[1], state, theme, &mut hitboxes),
         Tab::Playlists => playlists::render(frame, root[1], state, theme, &mut hitboxes),
         Tab::Stats => stats::render(frame, root[1], state, theme, &mut hitboxes),
@@ -68,7 +84,10 @@ pub fn render(
 
     render_footer(frame, root[2], state, theme, now);
     help::render_modal(frame, area, state, theme);
-    hitboxes
+    RenderInfo {
+        hitboxes,
+        visualizer_bars,
+    }
 }
 
 fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {

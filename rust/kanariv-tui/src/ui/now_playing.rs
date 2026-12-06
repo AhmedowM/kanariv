@@ -20,11 +20,10 @@ pub fn render(
     cover: &mut CoverRenderer,
     theme: Theme,
     hitboxes: &mut Vec<(PaneId, Rect)>,
-) {
+) -> u16 {
     if area.width < 72 {
         // Narrow terminal: focus on queue or cover/metadata without cramping.
-        render_right_column(frame, area, state, theme);
-        return;
+        return render_right_column(frame, area, state, theme);
     }
 
     // Size left column using the terminal's actual cell pixel ratio (font_size)
@@ -47,7 +46,7 @@ pub fn render(
         .split(area);
 
     render_left_column(frame, cols[0], art_height, state, cover, theme, hitboxes);
-    render_right_column(frame, cols[1], state, theme);
+    render_right_column(frame, cols[1], state, theme)
 }
 
 fn render_left_column(
@@ -88,11 +87,11 @@ fn render_left_column(
     render_queue(frame, rows[1], state, theme);
 }
 
-fn render_right_column(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+fn render_right_column(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) -> u16 {
     let show_vis = state.tui_config.visualizer_enabled && area.height >= 14;
     if !show_vis {
         render_track_info(frame, area, state, theme);
-        return;
+        return 32;
     }
 
     let info_height = if area.height >= 20 { 10 } else { 8 };
@@ -103,6 +102,7 @@ fn render_right_column(frame: &mut Frame<'_>, area: Rect, state: &AppState, them
 
     render_track_info(frame, rows[0], state, theme);
     visualizer::render(frame, rows[1], state, theme);
+    visualizer::bar_count_for_width(rows[1].width)
 }
 
 fn render_track_info(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
