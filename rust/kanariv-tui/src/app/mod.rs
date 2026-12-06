@@ -1518,7 +1518,7 @@ mod tests {
                 tracks: vec![track_with_id(1, "Old")],
             },
         );
-        assert!(state.library_tracks.is_empty());
+        assert_eq!(state.library_tracks.len(), 0);
 
         // Current reply for req2 is applied.
         update(
