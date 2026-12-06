@@ -213,15 +213,7 @@ fn run_loop(
             last_clock_draw = now;
         }
 
-        let poll_ms = if resize_quiet_until.is_some() {
-            33
-        } else if state.tui_config.visualizer_enabled
-            && state.status.state == PlaybackState::Playing
-        {
-            (1000 / u64::from(state.tui_config.visualizer_fps.clamp(5, 60))).min(33)
-        } else {
-            100
-        };
+        let poll_ms = next_poll_ms(&state, resize_quiet_until);
         if event::poll(Duration::from_millis(poll_ms)).map_err(|e| format!("input poll: {e}"))? {
             loop {
                 let ev = event::read().map_err(|e| format!("input read: {e}"))?;
@@ -246,6 +238,7 @@ fn run_loop(
 
         let had_splash = state.splash_until.is_some();
         let had_banner = state.status_banner.is_some();
+        let had_vis_energy = has_vis_energy(&state);
         apply_action(
             Action::Tick(Instant::now()),
             &mut state,
@@ -255,6 +248,8 @@ fn run_loop(
         );
         if (had_splash && state.splash_until.is_none())
             || (had_banner && state.status_banner.is_none())
+            || (had_vis_energy
+                && (!state.spectrum_active || state.status.state != PlaybackState::Playing))
         {
             needs_redraw = true;
         }
@@ -267,6 +262,25 @@ fn run_loop(
     // Restore terminal immediately before dropping background workers.
     guard.restore();
     Ok(())
+}
+
+fn has_vis_energy(state: &AppState) -> bool {
+    state.spectrum_bands.iter().any(|&v| v > 0.0) || state.spectrum_peaks.iter().any(|&v| v > 0.0)
+}
+
+fn next_poll_ms(state: &AppState, resize_quiet_until: Option<Instant>) -> u64 {
+    let vis_settling = state.tui_config.visualizer_enabled
+        && !state.tui_config.reduced_motion
+        && has_vis_energy(state);
+    if resize_quiet_until.is_some() {
+        33
+    } else if (state.tui_config.visualizer_enabled && state.status.state == PlaybackState::Playing)
+        || vis_settling
+    {
+        (1000 / u64::from(state.tui_config.visualizer_fps.clamp(5, 60))).min(33)
+    } else {
+        100
+    }
 }
 
 fn spawn_daemon_connector(target: &RuntimeTarget, action_tx: &mpsc::Sender<Action>) {

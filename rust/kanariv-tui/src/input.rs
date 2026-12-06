@@ -80,6 +80,8 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('u') => Some(Action::OpenQueueSwitcher),
             KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
             KeyCode::Char('v') => Some(Action::ToggleVisualizer),
+            KeyCode::Char('f') => Some(Action::ToggleVisualizerMaximize),
+            KeyCode::Esc if state.visualizer_maximized => Some(Action::ToggleVisualizerMaximize),
             KeyCode::Char('V') => Some(Action::CycleVisualizerStyle),
             KeyCode::Char('c') => Some(Action::CycleCoverMode),
             _ => None,

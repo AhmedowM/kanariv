@@ -38,10 +38,16 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         return;
     }
 
+    let title = if state.visualizer_maximized {
+        " Visualizer [f/Esc: exit] ".to_string()
+    } else {
+        " Visualizer ".to_string()
+    };
+
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(false))
-        .title(Span::styled(" Visualizer ", theme.muted()));
+        .title(Span::styled(title, theme.muted()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 

@@ -21,6 +21,11 @@ pub fn render(
     theme: Theme,
     hitboxes: &mut Vec<(PaneId, Rect)>,
 ) -> u16 {
+    if state.visualizer_maximized && state.tui_config.visualizer_enabled {
+        visualizer::render(frame, area, state, theme);
+        return visualizer::bar_count_for_width(area.width);
+    }
+
     if area.width < 72 {
         // Narrow terminal: focus on queue or cover/metadata without cramping.
         return render_right_column(frame, area, state, theme);
