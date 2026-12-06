@@ -1,20 +1,18 @@
 #include "cava_fftw_shim/fftw3.h"
 
-#include <complex>
+#include <kiss_fftr.h>
+
+#include <cstddef>
 #include <cstdlib>
-#include <kanariv/dsp/fft.hpp>
-#include <kanariv/utils/error.hpp>
-#include <memory>
-#include <span>
 #include <vector>
 
 struct kanariv_fftw_plan_s {
     int n{0};
     double* in{nullptr};
     fftw_complex* out{nullptr};
-    std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;
-    std::vector<float> fin;
-    std::vector<std::complex<float>> fout;
+    kiss_fftr_cfg cfg{nullptr};
+    std::vector<kiss_fft_scalar> fin;
+    std::vector<kiss_fft_cpx> fout;
 };
 
 extern "C" {
@@ -32,43 +30,47 @@ void fftw_free(void* p) {
 }
 
 fftw_plan fftw_plan_dft_r2c_1d(int n, double* in, fftw_complex* out, unsigned /*flags*/) {
-    if (n < 2 || !in || !out) {
+    // kiss_fftr requires an even transform length >= 2 (cavacore always passes powers of 2).
+    if (n < 2 || (n & 1) != 0 || !in || !out) {
         return nullptr;
     }
-    auto created = kanariv::dsp::fft::FftPlan::createR2C(static_cast<std::size_t>(n));
-    if (!created) {
+    kiss_fftr_cfg cfg = kiss_fftr_alloc(n, 0, nullptr, nullptr);
+    if (!cfg) {
         return nullptr;
     }
     auto* p = new kanariv_fftw_plan_s{};
     p->n = n;
     p->in = in;
     p->out = out;
-    p->plan = std::move(*created);
+    p->cfg = cfg;
     p->fin.resize(static_cast<std::size_t>(n));
-    p->fout.resize(p->plan->outputBins());
+    p->fout.resize(static_cast<std::size_t>(n / 2 + 1));
     return p;
 }
 
 void fftw_execute(fftw_plan p) {
-    if (!p || !p->plan || !p->in || !p->out) {
+    if (!p || !p->cfg || !p->in || !p->out) {
         return;
     }
     const auto n = static_cast<std::size_t>(p->n);
     for (std::size_t i = 0; i < n; ++i) {
-        p->fin[i] = static_cast<float>(p->in[i]);
+        p->fin[i] = static_cast<kiss_fft_scalar>(p->in[i]);
     }
-    if (!p->plan->executeR2C(p->fin, p->fout)) {
-        return;
-    }
+    kiss_fftr(p->cfg, p->fin.data(), p->fout.data());
     const auto bins = p->fout.size();
     for (std::size_t i = 0; i < bins; ++i) {
-        p->out[i][0] = static_cast<double>(p->fout[i].real());
-        p->out[i][1] = static_cast<double>(p->fout[i].imag());
+        p->out[i][0] = static_cast<double>(p->fout[i].r);
+        p->out[i][1] = static_cast<double>(p->fout[i].i);
     }
 }
 
 void fftw_destroy_plan(fftw_plan p) {
-    delete p;
+    if (p) {
+        if (p->cfg) {
+            kiss_fftr_free(p->cfg);
+        }
+        delete p;
+    }
 }
 
 } // extern "C"

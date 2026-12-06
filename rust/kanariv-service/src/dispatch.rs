@@ -601,6 +601,21 @@ impl Daemon {
 }
 
 impl Daemon {
+    fn spectrum(&self, bands: u16) -> Dispatch {
+        let count = usize::from(bands.clamp(1, 128));
+        match self.core.spectrum_bands(bands) {
+            Some(Ok((active, data))) => reply(&kanariv_ipc::Reply::Spectrum {
+                active,
+                bands: data,
+            }),
+            Some(Err(msg)) => Err(WireError::new(StatusCode::Internal, msg)),
+            None => reply(&kanariv_ipc::Reply::Spectrum {
+                active: false,
+                bands: vec![0; count],
+            }),
+        }
+    }
+
     // The routing catch-all below is deliberate: `StatusWait` is served before this match, so
     // every wire command has a home, and a command added later must surface as a fall-through
     // rather than borrow one of the `Unsupported` messages.
@@ -608,20 +623,7 @@ impl Daemon {
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
-            Command::SpectrumReq { bands, .. } => {
-                let count = usize::from((*bands).clamp(1, 128));
-                match self.core.spectrum_bands(*bands) {
-                    Some(Ok((active, data))) => reply(&kanariv_ipc::Reply::Spectrum {
-                        active,
-                        bands: data,
-                    }),
-                    Some(Err(msg)) => Err(WireError::new(StatusCode::Internal, msg)),
-                    None => reply(&kanariv_ipc::Reply::Spectrum {
-                        active: false,
-                        bands: vec![0; count],
-                    }),
-                }
-            }
+            Command::SpectrumReq { bands, .. } => self.spectrum(*bands),
             Command::Shutdown => {
                 // Teardown happens in the run loop, which observes this flag; notify its
                 // condvar so IPC shutdown wakes without waiting for the poll slice.
