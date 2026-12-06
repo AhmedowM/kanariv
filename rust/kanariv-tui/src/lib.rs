@@ -200,11 +200,15 @@ fn run_loop(
             needs_redraw = true;
         }
         if needs_redraw {
-            let mut hitboxes = Vec::new();
+            let mut render_info = ui::RenderInfo {
+                hitboxes: Vec::new(),
+                visualizer_bars: 32,
+            };
             terminal
-                .draw(|frame| hitboxes = ui::render(frame, &state, cover, theme, now))
+                .draw(|frame| render_info = ui::render(frame, &state, cover, theme, now))
                 .map_err(|e| format!("render failed: {e}"))?;
-            state.pane_hitboxes = hitboxes;
+            state.pane_hitboxes = render_info.hitboxes;
+            spectrum.set_bar_count(render_info.visualizer_bars);
             needs_redraw = false;
             last_clock_draw = now;
         }
