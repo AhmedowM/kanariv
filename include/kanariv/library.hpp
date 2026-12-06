@@ -11,4 +11,5 @@
  */
 
 #include <kanariv/library/analyze.hpp>
+#include <kanariv/library/loudness.hpp>
 #include <kanariv/library/scan.hpp>

@@ -155,15 +155,20 @@ if(KANARIV_USE_RUST_BACKEND)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_shlib}" "${_kanariv_staged_shlib}")
     endif()
 
+    set(_kanariv_staged_daemon_exe "${CMAKE_BINARY_DIR}/kanarivd${CMAKE_EXECUTABLE_SUFFIX}")
     set(_kanariv_rust_outputs ${_kanariv_shlib_outputs})
     set(_kanariv_launcher_cmds)
     if(KANARIV_BUILD_CLI)
-      set(_kanariv_rust_exe "${_kanariv_cargo_profile_root}/kanariv-rs-dyn${CMAKE_EXECUTABLE_SUFFIX}")
-      list(APPEND _kanariv_rust_outputs "${_kanariv_staged_exe}")
+      set(_kanariv_rust_cli_exe "${_kanariv_cargo_profile_root}/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
+      set(_kanariv_rust_daemon_exe "${_kanariv_cargo_profile_root}/kanariv-rs-dyn${CMAKE_EXECUTABLE_SUFFIX}")
+      list(APPEND _kanariv_rust_outputs "${_kanariv_staged_exe}" "${_kanariv_staged_daemon_exe}")
       set(_kanariv_launcher_cmds
         COMMAND ${_kanariv_rust_backend_env}
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features tui
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_cli_exe}" "${_kanariv_staged_exe}"
+        COMMAND ${_kanariv_rust_backend_env}
                 "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-launcher
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_exe}" "${_kanariv_staged_exe}")
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_daemon_exe}" "${_kanariv_staged_daemon_exe}")
     endif()
 
     add_custom_command(
@@ -194,7 +199,7 @@ if(KANARIV_USE_RUST_BACKEND)
         DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT runtime)
     endif()
     if(KANARIV_BUILD_CLI)
-      install(PROGRAMS "${_kanariv_staged_exe}"
+      install(PROGRAMS "${_kanariv_staged_exe}" "${_kanariv_staged_daemon_exe}"
         DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime)
     endif()
   else()
@@ -243,7 +248,7 @@ if(KANARIV_USE_RUST_BACKEND)
       add_custom_command(
         OUTPUT "${_kanariv_staged_exe}"
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features core
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features tui
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_exe}" "${_kanariv_staged_exe}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS

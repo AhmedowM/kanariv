@@ -8,7 +8,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
-#include <kanariv/client/client.hpp>
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/utils/json.hpp>
@@ -110,7 +110,7 @@ int renderLyricsLive(const kanariv::ipc::Lyrics& ly, const std::filesystem::path
     constexpr double tailGrace = 10.0; // seconds after the last timestamp
     // A session reuses one connection: this loop polls every 500 ms, so a
     // per-call connect would churn a daemon thread on every lyric update.
-    kanariv::client::Session session{dbPath, socketPath.string()};
+    kanariv::ipc::Session session{dbPath, socketPath.string()};
     std::size_t shown = lines.size(); // last printed line index (size = none)
     int failures = 0;
     while (!stop.stop_requested()) {

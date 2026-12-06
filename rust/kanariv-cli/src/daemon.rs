@@ -9,7 +9,7 @@ use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
@@ -37,17 +37,22 @@ pub fn start(config: &Config, foreground: bool) -> Result<Outcome> {
     }
 
     let binary = daemon_binary()?;
-    let mut command = Command::new(&binary);
-    command.args(["--daemon", "--foreground"]);
+    let mut owned_args: Vec<String> = vec!["--foreground".to_string()];
     if !config.config_path.as_os_str().is_empty() {
-        command.arg("--config").arg(&config.config_path);
+        owned_args.push("--config".to_string());
+        owned_args.push(config.config_path.to_string_lossy().into_owned());
+    } else {
+        if !config.db_path.as_os_str().is_empty() {
+            owned_args.push("--db".to_string());
+            owned_args.push(config.db_path.to_string_lossy().into_owned());
+        }
+        if !config.socket_path.is_empty() {
+            owned_args.push("--socket".to_string());
+            owned_args.push(config.socket_path.clone());
+        }
     }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    detach(&mut command);
-    if let Err(err) = command.spawn() {
+    let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+    if let Err(err) = kanariv_platform::spawn_detached(&binary, &arg_refs) {
         return Ok(Outcome::fail(format!(
             "start failed: couldn't start daemon ({err})"
         )));
@@ -123,82 +128,26 @@ pub fn shutdown(config: &Config) -> Outcome {
 ///
 /// The default `start` path still targets the C++ binary until dispatch covers the
 /// write commands, so choosing this binary is opt-in through `KANARIV_DAEMON_BIN`.
-pub fn host(config: &Config) -> Outcome {
-    use crate::live::StopFlag;
-
-    let db = config::generic_string(&config.db_path);
-    let store = match kanariv_db::Store::open(&config.db_path) {
-        Ok(store) => store,
-        Err(err) => {
-            return Outcome::fail(format!("start failed: {err} (db: {db})"));
-        }
-    };
-    let options = kanariv_service::Options {
-        db_path: config.db_path.clone(),
-        socket_path: config.socket_path.clone(),
-        pid_path: config::pid_path_for_socket(&config.socket_path),
-        lock_path: config::lock_path_for_socket(&config.socket_path),
-        config_path: config.config_path.clone(),
-        version: crate::version::FULL.to_string(),
-        // `config_.base.repeatDefault`: parsed once at start, so a later `config set`
-        // changes the file but not the daemon's new queues.
-        repeat_default: match config.repeat_default.as_str() {
-            "all" => kanariv_ipc::model::RepeatMode::All,
-            "one" => kanariv_ipc::model::RepeatMode::One,
-            _ => kanariv_ipc::model::RepeatMode::Off,
-        },
-        core: core_mode(),
-        log_level: config.log_level,
-    };
-    // Announce before the run blocks, so the line is visible while it started.
-    println!(
-        "starting daemon foreground at {} db={}",
-        options.socket_path, db
-    );
-    let stop = StopFlag::install();
-    match kanariv_service::run(options, Some(store), &stop.shared()) {
-        Ok(()) => Outcome::ok(None, Some("daemon stopped".to_string())),
-        Err(err) => Outcome::fail(format!("daemon error: {} (dbPath={db})", err.message)),
-    }
-}
-
-/// Which engine backs the transport commands. When built with `--features core`,
-/// unset `KANARIV_RUST_CORE` defaults to `Live` (the real C++ audio core).
-/// `KANARIV_RUST_CORE=simulated` selects the silent wall-clock engine for headless
-/// parity tests, `live` forces live audio, and `off` runs without attaching an
-/// engine. Without `--features core`, all transport commands answer `Unsupported`.
-fn core_mode() -> kanariv_service::CoreMode {
-    let default_mode = if cfg!(feature = "core") {
-        kanariv_service::CoreMode::Live
-    } else {
-        kanariv_service::CoreMode::Off
-    };
-    let requested = match std::env::var("KANARIV_RUST_CORE").ok().as_deref() {
-        Some("live") => kanariv_service::CoreMode::Live,
-        Some("simulated") => kanariv_service::CoreMode::Simulated,
-        Some("off") => kanariv_service::CoreMode::Off,
-        _ => default_mode,
-    };
-    if requested != kanariv_service::CoreMode::Off && !cfg!(feature = "core") {
-        eprintln!(
-            "KANARIV_RUST_CORE is set but this binary was built without --features core; \
-             the transport commands answer Unsupported."
-        );
-    }
-    requested
-}
-
 fn run_foreground(config: &Config) -> Result<Outcome> {
     let binary = daemon_binary()?;
-    let status = Command::new(&binary)
-        .args(["--config"])
-        .arg(&config.config_path)
-        .args(["--daemon", "--foreground"])
+    let mut cmd = Command::new(&binary);
+    cmd.arg("--foreground");
+    if !config.config_path.as_os_str().is_empty() {
+        cmd.arg("--config").arg(&config.config_path);
+    } else {
+        if !config.db_path.as_os_str().is_empty() {
+            cmd.arg("--db").arg(&config.db_path);
+        }
+        if !config.socket_path.is_empty() {
+            cmd.arg("--socket").arg(&config.socket_path);
+        }
+    }
+    let status = cmd
         .status()
         .map_err(|err| Error::io(format!("start failed: couldn't start daemon ({err})")))?;
     if !status.success() {
         return Ok(Outcome::fail(format!(
-            "daemon error: exited with {}",
+            "start failed: daemon exited with {}",
             status.code().unwrap_or(1)
         )));
     }
@@ -215,20 +164,25 @@ fn daemon_binary() -> Result<PathBuf> {
     if let Some(path) = env::var_os("KANARIV_DAEMON_BIN").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    let name = if cfg!(windows) {
-        "kanariv.exe"
+    let names: &[&str] = if cfg!(windows) {
+        &["kanarivd.exe", "kanariv.exe"]
     } else {
-        "kanariv"
+        &["kanarivd", "kanariv"]
     };
-    let sibling = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)));
-    sibling.filter(|path| path.exists()).ok_or_else(|| {
-        Error::new(
-            StatusCode::Unsupported,
-            "daemon binary not found; set KANARIV_DAEMON_BIN to the kanariv executable",
-        )
-    })
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in names {
+                let sibling = dir.join(name);
+                if sibling.exists() {
+                    return Ok(sibling);
+                }
+            }
+        }
+    }
+    Err(Error::new(
+        StatusCode::Unsupported,
+        "daemon binary not found; set KANARIV_DAEMON_BIN to the kanarivd executable",
+    ))
 }
 
 fn wait_for_teardown(config: &Config) {
@@ -262,18 +216,4 @@ fn pid_file_alive(path: &Path) -> bool {
     kanariv_platform::pid_alive(pid)
 }
 
-#[cfg(unix)]
-fn detach(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-}
 
-#[cfg(windows)]
-fn detach(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
-    command.creation_flags(DETACHED_PROCESS);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn detach(_command: &mut Command) {}

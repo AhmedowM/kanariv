@@ -946,10 +946,12 @@ dependencies = [
 name = "kanariv-backend"
 version = "3.0.0-rc1"
 dependencies = [
- "kanariv-cli",
+ "ctrlc",
  "kanariv-db",
  "kanariv-ipc",
+ "kanariv-platform",
  "kanariv-service",
+ "serde_json",
 ]
 
 [[package]]
@@ -959,12 +961,8 @@ dependencies = [
  "chrono",
  "clap",
  "ctrlc",
- "kanariv-core-bridge",
- "kanariv-db",
  "kanariv-ipc",
- "kanariv-media",
  "kanariv-platform",
- "kanariv-service",
  "kanariv-tui",
  "serde_json",
 ]

@@ -11,8 +11,8 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/app/app.hpp>
-#include <kanariv/client/output_formatter.hpp>
+#include <app/app.hpp>
+#include "output_formatter.hpp"
 #include <kanariv/config/config.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/types/record.hpp>

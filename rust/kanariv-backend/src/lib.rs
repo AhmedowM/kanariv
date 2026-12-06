@@ -1,5 +1,7 @@
 //! Single dynamic library (`kanariv.dll` / `libkanariv.so` / `libkanariv.dylib`)
-//! bundling the Rust CLI, IPC, service, DB, tag, media, and C++ audio core bridge.
+//! bundling the Rust daemon/service, IPC, DB, tag, media, and C++ audio core bridge.
+
+mod daemon_host;
 
 #[allow(unsafe_code)]
 mod ffi {
@@ -21,21 +23,23 @@ mod ffi {
     pub extern "C" fn kanariv_build_info_json() -> *const c_char {
         static INFO: OnceLock<CString> = OnceLock::new();
         INFO.get_or_init(|| {
-            kanariv_cli::set_dynamic_linkage();
-            CString::new(kanariv_cli::build_info_json())
+            let json = format!(
+                "{{\"version\":\"{}\",\"backend\":\"rust\",\"linkage\":\"dynamic\"}}",
+                env!("CARGO_PKG_VERSION")
+            );
+            CString::new(json)
                 .unwrap_or_else(|_| CString::new("{}").expect("empty object has no interior NUL"))
         })
         .as_ptr()
     }
 
-    /// Runs the full `kanariv` CLI / daemon entry point using process `std::env::args()`.
+    /// Runs the `kanarivd` daemon entry point using process `std::env::args()`.
     #[no_mangle]
-    pub extern "C" fn kanariv_rs_main() -> i32 {
-        kanariv_cli::set_dynamic_linkage();
-        if let Ok(code) = catch_unwind(kanariv_cli::run) {
+    pub extern "C" fn kanariv_rs_daemon_main() -> i32 {
+        if let Ok(code) = catch_unwind(crate::daemon_host::run_daemon) {
             code
         } else {
-            eprintln!("kanariv_rs_main: caught Rust panic across FFI boundary");
+            eprintln!("kanariv_rs_daemon_main: caught Rust panic across FFI boundary");
             1
         }
     }

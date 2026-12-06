@@ -116,29 +116,31 @@ fn resolve_daemon_binary(target: &RuntimeTarget) -> Result<PathBuf, String> {
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let name = if cfg!(windows) {
-                "kanariv.exe"
+            let names: &[&str] = if cfg!(windows) {
+                &["kanarivd.exe", "kanariv.exe"]
             } else {
-                "kanariv"
+                &["kanarivd", "kanariv"]
             };
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return Ok(sibling);
+            for name in names {
+                let sibling = dir.join(name);
+                if sibling.is_file() {
+                    return Ok(sibling);
+                }
             }
         }
-        // If current_exe is itself `kanariv`, use it directly.
+        // If current_exe is itself `kanarivd`, use it directly.
         if exe
             .file_stem()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("kanariv"))
+            .is_some_and(|s| s.eq_ignore_ascii_case("kanarivd"))
         {
             return Ok(exe);
         }
     }
     let fallback = PathBuf::from(if cfg!(windows) {
-        "kanariv.exe"
+        "kanarivd.exe"
     } else {
-        "kanariv"
+        "kanarivd"
     });
     if find_on_path(&fallback) {
         return Ok(fallback);

@@ -150,6 +150,7 @@ pub fn socket_path_for(db_path: &Path) -> String {
 /// `Config` fills `socket_path` from the database before a host is created, so the
 /// socket-scoped branch is the one every real daemon takes.
 #[must_use]
+#[allow(dead_code)]
 pub fn lock_path_for_socket(socket_path: &str) -> PathBuf {
     socket_scoped_path(socket_path, ".lock")
 }

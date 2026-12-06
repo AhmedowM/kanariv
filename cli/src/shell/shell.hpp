@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <kanariv/app.hpp>
+#include <app/app.hpp>
 #include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>

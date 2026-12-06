@@ -45,7 +45,7 @@ foreach(_vendor IN ITEMS sqlite3 blake3 kissfft cavacore tag)
   get_target_property(_vendor_type ${_vendor} TYPE)
   if(_vendor_type STREQUAL "SHARED_LIBRARY")
     list(APPEND _kanariv_shared ${_vendor})
-  else()
+  elseif(KANARIV_BUILD_STATIC)
     list(APPEND KANARIV_INSTALL_LIBS ${_vendor})
   endif()
 endforeach()
@@ -71,6 +71,9 @@ if(UNIX)
   endif()
   if(TARGET kanariv_cli)
     set_target_properties(kanariv_cli PROPERTIES INSTALL_RPATH "${_kanariv_bin_rpath}")
+  endif()
+  if(TARGET kanarivd)
+    set_target_properties(kanarivd PROPERTIES INSTALL_RPATH "${_kanariv_bin_rpath}")
   endif()
 endif()
 
@@ -145,6 +148,9 @@ install(EXPORT kanarivTargets NAMESPACE kanariv:: DESTINATION ${CMAKE_INSTALL_LI
 
 if(KANARIV_BUILD_CLI AND TARGET kanariv_cli)
   install(TARGETS kanariv_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
+endif()
+if(KANARIV_BUILD_CLI AND TARGET kanarivd)
+  install(TARGETS kanarivd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
 endif()
 
 # Man page -- roff source tracked at docs/man/kanariv.1

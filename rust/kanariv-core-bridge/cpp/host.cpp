@@ -14,10 +14,10 @@
 #include <format>
 #include <functional>
 #include <kanariv/dsp/fft.hpp>
+#include <kanariv/dsp/loudness.hpp>     // LoudnessMeter: ReplayGain 2.0
 #include <kanariv/media/decoder.hpp>     // extractMetadata: the FFmpeg probe
 #include <kanariv/media/fingerprint.hpp> // computeFingerprint: the BLAKE3 pass
-#include <kanariv/media/loudness.hpp>    // analyzeLoudness: ReplayGain 2.0 decode pass
-#include <kanariv/media/reader.hpp>      // MemoryReader: in-memory source resolver
+#include <kanariv/media/reader.hpp>      // FileReader / MemoryReader
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/ring.hpp>
@@ -709,17 +709,63 @@ Outcome CoreHost::check_realtime(rust::Str entry) const {
 
 LoudnessMeasurement analyze_loudness_file(rust::Str path) {
     auto out = LoudnessMeasurement{};
-    const auto result = kanariv::media::analyzeLoudness(as_view(path));
-    if (!result) {
-        refuse(out, std::to_underlying(result.error().code), result.error().message);
+    const auto pathStr = std::string(as_view(path));
+    auto readerRes = kanariv::media::FileReader::open(std::filesystem::path{pathStr});
+    if (!readerRes) {
+        refuse(out, std::to_underlying(kanariv::utils::StatusCode::Io), readerRes.error().message);
         return out;
     }
+    auto decRes = kanariv::media::Decoder::open(**readerRes);
+    if (!decRes) {
+        refuse(out, std::to_underlying(decRes.error().code), decRes.error().message);
+        return out;
+    }
+    auto& decoder = *decRes.value();
+    const uint32_t sr = decoder.sampleRate() ? decoder.sampleRate() : 48000;
+    const uint32_t ch = decoder.channels() ? decoder.channels() : 2;
+    auto meterRes = kanariv::dsp::loudness::LoudnessMeter::create(static_cast<double>(sr), ch);
+    if (!meterRes) {
+        refuse(out, std::to_underlying(kanariv::utils::StatusCode::Unsupported),
+               "loudness meter: " + meterRes.error().message);
+        return out;
+    }
+    auto meter = std::move(*meterRes);
+    constexpr std::size_t kChunkFrames = 4096;
+    std::vector<float> buf(kChunkFrames * ch);
+    uint64_t totalSamples = 0;
+    for (;;) {
+        auto status = kanariv::media::DecodeStatus::Ok;
+        const std::size_t frames = decoder.decode(buf, &status);
+        if (frames > 0) {
+            const std::size_t samples = frames * ch;
+            if (!meter->addFrames(std::span<const float>(buf.data(), samples))) {
+                refuse(out, std::to_underlying(kanariv::utils::StatusCode::Internal),
+                       "loudness meter rejected decoded frames");
+                return out;
+            }
+            totalSamples += samples;
+        }
+        if (status == kanariv::media::DecodeStatus::Eof || frames == 0)
+            break;
+        if (status == kanariv::media::DecodeStatus::Error) {
+            refuse(out, std::to_underlying(kanariv::utils::StatusCode::Io),
+                   "decode failed during loudness analysis");
+            return out;
+        }
+    }
+    if (totalSamples == 0) {
+        refuse(out, std::to_underlying(kanariv::utils::StatusCode::Internal),
+               "no audio samples decoded");
+        return out;
+    }
+    const auto measured = meter->result();
     out.code = k_code_ok;
-    out.integrated_lufs = result->integratedLufs;
-    out.true_peak_dbtp = result->truePeakDbtp;
-    out.gain_db = result->gainDb;
-    out.block_energies.reserve(result->blockEnergies.size());
-    for (const double energy : result->blockEnergies) {
+    out.integrated_lufs = measured.integratedLufs;
+    out.true_peak_dbtp = measured.truePeakDbtp;
+    out.gain_db = kanariv::dsp::loudness::replayGainDb(measured);
+    const auto energies = meter->blockEnergies();
+    out.block_energies.reserve(energies.size());
+    for (const double energy : energies) {
         out.block_energies.push_back(energy);
     }
     return out;

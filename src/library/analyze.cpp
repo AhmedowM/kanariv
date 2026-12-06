@@ -11,7 +11,7 @@
 #include <kanariv/dsp/loudness.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/library/analyze.hpp>
-#include <kanariv/media/loudness.hpp>
+#include <kanariv/library/loudness.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -102,7 +102,7 @@ analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions opti
         bool groupComplete = true;
 
         for (const auto* t : members) {
-            auto analysis = kanariv::media::analyzeLoudness(t->path);
+            auto analysis = kanariv::library::analyzeLoudness(t->path);
             if (!analysis) {
                 groupComplete = false;
                 report.failed++;

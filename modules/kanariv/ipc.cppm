@@ -4,3 +4,4 @@ export import kanariv.config;
 export import :command;
 export import :result;
 export import :protocol;
+export import :client;

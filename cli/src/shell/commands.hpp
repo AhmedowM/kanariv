@@ -13,7 +13,7 @@
 #include <CLI/CLI.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <kanariv/app/app.hpp>
+#include <app/app.hpp>
 #include <kanariv/config/config.hpp>
 #include <optional>
 #include <stop_token>

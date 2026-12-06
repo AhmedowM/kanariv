@@ -152,19 +152,16 @@ function(kanariv_add_component NAME)
   # consumer never has to guess which target exists; kanariv::<name>_static /
   # kanariv::<name>_shared name one flavour explicitly. The un-namespaced
   # <name> alias keeps target-name linkers working for one release.
-  if(KANARIV_BUILD_STATIC)
-    # Archive the object files the shared and combined flavours already
-    # compile: one compilation per configuration (W4). KANARIV_BUILDING_DLL and
-    # hidden visibility only shape the dynamic symbol table, so a static
-    # consumer still resolves internal symbols from the archive.
+  if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
+    # Archive the object files the combined flavour already compiles: one
+    # compilation per configuration (W4). When KANARIV_BUILD_STATIC is OFF,
+    # these archives are internal-only (used by tests / thin CLI) and are not
+    # added to KANARIV_TARGETS for install.
     set(_kanariv_primary ${NAME}_static)
     add_library(${_kanariv_primary} STATIC)
     set_target_properties(${_kanariv_primary} PROPERTIES OUTPUT_NAME ${NAME}_static)
   else()
-    # Shared-only build: this function owns the only flavour, so it carries
-    # the defines kanariv_add_shared_variant() would add -- the DLL is compiled
-    # by ${NAME}_objects (KANARIV_BUILDING_DLL), and consumers must take the
-    # __declspec(dllimport) branch of KANARIV_API (include/kanariv/fwd.hpp).
+    # Shared-only build without combined: per-component shared library.
     set(_kanariv_primary ${NAME}_shared)
     add_library(${_kanariv_primary} SHARED)
     set_target_properties(${_kanariv_primary} PROPERTIES
@@ -186,7 +183,9 @@ function(kanariv_add_component NAME)
   add_library(kanariv::${_kanariv_primary} ALIAS ${_kanariv_primary})
   add_library(kanariv::${NAME} ALIAS ${_kanariv_primary})
   add_library(${NAME} ALIAS ${_kanariv_primary})
-  set_property(DIRECTORY APPEND PROPERTY KANARIV_TARGETS ${_kanariv_primary})
+  if(KANARIV_BUILD_STATIC OR NOT KANARIV_BUILD_COMBINED)
+    set_property(DIRECTORY APPEND PROPERTY KANARIV_TARGETS ${_kanariv_primary})
+  endif()
   if(ARG_MODULE_SOURCES AND KANARIV_ENABLE_MODULES)
     # BASE_DIRS strips the leading modules/ so the install tree gets
     # <prefix>/modules/<component>/*.cppm (not modules/modules/...).
@@ -204,7 +203,7 @@ function(kanariv_add_component NAME)
   # The static archive links the static flavours so its exported interface
   # names exported targets only; the shared variant maps to _shared itself.
   if(ARG_DEPS)
-    if(KANARIV_BUILD_STATIC)
+    if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
       _kanariv_map_static_deps(_kanariv_deps ${ARG_DEPS})
     else()
       set(_kanariv_deps ${ARG_DEPS})
@@ -213,7 +212,7 @@ function(kanariv_add_component NAME)
     unset(_kanariv_deps)
   endif()
   if(ARG_PRIVATE_DEPS)
-    if(KANARIV_BUILD_STATIC)
+    if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
       _kanariv_map_static_deps(_kanariv_private_deps ${ARG_PRIVATE_DEPS})
     else()
       set(_kanariv_private_deps ${ARG_PRIVATE_DEPS})
@@ -318,7 +317,6 @@ endfunction()
 # a row. `src/utils/` is the bottom layer and is shared by design.
 function(kanariv_check_src_boundaries)
   set(_allowed
-    "app:config/raw.hpp"
     "config:config_detail.hpp"
     "engine:player/playback_policy.hpp"
     # P6/D1: one single-track pipeline backs both playback paths. The engine
@@ -524,97 +522,10 @@ function(kanariv_add_header_self_containment)
   endforeach()
 endfunction()
 
-# Map a component dependency list onto its shared flavour: every
-# kanariv::<x> whose <x>_shared target exists becomes kanariv::<x>_shared.
-# Header-only carriers (types/contracts in headers mode) are expanded into
-# their own dependencies: linking the INTERFACE target would drag the static
-# flavour of the components it names into this DLL (two copies in one process).
-# Everything else (Threads, FFmpeg, vendor libs, module carriers) keeps its
-# declared name.
-function(_kanariv_map_shared_deps out)
-  set(_mapped "")
-  foreach(_dep IN LISTS ARGN)
-    if(_dep MATCHES "^kanariv::([^:]+)$")
-      set(_plain "${CMAKE_MATCH_1}")
-      if(TARGET kanariv::${_plain}_shared)
-        set(_dep kanariv::${_plain}_shared)
-      elseif(TARGET kanariv::${_plain})
-        get_target_property(_type kanariv::${_plain} TYPE)
-        if(_type STREQUAL "INTERFACE_LIBRARY")
-          get_target_property(_iface kanariv::${_plain} INTERFACE_LINK_LIBRARIES)
-          if(_iface)
-            _kanariv_map_shared_deps(_iface_mapped ${_iface})
-            list(APPEND _mapped ${_iface_mapped})
-          endif()
-          continue()
-        endif()
-      endif()
-    endif()
-    list(APPEND _mapped "${_dep}")
-  endforeach()
-  set(${out} "${_mapped}" PARENT_SCOPE)
-endfunction()
-
+# Per-component *_shared DLLs were removed in favor of the single `combined`
+# (`kanariv.dll` / `libkanariv.so`) shared library. Keep a no-op stub only if
+# any caller still invokes it, or remove callers.
 function(kanariv_add_shared_variant NAME)
-  if(NOT KANARIV_BUILD_STATIC OR KANARIV_USE_RUST_BACKEND)
-    # kanariv_add_component already created <name>_shared as the primary
-    # flavour of a shared-only build (or the Rust backend links the static
-    # core archives directly into kanariv.dll); there is nothing to add here.
-    return()
-  endif()
-  add_library(${NAME}_shared SHARED)
-  # On Windows, SHARED targets also emit an import library. Keep the DLL's
-  # runtime name stable while avoiding a collision with the static ${NAME}.lib.
-  set_target_properties(${NAME}_shared PROPERTIES
-    OUTPUT_NAME ${NAME}
-    ARCHIVE_OUTPUT_NAME ${NAME})
-  add_library(kanariv::${NAME}_shared ALIAS ${NAME}_shared)
-  set_property(DIRECTORY APPEND PROPERTY KANARIV_TARGETS ${NAME}_shared)
-  target_include_directories(${NAME}_shared PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-  target_compile_features(${NAME}_shared PUBLIC cxx_std_23)
-  # Define KANARIV_BUILDING_DLL so KANARIV_API expands to dllexport on Windows.
-  target_compile_definitions(${NAME}_shared PRIVATE KANARIV_BUILDING_DLL)
-  # Consumers of the DLL take the __declspec(dllimport) branch of KANARIV_API.
-  # INTERFACE so the definition is exported with the target and never applied
-  # to the DLL's own objects (those are compiled by ${NAME}_objects with
-  # KANARIV_BUILDING_DLL).
-  target_compile_definitions(${NAME}_shared INTERFACE KANARIV_USING_DLL)
-  # MSVC C4251/C4275: STL types in dllexport classes. Suppress for shared builds;
-  # these are well-known and unavoidable when exporting classes with STL members.
-  if(MSVC)
-    target_compile_options(${NAME}_shared PRIVATE /wd4251 /wd4275)
-  endif()
-  # Add the PIC-compiled object files without inheriting their link interface:
-  # the object library records its own (static) component deps as
-  # $<LINK_ONLY:...>, so linking the target would pull a second, static copy of
-  # every dependency into this DLL. Dependencies are linked explicitly below.
-  target_sources(${NAME}_shared PRIVATE $<TARGET_OBJECTS:${NAME}_objects>)
-  # Link the shared component flavour so the linker resolves cross-component
-  # symbols once, through the import libraries. The lists come from
-  # kanariv_add_component's DEPS/PRIVATE_DEPS (recorded above), so the shared
-  # variant cannot drift from the static one.
-  get_property(_deps GLOBAL PROPERTY KANARIV_COMPONENT_DEPS_${NAME})
-  get_property(_private_deps GLOBAL PROPERTY KANARIV_COMPONENT_PRIVATE_DEPS_${NAME})
-  _kanariv_map_shared_deps(_shared_deps ${_deps})
-  _kanariv_map_shared_deps(_shared_private_deps ${_private_deps})
-  if(_shared_deps)
-    target_link_libraries(${NAME}_shared PUBLIC ${_shared_deps})
-  endif()
-  if(_shared_private_deps)
-    target_link_libraries(${NAME}_shared PRIVATE ${_shared_private_deps})
-  endif()
-  # Versioned soname for every shared target, not just combined.
-  set_target_properties(${NAME}_shared PROPERTIES
-    VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR})
-  # No --allow-multiple-definition needed: we link object files directly,
-  # not whole-archived static archives, so there are no duplicate symbols.
-  if(KANARIV_ENABLE_SANITIZERS)
-    kanariv_apply_sanitizers(${NAME}_shared)
-  endif()
 endfunction()
 
 # Build an example executable with the standard boilerplate:

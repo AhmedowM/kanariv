@@ -66,7 +66,7 @@ kanariv_service_platform_libs(${KANARIV_SERVICE_TARGET} OBJECTS service_objects)
 # STATIC is a per-target definition, not an include path: the amalgamation is
 # linked directly in static builds, so TagLib must not expand its dllimport
 # branch. The include dirs themselves arrive through INCLUDES above.
-if(NOT KANARIV_BUILD_SHARED)
+if(NOT KANARIV_BUILD_SHARED OR KANARIV_BUILD_COMBINED)
   target_compile_definitions(service_objects PRIVATE TAGLIB_STATIC)
 endif()
 
@@ -125,16 +125,9 @@ if(WIN32)
 endif()
 
 ca_set_module_warnings(service)
-if(KANARIV_BUILD_SHARED)
+if(KANARIV_BUILD_SHARED AND NOT KANARIV_BUILD_COMBINED)
   kanariv_add_shared_variant(service)
-  if(KANARIV_BUILD_STATIC)
-    # A real service_shared target only exists when static libraries are
-    # built too. In a shared-only build kanariv_add_shared_variant() aliases
-    # service_shared to service, and CMake rejects target_* commands on ALIAS
-    # targets. service already carries these platform deps (applied above),
-    # so the alias needs nothing extra.
-    # service_shared carries $<TARGET_OBJECTS:service_objects>, so the dbus
-    # include dirs are already on the objects; only the link line is needed.
+  if(TARGET service_shared)
     kanariv_service_platform_libs(service_shared)
   endif()
 endif()

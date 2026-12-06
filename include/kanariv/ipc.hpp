@@ -10,6 +10,7 @@
  * @see kanariv::config::Config
  */
 
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>

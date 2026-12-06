@@ -5,7 +5,7 @@
 
 #include <chrono>
 #include <iostream>
-#include <kanariv/client/client.hpp>
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/types/wire.hpp>
@@ -36,7 +36,7 @@ std::optional<int> runPreview(App& app, const config::Config& cfg, std::stop_tok
     // mid-preview failures just preview. Only resumes if still paused
     // (the user may have driven the daemon from elsewhere meanwhile).
     auto daemonState = [&cfg]() -> std::optional<kanariv::types::PlaybackState> {
-        kanariv::client::Client probe{cfg.dbPath, cfg.socketPath};
+        kanariv::ipc::Client probe{cfg.dbPath, cfg.socketPath};
         auto pres = probe.send(kanariv::ipc::Command{kanariv::ipc::StatusReq{}},
                                std::chrono::milliseconds{2000});
         if (!pres)

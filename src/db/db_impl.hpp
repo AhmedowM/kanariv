@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <db/queue.hpp>
+#include <db/sqlite_connection.hpp>
 #include <db/statement.hpp>
 #include <expected>
 #include <filesystem>
@@ -31,14 +32,6 @@
 #include <vector>
 
 namespace kanariv::db {
-
-/**
- * @brief Closes an owned SQLite handle (defined in core.cpp).
- * @ingroup kanariv_db
- */
-struct SqliteCloser {
-    void operator()(sqlite3* db) const noexcept;
-};
 
 inline constexpr std::string_view insertTrackSql =
     "INSERT INTO tracks (fingerprint, path, size, mtime, duration, sample_rate, channels, "
@@ -71,34 +64,9 @@ constexpr std::size_t placeholderCount(std::string_view sql) noexcept {
 static_assert(internal::placeholderCount(insertTrackSql) == 28);
 static_assert(internal::placeholderCount(updateTrackSql) == 29);
 
-// Private implementation: the SQLite handle, statement cache and locks live
-// here so the public header stays include-light. Member order is load-bearing:
-// cached statements are finalized before the handle is closed.
-struct Database::Impl {
-    std::unique_ptr<sqlite3, SqliteCloser> db_;
-    /// Filesystem path the database was opened with (empty for :memory:/URI).
-    std::filesystem::path path_;
-    /// Non-owning log sink from DatabaseOptions (null = silent). See DatabaseOptions::logger.
-    kanariv::utils::Logger* logger_{nullptr};
-    // One mutex serialises the handle, the statement cache and every statement
-    // taken from it: SQLite statements and the cache are not safe to touch
-    // concurrently, so a shared/unique split only bought false parallelism.
-    mutable std::mutex dbMutex_;
-    struct StringHash {
-        using is_transparent = void;
-        std::size_t operator()(std::string_view sv) const noexcept {
-            return std::hash<std::string_view>{}(sv);
-        }
-    };
-    mutable std::unordered_map<std::string, std::unique_ptr<SqliteStatement>, StringHash,
-                               std::equal_to<>>
-        stmtCache_;
-
-    // Raw locking surface
-    kanariv::utils::Expected<SqliteStatement*> getCachedForUse(std::string_view sql) const;
-    sqlite3* handle() const noexcept;
-    sqlite3* handleLocked() const noexcept;
-    std::mutex& mutex() const noexcept;
+// Private implementation: inherits connection/mutex/statement-cache from
+// SqliteConnection and adds the domain repo locked helpers.
+struct Database::Impl : SqliteConnection {
 
     // TrackRow / library locked helpers
     kanariv::utils::Expected<kanariv::types::TrackRow> findByPathLocked(std::string_view path);

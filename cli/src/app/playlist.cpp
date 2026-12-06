@@ -1,0 +1,242 @@
+/**
+ * @file playlist.cpp
+ * @brief Playlist command handlers.
+ * @ingroup kanariv_app
+ * @details Phase 1: returns outcome data; the frontend renders. Listing,
+ * track contents, creation, adding (ids and paths with library
+ * resolution), loading, saving, deletion, renaming, file export/import.
+ */
+
+#include <app/app_impl.hpp>
+#include <app/detail.hpp>
+#include <app/format_internal.hpp>
+#include <app/paths_internal.hpp>
+#include <app/app.hpp>
+#include <app/paths.hpp>
+#include "output_formatter.hpp"
+#include <kanariv/ipc/command.hpp>
+#include <kanariv/ipc/result.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/parse.hpp>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <utils/path_utf8.hpp>
+#include <variant>
+#include <vector>
+
+namespace kanariv::app {
+
+AppResult App::playlistList() {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistList{}};
+    return impl_->confirm(impl_->sendRaw(cmd));
+}
+
+AppResult App::playlistTracks(std::int64_t pid) {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistTracks{pid}};
+    return impl_->confirm(impl_->sendRaw(cmd));
+}
+
+AppResult App::playlistCreate(const std::string& name,
+                              const std::string& smart_query) {
+    kanariv::ipc::PlaylistCreate pc{name};
+    pc.smart_query = smart_query;
+    kanariv::ipc::Command cmd{std::move(pc)};
+    auto res = impl_->sendRaw(cmd);
+    if (!res)
+        return std::unexpected{res.error()};
+    if (auto* pcRes = std::get_if<kanariv::ipc::PlaylistCreated>(&*res)) {
+        // Hoisted: copy before Outcome moves *res (see App::resume).
+        std::int64_t id = pcRes->id;
+        std::string pName = pcRes->name;
+        return Outcome{.result = std::move(*res),
+                       .line = std::format("Created playlist {} '{}'", id, pName),
+                       .toStderr = false,
+                       .failed = false};
+    }
+    return Outcome{
+        .result = std::move(*res), .line = std::nullopt, .toStderr = false, .failed = false};
+}
+
+BatchResult App::playlistAdd(std::int64_t pid, const std::vector<std::string>& ids,
+                             const std::vector<std::string>& paths, bool recursive) {
+    if (ids.empty() && paths.empty())
+        return BatchReport::fail("playlist add: need --id ID or PATH");
+    std::vector<int64_t> resolved;
+    for (auto& s : ids) {
+        const auto id = kanariv::utils::parseId(s);
+        if (!id)
+            return BatchReport::fail(
+                std::format("playlist add: --id needs a non-negative numeric id: {}", s));
+        resolved.push_back(*id);
+    }
+    // PATHs: expand, ensure library rows, resolve exact ids.
+    std::vector<std::string> files;
+    std::vector<std::string> unmatched;
+    for (auto& tok : paths)
+        kanariv::app::expandAddToken(tok, recursive, files, unmatched);
+    BatchReport rep;
+    bool hardFail = false;
+    for (auto& u : unmatched) {
+        if (kanariv::app::isNumeric(u)) {
+            detail::emitLine(rep.err,
+                             std::format("playlist add: '{}' is not a file (use --id for ids)", u));
+            hardFail = true;
+        } else if (kanariv::app::hasGlobChars(u)) {
+            detail::emitLine(rep.err, std::format("No files matched: {}", u));
+        } else {
+            std::error_code ec;
+            if (std::filesystem::is_directory(u, ec) && !ec)
+                detail::emitLine(rep.err, std::format("No files matched: {}", u));
+            else {
+                detail::emitLine(rep.err, std::format("playlist add: no such file: {}", u));
+                hardFail = true;
+            }
+        }
+    }
+    for (auto& f : files) {
+        kanariv::ipc::Command acmd{kanariv::ipc::LibraryAdd{.path = f, .recursive = false}};
+        auto ares = impl_->sendRaw(acmd);
+        if (!ares) {
+            detail::appendBlock(rep.err, kanariv::client::formatError(ares.error()));
+            hardFail = true;
+            continue;
+        }
+        std::string fn = kanariv::utils::detail::pathToUtf8(
+            kanariv::utils::detail::pathFromUtf8(f).filename());
+        kanariv::ipc::Command scmd{kanariv::ipc::LibrarySearch{.query = fn, .limit = 50}};
+        auto sres = impl_->sendRaw(scmd);
+        if (!sres) {
+            detail::appendBlock(rep.err, kanariv::client::formatError(sres.error()));
+            hardFail = true;
+            continue;
+        }
+        auto* sr = std::get_if<kanariv::ipc::SearchResults>(&*sres);
+        if (!sr) {
+            detail::appendBlock(rep.out, kanariv::client::formatResult(*sres));
+            hardFail = true;
+            continue;
+        }
+        bool found = false;
+        for (auto& t : sr->tracks) {
+            if (kanariv::app::pathKey(t.path) == kanariv::app::pathKey(f)) {
+                resolved.push_back(t.id);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            detail::emitLine(rep.err, std::format("playlist add: not in library: {}", f));
+            hardFail = true;
+        }
+    }
+    int added = 0;
+    kanariv::ipc::QueueTracks collected{};
+    for (auto tid : resolved) {
+        kanariv::ipc::Command cmd{kanariv::ipc::PlaylistAdd{.pid = pid, .track_id = tid}};
+        auto res = impl_->sendRaw(cmd);
+        if (!res) {
+            const auto& e = res.error();
+            if (e.code == kanariv::utils::StatusCode::AlreadyExists) {
+                detail::emitLine(rep.err, std::format("already on playlist: track {}", tid));
+                continue;
+            }
+            detail::appendBlock(rep.err, kanariv::client::formatError(e));
+            hardFail = true;
+            continue;
+        }
+        kanariv::ipc::Command gcmd{kanariv::ipc::TagGet{.id = tid}};
+        std::string label;
+        if (auto gres = impl_->sendRaw(gcmd)) {
+            if (auto* st = std::get_if<kanariv::ipc::SingleTrack>(&*gres)) {
+                collected.tracks.push_back(st->track);
+                label = kanariv::app::addedLabel(st->track);
+            }
+        }
+        if (label.empty())
+            label = "track " + std::to_string(tid);
+        detail::emitLine(rep.out, std::format("Added {} to playlist {}", label, pid));
+        ++added;
+    }
+    rep.json = kanariv::ipc::Result{std::move(collected)};
+    detail::countLineText(added, rep.out);
+    rep.exitCode = (added == 0 && hardFail) ? 1 : 0;
+    return rep;
+}
+
+AppResult App::playlistLoad(std::int64_t pid, bool play, bool replace) {
+    kanariv::ipc::Command cmd{
+        kanariv::ipc::PlaylistLoad{.pid = pid, .play = play, .replace = replace}};
+    auto res = impl_->sendRaw(cmd);
+    if (!res)
+        return std::unexpected{res.error()};
+    if (auto* pl = std::get_if<kanariv::ipc::PlaylistLoaded>(&*res)) {
+        std::string line =
+            replace ? std::format("Replaced queue {} with playlist {}", pl->queue_id, pid)
+                    : std::format("Loaded playlist {} into queue {}", pid, pl->queue_id);
+        if (play)
+            line += std::format("\nPlaying {}", kanariv::app::trackWho(pl->status));
+        return Outcome{
+            .result = std::move(*res), .line = std::move(line), .toStderr = false, .failed = false};
+    }
+    return Outcome{
+        .result = std::move(*res), .line = std::nullopt, .toStderr = false, .failed = false};
+}
+
+AppResult App::playlistSave(const std::string& name, std::optional<std::int64_t> qid) {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistSave{.name = name, .queue_id = qid}};
+    std::string line = std::format("Saved playlist '{}'", name);
+    return impl_->confirm(impl_->sendRaw(cmd), std::move(line));
+}
+
+AppResult App::playlistDelete(std::int64_t pid) {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistDelete{pid}};
+    return impl_->confirm(impl_->sendRaw(cmd), std::format("Deleted playlist {}", pid));
+}
+
+AppResult App::playlistRename(std::int64_t pid, const std::string& name) {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistRename{.pid = pid, .newName = name}};
+    return impl_->confirm(impl_->sendRaw(cmd),
+                          std::format("Renamed playlist {} to '{}'", pid, name));
+}
+
+BatchResult App::playlistExport(std::int64_t pid, const std::string& path,
+                                const std::string& format) {
+    kanariv::ipc::Command cmd{
+        kanariv::ipc::PlaylistExport{.pid = pid, .path = path, .format = format}};
+    auto client = impl_->makeClient();
+    // PlaylistExport carries the Batch transport policy.
+    auto cliRes = client.send(cmd);
+    if (!cliRes)
+        return BatchReport::fail(std::format("export: {}", cliRes.error().message));
+    BatchReport rep;
+    if (std::holds_alternative<kanariv::ipc::PlaylistData>(*cliRes)) {
+        auto& pd = std::get<kanariv::ipc::PlaylistData>(*cliRes);
+        std::ofstream ofs(path);
+        if (!ofs)
+            return BatchReport::fail(std::format("export: failed to open output file '{}'", path));
+        if (pd.format == "m3u" || pd.format == "pls") {
+            kanariv::app::writePlaylistText(ofs, pd.tracks, pd.format);
+        } else if (pd.format == "json") {
+            kanariv::app::writePlaylistJson(ofs, pd.tracks);
+        }
+        ofs.close();
+        rep.out = std::format("exported {} tracks to {}", pd.tracks.size(), path);
+        rep.exitCode = 0;
+        return rep;
+    }
+    return BatchReport::fail("export: unexpected response from daemon");
+}
+
+AppResult App::playlistImport(const std::string& path, std::optional<std::string> name) {
+    kanariv::ipc::Command cmd{kanariv::ipc::PlaylistImport{.path = path, .name = std::move(name)}};
+    return impl_->confirm(impl_->sendRaw(cmd));
+}
+
+} // namespace kanariv::app

@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/kanariv --foreground
+ExecStart=%h/.local/bin/kanarivd --foreground
 Restart=on-failure
 
 [Install]

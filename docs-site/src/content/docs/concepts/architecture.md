@@ -41,10 +41,16 @@ client-daemon architecture.
 | `kanariv::player` | Audio output and playback primitives |
 | `kanariv::db` | SQLite storage and FTS5 search |
 | `kanariv::engine` | Queue, shuffle, repeat, history, playback state |
-| `kanariv::ipc` | Daemon protocol, framing, configuration |
-| `kanariv::client` | Daemon client and output formatting |
+| `kanariv::ipc` | Daemon protocol, framing, synchronous `Client` / `Session` |
+| `kanariv::dsp` | EBU R128 loudness, FFT, and `cavacore` spectrum analysis |
+| `kanariv::library` | Library scan, fingerprinting, and ReplayGain analysis |
 | `kanariv::service` | Daemon service and in-process service host |
 | `kanariv::config` | Configuration management |
+| `kanariv::combined` | Single shared library (`kanariv.dll` / `libkanariv.so`) bundling the SDK |
+
+The `kanariv` CLI/TUI binary is a thin IPC client with zero audio, database, or
+DSP dependencies; the `kanarivd` daemon binary hosts the `Service` and links
+`kanariv.dll` (`libkanariv.so`).
 
 ## Daemon design
 

@@ -348,26 +348,10 @@ endif()
 if(KANARIV_BUILD_LIBRARIES)
 
 if(NOT KANARIV_USE_RUST_BACKEND)
-# Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Built STATIC
-# for static builds; in shared mode it is a DLL so the process has exactly one
-# SQLite copy (two static copies -- one per component DLL -- corrupt handles:
-# each copy has its own sqlite3GlobalConfig and mutex table).
-# Content-named like blake3 below; the only artifact called "kanariv" is the
-# `combined` umbrella (libkanariv, KANARIV_BUILD_COMBINED, default ON).
-if(KANARIV_BUILD_SHARED)
-  add_library(sqlite3 SHARED vendor/sqlite3.c)
-  # WINDOWS_EXPORT_ALL_SYMBOLS makes CMake scan the object file with
-  # __create_def to build the export table. __create_def can't parse /GL
-  # bitcode objects, so exempt sqlite3 from LTCG while keeping interprocedural
-  # optimization on for all kanariv code (the release-lto/minsize-lto presets
-  # still exercise LTO where it matters).
-  set_target_properties(sqlite3 PROPERTIES
-    WINDOWS_EXPORT_ALL_SYMBOLS ON
-    INTERPROCEDURAL_OPTIMIZATION OFF
-  )
-else()
-  add_library(sqlite3 STATIC vendor/sqlite3.c)
-endif()
+# Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
+# in shared mode it is linked into the single `combined` (`kanariv.dll`)
+# umbrella so the process has exactly one SQLite copy.
+add_library(sqlite3 STATIC vendor/sqlite3.c)
 add_library(kanariv::sqlite3 ALIAS sqlite3)
 target_include_directories(sqlite3 SYSTEM PRIVATE vendor)
 # BUILD_INTERFACE only: vendor headers are NOT installed (nothing installed
@@ -395,18 +379,9 @@ target_compile_definitions(sqlite3 PRIVATE
 )
 endif() # NOT KANARIV_USE_RUST_BACKEND
 
-# Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Shared alongside
-# the components in C++ shared mode; always STATIC when linking into Rust.
-# vendor/blake3.h already carries the BLAKE3_DLL/BLAKE3_DLL_EXPORTS switch.
-if(KANARIV_BUILD_SHARED AND NOT KANARIV_USE_RUST_BACKEND)
-  add_library(blake3 SHARED vendor/blake3.c vendor/blake3_portable.c)
-  if(WIN32)
-    target_compile_definitions(blake3 PRIVATE BLAKE3_DLL BLAKE3_DLL_EXPORTS)
-    target_compile_definitions(blake3 INTERFACE BLAKE3_DLL)
-  endif()
-else()
-  add_library(blake3 STATIC vendor/blake3.c vendor/blake3_portable.c)
-endif()
+# Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
+# linked into `combined` (`kanariv.dll`) in C++ shared mode and into Rust.
+add_library(blake3 STATIC vendor/blake3.c vendor/blake3_portable.c)
 target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
@@ -478,8 +453,10 @@ set(WITH_ZLIB OFF)
 # distribution friendliness). BUILD_SHARED_LIBS is scoped to this fetch: it is
 # a global option that would also turn Catch2/CLI11 into DLLs.
 set(_kanariv_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
-if(KANARIV_BUILD_SHARED)
+if(KANARIV_BUILD_SHARED AND NOT KANARIV_BUILD_COMBINED)
   set(BUILD_SHARED_LIBS ON)
+else()
+  set(BUILD_SHARED_LIBS OFF)
 endif()
 FetchContent_MakeAvailable(TagLib)
 set(BUILD_SHARED_LIBS "${_kanariv_saved_build_shared_libs}")
@@ -512,7 +489,7 @@ endif()
 add_library(kanariv::tag ALIAS tag)
 # TAGLIB_STATIC suppresses TAGLIB_EXPORT's dllimport branch; only valid when
 # the archive is linked directly (static builds).
-if(NOT KANARIV_BUILD_SHARED)
+if(NOT KANARIV_BUILD_SHARED OR KANARIV_BUILD_COMBINED)
   target_compile_definitions(tag PRIVATE TAGLIB_STATIC)
 endif()
 target_compile_options(tag PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
@@ -582,8 +559,6 @@ else()
   )
   if(NOT EMSCRIPTEN)
     list(APPEND KANARIV_COMPONENTS
-      client
-      app
       combined
       cli
     )
@@ -618,7 +593,7 @@ if(KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
   add_library(kanariv_umbrella STATIC)
   target_sources(kanariv_umbrella PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules FILES modules/kanariv.cppm)
   target_include_directories(kanariv_umbrella PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
-  target_link_libraries(kanariv_umbrella PUBLIC kanariv::types kanariv::utils kanariv::contracts kanariv::config kanariv::dsp kanariv::media kanariv::player kanariv::db kanariv::library kanariv::engine kanariv::ipc kanariv::service kanariv::client kanariv::app)
+  target_link_libraries(kanariv_umbrella PUBLIC kanariv::types kanariv::utils kanariv::contracts kanariv::config kanariv::dsp kanariv::media kanariv::player kanariv::db kanariv::library kanariv::engine kanariv::ipc kanariv::service)
   ca_set_warnings(kanariv_umbrella)
   ca_set_module_warnings(kanariv_umbrella)
   kanariv_apply_extra_flags(kanariv_umbrella)
