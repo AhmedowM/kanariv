@@ -127,7 +127,6 @@ pub struct TuiConfig {
     pub visualizer_backend: VisualizerBackend,
     pub visualizer_style: VisualizerStyle,
     pub visualizer_fps: u8,
-    pub show_splash: bool,
     pub mouse_enabled: bool,
     pub reduced_motion: bool,
 }
@@ -140,7 +139,6 @@ impl Default for TuiConfig {
             visualizer_backend: VisualizerBackend::Auto,
             visualizer_style: VisualizerStyle::Bars,
             visualizer_fps: 60,
-            show_splash: true,
             mouse_enabled: true,
             reduced_motion: env_truthy("NO_MOTION")
                 || env_truthy("REDUCED_MOTION")

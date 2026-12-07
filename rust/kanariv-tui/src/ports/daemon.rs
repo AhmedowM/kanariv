@@ -361,6 +361,43 @@ fn execute_effect(
                 Err(err) => report_err(err),
             }
         }
+        Effect::SendRemoveLibraryTrack {
+            track_id,
+            req_id,
+            query,
+        } => {
+            let cmd = Command::LibraryRemove {
+                query: track_id.to_string(),
+            };
+            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(
+                    socket_path,
+                    config_path,
+                    Effect::FetchLibrary { req_id, query },
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendScanLibrary {
+            path,
+            req_id,
+            query,
+        } => {
+            let cmd = Command::LibraryScan {
+                path: (!path.is_empty()).then_some(path),
+                full_hash: false,
+            };
+            match send_command(socket_path, &cmd, Duration::from_secs(30)) {
+                Ok(_) => execute_effect(
+                    socket_path,
+                    config_path,
+                    Effect::FetchLibrary { req_id, query },
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
         Effect::SendClearQueue => {
             match send_command(socket_path, &Command::QueueClear, DEFAULT_TIMEOUT) {
                 Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),

@@ -52,12 +52,14 @@ const FFMPEG_LIBRARIES: &[&str] = &["avformat", "avcodec", "avutil", "swresample
 /// a machine that has only that one, and the cost shows up as the vendor imports in
 /// `kanariv-rs.exe`.
 const TREE_CANDIDATES: &[&str] = &[
+    "build/release-rust",
+    "build/release-cpp",
+    "build/release",
     "build/release-static-clang-ninja-x64",
     "build/release-rust-static-clang-ninja-x64",
     "build/release-rust-clang-ninja-x64",
     "build/release-clang-ninja-x64",
     "build/release-lto-clang-ninja-x64",
-    "build/release",
     "build/dev-rust-clang-ninja-x64",
 ];
 
@@ -94,6 +96,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let cmake_cache = std::fs::read_to_string(&cmake_cache_path).ok();
 
+    let compiler = cxx_compiler(&build_dir, cmake_cache.as_deref());
+    let is_cl_style = compiler.as_deref().map_or_else(
+        || target_env == "msvc",
+        |c| {
+            let stem = Path::new(c)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            stem == "cl" || stem == "clang-cl"
+        },
+    );
+
     let mut build = cxx_build::bridge("src/bridge.rs");
     build
         .file("cpp/host.cpp")
@@ -102,11 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .include(repo.join("include"))
         .include(repo.join("src"))
         .include(build_dir.join("include"))
-        .std(if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            "c++latest"
-        } else {
-            "c++23"
-        })
+        .std(if is_cl_style { "c++latest" } else { "c++23" })
         .flag_if_supported("-Wall")
         .flag_if_supported("-Wextra")
         .flag_if_supported("-Wpedantic")
@@ -120,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if target_os == "emscripten" {
         build.flag("-fPIC");
     }
-    if let Some(compiler) = cxx_compiler(&build_dir, cmake_cache.as_deref()) {
+    if let Some(compiler) = compiler {
         build.compiler(compiler);
     }
     build.compile("kanariv_core_host");

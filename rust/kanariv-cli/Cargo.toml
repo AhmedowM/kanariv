@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Experimental Rust CLI for the kanariv daemon (optional path)"
+description = "Rust CLI frontend for the kanariv daemon"
 
 [[bin]]
 name = "kanariv-rs"

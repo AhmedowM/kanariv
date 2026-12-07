@@ -1,4 +1,4 @@
-# utils.cmake -- kanariv::utils (no dependencies; everything links this).
+# utils.cmake -- kanariv::utils (core utilities over kanariv::types).
 set(KANARIV_UTILS_MODULE_SOURCES
   modules/kanariv/utils.cppm
   modules/kanariv/utils/result.cppm
@@ -31,5 +31,3 @@ set(KANARIV_UTILS_SOURCES
 # CMakeLists).
 kanariv_add_component(utils SOURCES ${KANARIV_UTILS_SOURCES} MODULE_SOURCES ${KANARIV_UTILS_MODULE_SOURCES} DEPS kanariv::types Threads::Threads INCLUDES ${KANARIV_NLOHMANN_PRIVATE_INCLUDE})
 ca_set_module_warnings(utils)
-kanariv_component_target(utils KANARIV_UTILS_TARGET)
-target_include_directories(${KANARIV_UTILS_TARGET} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)

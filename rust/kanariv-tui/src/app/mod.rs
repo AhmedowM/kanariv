@@ -238,6 +238,7 @@ pub enum Modal {
     ConfirmQuitDaemon,
     ErrorLog,
     SwitchQueue,
+    ScanLibrary,
 }
 
 /// Pre-decoded cover art payload ready for terminal protocol encoding.
@@ -262,7 +263,6 @@ pub struct AppState {
 
     pub daemon_connected: bool,
     pub daemon_status_text: String,
-    pub splash_until: Option<Instant>,
 
     // Playback & Queue
     pub status: Status,
@@ -292,6 +292,7 @@ pub struct AppState {
     pub search_query: String,
     pub search_focused: bool,
     pub search_req_id: u64,
+    pub scan_path_input: String,
 
     // Playlists
     pub playlists: Vec<Playlist>,
@@ -330,14 +331,9 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Creates initial state with optional startup splash deadline.
+    /// Creates initial state for the TUI.
     #[must_use]
     pub fn new(tui_config: TuiConfig, now: Instant) -> Self {
-        let splash_until = if tui_config.show_splash && !tui_config.reduced_motion {
-            Some(now + Duration::from_millis(1200))
-        } else {
-            None
-        };
         Self {
             tui_config,
             tab: Tab::NowPlaying,
@@ -349,7 +345,6 @@ impl AppState {
             stop_daemon_on_quit: false,
             daemon_connected: false,
             daemon_status_text: "connecting to daemon...".to_string(),
-            splash_until,
             status: Status::default(),
             last_status_at: now,
             queue: Vec::new(),
@@ -371,6 +366,7 @@ impl AppState {
             search_query: String::new(),
             search_focused: false,
             search_req_id: 0,
+            scan_path_input: String::new(),
             playlists: Vec::new(),
             playlist_selected: 0,
             playlist_selected_id: None,
@@ -417,12 +413,6 @@ impl AppState {
         }
     }
 
-    /// Returns true if the startup splash is still active.
-    #[must_use]
-    pub fn is_splash_active(&self, now: Instant) -> bool {
-        self.splash_until.is_some_and(|until| now < until)
-    }
-
     /// Records a durable error message (capped to 100 entries).
     pub fn push_error(&mut self, msg: impl Into<String>, now: Instant) {
         let msg = msg.into();
@@ -438,7 +428,6 @@ impl AppState {
 #[derive(Clone, Debug)]
 pub enum Action {
     Tick(Instant),
-    DismissSplash,
     Resize(u16, u16),
 
     // Navigation & UI
@@ -473,6 +462,10 @@ pub enum Action {
     ToggleHelp,
     ToggleErrorLog,
     OpenQueueSwitcher,
+    OpenScanModal,
+    ScanInput(char),
+    ScanBackspace,
+    ScanClear,
     CloseModal,
     RequestQuit,
     RequestQuitWithDaemon,
@@ -552,6 +545,16 @@ pub enum Effect {
     SendJumpQueueTrack(i64),
     SendSwitchQueue(i64),
     SendRemoveQueueTrack(i64),
+    SendRemoveLibraryTrack {
+        track_id: i64,
+        req_id: u64,
+        query: String,
+    },
+    SendScanLibrary {
+        path: String,
+        req_id: u64,
+        query: String,
+    },
     SendClearQueue,
     SendPlayTrackId(i64),
     SendEnqueueTrackId(i64),
@@ -581,9 +584,6 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
 
     match action {
         Action::Tick(now) => {
-            if state.splash_until.is_some_and(|until| now >= until) {
-                state.splash_until = None;
-            }
             if state
                 .status_banner
                 .as_ref()
@@ -610,9 +610,6 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     }
                 }
             }
-        }
-        Action::DismissSplash => {
-            state.splash_until = None;
         }
         Action::Resize(w, h) => {
             state.viewport_width = w;
@@ -734,13 +731,24 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 activate_setting(state, delta, &mut effects);
             }
         }
-        Action::DeleteSelected => {
-            if state.tab == Tab::NowPlaying {
+        Action::DeleteSelected => match state.tab {
+            Tab::NowPlaying => {
                 if let Some(track) = state.queue.get(state.queue_selected) {
                     effects.push(Effect::SendRemoveQueueTrack(track.id));
                 }
             }
-        }
+            Tab::Library => {
+                if let Some(track) = state.library_tracks.get(state.library_selected) {
+                    state.search_req_id = state.search_req_id.wrapping_add(1);
+                    effects.push(Effect::SendRemoveLibraryTrack {
+                        track_id: track.id,
+                        req_id: state.search_req_id,
+                        query: state.search_query.clone(),
+                    });
+                }
+            }
+            _ => {}
+        },
         Action::EnqueueSelected => match state.tab {
             Tab::Library => {
                 if let Some(track) = state.library_tracks.get(state.library_selected) {
@@ -800,6 +808,19 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 effects.push(Effect::FetchQueues);
             }
         }
+        Action::OpenScanModal => {
+            state.prior_focus = state.focus;
+            state.modal = Modal::ScanLibrary;
+        }
+        Action::ScanInput(ch) => {
+            state.scan_path_input.push(ch);
+        }
+        Action::ScanBackspace => {
+            state.scan_path_input.pop();
+        }
+        Action::ScanClear => {
+            state.scan_path_input.clear();
+        }
         Action::CloseModal => {
             if state.modal != Modal::None {
                 state.modal = Modal::None;
@@ -825,6 +846,17 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 if let Some(q) = state.queues.get(state.queue_modal_selected) {
                     effects.push(Effect::SendSwitchQueue(q.id));
                 }
+                state.modal = Modal::None;
+                state.focus = state.prior_focus;
+            }
+            Modal::ScanLibrary => {
+                let path = state.scan_path_input.trim().to_string();
+                state.search_req_id = state.search_req_id.wrapping_add(1);
+                effects.push(Effect::SendScanLibrary {
+                    path,
+                    req_id: state.search_req_id,
+                    query: state.search_query.clone(),
+                });
                 state.modal = Modal::None;
                 state.focus = state.prior_focus;
             }
@@ -1397,8 +1429,7 @@ fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect
                     state.tui_config.mouse_enabled = !state.tui_config.mouse_enabled;
                     effects.push(Effect::SetMouseCapture(state.tui_config.mouse_enabled));
                 }
-                6 => state.tui_config.show_splash = !state.tui_config.show_splash,
-                7 => state.tui_config.reduced_motion = !state.tui_config.reduced_motion,
+                6 => state.tui_config.reduced_motion = !state.tui_config.reduced_motion,
                 _ => return,
             }
             effects.push(Effect::SaveTuiConfig(state.tui_config));

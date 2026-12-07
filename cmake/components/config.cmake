@@ -10,5 +10,5 @@ set(KANARIV_CONFIG_SOURCES
   src/config/runtime.cpp
   src/config/raw.cpp
 )
-kanariv_add_component(config SOURCES ${KANARIV_CONFIG_SOURCES} MODULE_SOURCES ${KANARIV_CONFIG_MODULE_SOURCES} DEPS kanariv::types kanariv::utils Threads::Threads)
+kanariv_add_component(config SOURCES ${KANARIV_CONFIG_SOURCES} MODULE_SOURCES ${KANARIV_CONFIG_MODULE_SOURCES} DEPS kanariv::types PRIVATE_DEPS kanariv::utils)
 ca_set_module_warnings(config)

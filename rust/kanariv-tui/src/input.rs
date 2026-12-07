@@ -15,15 +15,6 @@ pub fn map_event(event: &Event, state: &AppState) -> Option<Action> {
             if key.kind == KeyEventKind::Release {
                 return None;
             }
-            if state.splash_until.is_some() {
-                return Some(match key.code {
-                    KeyCode::Char('q') => Action::RequestQuit,
-                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        Action::RequestQuit
-                    }
-                    _ => Action::DismissSplash,
-                });
-            }
             map_key(key, state)
         }
         Event::Mouse(mouse) => map_mouse(mouse, state),
@@ -39,6 +30,20 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
 
     // Modal dialogs capture all input until dismissed.
     if state.modal != Modal::None {
+        if state.modal == Modal::ScanLibrary {
+            return match key.code {
+                KeyCode::Esc => Some(Action::CloseModal),
+                KeyCode::Enter => Some(Action::ConfirmModal),
+                KeyCode::Backspace => Some(Action::ScanBackspace),
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::ScanClear)
+                }
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::ScanInput(c))
+                }
+                _ => None,
+            };
+        }
         return match key.code {
             KeyCode::Char('?') if state.modal == Modal::Help => Some(Action::CloseModal),
             KeyCode::Char('!') if state.modal == Modal::ErrorLog => Some(Action::CloseModal),
@@ -93,6 +98,8 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('/') => Some(Action::EnterSearch),
             KeyCode::Esc if !state.search_query.is_empty() => Some(Action::SearchClear),
             KeyCode::Char('a') => Some(Action::EnqueueSelected),
+            KeyCode::Char('s') => Some(Action::OpenScanModal),
+            KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
             _ => None,
         },
         Tab::Playlists => match key.code {
@@ -221,7 +228,6 @@ mod tests {
     #[test]
     fn search_focus_consumes_global_shortcut_letters() {
         let mut state = AppState::new(TuiConfig::default(), Instant::now());
-        state.splash_until = None;
         state.tab = Tab::Library;
         state.search_focused = true;
 
@@ -234,8 +240,7 @@ mod tests {
 
     #[test]
     fn arrow_keys_navigate_and_vim_keys_do_not() {
-        let mut state = AppState::new(TuiConfig::default(), Instant::now());
-        state.splash_until = None;
+        let state = AppState::new(TuiConfig::default(), Instant::now());
 
         assert!(matches!(
             map_event(
@@ -254,7 +259,6 @@ mod tests {
     #[test]
     fn tab_local_shortcuts_do_not_fire_on_other_tabs() {
         let mut state = AppState::new(TuiConfig::default(), Instant::now());
-        state.splash_until = None;
         state.tab = Tab::Library;
 
         assert!(map_event(

@@ -120,7 +120,6 @@ fn interface_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
         ),
         ("Visualizer FPS", format!("{} fps", cfg.visualizer_fps)),
         ("Mouse Support", on_off(cfg.mouse_enabled).to_string()),
-        ("Startup Splash", on_off(cfg.show_splash).to_string()),
         ("Reduced Motion", on_off(cfg.reduced_motion).to_string()),
     ];
     rows.into_iter()

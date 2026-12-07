@@ -5,16 +5,23 @@
  */
 
 #ifdef KANARIV_ENABLE_TAG_WRITER
-#include <attachedpictureframe.h>
-#include <fileref.h>
-#include <flacfile.h>
-#include <id3v2tag.h>
-#include <mpegfile.h>
-#include <tstring.h>
+#include <cstddef>
+#include <cstdint>
+extern "C" {
+struct KanarivCoverArt {
+    uint8_t* data;
+    size_t len;
+    char* mime;
+};
+
+bool kanariv_tag_read_cover(const char* path, KanarivCoverArt* out);
+void kanariv_tag_free_cover(KanarivCoverArt* cover);
+}
 #endif
 
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <engine/engine_access.hpp>
 #include <exception>
 #include <expected>
@@ -55,78 +62,30 @@ extractEmbeddedCoverArt(const std::filesystem::path& path, kanariv::utils::Logge
     (void)logger;
     return std::nullopt;
 #else
-    // TagLib's FileRef takes a C-string in the local filesystem encoding, so
-    // it cannot open names outside the ANSI code page. Use the UTF-8 form
-    // (works for ASCII names, best effort otherwise) and never let the
-    // conversion throw out of cover-art extraction.
     std::string pathStr;
     try {
         pathStr = kanariv::utils::detail::pathToUtf8(path);
     } catch (...) {
         return std::nullopt;
     }
-    TagLib::FileRef file(pathStr.c_str());
-    if (!file.file()) {
+
+    KanarivCoverArt cover{};
+    if (!kanariv_tag_read_cover(pathStr.c_str(), &cover)) {
         if (logger)
-            logger->debug("cover art: cannot open file {}", pathStr);
+            logger->debug("cover art: no cover art found in file {}", pathStr);
         return std::nullopt;
     }
-    if (logger)
-        logger->debug("cover art: file opened: {}", pathStr);
 
-    // Helper: copy a TagLib ByteVector into a vector<byte>.
-    auto copyBytes = [](const TagLib::ByteVector& bv) {
-        std::vector<std::byte> out;
-        out.reserve(bv.size());
-        for (auto b : bv)
-            out.push_back(static_cast<std::byte>(b));
-        return out;
-    };
-
-    // ID3v2 (MP3, etc.) — Attached Picture Frame (APIC).
-    // Construct ID3v2::Tag directly from the file so we find ID3v2 tags even
-    // when file.tag() returns ID3v1 (which has no cover art support).
-    TagLib::ID3v2::Tag id3v2(file.file(), 0);
-    if (logger)
-        logger->debug("cover art: ID3v2 tag read, {} APIC frames", id3v2.frameList("APIC").size());
-    for (auto* f : id3v2.frameList("APIC")) {
-        auto* apic = dynamic_cast<TagLib::ID3v2::AttachedPictureFrame*>(f);
-        if (!apic || apic->type() != TagLib::ID3v2::AttachedPictureFrame::FrontCover)
-            continue;
-        auto mime = apic->mimeType().to8Bit(true);
-        std::string mimeStr(mime.data(), mime.size());
-        if (mimeStr.empty())
-            mimeStr = "image/jpeg";
-        if (logger)
-            logger->debug("cover art: found ID3v2 APIC front cover, {} bytes",
-                          apic->picture().size());
-        return std::make_pair(copyBytes(apic->picture()), mimeStr);
+    std::vector<std::byte> bytes;
+    if (cover.data && cover.len > 0) {
+        bytes.resize(cover.len);
+        std::memcpy(bytes.data(), cover.data, cover.len);
     }
+    std::string mime = cover.mime ? std::string(cover.mime) : std::string("image/jpeg");
+    kanariv_tag_free_cover(&cover);
     if (logger)
-        logger->debug("cover art: no ID3v2 APIC front cover frame found");
-
-    // FLAC — Picture blocks
-    if (auto* flac = dynamic_cast<TagLib::FLAC::File*>(file.file())) {
-        auto pics = flac->pictureList();
-        if (logger)
-            logger->debug("cover art: FLAC file, {} pictures", pics.size());
-        for (const auto* pic : pics) {
-            if (pic->type() == TagLib::FLAC::Picture::FrontCover) {
-                std::string mimeStr(pic->mimeType().to8Bit(true).data());
-                if (mimeStr.empty())
-                    mimeStr = "image/png";
-                if (logger)
-                    logger->debug("cover art: found FLAC front cover picture, {} bytes",
-                                  pic->data().size());
-                return std::make_pair(copyBytes(pic->data()), mimeStr);
-            }
-        }
-    }
-
-    if (logger)
-        logger->debug("cover art: no cover art found in file {}",
-                      kanariv::utils::detail::pathToUtf8(path));
-    return std::nullopt;
+        logger->debug("cover art: found front cover, {} bytes ({})", bytes.size(), mime);
+    return std::make_pair(std::move(bytes), std::move(mime));
 #endif // KANARIV_ENABLE_TAG_WRITER
 }
 

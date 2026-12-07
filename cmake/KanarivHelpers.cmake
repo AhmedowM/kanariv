@@ -146,36 +146,13 @@ function(kanariv_add_component NAME)
   unset(_kanariv_component_headers)
 
   # --- Component target ------------------------------------------------------
-  # The real target carries its flavour in the name (W5): <name>_static when
-  # this build produces static libraries, <name>_shared otherwise. The
-  # canonical kanariv::<name> is an alias to that primary flavour, so a
-  # consumer never has to guess which target exists; kanariv::<name>_static /
-  # kanariv::<name>_shared name one flavour explicitly. The un-namespaced
-  # <name> alias keeps target-name linkers working for one release.
-  if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
-    # Archive the object files the combined flavour already compiles: one
-    # compilation per configuration (W4). When KANARIV_BUILD_STATIC is OFF,
-    # these archives are internal-only (used by tests / thin CLI) and are not
-    # added to KANARIV_TARGETS for install.
-    set(_kanariv_primary ${NAME}_static)
-    add_library(${_kanariv_primary} STATIC)
-    set_target_properties(${_kanariv_primary} PROPERTIES OUTPUT_NAME ${NAME}_static)
-  else()
-    # Shared-only build without combined: per-component shared library.
-    set(_kanariv_primary ${NAME}_shared)
-    add_library(${_kanariv_primary} SHARED)
-    set_target_properties(${_kanariv_primary} PROPERTIES
-      OUTPUT_NAME ${NAME}
-      ARCHIVE_OUTPUT_NAME ${NAME}
-      VERSION ${PROJECT_VERSION}
-      SOVERSION ${PROJECT_VERSION_MAJOR})
-    kanariv_apply_extra_flags(${_kanariv_primary})
-    target_compile_definitions(${_kanariv_primary} PRIVATE KANARIV_BUILDING_DLL)
-    target_compile_definitions(${_kanariv_primary} INTERFACE KANARIV_USING_DLL)
-    if(MSVC)
-      target_compile_options(${_kanariv_primary} PRIVATE /wd4251 /wd4275)
-    endif()
-  endif()
+  # Every component archives its object files into <name>_static (internal
+  # consumers such as tests and kanariv_cli_shell link these; when
+  # KANARIV_BUILD_SHARED=ON they are combined into kanariv.dll and only exported
+  # if KANARIV_BUILD_STATIC=ON).
+  set(_kanariv_primary ${NAME}_static)
+  add_library(${_kanariv_primary} STATIC)
+  set_target_properties(${_kanariv_primary} PROPERTIES OUTPUT_NAME ${NAME}_static)
   set_property(GLOBAL PROPERTY KANARIV_COMPONENT_TARGET_${NAME} ${_kanariv_primary})
   if(ARG_SOURCES)
     target_sources(${_kanariv_primary} PRIVATE $<TARGET_OBJECTS:${NAME}_objects>)
@@ -183,7 +160,7 @@ function(kanariv_add_component NAME)
   add_library(kanariv::${_kanariv_primary} ALIAS ${_kanariv_primary})
   add_library(kanariv::${NAME} ALIAS ${_kanariv_primary})
   add_library(${NAME} ALIAS ${_kanariv_primary})
-  if(KANARIV_BUILD_STATIC OR NOT KANARIV_BUILD_COMBINED)
+  if(KANARIV_BUILD_STATIC)
     set_property(DIRECTORY APPEND PROPERTY KANARIV_TARGETS ${_kanariv_primary})
   endif()
   if(ARG_MODULE_SOURCES AND KANARIV_ENABLE_MODULES)
@@ -200,23 +177,14 @@ function(kanariv_add_component NAME)
   if(ARG_INCLUDES)
     target_include_directories(${_kanariv_primary} SYSTEM PRIVATE ${ARG_INCLUDES})
   endif()
-  # The static archive links the static flavours so its exported interface
-  # names exported targets only; the shared variant maps to _shared itself.
+  # Link static component flavours for archive consumers.
   if(ARG_DEPS)
-    if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
-      _kanariv_map_static_deps(_kanariv_deps ${ARG_DEPS})
-    else()
-      set(_kanariv_deps ${ARG_DEPS})
-    endif()
+    _kanariv_map_static_deps(_kanariv_deps ${ARG_DEPS})
     target_link_libraries(${_kanariv_primary} PUBLIC ${_kanariv_deps})
     unset(_kanariv_deps)
   endif()
   if(ARG_PRIVATE_DEPS)
-    if(KANARIV_BUILD_STATIC OR (KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED))
-      _kanariv_map_static_deps(_kanariv_private_deps ${ARG_PRIVATE_DEPS})
-    else()
-      set(_kanariv_private_deps ${ARG_PRIVATE_DEPS})
-    endif()
+    _kanariv_map_static_deps(_kanariv_private_deps ${ARG_PRIVATE_DEPS})
     target_link_libraries(${_kanariv_primary} PRIVATE ${_kanariv_private_deps})
     unset(_kanariv_private_deps)
   endif()
@@ -242,6 +210,54 @@ function(kanariv_add_component NAME)
     kanariv_apply_sanitizers(${_kanariv_primary})
   endif()
   unset(_kanariv_primary)
+endfunction()
+
+# Header-only component (or STATIC module carrier when KANARIV_ENABLE_MODULES=ON).
+function(kanariv_add_header_component NAME)
+  cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "MODULE_SOURCES;DEPS")
+  if(KANARIV_ENABLE_MODULES)
+    add_library(${NAME} STATIC)
+    set(_vis PUBLIC)
+  else()
+    add_library(${NAME} INTERFACE)
+    set(_vis INTERFACE)
+  endif()
+  add_library(kanariv::${NAME} ALIAS ${NAME})
+  set_property(DIRECTORY APPEND PROPERTY KANARIV_TARGETS ${NAME})
+  target_include_directories(${NAME} ${_vis}
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+  target_compile_features(${NAME} ${_vis} cxx_std_23)
+  if(ARG_DEPS)
+    if(NOT KANARIV_BUILD_STATIC AND KANARIV_BUILD_SHARED)
+      foreach(_dep IN LISTS ARG_DEPS)
+        if(_dep MATCHES "^kanariv::([^:]+)$")
+          set(_plain "${CMAKE_MATCH_1}")
+          if(TARGET "kanariv::${_plain}_static")
+            target_link_libraries(${NAME} ${_vis} $<BUILD_INTERFACE:${_dep}>)
+          else()
+            target_link_libraries(${NAME} ${_vis} ${_dep})
+          endif()
+        else()
+          target_link_libraries(${NAME} ${_vis} ${_dep})
+        endif()
+      endforeach()
+      unset(_plain)
+    else()
+      target_link_libraries(${NAME} ${_vis} ${ARG_DEPS})
+    endif()
+  endif()
+  if(KANARIV_ENABLE_MODULES)
+    if(ARG_MODULE_SOURCES)
+      target_sources(${NAME} PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES
+        BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules
+        FILES ${ARG_MODULE_SOURCES})
+    endif()
+    ca_set_warnings(${NAME})
+    ca_set_module_warnings(${NAME})
+  endif()
+  unset(_vis)
 endfunction()
 
 # Configure-time dependency gate (AR-01.3): every component may only name

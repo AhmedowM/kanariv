@@ -26,9 +26,8 @@ foreach(_tgt IN LISTS KANARIV_INSTALL_LIBS)
   endif()
 endforeach()
 # combined owns no component sources of its own, so it is never registered in
-# KANARIV_TARGETS; add it to the shared set explicitly. It only exists when
-# KANARIV_BUILD_COMBINED and KANARIV_BUILD_SHARED are both on.
-if(KANARIV_BUILD_COMBINED AND TARGET combined)
+# KANARIV_TARGETS; add it to the shared set explicitly when built.
+if(TARGET combined)
   list(APPEND _kanariv_shared combined)
 endif()
 set(KANARIV_INSTALL_LIBS ${_kanariv_static})
@@ -38,7 +37,7 @@ unset(_kanariv_objects)
 # Vendor libs ship as archives for static builds; in shared mode they are
 # DLLs and join the shared install set (DLL -> runtime, import lib -> dev).
 # Their headers still never ship: no public header references them.
-foreach(_vendor IN ITEMS sqlite3 blake3 kissfft cavacore tag)
+foreach(_vendor IN ITEMS sqlite3 blake3 kissfft cavacore)
   if(NOT TARGET ${_vendor})
     continue()
   endif()
@@ -134,7 +133,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/include/kanariv/version_config.hpp DES
 # shipped verbatim, so every header keeps its kanariv/<component>/ prefix and
 # nested directories (ipc/command/*.hpp, ipc/result/*.hpp) are present. No
 # target sets PUBLIC_HEADER any more: that mechanism flattened every component
-# into include/ and made library/scan.hpp, media/scan.hpp, db/json.hpp,
+# into include/ and made library/scan.hpp, media/scan.hpp, storage/json.hpp,
 # utils/json.hpp, ipc/result.hpp, utils/status_format.hpp and the <component>.hpp
 # facades overwrite each other.
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT dev FILES_MATCHING PATTERN "*.hpp")

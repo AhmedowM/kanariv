@@ -15,5 +15,5 @@ set(KANARIV_IPC_SOURCES
   src/ipc/ipc_client.cpp
   src/ipc/client_impl.cpp
 )
-kanariv_add_component(ipc SOURCES ${KANARIV_IPC_SOURCES} MODULE_SOURCES ${KANARIV_IPC_MODULE_SOURCES} DEPS kanariv::types kanariv::utils kanariv::config Threads::Threads)
+kanariv_add_component(ipc SOURCES ${KANARIV_IPC_SOURCES} MODULE_SOURCES ${KANARIV_IPC_MODULE_SOURCES} DEPS kanariv::types kanariv::utils kanariv::config)
 ca_set_module_warnings(ipc)

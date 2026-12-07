@@ -2,17 +2,17 @@
 #
 #   KANARIV_USE_RUST_BACKEND=ON  builds the unified Rust backend (`kanariv.dll` /
 #                                `libkanariv.so` / `libkanariv.dylib` + `kanariv`
-#                                executable) over the C++ audio/media core
-#                                (`utils..engine`), staging outputs into
+#                                / `kanarivd` executables) over the C++ audio/media
+#                                core (`utils..engine`), staging outputs into
 #                                `${CMAKE_BINARY_DIR}` and adding install/CTest rules.
 #
-#   KANARIV_ENABLE_RUST_CLI=ON   builds the experimental standalone `kanariv-rs` CLI.
-#   KANARIV_ENABLE_RUST_DB=ON    adds the `kanariv_db_check` quality gate target.
+#   KANARIV_ENABLE_TUI=ON        embeds `kanariv-tui-ffi` into the C++ `kanariv`
+#                                executable when KANARIV_USE_RUST_BACKEND=OFF.
 
 find_program(CARGO_EXECUTABLE cargo)
 if(NOT CARGO_EXECUTABLE)
   message(FATAL_ERROR
-    "KANARIV_USE_RUST_BACKEND/KANARIV_ENABLE_RUST_CLI/KANARIV_ENABLE_RUST_DB/KANARIV_ENABLE_TUI require cargo on PATH "
+    "KANARIV_USE_RUST_BACKEND/KANARIV_ENABLE_TUI require cargo on PATH "
     "(install the Rust toolchain or disable the options)")
 endif()
 
@@ -25,14 +25,28 @@ set(KANARIV_RUST_WORKSPACE_FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.lock"
   "${CMAKE_CURRENT_SOURCE_DIR}/rust-toolchain.toml")
 
-if(KANARIV_USE_RUST_BACKEND)
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(_kanariv_cargo_profile_dir "debug")
-    set(_kanariv_cargo_profile_flags)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(_kanariv_cargo_profile_dir "debug")
+  set(_kanariv_cargo_profile_flags)
+elseif(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+    set(_kanariv_cargo_profile_dir "minsize-lto")
+    set(_kanariv_cargo_profile_flags "--profile" "minsize-lto")
+  else()
+    set(_kanariv_cargo_profile_dir "minsize")
+    set(_kanariv_cargo_profile_flags "--profile" "minsize")
+  endif()
+else()
+  if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+    set(_kanariv_cargo_profile_dir "release-lto")
+    set(_kanariv_cargo_profile_flags "--profile" "release-lto")
   else()
     set(_kanariv_cargo_profile_dir "release")
     set(_kanariv_cargo_profile_flags "--release")
   endif()
+endif()
+
+if(KANARIV_USE_RUST_BACKEND)
 
   set(_kanariv_cargo_target_flags)
   set(_kanariv_cargo_target_env)
@@ -157,14 +171,16 @@ if(KANARIV_USE_RUST_BACKEND)
 
     set(_kanariv_staged_daemon_exe "${CMAKE_BINARY_DIR}/kanarivd${CMAKE_EXECUTABLE_SUFFIX}")
     set(_kanariv_rust_outputs ${_kanariv_shlib_outputs})
+    set(_kanariv_cargo_packages -p kanariv-backend)
     set(_kanariv_launcher_cmds)
     if(KANARIV_BUILD_CLI)
       set(_kanariv_rust_cli_exe "${_kanariv_cargo_profile_root}/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
       set(_kanariv_rust_daemon_exe "${_kanariv_cargo_profile_root}/kanariv-rs-dyn${CMAKE_EXECUTABLE_SUFFIX}")
       list(APPEND _kanariv_rust_outputs "${_kanariv_staged_exe}" "${_kanariv_staged_daemon_exe}")
+      list(APPEND _kanariv_cargo_packages -p kanariv-cli)
+      # kanariv-launcher links kanariv.dll.lib / libkanariv produced by kanariv-backend,
+      # so it must run after kanariv-backend finishes linking.
       set(_kanariv_launcher_cmds
-        COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features tui
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_cli_exe}" "${_kanariv_staged_exe}"
         COMMAND ${_kanariv_rust_backend_env}
                 "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-launcher
@@ -174,7 +190,7 @@ if(KANARIV_USE_RUST_BACKEND)
     add_custom_command(
       OUTPUT ${_kanariv_rust_outputs}
       COMMAND ${_kanariv_rust_backend_env}
-              "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-backend
+              "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} ${_kanariv_cargo_packages}
       ${_kanariv_shlib_copy_cmds}
       ${_kanariv_launcher_cmds}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -248,7 +264,7 @@ if(KANARIV_USE_RUST_BACKEND)
       add_custom_command(
         OUTPUT "${_kanariv_staged_exe}"
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli --features tui
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-cli
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_exe}" "${_kanariv_staged_exe}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
@@ -285,12 +301,12 @@ if(KANARIV_USE_RUST_BACKEND)
   if(KANARIV_ENABLE_TESTS)
     add_test(
       NAME rust_workspace_tests
-      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test --workspace
+      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test ${_kanariv_cargo_profile_flags} --workspace
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     add_test(
       NAME rust_core_tests
-      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test -p kanariv-service --test core_bridge
+      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test ${_kanariv_cargo_profile_flags} -p kanariv-service --test core_bridge
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(rust_workspace_tests rust_core_tests PROPERTIES
@@ -298,126 +314,83 @@ if(KANARIV_USE_RUST_BACKEND)
   endif()
 endif()
 
-if(KANARIV_ENABLE_TUI AND NOT KANARIV_USE_RUST_BACKEND)
-  file(GLOB_RECURSE KANARIV_RUST_TUI_SOURCES CONFIGURE_DEPENDS
+if(KANARIV_BUILD_CLI AND NOT KANARIV_USE_RUST_BACKEND AND NOT EMSCRIPTEN AND NOT ANDROID)
+  file(GLOB_RECURSE KANARIV_RUST_CLI_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/src/*.rs"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui-ffi/src/*.rs"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs"
     "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/src/*.rs")
 
-  set(_kanariv_tui_profile_dir "release")
-  set(_kanariv_tui_profile_flags "--release")
-
-  if(WIN32 AND NOT MINGW)
-    set(_kanariv_tui_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_tui_profile_dir}/kanariv_tui_ffi.lib")
-  else()
-    set(_kanariv_tui_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_tui_profile_dir}/libkanariv_tui_ffi.a")
+  set(_kanariv_cli_cargo_features)
+  if(NOT KANARIV_ENABLE_TUI)
+    set(_kanariv_cli_cargo_features "--no-default-features")
   endif()
 
-  add_custom_command(
-    OUTPUT "${_kanariv_tui_lib}"
-    COMMAND ${KANARIV_RUST_CARGO_ENV}
-            "${CARGO_EXECUTABLE}" build ${_kanariv_tui_profile_flags} -p kanariv-tui-ffi
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    DEPENDS
-      ${KANARIV_RUST_WORKSPACE_FILES}
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui-ffi/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/Cargo.toml"
-      ${KANARIV_RUST_TUI_SOURCES}
-    COMMENT "Building embedded Rust TUI staticlib (kanariv-tui-ffi)"
-    VERBATIM
-  )
-
-  add_custom_target(kanariv_tui_ffi_build DEPENDS "${_kanariv_tui_lib}")
-
-  add_library(kanariv_tui_ffi STATIC IMPORTED GLOBAL)
-  set_target_properties(kanariv_tui_ffi PROPERTIES
-    IMPORTED_LOCATION "${_kanariv_tui_lib}")
-  add_dependencies(kanariv_tui_ffi kanariv_tui_ffi_build)
-  if(WIN32)
-    set_property(TARGET kanariv_tui_ffi PROPERTY
-      INTERFACE_LINK_LIBRARIES ws2_32 userenv bcrypt ntdll advapi32 propsys runtimeobject)
-  elseif(APPLE)
-    set_property(TARGET kanariv_tui_ffi PROPERTY
-      INTERFACE_LINK_LIBRARIES "-framework Security" "-framework Foundation" pthread dl)
-  elseif(UNIX)
-    set_property(TARGET kanariv_tui_ffi PROPERTY
-      INTERFACE_LINK_LIBRARIES pthread dl m)
-  endif()
-  add_library(kanariv::tui_ffi ALIAS kanariv_tui_ffi)
-endif()
-
-if(KANARIV_ENABLE_RUST_CLI)
-  file(GLOB_RECURSE KANARIV_RUST_CLI_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-media/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-service/src/*.rs"
-    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-db/src/*.rs")
-
-  set(KANARIV_RUST_BIN
-    "${KANARIV_RUST_TARGET_DIR}/release/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
+  set(_kanariv_rust_cli_exe "${KANARIV_RUST_TARGET_DIR}/${_kanariv_cargo_profile_dir}/kanariv-rs${CMAKE_EXECUTABLE_SUFFIX}")
+  set(_kanariv_staged_cli_exe "${CMAKE_BINARY_DIR}/kanariv${CMAKE_EXECUTABLE_SUFFIX}")
 
   add_custom_command(
-    OUTPUT "${KANARIV_RUST_BIN}"
+    OUTPUT "${_kanariv_staged_cli_exe}"
     COMMAND ${KANARIV_RUST_CARGO_ENV}
-            "${CARGO_EXECUTABLE}" build --release -p kanariv-cli
+            "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cli_cargo_features} -p kanariv-cli
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_kanariv_rust_cli_exe}" "${_kanariv_staged_cli_exe}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     DEPENDS
       ${KANARIV_RUST_WORKSPACE_FILES}
       "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-cli/build.rs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tui/Cargo.toml"
       "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-ipc/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-media/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-service/Cargo.toml"
-      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-db/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-platform/Cargo.toml"
       ${KANARIV_RUST_CLI_SOURCES}
-    COMMENT "Building experimental Rust CLI (kanariv-rs)"
+    COMMENT "Building Rust CLI executable (kanariv-cli, ${_kanariv_cargo_profile_dir})"
     VERBATIM
   )
 
-  add_custom_target(kanariv_rs ALL DEPENDS "${KANARIV_RUST_BIN}")
-
-  # Stage beside the C++ executable so `kanariv-rs start` can find its sibling
-  # daemon. The C++ target keeps its own name and output; nothing is replaced.
-  if(TARGET kanariv_cli)
-    add_dependencies(kanariv_rs kanariv_cli)
-    add_custom_command(
-      TARGET kanariv_rs POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-              "${KANARIV_RUST_BIN}" "$<TARGET_FILE_DIR:kanariv_cli>"
-      VERBATIM
-    )
-  endif()
-
-  # Quality gate for the CLI crates; not part of the default build.
-  add_custom_target(kanariv_rs_check
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" fmt --all -- --check
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" clippy
-            -p kanariv-cli -p kanariv-ipc --all-targets -- -D warnings
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" test
-            -p kanariv-cli -p kanariv-ipc
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Running rustfmt, clippy, and tests for kanariv-cli/kanariv-ipc"
-    USES_TERMINAL
-    VERBATIM
-  )
+  add_custom_target(kanariv_rust_cli ALL DEPENDS "${_kanariv_staged_cli_exe}")
+  install(PROGRAMS "${_kanariv_staged_cli_exe}"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT runtime)
 endif()
 
-if(KANARIV_ENABLE_RUST_DB)
-  # Quality gate for the experimental DB crate; not part of the default build
-  # and never linked into the daemon. Tests include a byte-for-byte comparison
-  # of the Rust schema constant against src/db/core.cpp.
-  add_custom_target(kanariv_db_check
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" fmt --all -- --check
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" clippy
-            -p kanariv-db --all-targets -- -D warnings
-    COMMAND ${KANARIV_RUST_CARGO_ENV} "${CARGO_EXECUTABLE}" test -p kanariv-db
+if(KANARIV_ENABLE_TAG_WRITER AND NOT KANARIV_USE_RUST_BACKEND AND NOT EMSCRIPTEN)
+  file(GLOB_RECURSE KANARIV_RUST_TAG_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tag/src/*.rs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tag-ffi/src/*.rs")
+
+  if(WIN32 AND NOT MINGW)
+    set(_kanariv_tag_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_cargo_profile_dir}/kanariv_tag_ffi.lib")
+  else()
+    set(_kanariv_tag_lib "${KANARIV_RUST_TARGET_DIR}/${_kanariv_cargo_profile_dir}/libkanariv_tag_ffi.a")
+  endif()
+
+  add_custom_command(
+    OUTPUT "${_kanariv_tag_lib}"
+    COMMAND ${KANARIV_RUST_CARGO_ENV}
+            "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} -p kanariv-tag-ffi
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Running rustfmt, clippy, and tests for kanariv-db"
-    USES_TERMINAL
+    DEPENDS
+      ${KANARIV_RUST_WORKSPACE_FILES}
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tag/Cargo.toml"
+      "${CMAKE_CURRENT_SOURCE_DIR}/kanariv-tag-ffi/Cargo.toml"
+      ${KANARIV_RUST_TAG_SOURCES}
+    COMMENT "Building embedded Rust tag writer staticlib (kanariv-tag-ffi)"
     VERBATIM
   )
+
+  add_custom_target(kanariv_tag_ffi_build DEPENDS "${_kanariv_tag_lib}")
+
+  add_library(kanariv_tag_ffi STATIC IMPORTED GLOBAL)
+  set_target_properties(kanariv_tag_ffi PROPERTIES
+    IMPORTED_LOCATION "${_kanariv_tag_lib}")
+  add_dependencies(kanariv_tag_ffi kanariv_tag_ffi_build)
+  if(WIN32)
+    set_property(TARGET kanariv_tag_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES ws2_32 userenv bcrypt ntdll advapi32)
+  elseif(APPLE)
+    set_property(TARGET kanariv_tag_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES "-framework Security" "-framework Foundation" pthread dl)
+  elseif(UNIX)
+    set_property(TARGET kanariv_tag_ffi PROPERTY
+      INTERFACE_LINK_LIBRARIES pthread dl m)
+  endif()
+  add_library(kanariv::tag_ffi ALIAS kanariv_tag_ffi)
 endif()

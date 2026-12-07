@@ -47,19 +47,6 @@ pub fn render(
         };
     }
 
-    if state.is_splash_active(now) {
-        logo::render_full(
-            frame,
-            area,
-            theme,
-            Some("starting kanariv... (press any key)"),
-        );
-        return RenderInfo {
-            hitboxes,
-            visualizer_bars,
-        };
-    }
-
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -306,10 +293,7 @@ mod tests {
 
     fn render_size(width: u16, height: u16, tab: Tab) -> String {
         let now = Instant::now();
-        let cfg = TuiConfig {
-            show_splash: false,
-            ..TuiConfig::default()
-        };
+        let cfg = TuiConfig::default();
         let mut state = AppState::new(cfg, now);
         state.tab = tab;
         state.daemon_connected = true;
