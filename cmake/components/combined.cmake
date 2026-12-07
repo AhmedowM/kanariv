@@ -1,14 +1,12 @@
-# combined is the shared libkanariv umbrella: utils/config/media/player/db/
-# library/engine/ipc/service/client/app linked into a single shared lib. It is
-# built only when KANARIV_BUILD_SHARED and KANARIV_BUILD_COMBINED (default ON)
-# are both enabled; the per-component *_shared targets always exist alongside
-# it.
+# combined is the shared libkanariv umbrella: utils/config/dsp/media/player/
+# storage/library/engine/ipc/service linked into a single shared lib when
+# KANARIV_BUILD_SHARED=ON.
 #
 # Links component object files directly instead of WHOLE_ARCHIVE-ing static
 # archives. This avoids duplicate symbols from overlapping transitive deps
-# (player->media, db->media, engine->player+media+utils, all->utils) and
+# (player->media, storage->utils, engine->player+media+utils, all->utils) and
 # removes the need for --allow-multiple-definition.
-if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
+if(KANARIV_BUILD_SHARED)
   add_library(combined SHARED)
   add_library(kanariv::combined ALIAS combined)
   set_target_properties(combined PROPERTIES OUTPUT_NAME kanariv VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR} PDB_NAME kanariv_)
@@ -48,7 +46,7 @@ if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample
     Threads::Threads)
   if(KANARIV_ENABLE_TAG_WRITER)
-    target_link_libraries(combined PRIVATE $<BUILD_INTERFACE:tag>)
+    target_link_libraries(combined PRIVATE $<BUILD_INTERFACE:kanariv::tag_ffi>)
   endif()
   if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(combined PRIVATE rt)
@@ -59,5 +57,8 @@ if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
   kanariv_service_platform_libs(combined)
   if(KANARIV_ENABLE_SANITIZERS)
     kanariv_apply_sanitizers(combined)
+  endif()
+  if(NOT KANARIV_BUILD_STATIC AND TARGET contracts)
+    target_link_libraries(contracts INTERFACE $<INSTALL_INTERFACE:kanariv::combined>)
   endif()
 endif()

@@ -1,4 +1,3 @@
-#include <CLI/CLI.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
@@ -133,37 +132,98 @@ std::expected<void, std::uint32_t> selfDaemonize(const char* argv0,
 }
 #endif
 
+void printDaemonUsage() {
+    kanariv::println(std::cout,
+                     "kanarivd - kanariv music player daemon\n"
+                     "Usage: kanarivd [OPTIONS]\n"
+                     "Options:\n"
+                     "  -c, --config <PATH>  Path to config.json\n"
+                     "      --db <PATH>      Override database path\n"
+                     "      --socket <PATH>  Override IPC socket/pipe path\n"
+                     "  -f, --foreground     Run daemon in the foreground\n"
+                     "  -v, --version        Show version information\n"
+                     "  -h, --help           Show this help message");
+}
+
+struct DaemonCliArgs {
+    std::string configPath;
+    std::string dbOverride;
+    std::string socketOverride;
+    bool foreground{false};
+    bool showVersion{false};
+    bool showHelp{false};
+};
+
+std::expected<DaemonCliArgs, std::string> parseDaemonArgs(int argc, char** argv) {
+    DaemonCliArgs out;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        auto nextVal = [&](const char* flag) -> std::expected<std::string, std::string> {
+            if (i + 1 >= argc) {
+                return std::unexpected{std::format("missing value for {}", flag)};
+            }
+            return std::string{argv[++i]};
+        };
+        if (arg == "-h" || arg == "--help") {
+            out.showHelp = true;
+            return out;
+        } else if (arg == "-v" || arg == "--version") {
+            out.showVersion = true;
+        } else if (arg == "-f" || arg == "--foreground") {
+            out.foreground = true;
+        } else if (arg == "--daemon") {
+            // Compatibility flag (ignored; daemon mode is always active).
+        } else if (arg == "-c" || arg == "--config") {
+            auto v = nextVal(argv[i]);
+            if (!v)
+                return std::unexpected{v.error()};
+            out.configPath = std::move(*v);
+        } else if (arg.starts_with("--config=")) {
+            out.configPath = std::string{arg.substr(9)};
+        } else if (arg == "--db") {
+            auto v = nextVal("--db");
+            if (!v)
+                return std::unexpected{v.error()};
+            out.dbOverride = std::move(*v);
+        } else if (arg.starts_with("--db=")) {
+            out.dbOverride = std::string{arg.substr(5)};
+        } else if (arg == "--socket") {
+            auto v = nextVal("--socket");
+            if (!v)
+                return std::unexpected{v.error()};
+            out.socketOverride = std::move(*v);
+        } else if (arg.starts_with("--socket=")) {
+            out.socketOverride = std::string{arg.substr(9)};
+        } else {
+            return std::unexpected{std::format("unknown option: {}", arg)};
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     kanariv::app::cli::detail::ProcessStop processStop;
 
-    CLI::App app{"kanarivd - kanariv music player daemon", "kanarivd"};
-    std::string configPath;
-    std::string dbOverride;
-    std::string socketOverride;
-    bool foreground = false;
-    bool daemonFlag = false;
-    bool showVersion = false;
-
-    app.add_option("--config,-c", configPath, "Path to config.json");
-    app.add_option("--db", dbOverride, "Override database path");
-    app.add_option("--socket", socketOverride, "Override IPC socket/pipe path");
-    app.add_flag("--foreground,-f", foreground, "Run daemon in the foreground");
-    app.add_flag("--daemon", daemonFlag, "Compatibility flag (ignored; daemon mode is always active)")
-        ->group("");
-    app.add_flag("--version,-v", showVersion, "Show version information");
-
-    try {
-        app.parse(argc, argv);
-    } catch (const CLI::ParseError& e) {
-        return app.exit(e);
+    auto parsed = parseDaemonArgs(argc, argv);
+    if (!parsed) {
+        std::cerr << std::format("kanarivd: {}\n", parsed.error());
+        return 2;
     }
-
-    if (showVersion) {
+    if (parsed->showHelp) {
+        printDaemonUsage();
+        return 0;
+    }
+    if (parsed->showVersion) {
         kanariv::println(std::cout, "kanarivd {}", kanariv::version::version());
         return 0;
     }
+
+    const std::string& configPath = parsed->configPath;
+    const std::string& dbOverride = parsed->dbOverride;
+    const std::string& socketOverride = parsed->socketOverride;
+    const bool foreground = parsed->foreground;
 
     std::filesystem::path cfgFile{configPath};
     auto cfgExp = kanariv::config::loadConfig(cfgFile);

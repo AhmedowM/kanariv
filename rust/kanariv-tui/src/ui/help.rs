@@ -17,6 +17,7 @@ pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
         Modal::ConfirmQuitDaemon => render_confirm_quit(frame, area, theme),
         Modal::ErrorLog => render_error_log(frame, area, state, theme),
         Modal::SwitchQueue => render_switch_queue(frame, area, state, theme),
+        Modal::ScanLibrary => render_scan_library(frame, area, state, theme),
     }
 }
 
@@ -53,8 +54,9 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme
         Line::from("  Up / Down      Move selection (PgUp/PgDn, Home/End)"),
         Line::from("  Tab / Enter    Switch pane focus / Play or load selected item"),
         Line::from("  /              Search library (FTS5); Esc finishes typing"),
+        Line::from("  s              Scan directory (Library tab) / Toggle shuffle"),
         Line::from("  u              Switch active queue"),
-        Line::from("  a / Del        Enqueue selected track / Remove from queue"),
+        Line::from("  a / Del        Enqueue selected track / Remove from queue or library"),
         Line::default(),
         Line::from(Span::styled("Playback", theme.accent())),
         Line::from("  Space          Play / Pause"),
@@ -71,6 +73,48 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme
     frame.render_widget(
         Paragraph::new(help_lines).wrap(Wrap { trim: false }),
         chunks[1],
+    );
+}
+
+fn render_scan_library(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = fixed_or_pct_rect(area, 68, 9, 66, 40);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(" Scan Directory into Library ", theme.accent()));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let input_line = if state.scan_path_input.is_empty() {
+        Line::from(vec![
+            Span::styled("Path: ", theme.muted()),
+            Span::styled("▏ ", theme.text()),
+            Span::styled("(empty = configured roots)", theme.muted()),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("Path: ", theme.muted()),
+            Span::styled(format!("{}▏", state.scan_path_input), theme.text()),
+        ])
+    };
+    let lines = vec![
+        Line::default(),
+        input_line,
+        Line::default(),
+        Line::from(vec![
+            Span::styled("[Enter]", theme.accent()),
+            Span::raw(" Scan    "),
+            Span::styled("[Ctrl+U]", theme.accent()),
+            Span::raw(" Clear    "),
+            Span::styled("[Esc]", theme.accent()),
+            Span::raw(" Cancel"),
+        ]),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        inner,
     );
 }
 

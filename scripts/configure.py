@@ -121,7 +121,6 @@ INTENT_CACHE = {
         "KANARIV_BUILD_CLI": "OFF",
         "KANARIV_BUILD_STATIC": "ON",
         "KANARIV_BUILD_SHARED": "OFF",
-        "KANARIV_BUILD_COMBINED": "OFF",
         "KANARIV_ENABLE_TESTS": "OFF",
         "KANARIV_ENABLE_EXAMPLES": "OFF",
         "KANARIV_ENABLE_MODULES": "OFF",
@@ -441,6 +440,10 @@ def build_cache(args: argparse.Namespace, intent: str,
         cache["KANARIV_ENABLE_MODULES"] = "ON"
     if args.trimmed_ffmpeg:
         cache["KANARIV_USE_TRIMMED_FFMPEG"] = "ON"
+    if args.rebuild_ffmpeg:
+        cache["KANARIV_REBUILD_FFMPEG"] = "ON"
+    if args.no_fetch_ffmpeg:
+        cache["KANARIV_FETCH_FFMPEG"] = "OFF"
     cache["KANARIV_USE_RUST_BACKEND"] = "ON" if args.backend == "rust" else "OFF"
     if args.intent == "wasm":
         cache["KANARIV_BUILD_SHARED"] = "OFF"
@@ -649,6 +652,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="KANARIV_ENABLE_MODULES=ON (does not disable the CLI)")
     parser.add_argument("--trimmed-ffmpeg", action="store_true",
                         help="KANARIV_USE_TRIMMED_FFMPEG=ON")
+    parser.add_argument("--rebuild-ffmpeg", action="store_true",
+                        help="KANARIV_REBUILD_FFMPEG=ON (bypass system/repo and build from source)")
+    parser.add_argument("--no-fetch-ffmpeg", action="store_true",
+                        help="KANARIV_FETCH_FFMPEG=OFF (disable repo fallback if system FFmpeg is missing)")
     parser.add_argument("--backend", choices=BACKENDS, default="cpp",
                         help="execution backend: cpp (default) or rust (KANARIV_USE_RUST_BACKEND=ON)")
     parser.add_argument("--linkage", choices=LINKAGES, default="shared",

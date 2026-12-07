@@ -41,19 +41,15 @@ endif()
 set(_kanariv_service_private_deps kanariv::engine kanariv::storage kanariv::media kanariv::player kanariv::dsp)
 set(_kanariv_service_includes vendor)
 if(KANARIV_ENABLE_TAG_WRITER)
-  list(APPEND _kanariv_service_private_deps tag)
-  list(APPEND _kanariv_service_includes ${KANARIV_TAGLIB_BUILD_INCLUDES})
+  list(APPEND _kanariv_service_private_deps kanariv::tag_ffi)
 endif()
 
 # INCLUDES vendor: src/service/service_status.cpp includes <blake3.h>.
-# INCLUDES KANARIV_TAGLIB_BUILD_INCLUDES: tag_writer.cpp needs TagLib headers
-# (a private implementation detail; they never enter the installed tree).
-# PRIVATE_DEPS tag: the tag writer links TagLib, so the shared flavour derives
-# the same dependency instead of repeating it below.
-kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS kanariv::config kanariv::contracts kanariv::ipc kanariv::types kanariv::utils Threads::Threads PRIVATE_DEPS ${_kanariv_service_private_deps} INCLUDES ${_kanariv_service_includes})
+# PRIVATE_DEPS kanariv::tag_ffi: the tag writer links kanariv-tag-ffi (lofty),
+# so the shared flavour derives the same dependency instead of repeating it.
+kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS kanariv::config kanariv::contracts kanariv::ipc PRIVATE_DEPS kanariv::types kanariv::utils ${_kanariv_service_private_deps} INCLUDES ${_kanariv_service_includes})
 kanariv_component_target(service KANARIV_SERVICE_TARGET)
 if(KANARIV_ENABLE_TAG_WRITER)
-  target_compile_definitions(${KANARIV_SERVICE_TARGET} PRIVATE KANARIV_ENABLE_TAG_WRITER=1)
   target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_TAG_WRITER=1)
 endif()
 unset(_kanariv_service_private_deps)
@@ -62,13 +58,6 @@ unset(_kanariv_service_includes)
 # libdbus-1). combined links the same object files, so the list lives in one
 # helper shared by both instead of being restated per target.
 kanariv_service_platform_libs(${KANARIV_SERVICE_TARGET} OBJECTS service_objects)
-
-# STATIC is a per-target definition, not an include path: the amalgamation is
-# linked directly in static builds, so TagLib must not expand its dllimport
-# branch. The include dirs themselves arrive through INCLUDES above.
-if(NOT KANARIV_BUILD_SHARED OR KANARIV_BUILD_COMBINED)
-  target_compile_definitions(service_objects PRIVATE TAGLIB_STATIC)
-endif()
 
 if(WIN32)
   # cppwinrt headers live in the Windows SDK the toolchain actually targets.

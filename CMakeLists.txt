@@ -19,9 +19,8 @@ option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
 option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
 option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" OFF)
 if(EMSCRIPTEN)
-  set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build per-component shared libraries" FORCE)
+  set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build the shared kanariv library (OFF: static)" FORCE)
   set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
-  set(KANARIV_BUILD_COMBINED OFF CACHE BOOL "build the combined libkanariv umbrella library" FORCE)
   set(KANARIV_ENABLE_MODULES OFF CACHE BOOL "build/install C++23 modules" FORCE)
   set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv executable (requires CLI11)" FORCE)
   set(KANARIV_ENABLE_TAG_WRITER OFF CACHE BOOL "enable TagLib file-tag writing" FORCE)
@@ -65,6 +64,9 @@ endif()
 
 # Options -- FFmpeg is required primary (dr_* deleted, vendor cleaned)
 option(KANARIV_USE_TRIMMED_FFMPEG "build against a trimmed decode-only FFmpeg (cmake/FFmpegTrimmed.cmake whitelist)" OFF)
+option(KANARIV_FETCH_FFMPEG "fetch prebuilt trimmed FFmpeg from AhmedowM/kanariv-ffmpeg if system FFmpeg is unavailable" ON)
+option(KANARIV_REBUILD_FFMPEG "bypass system/prebuilt FFmpeg and build trimmed FFmpeg from source via scripts/build-ffmpeg.py" OFF)
+set(KANARIV_FFMPEG_REPO "AhmedowM/kanariv-ffmpeg" CACHE STRING "GitHub repo hosting prebuilt trimmed FFmpeg releases")
 option(KANARIV_ENABLE_TESTS "build tests" OFF)
 option(KANARIV_ENABLE_EXAMPLES "build examples" OFF)
 option(KANARIV_ENABLE_SANITIZERS "Enable ASan+UBSan (like C: -fsanitize=address,undefined)" OFF)
@@ -72,24 +74,16 @@ option(KANARIV_BUILD_DOCS "Build Doxygen documentation" OFF)
 option(KANARIV_TEST_NOAUDIO "skip audio device tests (no beep) for headless CI" OFF)
 option(KANARIV_ENABLE_CLANG_TIDY "enable clang-tidy checks during build" OFF)
 option(KANARIV_ENABLE_CCACHE "use ccache/sccache compiler launcher if found (opt-in)" ON)
-# Experimental phase-1 Rust frontend (rust/, binary `kanariv-rs`). Built via
-# cargo, speaks the IPC wire to the C++ daemon, links nothing from C++, and
-# never replaces the C++ `kanariv` target. See rust/README.md.
-option(KANARIV_ENABLE_RUST_CLI "build the experimental Rust CLI (kanariv-rs, optional)" OFF)
-# Experimental phase-3 Rust database crate (rust/kanariv-db). Cargo-only and
-# not linked into the daemon; it exists to measure parity with the C++ SQLite
-# layer. Enabling it only adds a `kanariv_db_check` quality-gate target.
-option(KANARIV_ENABLE_RUST_DB "build/check the experimental Rust DB crate (optional)" OFF)
-# Unified Rust backend: produces `kanariv` executable and `kanariv.dll`/`.so`/`.dylib`
+# Unified Rust backend: produces `kanariv`, `kanarivd`, and `kanariv.dll`/`.so`/`.dylib`
 # via Cargo while linking only the C++ audio/media core (`utils..engine`).
 option(KANARIV_USE_RUST_BACKEND "build kanariv executable and shared library with the Rust backend" OFF)
 # Interactive TUI (rust/kanariv-tui): embedded into the single `kanariv` binary
 # via `kanariv-tui-ffi` staticlib when using the C++ backend, or via Cargo when
 # KANARIV_USE_RUST_BACKEND=ON.
 option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" ON)
-# Shared mode builds per-component DLLs/import libraries by default.
-# KANARIV_BUILD_STATIC can be enabled to build the static component libraries too.
-option(KANARIV_BUILD_SHARED "build per-component shared libraries" ON)
+# Shared mode builds the single `combined` (`kanariv.dll` / `libkanariv`) shared library.
+# KANARIV_BUILD_STATIC can be enabled to also export/install the static component archives.
+option(KANARIV_BUILD_SHARED "build the shared kanariv library (OFF: static)" ON)
 if(KANARIV_BUILD_SHARED)
   set(_kanariv_build_static_default OFF)
 else()
@@ -111,23 +105,11 @@ if(KANARIV_USE_RUST_BACKEND)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
   endif()
 endif()
-# The `combined` umbrella (libkanariv): every component in one shared library.
-# Default ON keeps the shipped SDK shape; OFF builds only the per-component
-# shared libraries.
-option(KANARIV_BUILD_COMBINED "build the combined libkanariv umbrella library" ON)
 # OFF skips the whole library/executable surface (components, vendor libraries,
 # CLI, install/packaging) and keeps only the documentation target. Doxygen
 # reads the sources directly, so a docs-only configure needs no FFmpeg (W12).
 # Enabling any buildable surface with this OFF is rejected below.
 option(KANARIV_BUILD_LIBRARIES "build the library and executable targets (OFF: docs-only configure)" ON)
-# White-box tests include src/ headers, so they need symbols that are not part
-# of the DLL ABI. They link the static component flavour; the CLI and daemon
-# link the shared one, so both paths are exercised. Forced rather than
-# inherited: a shared-only build must not silently lose white-box coverage.
-if(KANARIV_BUILD_SHARED AND KANARIV_ENABLE_TESTS AND NOT KANARIV_BUILD_STATIC)
-  set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
-  message(STATUS "Tests enabled: KANARIV_BUILD_STATIC forced ON (tests link static libs)")
-endif()
 option(KANARIV_BUNDLE_FFMPEG_MACOS "bundle brew FFmpeg dylibs with @rpath fixup (standalone mac archives)" ON)
 # Section GC for the minsize-lto presets. Apple ld rejects --gc-sections at
 # compiler validation, so presets carry only the intent and the per-linker
@@ -199,7 +181,7 @@ if(KANARIV_BUILD_LIBRARIES)
   # so flipping the provider in an existing build directory would keep linking
   # the previous tree (W18). Fail instead of silently mixing.
   set(_kanariv_ffmpeg_provider "system")
-  if(KANARIV_USE_TRIMMED_FFMPEG)
+  if(KANARIV_USE_TRIMMED_FFMPEG OR KANARIV_REBUILD_FFMPEG)
     set(_kanariv_ffmpeg_provider "trimmed")
   endif()
   if(KANARIV_FFMPEG_SOURCE AND NOT KANARIV_FFMPEG_SOURCE STREQUAL _kanariv_ffmpeg_provider)
@@ -210,15 +192,38 @@ if(KANARIV_BUILD_LIBRARIES)
   endif()
 
   function(kanariv_ffmpeg_fatal)
-    message(FATAL_ERROR "FFmpeg is required -- install FFmpeg (tools + dev packages) or set FFmpeg_ROOT")
+    message(FATAL_ERROR "FFmpeg is required -- install FFmpeg (tools + dev packages), set FFmpeg_ROOT, or pass -DKANARIV_REBUILD_FFMPEG=ON")
   endfunction()
 
-  # Trimmed provider: FFmpeg_ROOT (cache or env) takes precedence, then
-  # KANARIV_TRIMMED_ROOT, then the default ./build/ffmpeg. The resolved root is
-  # a normal variable for this configure only -- the user's FFmpeg_ROOT cache
-  # entry is theirs (W18). CMake never builds FFmpeg itself:
-  # scripts/build-ffmpeg.py produces the trimmed tree out of tree.
-  if(KANARIV_USE_TRIMMED_FFMPEG)
+  if(KANARIV_REBUILD_FFMPEG)
+    include(cmake/FFmpegTrimmed.cmake)
+    set(_rebuild_prefix "${CMAKE_BINARY_DIR}/ffmpeg-rebuilt")
+    if(NOT EXISTS "${_rebuild_prefix}/lib")
+      find_package(Python3 REQUIRED COMPONENTS Interpreter)
+      set(_rebuild_cmd
+        "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build-ffmpeg.py"
+        --prefix "${_rebuild_prefix}"
+        --ffmpeg-version "${KANARIV_FFMPEG_TRIM_VERSION}")
+      if(ANDROID)
+        list(APPEND _rebuild_cmd
+          --android-ndk "${ANDROID_NDK}"
+          --android-abi "${CMAKE_ANDROID_ARCH_ABI}"
+          --android-api "${ANDROID_PLATFORM_LEVEL}")
+      elseif(EMSCRIPTEN)
+        list(APPEND _rebuild_cmd --emscripten)
+      endif()
+      message(STATUS "Rebuilding trimmed FFmpeg from source into ${_rebuild_prefix}...")
+      execute_process(COMMAND ${_rebuild_cmd} RESULT_VARIABLE _rebuild_rc)
+      if(NOT _rebuild_rc EQUAL 0)
+        message(FATAL_ERROR "scripts/build-ffmpeg.py failed with exit code ${_rebuild_rc}")
+      endif()
+    endif()
+    kanariv_setup_trimmed_ffmpeg("${_rebuild_prefix}")
+    if(NOT FFmpeg_FOUND)
+      kanariv_ffmpeg_fatal()
+    endif()
+    message(STATUS "FFmpeg found (rebuilt): ${FFmpeg_AVCODEC_LIBRARY}")
+  elseif(KANARIV_USE_TRIMMED_FFMPEG)
     set(_trim_candidate "")
     if(FFmpeg_ROOT)
       set(_trim_candidate "${FFmpeg_ROOT}")
@@ -244,10 +249,61 @@ if(KANARIV_BUILD_LIBRARIES)
     unset(_trim_candidate)
   else()
     find_package(FFmpeg QUIET)
-    if(NOT FFmpeg_FOUND)
+    if(FFmpeg_FOUND)
+      message(STATUS "FFmpeg found (system): ${FFmpeg_AVCODEC_LIBRARY}")
+    elseif(FFmpeg_ROOT OR DEFINED ENV{FFmpeg_ROOT})
+      kanariv_ffmpeg_fatal()
+    elseif(KANARIV_FETCH_FFMPEG)
+      include(cmake/FFmpegTrimmed.cmake)
+      set(_ff_fetch_dir "${CMAKE_BINARY_DIR}/_deps/ffmpeg-trimmed")
+      if(NOT EXISTS "${_ff_fetch_dir}/lib")
+        if(ANDROID)
+          set(_ff_asset "android-${CMAKE_ANDROID_ARCH_ABI}")
+        elseif(EMSCRIPTEN)
+          set(_ff_asset "wasm")
+        elseif(WIN32)
+          if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64|arm64")
+            set(_ff_asset "windows-arm64")
+          else()
+            set(_ff_asset "windows-x86_64")
+          endif()
+        elseif(APPLE)
+          if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
+            set(_ff_asset "macos-arm64")
+          else()
+            set(_ff_asset "macos-x86_64")
+          endif()
+        else()
+          if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+            set(_ff_asset "linux-arm64")
+          else()
+            set(_ff_asset "linux-x86_64")
+          endif()
+        endif()
+        set(_ff_archive "${CMAKE_BINARY_DIR}/_deps/ffmpeg-trimmed-${KANARIV_FFMPEG_TRIM_VERSION}-${_ff_asset}.tar.gz")
+        set(_ff_url "https://github.com/${KANARIV_FFMPEG_REPO}/releases/download/ffmpeg-trimmed-${KANARIV_FFMPEG_TRIM_VERSION}/ffmpeg-trimmed-${KANARIV_FFMPEG_TRIM_VERSION}-${_ff_asset}.tar.gz")
+        message(STATUS "System FFmpeg not found; fetching ${_ff_url}")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+        file(DOWNLOAD "${_ff_url}" "${_ff_archive}" STATUS _dl_status SHOW_PROGRESS)
+        list(GET _dl_status 0 _dl_code)
+        if(NOT _dl_code EQUAL 0)
+          list(GET _dl_status 1 _dl_msg)
+          message(WARNING "Failed to download FFmpeg from ${_ff_url}: ${_dl_msg}")
+          file(REMOVE "${_ff_archive}")
+          kanariv_ffmpeg_fatal()
+        endif()
+        file(MAKE_DIRECTORY "${_ff_fetch_dir}")
+        file(ARCHIVE_EXTRACT INPUT "${_ff_archive}" DESTINATION "${_ff_fetch_dir}")
+      endif()
+      kanariv_setup_trimmed_ffmpeg("${_ff_fetch_dir}")
+      if(NOT FFmpeg_FOUND)
+        kanariv_ffmpeg_fatal()
+      endif()
+      set(_kanariv_ffmpeg_provider "trimmed")
+      message(STATUS "FFmpeg found (fetched ${KANARIV_FFMPEG_REPO}): ${FFmpeg_AVCODEC_LIBRARY}")
+    else()
       kanariv_ffmpeg_fatal()
     endif()
-    message(STATUS "FFmpeg found (system): ${FFmpeg_AVCODEC_LIBRARY}")
   endif()
   set(KANARIV_FFMPEG_SOURCE "${_kanariv_ffmpeg_provider}" CACHE STRING
       "FFmpeg provider this build directory was configured with (system|trimmed); recorded automatically" FORCE)
@@ -376,6 +432,12 @@ target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_PROGRESS_CALLBACK=1
   SQLITE_OMIT_GET_TABLE=1
   SQLITE_OMIT_JSON=1
+  SQLITE_OMIT_UTF16=1
+  SQLITE_OMIT_EXPLAIN=1
+  SQLITE_OMIT_TCL_VARIABLE=1
+  SQLITE_OMIT_TRACE=1
+  SQLITE_OMIT_SHARED_CACHE=1
+  SQLITE_OMIT_COMPILEOPTION_DIAGS=1
 )
 endif() # NOT KANARIV_USE_RUST_BACKEND
 
@@ -386,11 +448,10 @@ target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURREN
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 
-# Vendor: KissFFT kernels for kanariv::dsp. Always STATIC, unlike sqlite3/tag:
-# it keeps no process-global state (twiddles live in each plan), so a shared
-# build embedding a copy in dsp and combined is harmless and avoids a fifth
-# DLL with its own export table. C_VISIBILITY_PRESET hidden keeps kiss_*
-# symbols out of the component shared objects' dynamic symbol tables.
+# Vendor: KissFFT kernels for kanariv::dsp. Always STATIC:
+# it keeps no process-global state (twiddles live in each plan), so embedding it
+# in dsp and combined is harmless and avoids an extra DLL export table.
+# C_VISIBILITY_PRESET hidden keeps kiss_* symbols private.
 add_library(kissfft STATIC vendor/kissfft/kiss_fft.c vendor/kissfft/kiss_fftr.c)
 add_library(kanariv::kissfft ALIAS kissfft)
 target_include_directories(kissfft SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/kissfft>)
@@ -414,98 +475,6 @@ set(KANARIV_NLOHMANN_PRIVATE_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 # cannot change what a build produces (W20). GIT_SHALLOW is incompatible with an
 # arbitrary SHA, hence the full clones. For offline builds configure once, then
 # pass -DFETCHCONTENT_FULLY_DISCONNECTED=ON to reuse _deps without network.
-if(KANARIV_BUILD_CLI AND NOT KANARIV_USE_RUST_BACKEND)
-  find_package(CLI11 QUIET)
-  if(NOT CLI11_FOUND)
-    FetchContent_Declare(
-      CLI11
-      GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
-      GIT_TAG cbd58a3696887b34c70949aef21a71735a0c2ad5 # v2.7.2
-    )
-    FetchContent_MakeAvailable(CLI11)
-  else()
-    message(STATUS "CLI11 found (system): includes come from CLI11::CLI11")
-  endif()
-endif()
-
-if(NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER)
-# DRY helpers + component split (include preserves single-BMI build)
-# TagLib is vendored like sqlite3/blake3 (always fetched, never system):
-# private file-tag implementation detail, installed as kanariv::tag next to
-# them so install(EXPORT) resolves. Headers never enter installed headers.
-# Commit-pinned for the same reason as CLI11 above (W20).
-FetchContent_Declare(
-  TagLib
-  GIT_REPOSITORY https://github.com/taglib/taglib.git
-  GIT_TAG deadc2990767dfbda0701e0ab35fdeea653db08f # v2.3.2
-)
-  set(BUILD_TESTS OFF)
-  set(BUILD_EXAMPLES OFF)
-  set(BUILD_BINDINGS OFF)
-set(BUILD_TESTING OFF)
-set(CMAKE_DISABLE_FIND_PACKAGE_CppUnit TRUE)
-# No zlib: TagLib would otherwise pick up platform SDK headers (macOS),
-# poisoning brew-libc++ resolution under our -nostdinc++ toolchain, and
-# silently vary by host. Compressed ID3v2 frames are rare; builds without
-# them read such frames as absent. Deterministic everywhere.
-set(WITH_ZLIB OFF)
-# TagLib is a DLL in shared mode (same one-copy argument as sqlite3, plus LGPL
-# distribution friendliness). BUILD_SHARED_LIBS is scoped to this fetch: it is
-# a global option that would also turn Catch2/CLI11 into DLLs.
-set(_kanariv_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
-if(KANARIV_BUILD_SHARED AND NOT KANARIV_BUILD_COMBINED)
-  set(BUILD_SHARED_LIBS ON)
-else()
-  set(BUILD_SHARED_LIBS OFF)
-endif()
-FetchContent_MakeAvailable(TagLib)
-set(BUILD_SHARED_LIBS "${_kanariv_saved_build_shared_libs}")
-unset(_kanariv_saved_build_shared_libs)
-message(STATUS "TagLib fetched (v2.3.2): file tag writing enabled")
-unset(BUILD_TESTS)
-unset(BUILD_EXAMPLES)
-unset(BUILD_BINDINGS)
-unset(BUILD_TESTING)
-unset(CMAKE_DISABLE_FIND_PACKAGE_CppUnit)
-unset(WITH_ZLIB)
-# Headers stay private (like sqlite3.h/blake3.h): clear the PUBLIC_HEADER
-# property so install() ships the archive only, without warnings.
-set_target_properties(tag PROPERTIES PUBLIC_HEADER "")
-if(APPLE AND KANARIV_BUILD_SHARED)
-  # TagLib bakes the configure-time prefix into its install name
-  # (/usr/local/lib/libtag.2.dylib), which a relocated archive cannot resolve.
-  # @rpath puts it beside our own dylibs, which find siblings via @loader_path
-  # (cmake/Install.cmake).
-  set_target_properties(tag PROPERTIES MACOSX_RPATH ON INSTALL_NAME_DIR "@rpath")
-endif()
-if(KANARIV_BUILD_SHARED)
-  # TagLib builds in _deps/taglib-build; keep its DLL beside our binaries so
-  # build-tree runs (ctest, soak_daemon.py, kanariv.exe) resolve it without
-  # PATH changes.
-  set_target_properties(tag PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
-    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-endif()
-add_library(kanariv::tag ALIAS tag)
-# TAGLIB_STATIC suppresses TAGLIB_EXPORT's dllimport branch; only valid when
-# the archive is linked directly (static builds).
-if(NOT KANARIV_BUILD_SHARED OR KANARIV_BUILD_COMBINED)
-  target_compile_definitions(tag PRIVATE TAGLIB_STATIC)
-endif()
-target_compile_options(tag PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
-# TagLib's `tag` target exports install includes only; consumers use flat
-# per-subdir includes (`#include <apetag.h>`). Derive every header dir
-# from the pinned source so all subdirectory includes resolve.
-file(GLOB_RECURSE _taglib_hdrs "${taglib_SOURCE_DIR}/taglib/*.h")
-set(KANARIV_TAGLIB_BUILD_INCLUDES "${taglib_SOURCE_DIR}" "${taglib_BINARY_DIR}")
-foreach(_h IN LISTS _taglib_hdrs)
-  get_filename_component(_d "${_h}" DIRECTORY)
-  list(APPEND KANARIV_TAGLIB_BUILD_INCLUDES "${_d}")
-endforeach()
-list(REMOVE_DUPLICATES KANARIV_TAGLIB_BUILD_INCLUDES)
-unset(_taglib_hdrs)
-unset(_d)
-endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_TAG_WRITER
 
 # Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
 # FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).
@@ -652,10 +621,10 @@ if(EMSCRIPTEN AND NOT KANARIV_USE_RUST_BACKEND)
   add_subdirectory(src/wasm)
 endif()
 
-# Unified Rust backend or optional experimental Rust components. Isolated under
-# rust/ so the C++ component graph is unaffected when disabled. Placed after
-# Tests.cmake so `enable_testing()` is active for Rust CTest entries.
-if(KANARIV_USE_RUST_BACKEND OR KANARIV_ENABLE_RUST_CLI OR KANARIV_ENABLE_RUST_DB OR (KANARIV_ENABLE_TUI AND NOT EMSCRIPTEN AND NOT ANDROID))
+# Unified Rust backend or embedded Rust TUI. Isolated under rust/ so the C++
+# component graph is unaffected when disabled. Placed after Tests.cmake so
+# `enable_testing()` is active for Rust CTest entries.
+if(KANARIV_USE_RUST_BACKEND OR (KANARIV_ENABLE_TUI AND NOT EMSCRIPTEN AND NOT ANDROID))
   add_subdirectory(rust)
 endif()
 

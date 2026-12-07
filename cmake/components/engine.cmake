@@ -13,6 +13,6 @@ set(KANARIV_ENGINE_SOURCES
   src/engine/engine_decode.cpp
   src/engine/history.cpp
 )
-kanariv_add_component(engine SOURCES ${KANARIV_ENGINE_SOURCES} MODULE_SOURCES ${KANARIV_ENGINE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils Threads::Threads PRIVATE_DEPS kanariv::player kanariv::media)
+kanariv_add_component(engine SOURCES ${KANARIV_ENGINE_SOURCES} MODULE_SOURCES ${KANARIV_ENGINE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils PRIVATE_DEPS kanariv::player kanariv::media)
 ca_set_module_warnings(engine)
 

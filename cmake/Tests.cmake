@@ -1,5 +1,4 @@
-# Tests -- Catch2 via system package or FetchContent (144 tests:
-# utils/player/db/engine/ipc/cli paths).
+# Tests -- Catch2 via system package or FetchContent.
 if(KANARIV_ENABLE_TESTS)
   find_package(Catch2 QUIET)
   if(NOT Catch2_FOUND)
@@ -90,7 +89,7 @@ if(KANARIV_ENABLE_TESTS)
   # M8/M10: scan-walker skip/issue reporting and the swr spill-loop helper.
   kanariv_add_catch_test(test_media_scan tests/test_media_scan.cpp LIBS kanariv::media kanariv::utils)
 
-  # Tests below require the C++ sqlite3/db/library/ipc/service/client/app/cli layers,
+  # Tests below require the C++ sqlite3/storage/library/ipc/service/cli layers,
   # which are skipped when KANARIV_USE_RUST_BACKEND=ON (Rust replaces those layers).
   if(NOT KANARIV_USE_RUST_BACKEND)
     kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)

@@ -236,7 +236,6 @@ fn run_loop(
             needs_redraw = true;
         }
 
-        let had_splash = state.splash_until.is_some();
         let had_banner = state.status_banner.is_some();
         let had_vis_energy = has_vis_energy(&state);
         apply_action(
@@ -246,8 +245,7 @@ fn run_loop(
             cover,
             &bridge,
         );
-        if (had_splash && state.splash_until.is_none())
-            || (had_banner && state.status_banner.is_none())
+        if (had_banner && state.status_banner.is_none())
             || (had_vis_energy
                 && (!state.spectrum_active || state.status.state != PlaybackState::Playing))
         {

@@ -89,7 +89,7 @@ fn render_track_list(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme:
 
     if state.library_tracks.is_empty() {
         let msg = if state.search_query.is_empty() {
-            "No tracks in library. Run `kanariv library scan --path <dir>`."
+            "No tracks in library. Press 's' to scan a folder, or run `kanariv library scan --path <dir>`."
         } else {
             "No matching tracks found."
         };

@@ -1,0 +1,18 @@
+[package]
+name = "kanariv-tag-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "C ABI staticlib shim exposing kanariv-tag (lofty) to the C++ service"
+
+[lib]
+name = "kanariv_tag_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+kanariv-tag = { path = "../kanariv-tag" }
+
+[lints]
+rust = { unsafe_code = "allow" }
+clippy = { all = { level = "warn", priority = -1 }, pedantic = { level = "warn", priority = -1 } }

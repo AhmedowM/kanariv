@@ -1047,6 +1047,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanariv-tag-ffi"
+version = "3.0.0-rc1"
+dependencies = [
+ "kanariv-tag",
+]
+
+[[package]]
 name = "kanariv-tui"
 version = "3.0.0-rc1"
 dependencies = [
