@@ -86,13 +86,13 @@ TEST_CASE("output setVolume clamp", "[output]") {
 }
 
 TEST_CASE("output gain is a separate factor from volume", "[output]") {
+    KANARIV_SKIP_IF_NOAUDIO();
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{1024, 2};
     AudioOutput::Config cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
-    cfg.nullBackend = true;
 
     auto outRes = AudioOutput::create(cfg);
     REQUIRE(outRes.has_value());
@@ -109,13 +109,13 @@ TEST_CASE("output gain is a separate factor from volume", "[output]") {
 }
 
 TEST_CASE("output gain comes from config and is sanitized", "[output]") {
+    KANARIV_SKIP_IF_NOAUDIO();
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{1024, 2};
     AudioOutput::Config cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
-    cfg.nullBackend = true;
     cfg.gain = 0.25f;
 
     auto outRes = AudioOutput::create(cfg);
@@ -180,6 +180,7 @@ TEST_CASE("output create rejects invalid config", "[output][validation]") {
 }
 
 TEST_CASE("output rejects double init", "[output][validation]") {
+    KANARIV_SKIP_IF_NOAUDIO();
     using kanariv::player::AudioOutput;
     using kanariv::utils::StatusCode;
     kanariv::utils::SpscRing<float> ring{1024, 2};
@@ -187,7 +188,6 @@ TEST_CASE("output rejects double init", "[output][validation]") {
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
-    cfg.nullBackend = true;
 
     auto res = AudioOutput::create(cfg);
     REQUIRE(res.has_value());
@@ -197,7 +197,8 @@ TEST_CASE("output rejects double init", "[output][validation]") {
     REQUIRE(again.error().code == StatusCode::InvalidArg);
 }
 
-TEST_CASE("output null backend start stop lifecycle", "[output][null]") {
+TEST_CASE("output start stop lifecycle", "[output]") {
+    KANARIV_SKIP_IF_NOAUDIO();
     using kanariv::player::AudioOutput;
     using kanariv::utils::StatusCode;
     kanariv::utils::SpscRing<float> ring{4096, 2};
@@ -205,7 +206,6 @@ TEST_CASE("output null backend start stop lifecycle", "[output][null]") {
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
-    cfg.nullBackend = true;
 
     auto res = AudioOutput::create(cfg);
     REQUIRE(res.has_value());
@@ -222,14 +222,14 @@ TEST_CASE("output null backend start stop lifecycle", "[output][null]") {
     REQUIRE(afterShutdown.error().code == StatusCode::State);
 }
 
-TEST_CASE("output null backend drives the callback", "[output][null]") {
+TEST_CASE("output drives the callback", "[output]") {
+    KANARIV_SKIP_IF_NOAUDIO();
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{4096, 2};
     AudioOutput::Config cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
-    cfg.nullBackend = true;
 
     auto res = AudioOutput::create(cfg);
     REQUIRE(res.has_value());

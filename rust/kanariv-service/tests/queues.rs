@@ -26,7 +26,6 @@ fn options(root: &std::path::Path) -> Options {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
-        core: kanariv_service::CoreMode::Off,
         log_level: 2,
     }
 }
@@ -356,30 +355,6 @@ fn a_path_already_in_the_library_adds_the_row_the_cpp_would_return() {
     };
     assert_eq!(items[0].status, "added");
     assert_eq!(items[0].track.as_ref().expect("track").id, ids[1]);
-
-    // A file the library does not know is built here -- fingerprint, duration, tags -- so a
-    // daemon with no core attached is the only thing that can refuse it. `with_a_core_a_new_file
-    // _joins_the_library_and_the_queue` in `tests/core_bridge.rs` is the same command answered.
-    let root = root_for("add-new-file");
-    fs::create_dir_all(&root).expect("root");
-    let file = root.join("new.flac");
-    fs::write(&file, b"filler").expect("file");
-    let daemon = Daemon::new(
-        options(&root),
-        Some(Store::open(root.join("library.db")).expect("store")),
-    );
-    let (code, message) = fail(
-        &daemon,
-        &Command::QueueAdd {
-            query: generic(&file),
-            search: false,
-        },
-    );
-    assert_eq!(code, StatusCode::Unsupported, "{message}");
-    assert!(
-        message.contains("file probe"),
-        "a missing core says so, not a missing port: {message}"
-    );
 
     // An audio path that does not exist is the C++'s NotFound, before any library work.
     let (code, message) = fail(

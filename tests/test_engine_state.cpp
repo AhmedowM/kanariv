@@ -31,7 +31,7 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
         auto db = std::move(dbRes.value());
         for (int i = 0; i < 2; ++i) {
             kanariv::types::TrackRow t;
-            t.path = "state" + std::to_string(i) + ".wav";
+            t.path = ensureSilentWav("state" + std::to_string(i) + ".wav");
             t.duration = 1.0;
             for (int b = 0; b < 32; ++b)
                 t.fingerprint[b] = (uint8_t)(0xA0 + i * 16 + b);
@@ -40,7 +40,6 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
             REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
         }
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -94,7 +93,6 @@ TEST_CASE("engine state open without file creates default", "[engine_state]") {
 
 TEST_CASE("engine state volume clamped 0-1", "[engine_state]") {
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -111,7 +109,6 @@ TEST_CASE("engine create emits lifecycle log", "[engine_state]") {
         [&](LogLevel lvl, std::string_view msg) { out.emplace_back(lvl, std::string(msg)); },
         LogLevel::Trace);
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     cfg.logger = &logger;
     auto eRes = Engine::create(cfg);
@@ -128,7 +125,7 @@ TEST_CASE("engine state shuffle toggle clears perm", "[engine_state]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "tog" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("tog" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xB0 + i * 16 + b);
@@ -137,7 +134,6 @@ TEST_CASE("engine state shuffle toggle clears perm", "[engine_state]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -170,7 +166,7 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         kanariv::types::TrackRow t;
-        t.path = "pos.wav";
+        t.path = ensureSilentWav("pos.wav");
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xC0 + b);
@@ -180,7 +176,6 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
         REQUIRE(db->queues().queueEnqueue(1, trackId, -1).has_value());
 
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -225,7 +220,7 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
     auto sharedDb = std::shared_ptr<Storage>(std::move(dbRes.value()));
     for (int i = 0; i < 3; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "stress" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("stress" + std::to_string(i) + ".wav");
         t.duration = 30.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<uint8_t>(0xE0 + i * 16 + b);
@@ -236,7 +231,6 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
     // Simulated playback keeps the stress test headless: nonexistent files
     // exercise the timer path, the locking is the same as with audio.
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.historyThresholdPct = 100;
@@ -325,7 +319,7 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         kanariv::types::TrackRow t;
-        t.path = "stop_pos.wav";
+        t.path = ensureSilentWav("stop_pos.wav");
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xD0 + b);
@@ -334,7 +328,6 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
 
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -365,7 +358,7 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         kanariv::types::TrackRow t;
-        t.path = "suspended.wav";
+        t.path = ensureSilentWav("suspended.wav");
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xE0 + b);
@@ -375,7 +368,6 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
 
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -385,7 +377,8 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
                     .has_value());
         REQUIRE(eng->play(1).has_value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        busyWaitUntil([&] { return eng->position() > 0.05; }, std::chrono::milliseconds(1500),
+                      std::chrono::milliseconds(20));
         const double before = eng->position();
         REQUIRE(before > 0.05);
 

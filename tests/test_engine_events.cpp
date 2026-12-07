@@ -1,6 +1,7 @@
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <common.hpp>
+#include <support/engine_test_helpers.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -47,7 +48,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
-    t.path = "ev.wav";
+    t.path = ensureSilentWav("ev.wav");
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x70 + b);
@@ -55,7 +56,6 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(ins.has_value());
     REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -73,7 +73,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(ev2.error().code == StatusCode::NotFound);
     // trigger another event via setShuffle -> QueueChanged
     kanariv::types::TrackRow t2;
-    t2.path = "ev2.wav";
+    t2.path = ensureSilentWav("ev2.wav");
     t2.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t2.fingerprint[b] = (uint8_t)(0x71 + b);
@@ -97,7 +97,7 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "drain" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("drain" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x80 + i * 10 + b);
@@ -106,7 +106,6 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
         REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -143,7 +142,7 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
-    t.path = "cb.wav";
+    t.path = ensureSilentWav("cb.wav");
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x90 + b);
@@ -157,7 +156,6 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
         REQUIRE(tid == *ins);
     };
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     cfg.callbacks = cbs;
     auto eRes = Engine::create(cfg);
@@ -189,7 +187,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
-    t.path = "ev_full.wav";
+    t.path = ensureSilentWav("ev_full.wav");
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xa0 + b);
@@ -197,7 +195,6 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     REQUIRE(ins.has_value());
     REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -228,7 +225,6 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
 
 TEST_CASE("Engine drainEvents null checks", "[engine_events]") {
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());

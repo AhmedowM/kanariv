@@ -58,7 +58,6 @@ std::string_view backendTag(ma_backend backend) {
     case ma_backend_webaudio:
         return "webaudio";
     case ma_backend_null:
-        return "null";
     case ma_backend_custom:
         break;
     }
@@ -94,8 +93,6 @@ std::optional<ma_backend> backendFromTag(std::string_view tag) {
         return ma_backend_opensl;
     if (tag == "webaudio")
         return ma_backend_webaudio;
-    if (tag == "null")
-        return ma_backend_null;
     return std::nullopt;
 }
 
@@ -142,7 +139,6 @@ std::size_t deviceIdBytes(ma_backend backend, const ma_device_id& id) {
     case ma_backend_webaudio:
         return stringBytes(id.webaudio, 32);
     case ma_backend_null:
-        return sizeof(id.nullbackend);
     case ma_backend_custom:
         break;
     }
@@ -247,7 +243,7 @@ struct AudioOutput::Impl {
     std::mutex stateMutex;
 
     /// Lock-free mono PCM tap for spectrum visualization (written on audio thread).
-    static constexpr std::size_t kTapCapacity = 2048;
+    static constexpr std::size_t kTapCapacity = 8192;
     std::array<float, kTapCapacity> tapRing{};
     std::atomic<std::uint64_t> tapSeq{0};
     std::atomic<std::uint64_t> tapWritePos{0};
@@ -333,8 +329,7 @@ AudioOutput::Expected AudioOutput::create(const Config& cfg) {
         return std::unexpected(initResult.error());
     }
     if (cfg.logger)
-        cfg.logger->debug("audio output opened rate={} channels={}{}", cfg.sampleRate, cfg.channels,
-                          cfg.nullBackend ? " backend=null" : "");
+        cfg.logger->debug("audio output opened rate={} channels={}", cfg.sampleRate, cfg.channels);
     return out;
 }
 
@@ -444,27 +439,11 @@ AudioOutput::ExpectedVoid AudioOutput::init(const Config& cfg) {
     impl_->volume.store(kanariv::utils::clampVolume(cfg.volume), std::memory_order_relaxed);
     impl_->gain.store(sanitizedGain(cfg.gain), std::memory_order_relaxed);
 
-    // Optional silent null backend for headless tests: initialize a private
-    // context that only advertises ma_backend_null. Otherwise resolve the
-    // configured device (id, then name, then legacy index) on an owned context
-    // bound to its backend; a reference that no longer resolves falls back to
-    // the default device with a warning instead of failing playback.
+    // Resolve the configured device (id, then name, then legacy index) on an
+    // owned context bound to its backend; a reference that no longer resolves
+    // falls back to the default device with a warning instead of failing playback.
     ma_context* pContext = nullptr;
-    if (cfg.nullBackend) {
-        const ma_backend backends[] = {ma_backend_null};
-        ma_context_config ctxConfig = ma_context_config_init();
-        const ma_result ctxRes = ma_context_init(backends, 1, &ctxConfig, &impl_->deviceContext);
-        if (ctxRes != MA_SUCCESS) {
-            const std::string msg =
-                std::string("ma_context_init(null) failed: ") + ma_result_description(ctxRes);
-            if (cfg.logger)
-                cfg.logger->warn("audio output init failed: {}", msg);
-            return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
-                                                             std::string_view(msg)));
-        }
-        impl_->ownsDeviceContext = true;
-        pContext = &impl_->deviceContext;
-    } else if (const auto resolved = resolveConfiguredDevice(cfg.deviceId, cfg.deviceName)) {
+    if (const auto resolved = resolveConfiguredDevice(cfg.deviceId, cfg.deviceName)) {
         const ma_backend backends[] = {resolved->backend};
         ma_context_config ctxConfig = ma_context_config_init();
         const ma_result ctxRes = ma_context_init(backends, 1, &ctxConfig, &impl_->deviceContext);
@@ -526,10 +505,14 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     ma_uint32 totalSamples = frameCount * channels;
     float vol = self->volume.load(std::memory_order_relaxed);
     float gain = self->gain.load(std::memory_order_relaxed);
-    // lock-free, no allocation
-    detail::fillFromRing(std::span<float>(output, totalSamples), self->cfg.ring, channels,
-                         vol * gain);
+    // lock-free, no allocation: tap pre-volume PCM so muted/low-volume playback still feeds visualizers
+    detail::fillFromRing(std::span<float>(output, totalSamples), self->cfg.ring, channels, 1.0f);
     self->pushTap(output, frameCount, channels);
+    const float scale = vol * gain;
+    if (scale != 1.0f) {
+        for (ma_uint32 i = 0; i < totalSamples; ++i)
+            output[i] *= scale;
+    }
 }
 
 bool AudioOutput::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {

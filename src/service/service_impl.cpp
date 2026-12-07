@@ -190,7 +190,6 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     ecfg.enableMonitorThread = false;
     ecfg.enableProducerThread = false;
-    ecfg.allowSimulatedPlayback = true;
 #endif
     auto engRes = kanariv::engine::Engine::create(ecfg);
     if (!engRes) {

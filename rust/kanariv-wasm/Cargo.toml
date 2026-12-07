@@ -13,7 +13,7 @@ crate-type = ["staticlib"]
 [dependencies]
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
-kanariv-service = { path = "../kanariv-service", features = ["core"] }
+kanariv-service = { path = "../kanariv-service" }
 serde_json.workspace = true
 
 [lints]

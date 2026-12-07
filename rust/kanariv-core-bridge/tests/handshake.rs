@@ -52,7 +52,7 @@ fn a_control_string_survives_the_crossing() {
     // attach is the entry that takes text over the boundary; an empty path is
     // the argument check, and its code proves the channel carries the wire one.
     let error = host
-        .attach("", false)
+        .attach("")
         .expect_err("there is no database to open");
     assert_eq!(error.code, Code::InvalidArg);
     assert_eq!(error.message, "attach: a database path is required");
@@ -62,11 +62,11 @@ fn a_control_string_survives_the_crossing() {
 fn an_attached_core_answers_with_its_own_verdict() {
     let path = scratch_db("attached");
     let mut host = CoreHost::create();
-    host.attach(path.to_str().expect("utf-8 temp path"), true)
+    host.attach(path.to_str().expect("utf-8 temp path"))
         .expect("the core opens its database and attaches an engine");
 
     let again = host
-        .attach(path.to_str().expect("utf-8 temp path"), true)
+        .attach(path.to_str().expect("utf-8 temp path"))
         .expect_err("one host holds one core");
     assert_eq!(again.code, Code::AlreadyExists);
 
@@ -93,10 +93,10 @@ fn the_core_reads_the_queue_the_rust_store_wrote() {
     seed_one_track(&path);
 
     let mut host = CoreHost::create();
-    host.attach(path.to_str().expect("utf-8 temp path"), true)
+    host.attach(path.to_str().expect("utf-8 temp path"))
         .expect("the core opens the seeded database");
     host.play(1)
-        .expect("a seeded queue plays under simulated output");
+        .expect("a seeded queue plays");
 
     let status = host.status().expect("the attached core always answers");
     assert_eq!(status.state, PlaybackState::Playing);
@@ -105,16 +105,41 @@ fn the_core_reads_the_queue_the_rust_store_wrote() {
     // The core's own threads are running inside this process: a position clock
     // that advances is the engine, not the bridge, reporting.
     let first = status.position_ms;
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    let later = host
-        .status()
-        .expect("the attached core always answers")
-        .position_ms;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    let mut later = first;
+    while later <= first && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        later = host
+            .status()
+            .expect("the attached core always answers")
+            .position_ms;
+    }
     assert!(later > first, "the core reports a moving position");
 
     host.stop().expect("stop is always allowed while playing");
     host.shutdown();
     let _ = std::fs::remove_file(&path);
+}
+
+fn write_silent_wav(path: &std::path::Path) {
+    let sample_rate: u32 = 8000;
+    let num_samples: u32 = sample_rate * 5;
+    let data_bytes: u32 = num_samples * 2;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    wav.resize(44 + data_bytes as usize, 0);
+    std::fs::write(path, wav).expect("write silent wav");
 }
 
 /// Writes one track and queues it with the Rust store the daemon runs on, then
@@ -123,7 +148,9 @@ fn seed_one_track(path: &std::path::Path) {
     use kanariv_db::TrackRow;
 
     let store = kanariv_db::Store::open(path).expect("open the seeded store");
-    let file = "C:/kanariv-bridge-seed.wav";
+    let wav_path = std::env::temp_dir().join("kanariv-bridge-seed.wav");
+    write_silent_wav(&wav_path);
+    let file = wav_path.to_string_lossy().replace('\\', "/");
     let mut fingerprint = [0_u8; 32];
     for (slot, byte) in fingerprint.iter_mut().zip(file.bytes()) {
         *slot = byte;
@@ -154,7 +181,7 @@ fn the_engine_permutation_follows_the_queue() {
     add_tracks(&path, 0, 3);
 
     let mut host = CoreHost::create();
-    host.attach(path.to_str().expect("utf-8 temp path"), true)
+    host.attach(path.to_str().expect("utf-8 temp path"))
         .expect("attach the seeded database");
     assert!(
         host.shuffle_perm(1).is_empty(),

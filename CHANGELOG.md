@@ -32,7 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `SpectrumWorker` reuses a persistent keep-alive named-pipe/socket `Connection` and caches framed `SpectrumReq` payloads instead of reconnecting per frame.
   - Visualizer smoothly decays bars and peaks to zero when paused or stopped instead of vanishing in one frame, while `fft` mode uses `0.12/0.76/0.12` spatial + `0.35` attack / `0.90` decay smoothing (`55a6cdf`).
 - **CMake & Rust backend linkage:**
-  - Exposed `cavacore` outside `KANARIV_ENABLE_TAG_WRITER` and linked `cavacore` into `combined` (`kanariv.dll`), `rust/CMakeLists.txt`, and `kanariv-core-bridge` so `KANARIV_USE_RUST_BACKEND=ON` builds with native `cavacore` and `tui` support.
+  - Exposed `cavacore` outside `KANARIV_ENABLE_TAG_WRITER` and linked `cavacore` into `combined` (`kanariv.dll`), `rust/CMakeLists.txt`, and `kanariv-core-bridge` so `KANARIV_USE_RUST_BACKEND=ON` builds with native `cavacore` and `tui` support (`52e73f0`).
+- **Architecture & storage refactoring (`2a2f938`, `b09d511`):**
+  - Split `kanariv` (CLI) and `kanarivd` (daemon) into separate binaries backed by a single shared `kanariv` library (`kanariv.dll` / `libkanariv`) and decoupled the C SDK.
+  - Split monolithic `Database` into domain-specific stores (`TrackStore`, `QueueStore`, `PlaylistStore`, `HistoryStore`, `StateStore`, `BookmarkStore`) and reduced hot-path memory overhead.
+- **Mandatory TUI, core bridge & visualizer pipeline:**
+  - Enabled `KANARIV_ENABLE_TUI` by default and made `kanariv-core-bridge` (`core` feature) mandatory in `kanariv-service`, `kanariv-backend`, and `kanariv-wasm`, removing `CoreMode` branching and simulated/null playback fallbacks.
+  - Wired `SpectrumReq` `backend` (`cava` / `auto` / `fft`) and stateful `CavaAnalyzer` through `kanariv-core-bridge` and `kanariv-service`, lowered `cavacore` `noise_reduction` from `0.77` to `0.55` (keeping Monstercat smoothing active), and increased the audio tap ring buffer (`kTapCapacity`) from `2048` to `8192` samples.
 
 ### Performance
 - Eliminated hot-path allocations and per-call thread spawns across `client`, `service`, `player`, `dsp`, and `db` (`f026dad`).
@@ -47,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed MSVC ref-qualifier, `libc++` mtime, GCC-16 volatile void cast, and early-EOF crossfade test timing (`3f50915`, `a86d540`, `45d99ee`).
 - Fixed TUI `q` quit deadlock (drop `effect_tx` before joining worker and immediate terminal restore) and blocking stdio image probe (`535c602`, `441161a`).
 - Fixed `kanariv-cli` missing `build_info_json` field in `LaunchOptions` when building `KANARIV_USE_RUST_BACKEND=ON`.
+- Fixed `AudioOutput::dataCallback` to tap PCM before `vol * gain` scaling so muting (`volume 0`) or low volume does not starve FFT/Cava visualizers.
+- Fixed `SpectrumWorker` in `kanariv-tui` to emit `"fft"` instead of `"cava"` when a Cava request falls back to raw FFT, and disambiguated `queue remove` (`56b425a`).
+- Fixed `cavacore` static link DAG (`52e73f0`), clippy `assert_is_empty` lint (`399718f`), and transient queue busy retry in `core_bridge` tests (`de4fa0a`).
 
 ### Removed
 - Dropped `PlaybackStats` table/struct in schema v11 (`d3a9a1a`).

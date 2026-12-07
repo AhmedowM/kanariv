@@ -46,21 +46,13 @@ pub(crate) struct LoudnessMeasurement {
 
 /// The attached core, or the reason there is not one.
 pub(crate) struct Core {
-    #[cfg(feature = "core")]
     inner: std::sync::Mutex<Holder>,
-    #[cfg(feature = "core")]
     ready: std::sync::Condvar,
 }
 
-#[cfg(feature = "core")]
 enum Holder {
-    /// `CoreMode::Off`: the transport commands answer as they did before the bridge.
-    Absent,
     /// Configured to attach, deferred off the daemon listen path.
-    Pending {
-        db_path: String,
-        simulated: bool,
-    },
+    Pending { db_path: String },
     /// Currently attaching on the background warmup thread.
     Attaching,
     Live(kanariv_core_bridge::CoreHost),
@@ -69,13 +61,11 @@ enum Holder {
     Failed(WireError),
 }
 
-#[cfg(feature = "core")]
 struct WarmGuard<'a> {
     core: &'a Core,
     done: bool,
 }
 
-#[cfg(feature = "core")]
 impl Drop for WarmGuard<'_> {
     fn drop(&mut self) {
         if !self.done {
@@ -92,15 +82,10 @@ impl Drop for WarmGuard<'_> {
     }
 }
 
-#[cfg(feature = "core")]
 impl Core {
     pub(crate) fn start(options: &Options) -> Self {
-        if matches!(options.core, crate::CoreMode::Off) {
-            return Self::holding(Holder::Absent);
-        }
         Self::holding(Holder::Pending {
             db_path: options.db_path.to_string_lossy().into_owned(),
-            simulated: matches!(options.core, crate::CoreMode::Simulated),
         })
     }
 
@@ -110,15 +95,15 @@ impl Core {
         let target = {
             let mut guard = self.lock_mut();
             match &*guard {
-                Holder::Pending { db_path, simulated } => {
-                    let taken = (db_path.clone(), *simulated);
+                Holder::Pending { db_path } => {
+                    let taken = db_path.clone();
                     *guard = Holder::Attaching;
                     Some(taken)
                 }
                 _ => None,
             }
         };
-        let Some((db_path, simulated)) = target else {
+        let Some(db_path) = target else {
             return;
         };
         let mut guard_exit = WarmGuard {
@@ -126,7 +111,7 @@ impl Core {
             done: false,
         };
         let mut host = kanariv_core_bridge::CoreHost::create();
-        let next = match host.attach(&db_path, simulated) {
+        let next = match host.attach(&db_path) {
             Ok(()) => Holder::Live(host),
             Err(error) => Holder::Failed(wire(error)),
         };
@@ -221,8 +206,12 @@ impl Core {
 
     /// Real-time FFT spectrum bands from the active audio tap, or `None` when
     /// running without a core.
-    pub(crate) fn spectrum_bands(&self, bands: u16) -> Option<Result<(bool, Vec<u8>), String>> {
-        self.synced(|host| host.spectrum_bands(bands).map_err(|e| e.to_string()))
+    pub(crate) fn spectrum_bands(
+        &self,
+        bands: u16,
+        backend: &str,
+    ) -> Option<Result<(bool, Vec<u8>), String>> {
+        self.synced(|host| host.spectrum_bands(bands, backend).map_err(|e| e.to_string()))
     }
 
     /// The unmute restore level, so the record the engine persists carries the daemon's.
@@ -356,7 +345,6 @@ impl Core {
         let check = {
             let guard = self.wait_ready();
             match &*guard {
-                Holder::Absent => return None,
                 Holder::Failed(error) => return Some(Err(same(error))),
                 Holder::Live(host) => host.check_realtime("analyze_loudness").map_err(wire),
                 Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
@@ -396,7 +384,7 @@ impl Core {
     {
         let mut guard = self.wait_ready();
         match &mut *guard {
-            Holder::Absent | Holder::Failed(_) => None,
+            Holder::Failed(_) => None,
             Holder::Live(host) => Some(call(host)),
             Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
         }
@@ -423,7 +411,6 @@ impl Core {
     {
         let mut guard = self.wait_ready();
         match &mut *guard {
-            Holder::Absent => None,
             Holder::Failed(error) => Some(Err(same(error))),
             Holder::Live(host) => Some(call(host).map_err(wire)),
             Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
@@ -439,18 +426,10 @@ impl Core {
     {
         let mut guard = self.wait_ready();
         match &mut *guard {
-            Holder::Absent => None,
             Holder::Failed(error) => Some(Err(same(error))),
             Holder::Live(host) => Some(call(host).map_err(wire)),
             Holder::Pending { .. } | Holder::Attaching => unreachable!("wait_ready settled"),
         }
-    }
-
-    /// True when there is no engine at all, as opposed to one that failed to attach.
-    /// A command that needs storage answers `Unsupported` before touching the
-    /// database in that case, which is what the daemon did before the bridge existed.
-    pub(crate) fn absent(&self) -> bool {
-        matches!(&*self.lock(), Holder::Absent)
     }
 
     fn holding(inner: Holder) -> Self {
@@ -475,7 +454,7 @@ impl Core {
                             .unwrap_or_else(std::sync::PoisonError::into_inner),
                     );
                 }
-                Holder::Absent | Holder::Live(_) | Holder::Failed(_) => return guard,
+                Holder::Live(_) | Holder::Failed(_) => return guard,
             }
         }
     }
@@ -493,176 +472,19 @@ impl Core {
     }
 }
 
-/// The same API with the bridge left out. `&self` stays on every stub so a call site
-/// reads identically in both builds, which is the point of the feature.
-#[cfg(not(feature = "core"))]
-#[allow(clippy::unused_self)]
-impl Core {
-    pub(crate) fn start(_options: &Options) -> Self {
-        Self {}
-    }
-
-    pub(crate) fn warm(&self) {}
-
-    pub(crate) fn owns_state(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn absent(&self) -> bool {
-        true
-    }
-
-    pub(crate) fn snapshot(&self) -> Option<Snapshot> {
-        None
-    }
-
-    pub(crate) fn play(&self, _queue_id: i64) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn play_track(&self, _track_id: i64) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn pause(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn resume(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn stop(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn next(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn prev(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn seek(&self, _seconds: f64) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn set_volume(&self, _gain: f32) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn note_enqueued(&self, _queue_id: i64, _count: usize) {}
-
-    pub(crate) fn note_queue_moved(&self, _queue_id: i64, _from: usize, _to: usize) {}
-
-    pub(crate) fn shuffle_perm(&self, _queue_id: i64) -> Option<Vec<i64>> {
-        None
-    }
-
-    pub(crate) fn spectrum_bands(&self, _bands: u16) -> Option<Result<(bool, Vec<u8>), String>> {
-        None
-    }
-
-    pub(crate) fn set_pre_mute_volume(&self, _gain: f32) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn set_shuffle(&self, _on: bool) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn toggle_shuffle(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn set_repeat(&self, _mode: RepeatMode) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn switch_queue(&self, _queue_id: i64) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn probe_row(
-        &self,
-        _request: &crate::tags::Request,
-    ) -> Option<Result<crate::tags::Measured, WireError>> {
-        None
-    }
-
-    pub(crate) fn scan_probe(
-        &self,
-        _path: &str,
-        _full_hash: bool,
-    ) -> Option<Result<crate::tags::Measured, WireError>> {
-        None
-    }
-
-    pub(crate) fn suspend_current_track(&self) -> Option<Result<f64, WireError>> {
-        None
-    }
-
-    pub(crate) fn list_devices(&self) -> Option<Result<Vec<kanariv_ipc::DeviceInfo>, WireError>> {
-        None
-    }
-
-    pub(crate) fn legacy_device_index(&self, _key: &str) -> Option<u32> {
-        None
-    }
-
-    pub(crate) fn test_device(&self, _id: &str, _tone: bool) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn analyze_loudness(
-        &self,
-        _path: &str,
-    ) -> Option<Result<LoudnessMeasurement, WireError>> {
-        None
-    }
-
-    pub(crate) fn resume_after_tag_write(
-        &self,
-        _track_id: i64,
-        _position: f64,
-        _was_paused: bool,
-    ) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn shutdown(&self) {}
-
-    pub(crate) fn tick(&self) -> Option<Call> {
-        None
-    }
-
-    pub(crate) fn register_memory_source(&self, _key: &str, _bytes: &[u8]) -> Option<Call> {
-        None
-    }
-}
-
 impl std::fmt::Debug for Core {
     /// The engine handle is opaque, so the useful part of a debug line is whether one
     /// is attached.
-    #[cfg(feature = "core")]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match &*self.lock() {
-            Holder::Absent => "off",
             Holder::Live(_) => "attached",
             Holder::Failed(_) => "attach failed",
             Holder::Pending { .. } | Holder::Attaching => "attaching",
         };
         write!(f, "Core({kind})")
     }
-
-    #[cfg(not(feature = "core"))]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Core(unbuilt)")
-    }
 }
 
-#[cfg(feature = "core")]
 fn state(value: kanariv_core_bridge::PlaybackState) -> PlaybackState {
     match value {
         kanariv_core_bridge::PlaybackState::Ready => PlaybackState::Ready,
@@ -675,7 +497,6 @@ fn state(value: kanariv_core_bridge::PlaybackState) -> PlaybackState {
 
 /// The bridge's codes are the wire's numbers, so this is a renaming, not a
 /// translation.
-#[cfg(feature = "core")]
 fn wire(error: kanariv_core_bridge::BridgeError) -> WireError {
     use kanariv_core_bridge::Code;
     use kanariv_ipc::StatusCode;
@@ -700,7 +521,6 @@ fn wire(error: kanariv_core_bridge::BridgeError) -> WireError {
     WireError::new(code, error.message)
 }
 
-#[cfg(feature = "core")]
 fn same(error: &WireError) -> WireError {
     WireError::new(error.code, error.message.clone())
 }

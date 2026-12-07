@@ -20,6 +20,7 @@ kanariv-tui = { path = "../kanariv-tui", optional = true }
 serde_json.workspace = true
 
 [features]
+default = ["tui"]
 tui = ["dep:kanariv-tui"]
 
 [lints]

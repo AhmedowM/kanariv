@@ -648,95 +648,43 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         }
     }
     if (!opened) {
-        if (!cfg_.allowSimulatedPlayback) {
-            const std::string msg =
-                lastErr_.empty() ? "track file not playable: " + path : lastErr_;
-            if (cfg_.logger)
-                cfg_.logger->warn("track not playable file={} err={}", path, msg);
-            return std::unexpected{
-                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, msg)};
-        }
+        const std::string msg =
+            lastErr_.empty() ? "track file not playable: " + path : lastErr_;
+        if (cfg_.logger)
+            cfg_.logger->warn("track not playable file={} err={}", path, msg);
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, msg)};
     }
 
-    // Degrades to a clock-only graph: no decoder, no ring, no device, but the
-    // same position source (the pipeline clock advances without a consumer), so
-    // every transport query behaves as it does during audible playback.
-    auto installClockOnly = [&](std::string_view why, bool metadataDuration) {
-        if (cfg_.logger)
-            cfg_.logger->warn("simulated playback ({}) file={}", why, path);
+    auto oRes = pipeline_->open(sr, ch, source_, playback::policy::engineRingFrames(ch));
+    if (!oRes) {
+        lastErr_ = oRes.error().message;
         {
             std::lock_guard<std::mutex> lk(decodeMtx_);
             decoder_.reset();
             reader_.reset();
-            if (metadataDuration)
-                duration_ = t.duration > 0 ? t.duration : 1.0;
         }
-        if (auto r = pipeline_->open(0, 0, nullptr, 0); !r) {
-            if (cfg_.logger)
-                cfg_.logger->warn("clock-only graph failed file={} err={}", path, r.error());
-            return false;
-        }
-        return true;
-    };
+        const std::string msg = lastErr_.empty() ? "audio device unavailable" : lastErr_;
+        if (cfg_.logger)
+            cfg_.logger->warn("audio device unavailable file={} err={}", path, msg);
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+    }
+    pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
+    pipeline_->requestPreroll();
 
-    bool haveGraph = false;
-    if (opened) {
-        // engineRingFrames() carries the measured reason this path does not use
-        // Player's flat cap.
-        auto oRes = pipeline_->open(sr, ch, source_, playback::policy::engineRingFrames(ch));
-        if (oRes) {
-            haveGraph = true;
-            // ReplayGain stays a separate sink factor: the output multiplies it
-            // with the user volume in the audio callback, so a later
-            // setVolume() cannot discard it. Gains come from the explicit
-            // analysis pass.
-            pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
-            pipeline_->requestPreroll();
-        } else {
-            lastErr_ = oRes.error().message;
-            if (!cfg_.allowSimulatedPlayback) {
-                {
-                    std::lock_guard<std::mutex> lk(decodeMtx_);
-                    decoder_.reset();
-                    reader_.reset();
-                }
-                const std::string msg = lastErr_.empty() ? "audio device unavailable" : lastErr_;
-                if (cfg_.logger)
-                    cfg_.logger->warn("audio device unavailable file={} err={}", path, msg);
-                return std::unexpected{
-                    kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
-            }
-        }
-    }
-    if (!haveGraph) {
-        // Missing file (timer-only) or a device the silent-backend retry could
-        // not provide: neither keeps a live decoder, which would only decode
-        // into a ring that no consumer drains.
-        if (!installClockOnly(opened ? "device unavailable" : "no audio", !opened))
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
-                                                             "audio device unavailable")};
-    }
     if (auto pr = pipeline_->play(); !pr) {
-        if (!haveGraph || !cfg_.allowSimulatedPlayback) {
-            pipeline_->close();
-            {
-                std::lock_guard<std::mutex> lk(decodeMtx_);
-                decoder_.reset();
-                reader_.reset();
-            }
-            const std::string msg = pr.error().message;
-            if (cfg_.logger)
-                cfg_.logger->warn("audio start failed file={} err={}", path, msg);
-            return std::unexpected{
-                kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+        pipeline_->close();
+        {
+            std::lock_guard<std::mutex> lk(decodeMtx_);
+            decoder_.reset();
+            reader_.reset();
         }
-        // A device that opened but refused to start degrades like one that
-        // never opened; a clock-only graph then cannot fail to start.
-        if (!installClockOnly("device start failed", false) || !pipeline_->play()) {
-            pipeline_->close();
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
-                                                             "audio device start failed")};
-        }
+        const std::string msg = pr.error().message;
+        if (cfg_.logger)
+            cfg_.logger->warn("audio start failed file={} err={}", path, msg);
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
     }
     // Position tracking starts at the resumed offset (0 for next/prev); the
     // decoder was seeked above, so the clock only has to start there.

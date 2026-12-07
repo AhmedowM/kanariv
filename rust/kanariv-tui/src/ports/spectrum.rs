@@ -132,20 +132,23 @@ impl SpectrumWorker {
                     continue;
                 };
 
-                let res = query_persistent(&mut conn, &socket_path, primary_bytes).or_else(|_| {
-                    if req_backend.is_some() {
-                        let fallback = encode_spectrum_req(band_count, None)?;
-                        query_persistent(&mut conn, &socket_path, &fallback)
-                    } else {
-                        Err("spectrum request failed".to_string())
-                    }
-                });
-                if let Ok(payload) = res {
+                let res = query_persistent(&mut conn, &socket_path, primary_bytes)
+                    .map(|p| (p, label))
+                    .or_else(|_| {
+                        if req_backend.is_some() {
+                            let fallback = encode_spectrum_req(band_count, None)?;
+                            query_persistent(&mut conn, &socket_path, &fallback)
+                                .map(|p| (p, "fft"))
+                        } else {
+                            Err("spectrum request failed".to_string())
+                        }
+                    });
+                if let Ok((payload, actual_label)) = res {
                     if let Reply::Spectrum { active, bands } = payload.reply {
                         let _ = action_tx.send(Action::SpectrumUpdated {
                             active,
                             bands,
-                            backend: label,
+                            backend: actual_label,
                         });
                     }
                 } else {

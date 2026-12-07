@@ -151,15 +151,6 @@ class KANARIV_API AudioOutput {
          */
         kanariv::utils::Logger* logger{nullptr};
         /**
-         * @brief Use miniaudio's silent null backend instead of a real device.
-         *
-         * The null backend initializes always and drives the data callback at
-         * the configured sample rate, but writes nowhere. Intended for
-         * headless tests and simulations: it never beeps. Only the f32 format
-         * is supported (the device format is fixed).
-         */
-        bool nullBackend = false;
-        /**
          * @brief Configured playback device: an opaque id from
          * enumerateDevices(), a device name, or a legacy numeric index.
          *

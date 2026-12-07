@@ -81,30 +81,11 @@ pub struct Options {
     /// composes it once at service start and a live `config set` does not change it, so the
     /// CLI resolves it from the config file and hands it in here.
     pub repeat_default: kanariv_ipc::model::RepeatMode,
-    /// Whether the transport commands reach a real engine. See [`CoreMode`].
-    pub core: CoreMode,
     /// `cfg.base.logLevel`: the level the daemon's log file starts at. The C++ composes
     /// it from the config file once at start, and `config set logLevel` is the one key
     /// that also moves the running daemon's filter (`ConfigImport`/`ConfigReset` rewrite
     /// the file only).
     pub log_level: i32,
-}
-
-/// Where playback comes from.
-///
-/// `Off` is the default and the shape every existing test runs on: the daemon's
-/// `Playback` mirror answers, so no C++ tree is needed to build or test the crate.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CoreMode {
-    /// No core attached; the transport commands keep answering `Unsupported`.
-    #[default]
-    Off,
-    /// The engine plays through an audio device.
-    Live,
-    /// The engine's `allowSimulatedPlayback`: a wall-clock position and a silent
-    /// backend, which is how a device-less host -- CI included -- still exercises
-    /// the whole transport path.
-    Simulated,
 }
 
 /// Starts the listener, serves until asked to stop, and tears the lifecycle files
@@ -143,11 +124,7 @@ pub fn run(options: Options, store: Option<Store>, stop: &AtomicBool) -> Result<
     // `StatusReq` immediately without waiting for `Engine::create`.
     let warmup_daemon = Arc::clone(&daemon);
     let warmup = std::thread::spawn(move || warmup_daemon.warm_core());
-    let media_worker = if daemon.options().core == CoreMode::Live {
-        media_session::MediaSessionWorker::start(Arc::clone(&daemon))
-    } else {
-        None
-    };
+    let media_worker = media_session::MediaSessionWorker::start(Arc::clone(&daemon));
     // `Service::create` logs once the service exists, so a log reader can tell which
     // process served a window. The version is the same string `status` reports.
     daemon.log().info(&format!(
@@ -290,7 +267,6 @@ mod tests {
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
-            core: CoreMode::Off,
             log_level: 2,
         }
     }

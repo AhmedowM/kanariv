@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/loudness.hpp>     // LoudnessMeter: ReplayGain 2.0
 #include <kanariv/media/decoder.hpp>     // extractMetadata: the FFmpeg probe
@@ -122,7 +123,7 @@ void CoreHost::forbid_current_thread() {
     realtime_.push_back(caller);
 }
 
-Outcome CoreHost::attach(rust::Box<RustStorage> storage, bool simulated) {
+Outcome CoreHost::attach(rust::Box<RustStorage> storage) {
     std::scoped_lock guard{mutex_};
     if (const auto blocked = violation("attach")) {
         return make(k_code_state, *blocked);
@@ -135,7 +136,6 @@ Outcome CoreHost::attach(rust::Box<RustStorage> storage, bool simulated) {
     auto contracts_storage = make_rust_storage(**held);
 
     kanariv::engine::EngineConfig config{};
-    config.allowSimulatedPlayback = simulated;
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     config.enableMonitorThread = false;
     config.enableProducerThread = false;
@@ -230,7 +230,7 @@ HostStatus CoreHost::status() const {
     return out;
 }
 
-SpectrumSnapshot CoreHost::spectrum_bands(std::uint16_t bands) const {
+SpectrumSnapshot CoreHost::spectrum_bands(std::uint16_t bands, rust::Str backend) const {
     std::scoped_lock guard{mutex_};
     SpectrumSnapshot out{};
     out.code = k_code_ok;
@@ -244,6 +244,30 @@ SpectrumSnapshot CoreHost::spectrum_bands(std::uint16_t bands) const {
         out.bands.reserve(band_count);
         for (std::size_t i = 0; i < band_count; ++i)
             out.bands.push_back(0);
+        return out;
+    }
+    const std::string_view backend_sv(backend.data(), backend.size());
+    const bool use_cava = backend_sv == "cava" || backend_sv == "auto";
+    if (use_cava) {
+        std::array<float, 4096> pcm{};
+        std::uint32_t sample_rate = 48000;
+        std::size_t new_samples = 0;
+        if (!engine_->copyPcmSince(pcm, sample_rate, cava_cursor_, new_samples)) {
+            out.active = false;
+            out.bands.reserve(band_count);
+            for (std::size_t i = 0; i < band_count; ++i)
+                out.bands.push_back(0);
+            return out;
+        }
+        if (!cava_ || cava_->bands() != band_count || cava_->sampleRate() != sample_rate) {
+            cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
+                static_cast<std::uint16_t>(band_count), sample_rate);
+        }
+        auto computed = cava_->execute(std::span<const float>(pcm.data(), new_samples));
+        out.active = true;
+        out.bands.reserve(computed.size());
+        for (const std::uint8_t b : computed)
+            out.bands.push_back(b);
         return out;
     }
     std::array<float, 2048> pcm{};
