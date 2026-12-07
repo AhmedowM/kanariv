@@ -2,15 +2,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
-#include <db/database_access.hpp>
-#include <kanariv/db/database.hpp>
-#include <kanariv/db/search.hpp>
+#include <storage/storage_access.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/storage/search.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <string>
 #include <utility>
 #include <vector>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 
 TEST_CASE("search FTS5 quoting sanitizes", "[db_search]") {
@@ -26,7 +26,7 @@ TEST_CASE("search FTS5 quoting sanitizes", "[db_search]") {
 }
 
 TEST_CASE("search FTS finds title and LIKE fallback COLLATE NOCASE", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (auto [title, artist] : std::vector<std::pair<std::string, std::string>>{
@@ -38,7 +38,7 @@ TEST_CASE("search FTS finds title and LIKE fallback COLLATE NOCASE", "[db_search
         t.album = "Album";
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(title.size() + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
     }
     auto res = search(*db, "Abbey Road", 10);
@@ -65,7 +65,7 @@ TEST_CASE("search FTS finds title and LIKE fallback COLLATE NOCASE", "[db_search
 }
 
 TEST_CASE("searchLike 5 cols COLLATE NOCASE", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -76,7 +76,7 @@ TEST_CASE("searchLike 5 cols COLLATE NOCASE", "[db_search]") {
     t.genre = "Rock";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xE0 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     auto r = searchLike(*db, "barartist", 10);
     REQUIRE(r.has_value());
     REQUIRE(r->size() == 1);
@@ -89,7 +89,7 @@ TEST_CASE("searchLike 5 cols COLLATE NOCASE", "[db_search]") {
 }
 
 TEST_CASE("search empty query returns empty", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     auto r = search(*db, "", 10);
@@ -101,7 +101,7 @@ TEST_CASE("search empty query returns empty", "[db_search]") {
 }
 
 TEST_CASE("search FTS escape LIKE wildcards", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -109,7 +109,7 @@ TEST_CASE("search FTS escape LIKE wildcards", "[db_search]") {
     t.title = "100% Pure";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xF0 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     auto r = search(*db, "100%", 10);
     REQUIRE(r.has_value());
     // should find via LIKE fallback with escaped %
@@ -122,7 +122,7 @@ TEST_CASE("search FTS escape LIKE wildcards", "[db_search]") {
 }
 
 TEST_CASE("search phrase Abbey Road", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -132,14 +132,14 @@ TEST_CASE("search phrase Abbey Road", "[db_search]") {
     t.album = "Abbey Road";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xA0 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     kanariv::types::TrackRow t2;
     t2.path = "/tmp/other.mp3";
     t2.title = "Abbeville";
     t2.artist = "Other";
     for (int b = 0; b < 32; ++b)
         t2.fingerprint[b] = (uint8_t)(0xB0 + b);
-    REQUIRE(db->insertTrack(t2).has_value());
+    REQUIRE(db->tracks().insertTrack(t2).has_value());
     // quoted phrase should be sanitized but still match Abbey Road via FTS or LIKE
     auto r = search(*db, "\"Abbey Road\"", 10);
     REQUIRE(r.has_value());
@@ -159,7 +159,7 @@ TEST_CASE("search phrase Abbey Road", "[db_search]") {
 }
 
 TEST_CASE("search injection OR AND NOT", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -168,7 +168,7 @@ TEST_CASE("search injection OR AND NOT", "[db_search]") {
     t.artist = "Artist";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xC0 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     // these queries contain FTS operators that should be sanitized, not cause syntax errors or
     // injection
     auto r1 = search(*db, "Hello OR World", 10);
@@ -191,7 +191,7 @@ TEST_CASE("search injection OR AND NOT", "[db_search]") {
 }
 
 TEST_CASE("search very long query", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -199,7 +199,7 @@ TEST_CASE("search very long query", "[db_search]") {
     t.title = "Short";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xD0 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     std::string longQ(5000, 'a');
     longQ += " Short ";
     longQ += std::string(5000, 'b');
@@ -212,7 +212,7 @@ TEST_CASE("search very long query", "[db_search]") {
 }
 
 TEST_CASE("search limit=0 defaults to 50", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
@@ -222,7 +222,7 @@ TEST_CASE("search limit=0 defaults to 50", "[db_search]") {
         t.artist = "Artist" + std::to_string(i);
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xE0 + i * 16 + b);
-        REQUIRE(db->insertTrack(t).has_value());
+        REQUIRE(db->tracks().insertTrack(t).has_value());
     }
     auto r = search(*db, "Limited", 0);
     REQUIRE(r.has_value());
@@ -233,7 +233,7 @@ TEST_CASE("search limit=0 defaults to 50", "[db_search]") {
 }
 
 TEST_CASE("search COLLATE NOCASE variation", "[db_search]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -244,7 +244,7 @@ TEST_CASE("search COLLATE NOCASE variation", "[db_search]") {
     t.genre = "RoCk";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xF1 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     auto r1 = searchLike(*db, "casetest", 10);
     REQUIRE(r1.has_value());
     REQUIRE(r1->size() == 1);
@@ -277,7 +277,7 @@ TEST_CASE("search COLLATE NOCASE variation", "[db_search]") {
 }
 
 TEST_CASE("FTS update trigger only fires for searchable columns", "[db_search][fts]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -288,10 +288,10 @@ TEST_CASE("FTS update trigger only fires for searchable columns", "[db_search][f
     t.genre = "Rock";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = static_cast<uint8_t>(0x60 + b);
-    auto id = db->insertTrack(t);
+    auto id = db->tracks().insertTrack(t);
     REQUIRE(id.has_value());
 
-    sqlite3* handle = DatabaseAccess::handle(*db);
+    sqlite3* handle = StorageAccess::handle(*db);
     REQUIRE(handle != nullptr);
 
     // The trigger must be scoped to the columns tracks_fts indexes.

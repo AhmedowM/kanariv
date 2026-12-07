@@ -13,7 +13,7 @@
 #include <app/app_impl.hpp>
 #include <app/detail.hpp>
 #include <app/format_internal.hpp>
-#include <app/paths_internal.hpp>
+#include <app/paths.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <expected>

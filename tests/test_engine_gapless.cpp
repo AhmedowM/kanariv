@@ -10,7 +10,7 @@
 #include <engine/fade.hpp>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
@@ -25,7 +25,7 @@
 #include <utility>
 #include <utils/path_utf8.hpp>
 #include <vector>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::engine;
 using namespace kanariv::utils;
 using namespace kanariv::test_helpers;
@@ -41,7 +41,7 @@ int64_t steadyMsNow() {
 TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_cas").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -50,9 +50,9 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
         t.duration = 0.8;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xC8 + i * 16 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -76,7 +76,7 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     // gapless should arm once when remaining <=0.3 (pos>=0.5) and trigger next via engineTick
@@ -109,7 +109,7 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
 TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -118,9 +118,9 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
         t.duration = 0.8;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xC0 + i * 16 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -141,7 +141,7 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     // duration 0.8, gap 0.3 -> when remaining <=0.3 (pos>=0.5) should arm and trigger next
@@ -170,7 +170,7 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
 TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_notrig").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -179,9 +179,9 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
         t.duration = 5.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xD0 + i * 16 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -192,7 +192,7 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     int64_t first = eng->currentTrackId();
@@ -475,9 +475,9 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     REQUIRE(writeSilentWav(wav, 2));
 
     const std::string dbPath = tempDbPath("xf_preload").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto sharedDb = std::shared_ptr<Database>(std::move(dbRes.value()));
+    auto sharedDb = std::shared_ptr<Storage>(std::move(dbRes.value()));
     int64_t ids[3] = {0, 0, 0};
     const std::string paths[3] = {kanariv::utils::detail::pathToUtf8(wav),
                                   kanariv::utils::detail::pathToUtf8(dir / "missing1.wav"),
@@ -488,10 +488,10 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
         t.duration = i == 0 ? 2.0 : 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(0xE8 + i * 16 + b);
-        auto r = sharedDb->insertTrack(t);
+        auto r = sharedDb->tracks().insertTrack(t);
         REQUIRE(r.has_value());
         ids[i] = *r;
-        REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
 
     std::mutex logMutex;
@@ -522,7 +522,7 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
@@ -557,7 +557,7 @@ namespace {
 /// @details Also returns the shared DB so a test can read the persisted engine
 /// state while the engine is still running (WAL allows concurrent readers).
 struct TwoSilentTracks {
-    std::shared_ptr<Database> db;
+    std::shared_ptr<Storage> db;
     int64_t ids[2]{0, 0};
 };
 
@@ -565,10 +565,10 @@ TwoSilentTracks makeTwoSilentTracks(const std::filesystem::path& dir, const std:
                                     double firstSec, double secondSec,
                                     std::uint8_t fingerprintBase) {
     TwoSilentTracks out;
-    auto dbRes = Database::open(dbPath);
-    INFO("open database");
+    auto dbRes = Storage::open(dbPath);
+    INFO("open Storage");
     REQUIRE(dbRes.has_value());
-    out.db = std::shared_ptr<Database>(std::move(dbRes.value()));
+    out.db = std::shared_ptr<Storage>(std::move(dbRes.value()));
     REQUIRE(writeSilentWav(dir / "first.wav", firstSec));
     REQUIRE(writeSilentWav(dir / "second.wav", secondSec));
     const std::string paths[2] = {kanariv::utils::detail::pathToUtf8(dir / "first.wav"),
@@ -580,10 +580,10 @@ TwoSilentTracks makeTwoSilentTracks(const std::filesystem::path& dir, const std:
         t.duration = durations[i];
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(fingerprintBase + i * 16 + b);
-        auto r = out.db->insertTrack(t);
+        auto r = out.db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
         out.ids[i] = *r;
-        REQUIRE(out.db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(out.db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     return out;
 }
@@ -614,7 +614,7 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(tracks.db)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
@@ -681,7 +681,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(tracks.db)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
@@ -723,9 +723,9 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
     REQUIRE(writeSilentWav(firstWav, 1.0));
     REQUIRE(writeSilentWav(secondWav, 1.0, byChannels ? 2 : 1, byChannels ? 8000 : 16000));
 
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto sharedDb = std::shared_ptr<Database>(std::move(dbRes.value()));
+    auto sharedDb = std::shared_ptr<Storage>(std::move(dbRes.value()));
     int64_t ids[2]{0, 0};
     const fs::path wavs[2] = {firstWav, secondWav};
     for (int i = 0; i < 2; ++i) {
@@ -734,10 +734,10 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(0x90 + i * 16 + b);
-        auto r = sharedDb->insertTrack(t);
+        auto r = sharedDb->tracks().insertTrack(t);
         REQUIRE(r.has_value());
         ids[i] = *r;
-        REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
 
     // One ordered log makes the assertion race-free: the refusal is logged by
@@ -779,7 +779,7 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
@@ -834,7 +834,7 @@ TEST_CASE("inter-track gap holds real silence before the next track", "[engine_g
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(tracks.db)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
     const auto t0 = std::chrono::steady_clock::now();
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
@@ -860,9 +860,9 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
     namespace fs = std::filesystem;
     const fs::path dir = tempDirPath("xf_cancel");
     const std::string dbPath = tempDbPath("xf_cancel").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto sharedDb = std::shared_ptr<Database>(std::move(dbRes.value()));
+    auto sharedDb = std::shared_ptr<Storage>(std::move(dbRes.value()));
     int64_t ids[3] = {0, 0, 0};
     // Lengths: outgoing 3 s, preloaded 8 s, skipped-to 8 s. The preloaded and
     // skipped-to tracks must not enter their own crossfade window (remaining
@@ -877,10 +877,10 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
         t.duration = secs[i];
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(0x58 + i * 16 + b);
-        auto r = sharedDb->insertTrack(t);
+        auto r = sharedDb->tracks().insertTrack(t);
         REQUIRE(r.has_value());
         ids[i] = *r;
-        REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
 
     std::mutex logMutex;
@@ -914,7 +914,7 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     // Remaining 2.5 s: an engine tick arms the overlap ~0.5 s from now.

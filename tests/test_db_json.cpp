@@ -4,12 +4,12 @@
 #include <common.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <db/database_access.hpp>
+#include <storage/storage_access.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <kanariv/db/database.hpp>
-#include <kanariv/db/json.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/storage/json.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
@@ -17,7 +17,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 using namespace kanariv::test_helpers;
 
@@ -61,7 +61,7 @@ TEST_CASE("trackToJson and trackFromJson roundtrip ordered", "[db_json]") {
 }
 
 TEST_CASE("exportJson and importJson roundtrip", "[db_json]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -71,7 +71,7 @@ TEST_CASE("exportJson and importJson roundtrip", "[db_json]") {
     t.dirty = true;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x11 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     auto outPath = tempDbPath("json_export");
     outPath.replace_extension(".json");
@@ -85,12 +85,12 @@ TEST_CASE("exportJson and importJson roundtrip", "[db_json]") {
     REQUIRE(content.find("JsonTrack") != std::string::npos);
     f.close();
     // import into new db
-    auto db2Res = Database::open(":memory:");
+    auto db2Res = Storage::open(":memory:");
     REQUIRE(db2Res.has_value());
     auto db2 = std::move(db2Res.value());
     auto ir = importJson(*db2, outPath);
     REQUIRE(ir.has_value());
-    auto tracks = db2->listTracks();
+    auto tracks = db2->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     REQUIRE((*tracks)[0].title == "JsonTrack");
@@ -103,7 +103,7 @@ TEST_CASE("exportJson and importJson roundtrip", "[db_json]") {
 }
 
 TEST_CASE("importJson handles duplicate fingerprint upsert", "[db_json]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -111,14 +111,14 @@ TEST_CASE("importJson handles duplicate fingerprint upsert", "[db_json]") {
     t.title = "Dup";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x22 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
     auto outPath = tempDbPath("json_dup");
     outPath.replace_extension(".json");
     registerTempPath(outPath);
     REQUIRE(exportJson(*db, outPath).has_value());
     // import same file again should not duplicate
     REQUIRE(importJson(*db, outPath).has_value());
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     {
@@ -241,7 +241,7 @@ TEST_CASE("trackFromJson invalid fingerprint falls back", "[db_json]") {
 }
 
 TEST_CASE("importJson reports the failing row and imports nothing", "[db_json]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -267,13 +267,13 @@ TEST_CASE("importJson reports the failing row and imports nothing", "[db_json]")
     CHECK(result.error().code == StatusCode::Corrupt);
     CHECK(result.error().message.find("import row 1") != std::string::npos);
     // The valid row before the failure was rolled back with the transaction.
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     CHECK(tracks->empty());
 }
 
 TEST_CASE("importJson surfaces update failures", "[db_json]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -281,14 +281,14 @@ TEST_CASE("importJson surfaces update failures", "[db_json]") {
     t.title = "Upsert";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = static_cast<uint8_t>(0x80 + b);
-    REQUIRE(db->insertTrack(t).has_value());
+    REQUIRE(db->tracks().insertTrack(t).has_value());
 
     auto path = tempDbPath("json_update_fail");
     path.replace_extension(".json");
     registerTempPath(path);
     REQUIRE(exportJson(*db, path).has_value());
 
-    sqlite3* handle = DatabaseAccess::handle(*db);
+    sqlite3* handle = StorageAccess::handle(*db);
     REQUIRE(handle != nullptr);
     REQUIRE(sqlite3_exec(handle,
                          "CREATE TRIGGER deny_track_update BEFORE UPDATE ON tracks "
@@ -301,7 +301,7 @@ TEST_CASE("importJson surfaces update failures", "[db_json]") {
     CHECK(result.error().message.find("import row 0") != std::string::npos);
     CHECK(result.error().message.find("denied") != std::string::npos);
 
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     CHECK((*tracks)[0].title == "Upsert");

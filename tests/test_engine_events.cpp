@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
@@ -19,7 +19,7 @@
 
 using namespace kanariv::utils;
 using namespace kanariv::engine;
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::test_helpers;
 
 TEST_CASE("MpscQueue push drop when full 64", "[engine_events]") {
@@ -43,7 +43,7 @@ TEST_CASE("MpscQueue push drop when full 64", "[engine_events]") {
 TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_ev").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -51,9 +51,9 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x70 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
@@ -61,7 +61,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     auto ev = eng->pollEvent();
@@ -92,7 +92,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
 TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_drain").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
@@ -101,9 +101,9 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x80 + i * 10 + b);
-        auto ins = db->insertTrack(t);
+        auto ins = db->tracks().insertTrack(t);
         REQUIRE(ins.has_value());
-        REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -112,7 +112,7 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->next().has_value());
@@ -139,7 +139,7 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
 TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_cb").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -147,9 +147,9 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x90 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     std::atomic<int> startedCount{0};
     kanariv::engine::EngineCallbacks cbs;
     cbs.on_track_started = [&](int64_t tid) {
@@ -164,7 +164,7 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     // need to set callbacks via engine (attach copied empty, need setCallbacks)
     REQUIRE(eng->setCallbacks(cbs).has_value());
@@ -185,7 +185,7 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
 TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_ev_full").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -193,9 +193,9 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xa0 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
@@ -203,7 +203,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     // Saturate the 64-slot diagnostic queue the way the daemon does: nothing

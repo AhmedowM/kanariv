@@ -17,7 +17,7 @@ export import kanariv.utils;
 export import kanariv.dsp;
 export import kanariv.media;
 export import kanariv.player;
-export import kanariv.db;
+export import kanariv.storage;
 export import kanariv.library;
 export import kanariv.engine;
 export import kanariv.config;

@@ -6,7 +6,7 @@
  */
 
 #include <algorithm>
-#include <app/paths_internal.hpp>
+#include <app/paths.hpp>
 #include <app/paths.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/utils/parse.hpp>

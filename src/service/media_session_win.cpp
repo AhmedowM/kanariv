@@ -306,7 +306,8 @@ class WinImpl final : public Impl {
             std::error_code error;
             std::filesystem::remove(artworkFile_, error);
             artworkFile_.clear();
-            artworkKey_.clear();
+            artworkHash_ = 0;
+            artworkLen_ = 0;
         }
     }
 
@@ -316,14 +317,14 @@ class WinImpl final : public Impl {
             return false;
         }
 
-        if (*metadata.artworkBase64 == artworkKey_ && !artworkFile_.empty())
+        const auto key = std::hash<std::string>{}(*metadata.artworkBase64);
+        const auto len = metadata.artworkBase64->size();
+        if (key == artworkHash_ && len == artworkLen_ && !artworkFile_.empty())
             return true;
 
         auto decoded = kanariv::utils::Base64::decode(*metadata.artworkBase64);
         if (!decoded || decoded->empty())
             return false;
-
-        const auto key = std::hash<std::string>{}(*metadata.artworkBase64);
         std::string extension = ".img";
         if (metadata.artworkMime == "image/jpeg")
             extension = ".jpg";
@@ -344,7 +345,8 @@ class WinImpl final : public Impl {
 
         removeArtworkFile();
         artworkFile_ = std::move(path);
-        artworkKey_ = *metadata.artworkBase64;
+        artworkHash_ = key;
+        artworkLen_ = len;
         return true;
     }
 
@@ -667,7 +669,8 @@ class WinImpl final : public Impl {
     kanariv::types::RepeatMode repeat_{kanariv::types::RepeatMode::Off};
     kanariv::utils::Logger* logger_{nullptr};
     std::filesystem::path artworkFile_;
-    std::string artworkKey_;
+    std::size_t artworkHash_{0};
+    std::size_t artworkLen_{0};
     bool publishing_{false};
     bool publishPending_{false};
 };

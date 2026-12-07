@@ -1,11 +1,11 @@
 #include <cstddef>
 #include <cstdint>
-#include <db/database_access.hpp>
-#include <db/transaction.hpp>
+#include <storage/storage_access.hpp>
+#include <storage/transaction.hpp>
 #include <expected>
 #include <filesystem>
 #include <functional>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/library/scan.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -35,7 +35,7 @@ kanariv::media::ScanMode toMediaMode(kanariv::contracts::ScanMode mode) {
 
 } // namespace
 
-Scanner::Scanner(std::shared_ptr<kanariv::db::Database> db) : db_(std::move(db)) {}
+Scanner::Scanner(std::shared_ptr<kanariv::storage::Storage> db) : db_(std::move(db)) {}
 
 kanariv::utils::Expected<void>
 Scanner::scanLibrary(int64_t libraryId,
@@ -45,7 +45,7 @@ Scanner::scanLibrary(int64_t libraryId,
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     auto& db = *db_;
     const auto mediaMode = toMediaMode(mode);
-    auto libs = db.listLibraries();
+    auto libs = db.library().listLibraries();
     if (!libs)
         return std::unexpected{libs.error()};
     std::string libPath;
@@ -75,23 +75,23 @@ Scanner::scanLibrary(int64_t libraryId,
     auto flushBatch = [&]() -> kanariv::utils::Expected<void> {
         if (batch.empty())
             return {};
-        std::unique_lock<std::mutex> batchLock(kanariv::db::DatabaseAccess::mutex(db));
-        sqlite3* h = kanariv::db::DatabaseAccess::handleLocked(db);
+        std::unique_lock<std::mutex> batchLock(kanariv::storage::StorageAccess::mutex(db));
+        sqlite3* h = kanariv::storage::StorageAccess::handleLocked(db);
         if (!h) {
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
         }
-        auto tx = kanariv::db::DbTransaction::begin(h);
+        auto tx = kanariv::storage::DbTransaction::begin(h);
         if (!tx) {
             return std::unexpected{tx.error()};
         }
         for (auto& trk : batch) {
-            auto existingPath = kanariv::db::DatabaseAccess::findByPathLocked(db, trk.path);
+            auto existingPath = kanariv::storage::StorageAccess::findByPathLocked(db, trk.path);
             if (existingPath && existingPath->size == trk.size &&
                 existingPath->mtime == trk.mtime) {
                 continue;
             }
-            auto byFp = kanariv::db::DatabaseAccess::findByFingerprintLocked(db, trk.fingerprint);
+            auto byFp = kanariv::storage::StorageAccess::findByFingerprintLocked(db, trk.fingerprint);
             if (byFp) {
                 kanariv::types::TrackRow upd = *byFp;
                 upd.path = trk.path;
@@ -114,12 +114,12 @@ Scanner::scanLibrary(int64_t libraryId,
                 upd.sample_rate = trk.sample_rate;
                 upd.channels = trk.channels;
                 upd.bitrate = trk.bitrate;
-                if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
+                if (kanariv::storage::StorageAccess::updateTrackLocked(db, upd))
                     updated++;
                 else
                     failed++;
                 if (existingPath && existingPath->id != byFp->id) {
-                    (void)kanariv::db::DatabaseAccess::deleteTrackLocked(db, existingPath->id);
+                    (void)kanariv::storage::StorageAccess::deleteTrackLocked(db, existingPath->id);
                 }
             } else if (existingPath) {
                 kanariv::types::TrackRow upd = *existingPath;
@@ -146,7 +146,7 @@ Scanner::scanLibrary(int64_t libraryId,
                 upd.play_count = keepPlay;
                 upd.rating = keepRating;
                 upd.date_added = keepAdded;
-                if (kanariv::db::DatabaseAccess::updateTrackLocked(db, upd))
+                if (kanariv::storage::StorageAccess::updateTrackLocked(db, upd))
                     updated++;
                 else {
                     failed++;
@@ -156,7 +156,7 @@ Scanner::scanLibrary(int64_t libraryId,
             } else {
                 trk.library_id = libraryId;
                 trk.date_added = kanariv::utils::unixMillis();
-                if (kanariv::db::DatabaseAccess::insertTrackLocked(db, trk))
+                if (kanariv::storage::StorageAccess::insertTrackLocked(db, trk))
                     added++;
                 else {
                     failed++;
@@ -219,16 +219,16 @@ Scanner::scanLibrary(int64_t libraryId,
     // pass (library::analyzeLibrary), which measures whole album groups. A scan
     // only discovers and upserts rows.
 
-    auto libs2 = db.listLibraries();
+    auto libs2 = db.library().listLibraries();
     if (libs2) {
         for (auto& l : *libs2)
             if (l.id == libraryId) {
                 l.last_scanned = kanariv::utils::unixMillis();
                 {
-                    std::unique_lock<std::mutex> lk(kanariv::db::DatabaseAccess::mutex(db));
+                    std::unique_lock<std::mutex> lk(kanariv::storage::StorageAccess::mutex(db));
                     // Single UPDATE, no explicit transaction: a failed write is
                     // reported without re-entering the (non-recursive) mutex.
-                    if (auto stored = kanariv::db::DatabaseAccess::libraryUpdateLocked(db, l);
+                    if (auto stored = kanariv::storage::StorageAccess::libraryUpdateLocked(db, l);
                         !stored) {
                         if (auto* lg = db.logger())
                             lg->warn("scan: recording last_scanned failed: {}",

@@ -161,8 +161,8 @@ std::vector<std::string> withCfg(const std::string& tag, std::initializer_list<s
  * @brief Stops a CLI-spawned daemon, then removes its temp directory.
  * @details Ordering is load-bearing. `shutdown` resolves the daemon socket
  * from the config's `dbPath`, so the config must still name this test's
- * database when the guard runs. Deleting the directory/config first makes the
- * CLI synthesize a default config (real user database + default socket); the
+ * Storage when the guard runs. Deleting the directory/config first makes the
+ * CLI synthesize a default config (real user Storage + default socket); the
  * test's daemon is then never stopped and its pid/lock/socket leak, while a
  * developer's own daemon may be stopped by mistake. The config is therefore
  * rewritten defensively before shutdown, and the directory is only removed
@@ -845,7 +845,7 @@ TEST_CASE("cli tag edit writes file", "[cli]") {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     REQUIRE(up);
-    // Single-file ensure (no scan needed); fresh database, so id 1.
+    // Single-file ensure (no scan needed); fresh Storage, so id 1.
     auto add = run({"library", "add", (music / "song.mp3").generic_string()});
     REQUIRE(add.exitCode == 0);
     auto edit = run({"tag", "edit", "1", "title", "Golden Title"});

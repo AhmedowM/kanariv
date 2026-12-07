@@ -17,7 +17,7 @@
 #include <expected>
 #include <functional>
 #include <kanariv/contracts/library_scan.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -42,7 +42,7 @@ class KANARIV_API Scanner final : public contracts::ILibraryScanner {
      * @brief Creates a scanner over an open database.
      * @param db Database to scan into; must not be null.
      */
-    explicit Scanner(std::shared_ptr<kanariv::db::Database> db);
+    explicit Scanner(std::shared_ptr<kanariv::storage::Storage> storage);
 
     /**
      * @brief Scans a library root and upserts the discovered tracks.
@@ -63,7 +63,7 @@ class KANARIV_API Scanner final : public contracts::ILibraryScanner {
                 contracts::ScanMode mode = contracts::ScanMode::Sampled) override;
 
   private:
-    std::shared_ptr<kanariv::db::Database> db_;
+    std::shared_ptr<kanariv::storage::Storage> db_;
 };
 
 } // namespace kanariv::library

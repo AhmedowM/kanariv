@@ -145,16 +145,6 @@ pub fn socket_path_for(db_path: &Path) -> String {
 /// `service::detail::socketScopedPath`: the daemon's pid/lock names are keyed by the
 /// resolved socket path, so a second daemon on the same database cannot fight the first
 /// over the names. Only the directory comes from the database-derived base dir.
-///
-/// The names are never the plain database digest, even when no socket was configured:
-/// `Config` fills `socket_path` from the database before a host is created, so the
-/// socket-scoped branch is the one every real daemon takes.
-#[must_use]
-#[allow(dead_code)]
-pub fn lock_path_for_socket(socket_path: &str) -> PathBuf {
-    socket_scoped_path(socket_path, ".lock")
-}
-
 #[must_use]
 pub fn pid_path_for_socket(socket_path: &str) -> PathBuf {
     socket_scoped_path(socket_path, ".pid")
@@ -466,10 +456,10 @@ mod tests {
             "00868e1413960bd2"
         );
         assert_eq!(
-            lock_path_for_socket(socket)
+            pid_path_for_socket(socket)
                 .file_name()
                 .and_then(std::ffi::OsStr::to_str),
-            Some("kanariv-00868e1413960bd2.lock")
+            Some("kanariv-00868e1413960bd2.pid")
         );
     }
 

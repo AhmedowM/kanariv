@@ -323,8 +323,8 @@ function(kanariv_check_src_boundaries)
     # supplies the Source and drives the graph; the header is exported for the
     # split-DLL build (KANARIV_API) but is not an installed contract.
     "engine:player/pipeline.hpp"
-    "library:db/database_access.hpp"
-    "library:db/transaction.hpp"
+    "library:storage/storage_access.hpp"
+    "library:storage/transaction.hpp"
     "service:config/raw.hpp"
     "service:config_detail.hpp"
     "service:engine/engine_access.hpp")
@@ -522,11 +522,7 @@ function(kanariv_add_header_self_containment)
   endforeach()
 endfunction()
 
-# Per-component *_shared DLLs were removed in favor of the single `combined`
-# (`kanariv.dll` / `libkanariv.so`) shared library. Keep a no-op stub only if
-# any caller still invokes it, or remove callers.
-function(kanariv_add_shared_variant NAME)
-endfunction()
+
 
 # Build an example executable with the standard boilerplate:
 #   add_executable + link libs + cxx_std_23 + extra flags + sanitizers (if

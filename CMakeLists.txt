@@ -551,7 +551,7 @@ else()
     dsp
     media
     player
-    db
+    storage
     library
     engine
     ipc
@@ -593,7 +593,7 @@ if(KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
   add_library(kanariv_umbrella STATIC)
   target_sources(kanariv_umbrella PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules FILES modules/kanariv.cppm)
   target_include_directories(kanariv_umbrella PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
-  target_link_libraries(kanariv_umbrella PUBLIC kanariv::types kanariv::utils kanariv::contracts kanariv::config kanariv::dsp kanariv::media kanariv::player kanariv::db kanariv::library kanariv::engine kanariv::ipc kanariv::service)
+  target_link_libraries(kanariv_umbrella PUBLIC kanariv::types kanariv::utils kanariv::contracts kanariv::config kanariv::dsp kanariv::media kanariv::player kanariv::storage kanariv::library kanariv::engine kanariv::ipc kanariv::service)
   ca_set_warnings(kanariv_umbrella)
   ca_set_module_warnings(kanariv_umbrella)
   kanariv_apply_extra_flags(kanariv_umbrella)
@@ -630,8 +630,8 @@ include(cmake/Install.cmake)
 # Examples (C parity: mini + player_db_demo + engine_demo)
 if(KANARIV_ENABLE_EXAMPLES AND NOT KANARIV_USE_RUST_BACKEND)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
-  kanariv_add_example(kanariv_player_db_demo examples/player_db_demo.cpp LIBS kanariv::player kanariv::db kanariv::utils)
-  kanariv_add_example(kanariv_engine_demo examples/engine_demo.cpp LIBS kanariv::engine kanariv::db kanariv::player kanariv::utils)
+  kanariv_add_example(kanariv_player_db_demo examples/player_db_demo.cpp LIBS kanariv::player kanariv::storage kanariv::utils)
+  kanariv_add_example(kanariv_engine_demo examples/engine_demo.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils)
 endif()
 
 # Modules-only consumer check: same program as mini_cpp, but importing

@@ -7,7 +7,7 @@
 #include <engine/queue_next.hpp>
 #include <engine/shuffle.hpp>
 #include <filesystem>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
@@ -21,14 +21,14 @@
 #include <support/engine_test_helpers.hpp>
 #include <utility>
 #include <vector>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::engine;
 using namespace kanariv::utils;
 using namespace kanariv::test_helpers;
 
 TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
     std::string dbPath = tempDbPath("eng_q_shuffle").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 4; ++i) {
@@ -37,9 +37,9 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(i * 10 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -48,7 +48,7 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->setShuffle(true).has_value());
     // after shuffle, the sidecar perm should be size 4 and a permutation of 0..3
@@ -66,7 +66,7 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
 
 TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle]") {
     std::string dbPath = tempDbPath("eng_q_toggle").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -75,9 +75,9 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(i + 1 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -86,7 +86,7 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     CHECK_FALSE(eng->shuffle());
     REQUIRE(eng->toggleShuffle().has_value());
@@ -105,7 +105,7 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
 TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_off").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -114,9 +114,9 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x10 + i * 32 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -125,7 +125,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::Off).has_value());
     REQUIRE(eng->play(1).has_value());
@@ -166,7 +166,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
 TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_queue").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -175,9 +175,9 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x20 + i * 32 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -186,7 +186,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::All).has_value());
     REQUIRE(eng->play(1).has_value());
@@ -224,7 +224,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
 TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_one").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -232,9 +232,9 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     t.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x30 + b);
-    auto r = db->insertTrack(t);
+    auto r = db->tracks().insertTrack(t);
     REQUIRE(r.has_value());
-    REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     // add second track to have queue non-empty for non-shuffle One path? But One with !shuffle uses
     // seek path, not queue
     kanariv::types::TrackRow t2;
@@ -242,9 +242,9 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     t2.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t2.fingerprint[b] = (uint8_t)(0x40 + b);
-    auto r2 = db->insertTrack(t2);
+    auto r2 = db->tracks().insertTrack(t2);
     REQUIRE(r2.has_value());
-    REQUIRE(db->queueEnqueue(1, *r2, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *r2, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
@@ -252,7 +252,7 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::One).has_value());
     REQUIRE(eng->play(1).has_value());
@@ -268,7 +268,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_persist").string();
     {
-        auto dbRes = Database::open(dbPath);
+        auto dbRes = Storage::open(dbPath);
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         for (int i = 0; i < 3; ++i) {
@@ -277,9 +277,9 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
             t.duration = 1.0;
             for (int b = 0; b < 32; ++b)
                 t.fingerprint[b] = (uint8_t)(0x50 + i * 32 + b);
-            auto r = db->insertTrack(t);
+            auto r = db->tracks().insertTrack(t);
             REQUIRE(r.has_value());
-            REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+            REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
         }
         kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
@@ -287,8 +287,8 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
-        REQUIRE(eng->attachStorage(kanariv::db::makeStorage(
-                                       std::shared_ptr<kanariv::db::Database>(std::move(db))))
+        REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                       std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
         REQUIRE(eng->setShuffle(true).has_value());
         REQUIRE(eng->play(1).has_value());
@@ -362,7 +362,7 @@ TEST_CASE("shufflePerm production overload non-deterministic but valid perm",
 TEST_CASE("engine play resumes when paused", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_play_pause").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -371,9 +371,9 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x60 + i * 32 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -382,7 +382,7 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     int64_t first = eng->currentTrackId();
@@ -402,7 +402,7 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
 TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_prev").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
@@ -411,9 +411,9 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x70 + i * 32 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -422,7 +422,7 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     int64_t first = eng->currentTrackId();
@@ -440,7 +440,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
     std::string dbPath = tempDbPath("eng_q_persist_cursor").string();
     int64_t id0 = 0;
     {
-        auto dbRes = Database::open(dbPath);
+        auto dbRes = Storage::open(dbPath);
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         for (int i = 0; i < 4; ++i) {
@@ -449,11 +449,11 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
             t.duration = 1.0;
             for (int b = 0; b < 32; ++b)
                 t.fingerprint[b] = (uint8_t)(0x80 + i * 32 + b);
-            auto r = db->insertTrack(t);
+            auto r = db->tracks().insertTrack(t);
             REQUIRE(r.has_value());
             if (i == 0)
                 id0 = *r;
-            REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+            REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
         }
         kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
@@ -461,8 +461,8 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
-        REQUIRE(eng->attachStorage(kanariv::db::makeStorage(
-                                       std::shared_ptr<kanariv::db::Database>(std::move(db))))
+        REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                       std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
         REQUIRE(eng->play(1).has_value());
         REQUIRE(eng->next().has_value());
@@ -507,7 +507,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
 TEST_CASE("engine play missing file fails without simulation", "[engine_queue]") {
     // No audio device needed: the error path must trigger before any output.
     std::string dbPath = tempDbPath("eng_q_nosim").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -515,16 +515,16 @@ TEST_CASE("engine play missing file fails without simulation", "[engine_queue]")
     t.duration = 1.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xC0 + b);
-    auto r = db->insertTrack(t);
+    auto r = db->tracks().insertTrack(t);
     REQUIRE(r.has_value());
-    REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     kanariv::engine::EngineConfig cfg; // allowSimulatedPlayback defaults to false
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     auto pr = eng->play(1);
     REQUIRE(!pr.has_value());
@@ -542,13 +542,13 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
     for (const auto mode : modes) {
         const std::string tag = std::to_string(static_cast<int>(mode));
         const std::string dbPath = tempDbPath("eng_q_switch_repeat_" + tag).string();
-        auto dbRes = Database::open(dbPath);
+        auto dbRes = Storage::open(dbPath);
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
 
-        auto qid = db->createQueue("target_" + tag);
+        auto qid = db->queues().createQueue("target_" + tag);
         REQUIRE(qid.has_value());
-        REQUIRE(db->setQueueRepeat(*qid, mode).has_value());
+        REQUIRE(db->queues().setQueueRepeat(*qid, mode).has_value());
 
         kanariv::engine::EngineConfig cfg;
         cfg.allowSimulatedPlayback = true;
@@ -556,8 +556,8 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
-        auto sharedDb = std::shared_ptr<kanariv::db::Database>(std::move(db));
-        REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+        auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(db));
+        REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
 
         // Start from a different mode so adoption is observable, including Off.
         const RepeatMode initial = mode == RepeatMode::One ? RepeatMode::Off : RepeatMode::One;
@@ -582,7 +582,7 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
 namespace {
 
 /// @brief Reads `cursor` from the JSON engine-state sidecar (-1 when absent).
-/// @details Engine state is a sidecar document, not a database row; the helper
+/// @details Engine state is a sidecar document, not a Storage row; the helper
 /// keeps the assertions identical to the other persisted-state checks.
 int64_t persistedCursorPos(const std::string& dbPath) {
     const auto doc = readStateSidecar(dbPath);
@@ -603,7 +603,7 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
     // Missing track paths + allowSimulatedPlayback keep this headless: no
     // decoder, no audio device, only the cursor state machine under test.
     std::string dbPath = tempDbPath("eng_stop_rewind").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
@@ -612,9 +612,9 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x90 + i * 32 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -623,7 +623,7 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     int64_t first = eng->currentTrackId();
@@ -647,9 +647,9 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
 TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation",
           "[engine_queue][stop][shuffle]") {
     const std::string dbPath = tempDbPath("eng_stop_rewind_shuffle").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto sharedDb = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
+    auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
     constexpr int tracks = 4;
     for (int i = 0; i < tracks; ++i) {
         kanariv::types::TrackRow t;
@@ -657,9 +657,9 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xE0 + i * 16 + b);
-        auto r = sharedDb->insertTrack(t);
+        auto r = sharedDb->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -667,7 +667,7 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->setShuffle(true).has_value());
     REQUIRE(eng->play(1).has_value());
     const int64_t first = eng->currentTrackId();
@@ -684,7 +684,7 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
 
     // The stopped track's position in the permutation is what stop() must
     // rewind to (not `cursor - 1`, which only coincides by accident).
-    const auto listing = sharedDb->queueIndexOf(1, second);
+    const auto listing = sharedDb->queues().queueIndexOf(1, second);
     REQUIRE(listing.has_value());
     REQUIRE(listing->has_value());
     size_t permIndex = permBefore.size();
@@ -863,9 +863,9 @@ TEST_CASE("planPrev walks back, replays the first entry and never mutates",
 
 TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][queue]") {
     const std::string dbPath = tempDbPath("eng_q_move_perm").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto sharedDb = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
+    auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
     constexpr std::size_t tracks = 5;
     for (std::size_t i = 0; i < tracks; ++i) {
         kanariv::types::TrackRow t;
@@ -873,9 +873,9 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x40 + i * 16 + b);
-        auto r = sharedDb->insertTrack(t);
+        auto r = sharedDb->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(sharedDb->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -883,7 +883,7 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(kanariv::db::makeStorage(sharedDb)).has_value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->setShuffle(true).has_value());
 
     const auto permBefore = kanariv::engine::detail::EngineAccess::shufflePermFor(*eng, 1);
@@ -901,7 +901,7 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
     REQUIRE(movedSlot < permBefore.size());
     REQUIRE(neighbourSlot < permBefore.size());
 
-    REQUIRE(sharedDb->queueMove(1, from, to).has_value());
+    REQUIRE(sharedDb->queues().queueMove(1, from, to).has_value());
     kanariv::engine::detail::EngineAccess::noteQueueMoved(*eng, 1, from, to);
 
     const auto permAfter = kanariv::engine::detail::EngineAccess::shufflePermFor(*eng, 1);

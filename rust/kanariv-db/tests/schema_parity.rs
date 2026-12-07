@@ -25,7 +25,7 @@ fn base_schema_statements_are_present() {
 }
 
 fn cpp_source() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/db/migration.cpp");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/storage/migration.cpp");
     fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 

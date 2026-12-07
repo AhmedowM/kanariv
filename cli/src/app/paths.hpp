@@ -2,12 +2,9 @@
 
 /**
  * @file paths.hpp
- * @brief File/glob/path utilities shared by all frontends.
+ * @brief File/glob/path utilities for the CLI app layer.
  * @ingroup kanariv_app
- * @details Moved out of the CLI shell: glob expansion for queue-add style
- * inputs. Frontends expand user tokens with these, then hand file lists to
- * App methods. The comparable path key and the numeric-token check are
- * app-internal (`src/app/paths_internal.hpp`).
+ * @details Glob expansion, comparable path keys, and numeric-token checks.
  */
 
 #include <kanariv/fwd.hpp>
@@ -16,6 +13,9 @@
 #include <vector>
 
 namespace kanariv::app {
+
+std::string pathKey(const std::string& p);
+bool isNumeric(const std::string& s);
 
 /**
  * @brief Checks for glob characters (`*` or `?`).

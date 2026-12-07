@@ -192,6 +192,7 @@ struct Service::Impl {
     std::intptr_t lockFd_{-1};
     std::unique_ptr<kanariv::media_session::MediaSession> mediaSession_;
     std::atomic<bool> running_{false};
+    std::stop_token runStop_;
     std::atomic<bool> shutdownRequested_{false};
     /** Set once shutdown() starts; late media-key intents are rejected. */
     std::atomic<bool> shuttingDown_{false};

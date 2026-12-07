@@ -503,7 +503,7 @@ TEST_CASE("probe returns false quickly when nothing listens", "[client][c3]") {
     REQUIRE(elapsed < std::chrono::milliseconds{1000});
 }
 
-TEST_CASE("relative database paths resolve like absolute ones", "[client][c6]") {
+TEST_CASE("relative Storage paths resolve like absolute ones", "[client][c6]") {
     auto dir = tempDirPath("client_relative_db");
     {
         std::ofstream f(dir / "library.db");

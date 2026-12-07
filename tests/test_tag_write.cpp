@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/utils/error.hpp>
 #include <common.hpp>
@@ -116,22 +116,22 @@ TEST_CASE("tag write rejects unsupported format", "[tag_write]") {
 
 TEST_CASE("reregister keeps id and refreshes row", "[tag_write]") {
     auto p = copyFixture("sample.mp3");
-    auto dbRes = kanariv::db::Database::open(":memory:");
+    auto dbRes = kanariv::storage::Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto& db = *dbRes.value();
     kanariv::types::TrackRow t = taggedRow(p);
-    auto ins = db.insertTrack(t);
+    auto ins = db.tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     t.id = *ins;
     auto fpBefore = t.fingerprint;
     REQUIRE(writeFileTags(p, t).has_value());
-    auto reg = reregisterTrackRow(db, t);
+    auto reg = reregisterTrackRow(db.tracks(), t);
     REQUIRE(reg.has_value());
     REQUIRE(reg->id == t.id);
     REQUIRE(reg->title == "TagTitle");
     REQUIRE(reg->album_artist == "TagAlbumArtist");
     REQUIRE(reg->fingerprint != fpBefore);
-    auto back = db.getTrack(t.id);
+    auto back = db.tracks().getTrack(t.id);
     REQUIRE(back.has_value());
     REQUIRE(back->title == "TagTitle");
 }

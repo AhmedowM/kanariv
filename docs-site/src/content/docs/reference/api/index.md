@@ -40,7 +40,7 @@ return documentation are rendered in the same shell as the rest of this site.
 find_package(kanariv CONFIG REQUIRED)
 
 add_executable(my_player main.cpp)
-target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
+target_link_libraries(my_player PRIVATE kanariv::engine kanariv::storage)
 ```
 
 ### C++ (headers)
@@ -51,7 +51,7 @@ target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
 #include <print>
 
 int main() {
-    auto database = kanariv::db::Database::open(":memory:");
+    auto database = kanariv::storage::Storage::open(":memory:");
     if (!database) {
         std::println(stderr, "database open failed: {}",
                      database.error().message);
@@ -66,7 +66,7 @@ int main() {
     }
 
     if (auto result = engine.value()->attachStorage(
-            kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(
+            kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(
                 std::move(database.value()))));
         !result) {
         std::println(stderr, "attach failed: {}", result.error().message);
@@ -115,6 +115,6 @@ Each component documents its own thread-safety guarantees. In general:
 
 ## Next steps
 
-- [CLI Reference](/reference/cli) — command-line reference
-- [Configuration Reference](/reference/config) — config file reference
-- [IPC Protocol](/concepts/ipc-protocol) — daemon protocol details
+- [CLI Reference](/reference/cli) â€” command-line reference
+- [Configuration Reference](/reference/config) â€” config file reference
+- [IPC Protocol](/concepts/ipc-protocol) â€” daemon protocol details

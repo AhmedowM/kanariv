@@ -1,0 +1,482 @@
+/**
+ * @file track_repo.cpp
+ * @brief Track CRUD, path/source/fingerprint lookup and library-item refresh.
+ * @ingroup kanariv_storage
+ */
+
+#include <sqlite3.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <storage/fts.hpp>
+#include <storage/statement.hpp>
+#include <storage/stmt_helpers.hpp>
+#include <expected>
+#include <filesystem>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/fwd.hpp>
+#include <kanariv/types/db.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/status_format.hpp>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "storage_impl.hpp"
+
+namespace kanariv::storage {
+
+TrackStore::TrackStore(std::shared_ptr<SqliteConnection> conn) : conn_(std::move(conn)) {}
+TrackStore::~TrackStore() = default;
+
+bool TrackStore::isOpen() const noexcept {
+    return conn_ && conn_->handle() != nullptr;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow>
+SqliteConnection::findByPathLocked(std::string_view path) {
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE path=?";
+    auto sRes = getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindText(1, path);
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow>
+SqliteConnection::findBySourceLocked(const kanariv::types::SourceRef& source) {
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (source.key.empty()) {
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "empty source key")};
+    }
+    std::string sql =
+        std::string(internal::selectTracksCols) + " WHERE source_kind=? AND source_key=?";
+    auto sRes = getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindInt(1, static_cast<int>(source.kind));
+    st.bindText(2, source.key);
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow>
+SqliteConnection::findByFingerprintLocked(const std::array<uint8_t, 32>& fp) {
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE fingerprint=?";
+    auto sRes = getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindBlob(
+        1, std::span<const std::byte>{reinterpret_cast<const std::byte*>(fp.data()), fp.size()});
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<int64_t>
+SqliteConnection::insertTrackLocked(const kanariv::types::TrackRow& t) {
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto sRes = getCachedForUse(insertTrackSql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    bindTrackColumns(st, t, 1);
+    int rc = st.stepDone();
+    st.reset();
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db_.get(), rc)};
+    return sqlite3_last_insert_rowid(db_.get());
+}
+
+kanariv::utils::Expected<void>
+SqliteConnection::updateTrackLocked(const kanariv::types::TrackRow& t) {
+    if (t.id == 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "id 0")};
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto sRes = getCachedForUse(updateTrackSql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    bindTrackColumns(st, t, 1);
+    st.bindInt(29, t.id);
+    int rc = st.stepDone();
+    st.reset();
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(db_.get()))};
+    if (sqlite3_changes(db_.get()) == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return {};
+}
+
+kanariv::utils::Expected<void> SqliteConnection::setReplayGainLocked(int64_t id, double trackGainDb,
+                                                                   double albumGainDb) {
+    if (id == 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "id 0")};
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    auto sRes = getCachedForUse(updateReplayGainSql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindDouble(1, trackGainDb);
+    st.bindDouble(2, albumGainDb);
+    st.bindInt(3, id);
+    int rc = st.stepDone();
+    st.reset();
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(db_.get()))};
+    if (sqlite3_changes(db_.get()) == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return {};
+}
+
+kanariv::utils::Expected<void> SqliteConnection::deleteTrackLocked(int64_t id) {
+    if (id == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string_view sql = "DELETE FROM tracks WHERE id=?";
+    auto sRes = getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindInt(1, id);
+    int rc = st.stepDone();
+    st.reset();
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(db_.get()))};
+    if (sqlite3_changes(db_.get()) == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return {};
+}
+
+void bindTrackColumns(SqliteStatement& st, const kanariv::types::TrackRow& t, int firstIndex) {
+    const int i = firstIndex;
+    st.bindBlob(i + 0,
+                std::span<const std::byte>{reinterpret_cast<const std::byte*>(t.fingerprint.data()),
+                                           t.fingerprint.size()});
+    st.bindText(i + 1, t.path);
+    st.bindInt(i + 2, t.size);
+    st.bindInt(i + 3, t.mtime);
+    st.bindDouble(i + 4, t.duration);
+    st.bindInt(i + 5, t.sample_rate);
+    st.bindInt(i + 6, t.channels);
+    st.bindInt(i + 7, t.bitrate);
+    st.bindText(i + 8, t.title);
+    st.bindText(i + 9, t.artist);
+    st.bindText(i + 10, t.album);
+    st.bindText(i + 11, t.album_artist);
+    st.bindText(i + 12, t.genre);
+    st.bindInt(i + 13, t.year);
+    st.bindInt(i + 14, t.track_num);
+    st.bindInt(i + 15, t.disc_num);
+    st.bindText(i + 16, t.cover_art_path);
+    st.bindInt(i + 17, t.rating);
+    st.bindInt(i + 18, t.play_count);
+    st.bindInt(i + 19, t.last_played);
+    if (t.date_added)
+        st.bindInt(i + 20, t.date_added);
+    else
+        st.bindNull(i + 20);
+    st.bindInt(i + 21, t.last_scanned);
+    st.bindInt(i + 22, t.dirty ? 1 : 0);
+    st.bindInt(i + 23, t.library_id ? t.library_id : 1);
+    const auto source = kanariv::types::normalizedSource(t);
+    st.bindInt(i + 24, static_cast<int>(source.kind));
+    st.bindText(i + 25, source.key);
+    st.bindInt(i + 26, source.available ? 1 : 0);
+    st.bindText(i + 27, source.display_name);
+}
+
+kanariv::utils::Expected<int64_t> TrackStore::insertTrack(const kanariv::types::TrackRow& t) {
+    std::unique_lock lk{conn_->dbMutex_};
+    return conn_->insertTrackLocked(t);
+}
+
+kanariv::utils::Expected<void> TrackStore::updateTrack(const kanariv::types::TrackRow& t) {
+    std::unique_lock lk{conn_->dbMutex_};
+    return conn_->updateTrackLocked(t);
+}
+
+kanariv::utils::Expected<void> TrackStore::deleteTrack(int64_t id) {
+    std::unique_lock lk{conn_->dbMutex_};
+    return conn_->deleteTrackLocked(id);
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow> TrackStore::getTrack(int64_t id) {
+    std::unique_lock lk{conn_->dbMutex_};
+    return conn_->getTrackLocked(id);
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow> SqliteConnection::getTrackLocked(int64_t id) {
+    if (id == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE id=?";
+    auto sRes = getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindInt(1, id);
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow>
+TrackStore::findByFingerprint(const std::array<uint8_t, 32>& fp) {
+    std::unique_lock lk{conn_->dbMutex_};
+    if (!conn_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE fingerprint=?";
+    auto sRes = conn_->getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindBlob(
+        1, std::span<const std::byte>{reinterpret_cast<const std::byte*>(fp.data()), fp.size()});
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow> TrackStore::findByPath(std::string_view path) {
+    std::unique_lock lk{conn_->dbMutex_};
+    if (!conn_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE path=?";
+    auto sRes = conn_->getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindText(1, path);
+    bool hasRow = st.step();
+    kanariv::types::TrackRow t;
+    if (hasRow)
+        internal::fillTrackFromStmt(st.get(), t);
+    st.reset();
+    if (!hasRow)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return t;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow>
+TrackStore::findBySource(const kanariv::types::SourceRef& source) {
+    std::unique_lock lk{conn_->dbMutex_};
+    return conn_->findBySourceLocked(source);
+}
+
+kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
+SqliteConnection::listTracksLocked(std::optional<kanariv::types::TrackQuery> q) {
+    if (!db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string sql = std::string(internal::selectTracksCols) + " WHERE 1=1";
+    if (q) {
+        if (q->library_id)
+            sql += " AND library_id=?";
+        if (!q->artist.empty())
+            sql += " AND artist=?";
+        if (!q->album.empty())
+            sql += " AND album=?";
+        if (!q->genre.empty())
+            sql += " AND genre=?";
+        if (q->year)
+            sql += " AND year=?";
+        if (q->year_min)
+            sql += " AND year>=?";
+        if (q->year_max)
+            sql += " AND year<=?";
+        if (q->dirty)
+            sql += " AND dirty=?";
+        if (q->rating)
+            sql += " AND rating=?";
+        if (q->play_count_min)
+            sql += " AND play_count>=?";
+        if (q->play_count_max)
+            sql += " AND play_count<=?";
+        if (q->duration_min)
+            sql += " AND duration>=?";
+        if (q->duration_max)
+            sql += " AND duration<=?";
+        if (!q->search.empty())
+            sql += " AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\' OR album LIKE "
+                   "? ESCAPE '\\' OR genre LIKE ? ESCAPE '\\')";
+    }
+    // Build ORDER BY clause. Default: ORDER BY id ASC.
+    std::string orderBy = " ORDER BY id";
+    if (q && !q->sort.empty()) {
+        // Whitelist of allowed sort columns to prevent SQL injection.
+        static const std::unordered_map<std::string, std::string> sortCols{
+            {"id", "id"},
+            {"title", "title COLLATE NOCASE"},
+            {"artist", "artist COLLATE NOCASE"},
+            {"album", "album COLLATE NOCASE"},
+            {"album_artist", "album_artist COLLATE NOCASE"},
+            {"genre", "genre COLLATE NOCASE"},
+            {"year", "year"},
+            {"track_num", "track_num"},
+            {"disc_num", "disc_num"},
+            {"duration", "duration"},
+            {"rating", "rating"},
+            {"play_count", "play_count"},
+            {"date_added", "date_added"},
+        };
+        auto it = sortCols.find(q->sort);
+        if (it != sortCols.end()) {
+            orderBy = " ORDER BY " + it->second;
+            std::string dir = (q->order == "desc") ? " DESC" : " ASC";
+            orderBy += dir;
+        }
+    }
+    sql += orderBy;
+    bool has_limit = q && q->limit.has_value();
+    bool has_offset = q && q->offset.value_or(0) > 0;
+    if (has_limit) {
+        sql += " LIMIT ?";
+        if (has_offset)
+            sql += " OFFSET ?";
+    } else if (has_offset)
+        sql += " LIMIT -1 OFFSET ?";
+    SqliteStatement st;
+    if (auto e = st.prepare(db_.get(), sql); !e)
+        return std::unexpected{e.error()};
+    int idx = 1;
+    std::string likePat;
+    if (q) {
+        if (q->library_id)
+            st.bindInt(idx++, *q->library_id);
+        if (!q->artist.empty())
+            st.bindText(idx++, q->artist);
+        if (!q->album.empty())
+            st.bindText(idx++, q->album);
+        if (!q->genre.empty())
+            st.bindText(idx++, q->genre);
+        if (q->year)
+            st.bindInt(idx++, *q->year);
+        if (q->year_min)
+            st.bindInt(idx++, *q->year_min);
+        if (q->year_max)
+            st.bindInt(idx++, *q->year_max);
+        if (q->dirty)
+            st.bindInt(idx++, *q->dirty ? 1 : 0);
+        if (q->rating)
+            st.bindInt(idx++, *q->rating);
+        if (q->play_count_min)
+            st.bindInt(idx++, *q->play_count_min);
+        if (q->play_count_max)
+            st.bindInt(idx++, *q->play_count_max);
+        if (q->duration_min)
+            st.bindDouble(idx++, *q->duration_min);
+        if (q->duration_max)
+            st.bindDouble(idx++, *q->duration_max);
+        if (!q->search.empty()) {
+            std::string esc = internal::escapeLike(q->search);
+            likePat = "%" + esc + "%";
+            st.bindText(idx++, likePat);
+            st.bindText(idx++, likePat);
+            st.bindText(idx++, likePat);
+            st.bindText(idx++, likePat);
+        }
+        if (has_limit) {
+            st.bindInt(idx++, static_cast<int64_t>(*q->limit));
+            if (has_offset)
+                st.bindInt(idx++, static_cast<int64_t>(*q->offset));
+        } else if (has_offset)
+            st.bindInt(idx++, static_cast<int64_t>(*q->offset));
+    }
+    std::vector<kanariv::types::TrackRow> out;
+    while (st.step()) {
+        kanariv::types::TrackRow t;
+        internal::fillTrackFromStmt(st.get(), t);
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+kanariv::utils::Expected<void> TrackStore::setRating(int64_t id, int32_t rating) {
+    if (id == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
+    if (rating < 0 || rating > 5)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "rating must be 0..5")};
+    std::unique_lock lk{conn_->dbMutex_};
+    if (!conn_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::string_view sql = "UPDATE tracks SET rating=? WHERE id=?";
+    auto sRes = conn_->getCachedForUse(sql);
+    if (!sRes)
+        return std::unexpected{sRes.error()};
+    SqliteStatement& st = *(*sRes);
+    st.bindInt(1, rating);
+    st.bindInt(2, id);
+    int rc = st.stepDone();
+    st.reset();
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(conn_->db_.get()))};
+    if (sqlite3_changes(conn_->db_.get()) == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return {};
+}
+} // namespace kanariv::storage

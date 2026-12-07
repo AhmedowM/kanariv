@@ -4,14 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <common.hpp>
 #include <cstdint>
-#include <db/database_access.hpp>
-#include <db/migration.hpp>
+#include <storage/storage_access.hpp>
+#include <storage/migration.hpp>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/db/database.hpp>
-#include <kanariv/db/json_state_store.hpp>
-#include <kanariv/db/smart.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/storage/json_state_store.hpp>
+#include <kanariv/storage/smart.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
@@ -24,7 +24,7 @@
 #include <support/null_history_store.hpp>
 #include <utility>
 #include <vector>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 using namespace kanariv::test_helpers;
 
@@ -92,116 +92,116 @@ struct SqliteHandleCloser {
 } // namespace
 
 TEST_CASE("insertTrack duplicate AlreadyExists", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(1);
-    auto r1 = db->insertTrack(t);
+    auto r1 = db->tracks().insertTrack(t);
     REQUIRE(r1.has_value());
     // fingerprint is UNIQUE per schema; duplicate fingerprint should be AlreadyExists
     kanariv::types::TrackRow t2 = makeTrack(1);
     // ensure same fingerprint but different path to prove fingerprint uniqueness
     t2.path = "/tmp/track_dup_path.mp3";
-    auto r2 = db->insertTrack(t2);
+    auto r2 = db->tracks().insertTrack(t2);
     REQUIRE(!r2.has_value());
     REQUIRE(r2.error().code == StatusCode::AlreadyExists);
     // same path with different fingerprint should succeed (path not unique)
     kanariv::types::TrackRow t3 = makeTrack(99, t.path);
     for (int b = 0; b < 32; ++b)
         t3.fingerprint[b] = (uint8_t)(0xFF - b);
-    auto r3 = db->insertTrack(t3);
+    auto r3 = db->tracks().insertTrack(t3);
     // this should succeed because fingerprint differs and path allows duplicates
     REQUIRE(r3.has_value());
 }
 
 TEST_CASE("updateTrack missing NotFound", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(2);
     t.id = 9999; // non-existent id
-    auto r = db->updateTrack(t);
+    auto r = db->tracks().updateTrack(t);
     REQUIRE(!r.has_value());
     REQUIRE(r.error().code == StatusCode::NotFound);
     // updating id 0 should be InvalidArg
     t.id = 0;
-    auto r2 = db->updateTrack(t);
+    auto r2 = db->tracks().updateTrack(t);
     REQUIRE(!r2.has_value());
     REQUIRE(r2.error().code == StatusCode::InvalidArg);
 }
 
 TEST_CASE("getTrack NotFound", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    auto r = db->getTrack(9999);
+    auto r = db->tracks().getTrack(9999);
     REQUIRE(!r.has_value());
     REQUIRE(r.error().code == StatusCode::NotFound);
-    auto r2 = db->getTrack(0);
+    auto r2 = db->tracks().getTrack(0);
     REQUIRE(!r2.has_value());
     REQUIRE(r2.error().code == StatusCode::InvalidArg);
 }
 
 TEST_CASE("deleteTrack and verify", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(3);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     int64_t id = *ins;
-    REQUIRE(db->deleteTrack(id).has_value());
-    auto g = db->getTrack(id);
+    REQUIRE(db->tracks().deleteTrack(id).has_value());
+    auto g = db->tracks().getTrack(id);
     REQUIRE(!g.has_value());
     REQUIRE(g.error().code == StatusCode::NotFound);
     // delete again -> NotFound
-    auto del2 = db->deleteTrack(id);
+    auto del2 = db->tracks().deleteTrack(id);
     REQUIRE(!del2.has_value());
     REQUIRE(del2.error().code == StatusCode::NotFound);
     // delete 0 -> InvalidArg
-    REQUIRE(!db->deleteTrack(0).has_value());
-    REQUIRE(db->deleteTrack(0).error().code == StatusCode::InvalidArg);
+    REQUIRE(!db->tracks().deleteTrack(0).has_value());
+    REQUIRE(db->tracks().deleteTrack(0).error().code == StatusCode::InvalidArg);
 }
 
 TEST_CASE("listTracks pagination limit/offset", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 5; ++i) {
         kanariv::types::TrackRow t = makeTrack(10 + i);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
     }
     kanariv::types::TrackQuery q;
     q.limit = 2;
     q.offset = 0;
-    auto l1 = db->listTracks(q);
+    auto l1 = db->library().listTracks(q);
     REQUIRE(l1.has_value());
     REQUIRE(l1->size() == 2);
     q.offset = 2;
-    auto l2 = db->listTracks(q);
+    auto l2 = db->library().listTracks(q);
     REQUIRE(l2.has_value());
     REQUIRE(l2->size() == 2);
     REQUIRE((*l2)[0].id != (*l1)[0].id);
     q.offset = 4;
     q.limit = 2;
-    auto l3 = db->listTracks(q);
+    auto l3 = db->library().listTracks(q);
     REQUIRE(l3.has_value());
     REQUIRE(l3->size() == 1);
     q.offset = 10;
-    auto l4 = db->listTracks(q);
+    auto l4 = db->library().listTracks(q);
     REQUIRE(l4.has_value());
     REQUIRE(l4->empty());
     // unset limit means no limit (all)
     q.limit.reset();
     q.offset.reset();
-    auto l5 = db->listTracks(q);
+    auto l5 = db->library().listTracks(q);
     REQUIRE(l5.has_value());
     REQUIRE(l5->size() == 5);
     // offset only (no limit)
     q.limit.reset();
     q.offset = 3;
-    auto l6 = db->listTracks(q);
+    auto l6 = db->library().listTracks(q);
     REQUIRE(l6.has_value());
     REQUIRE(l6->size() == 2);
 }
@@ -284,7 +284,7 @@ TEST_CASE("parseSmartQuery", "[db]") {
 }
 
 TEST_CASE("playlistGetTracks smart playlist evaluation", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -292,55 +292,55 @@ TEST_CASE("playlistGetTracks smart playlist evaluation", "[db]") {
     kanariv::types::TrackRow t1 = makeTrack(1);
     t1.rating = 5;
     t1.year = 1970;
-    REQUIRE(db->insertTrack(t1).has_value());
+    REQUIRE(db->tracks().insertTrack(t1).has_value());
 
     kanariv::types::TrackRow t2 = makeTrack(2);
     t2.rating = 4;
     t2.year = 2005;
-    REQUIRE(db->insertTrack(t2).has_value());
+    REQUIRE(db->tracks().insertTrack(t2).has_value());
 
     kanariv::types::TrackRow t3 = makeTrack(3);
     t3.rating = 5;
     t3.year = 2010;
-    REQUIRE(db->insertTrack(t3).has_value());
+    REQUIRE(db->tracks().insertTrack(t3).has_value());
 
     // Create a manual playlist (should return its items).
-    auto pid = db->createPlaylist("manual");
+    auto pid = db->playlists().createPlaylist("manual");
     REQUIRE(pid.has_value());
-    REQUIRE(db->playlistAddTrack(*pid, 1).has_value());
-    REQUIRE(db->playlistAddTrack(*pid, 2).has_value());
-    auto manual = db->playlistGetTracks(*pid);
+    REQUIRE(db->playlists().playlistAddTrack(*pid, 1).has_value());
+    REQUIRE(db->playlists().playlistAddTrack(*pid, 2).has_value());
+    auto manual = db->playlists().playlistGetTracks(*pid);
     REQUIRE(manual.has_value());
     REQUIRE(manual->size() == 2);
 
     // Create a smart playlist: rating=5.
-    auto spid = db->createPlaylist("top rated", 1, "rating=5");
+    auto spid = db->playlists().createPlaylist("top rated", 1, "rating=5");
     REQUIRE(spid.has_value());
-    auto top = db->playlistGetTracks(*spid);
+    auto top = db->playlists().playlistGetTracks(*spid);
     REQUIRE(top.has_value());
     REQUIRE(top->size() == 2);
     for (auto& t : *top)
         REQUIRE(t.rating == 5);
 
     // Create a smart playlist: year>=2000.
-    auto spid2 = db->createPlaylist("modern", 1, "year>=2000");
+    auto spid2 = db->playlists().createPlaylist("modern", 1, "year>=2000");
     REQUIRE(spid2.has_value());
-    auto modern = db->playlistGetTracks(*spid2);
+    auto modern = db->playlists().playlistGetTracks(*spid2);
     REQUIRE(modern.has_value());
     REQUIRE(modern->size() == 2);
     for (auto& t : *modern)
         REQUIRE(t.year >= 2000);
 
     // Invalid smart_query should propagate an error.
-    auto badpid = db->createPlaylist("bad", 1, "bogus=1");
+    auto badpid = db->playlists().createPlaylist("bad", 1, "bogus=1");
     REQUIRE(badpid.has_value());
-    auto bad = db->playlistGetTracks(*badpid);
+    auto bad = db->playlists().playlistGetTracks(*badpid);
     REQUIRE(!bad.has_value());
     REQUIRE(bad.error().code == kanariv::utils::StatusCode::InvalidArg);
 }
 
 TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -350,33 +350,33 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     t1.year = 1970;
     t1.play_count = 100;
     t1.duration = 420.0;
-    REQUIRE(db->insertTrack(t1).has_value());
+    REQUIRE(db->tracks().insertTrack(t1).has_value());
 
     kanariv::types::TrackRow t2 = makeTrack(2);
     t2.rating = 4;
     t2.year = 1985;
     t2.play_count = 42;
     t2.duration = 240.0;
-    REQUIRE(db->insertTrack(t2).has_value());
+    REQUIRE(db->tracks().insertTrack(t2).has_value());
 
     kanariv::types::TrackRow t3 = makeTrack(3);
     t3.rating = 3;
     t3.year = 2000;
     t3.play_count = 7;
     t3.duration = 180.0;
-    REQUIRE(db->insertTrack(t3).has_value());
+    REQUIRE(db->tracks().insertTrack(t3).has_value());
 
     kanariv::types::TrackRow t4 = makeTrack(4);
     t4.rating = 5;
     t4.year = 2010;
     t4.play_count = 0;
     t4.duration = 600.0;
-    REQUIRE(db->insertTrack(t4).has_value());
+    REQUIRE(db->tracks().insertTrack(t4).has_value());
 
     // Exact rating filter.
     kanariv::types::TrackQuery q;
     q.rating = 5;
-    auto r5 = db->listTracks(q);
+    auto r5 = db->library().listTracks(q);
     REQUIRE(r5.has_value());
     REQUIRE(r5->size() == 2);
     for (auto& t : *r5)
@@ -386,7 +386,7 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     q = kanariv::types::TrackQuery{};
     q.year_min = 1980;
     q.year_max = 2005;
-    auto ry = db->listTracks(q);
+    auto ry = db->library().listTracks(q);
     REQUIRE(ry.has_value());
     REQUIRE(ry->size() == 2);
     for (auto& t : *ry) {
@@ -397,7 +397,7 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     // One-sided year max only.
     q = kanariv::types::TrackQuery{};
     q.year_max = 1975;
-    auto ry2 = db->listTracks(q);
+    auto ry2 = db->library().listTracks(q);
     REQUIRE(ry2.has_value());
     REQUIRE(ry2->size() == 1);
     REQUIRE((*ry2)[0].year == 1970);
@@ -406,7 +406,7 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     q = kanariv::types::TrackQuery{};
     q.play_count_min = 10;
     q.play_count_max = 200;
-    auto rp = db->listTracks(q);
+    auto rp = db->library().listTracks(q);
     REQUIRE(rp.has_value());
     REQUIRE(rp->size() == 2);
     for (auto& t : *rp) {
@@ -418,7 +418,7 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     q = kanariv::types::TrackQuery{};
     q.duration_min = 200.0;
     q.duration_max = 500.0;
-    auto rd = db->listTracks(q);
+    auto rd = db->library().listTracks(q);
     REQUIRE(rd.has_value());
     REQUIRE(rd->size() == 2);
     for (auto& t : *rd) {
@@ -430,7 +430,7 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
     q = kanariv::types::TrackQuery{};
     q.rating = 5;
     q.year_min = 2000;
-    auto rc = db->listTracks(q);
+    auto rc = db->library().listTracks(q);
     REQUIRE(rc.has_value());
     REQUIRE(rc->size() == 1);
     REQUIRE((*rc)[0].rating == 5);
@@ -438,41 +438,41 @@ TEST_CASE("listTracks new filters rating/year/play_count/duration", "[db]") {
 }
 
 TEST_CASE("findByFingerprint and findByPath", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(42, "/tmp/find_test.mp3");
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     // findByPath success
-    auto byPath = db->findByPath(t.path);
+    auto byPath = db->tracks().findByPath(t.path);
     REQUIRE(byPath.has_value());
     REQUIRE(byPath->id == *ins);
     // findByPath missing
-    auto byPathMiss = db->findByPath("/nonexistent/path.mp3");
+    auto byPathMiss = db->tracks().findByPath("/nonexistent/path.mp3");
     REQUIRE(!byPathMiss.has_value());
     REQUIRE(byPathMiss.error().code == StatusCode::NotFound);
     // findByFingerprint success
-    auto byFp = db->findByFingerprint(t.fingerprint);
+    auto byFp = db->tracks().findByFingerprint(t.fingerprint);
     REQUIRE(byFp.has_value());
     REQUIRE(byFp->id == *ins);
     // findByFingerprint missing
     std::array<uint8_t, 32> wrong{};
     wrong.fill(0xFF);
-    auto byFpMiss = db->findByFingerprint(wrong);
+    auto byFpMiss = db->tracks().findByFingerprint(wrong);
     REQUIRE(!byFpMiss.has_value());
     REQUIRE(byFpMiss.error().code == StatusCode::NotFound);
 }
 
-// Keep original sqlite sanity tests but adapted to use Database::open path check
-TEST_CASE("SQLite open in-memory via Database", "[db_sqlite]") {
-    auto dbRes = Database::open(":memory:");
+// Keep original sqlite sanity tests but adapted to use Storage::open path check
+TEST_CASE("SQLite open in-memory via Storage", "[db_sqlite]") {
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    REQUIRE(DatabaseAccess::handle(*dbRes.value()) != nullptr);
+    REQUIRE(StorageAccess::handle(*dbRes.value()) != nullptr);
 }
 
 // From test_db_impl.cpp - SQLite direct tests
-TEST_CASE("Database open/create SQLite in-memory", "[db]") {
+TEST_CASE("Storage open/create SQLite in-memory", "[db]") {
     sqlite3* db{nullptr};
     int rc = sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
     REQUIRE(rc == SQLITE_OK);
@@ -480,7 +480,7 @@ TEST_CASE("Database open/create SQLite in-memory", "[db]") {
         sqlite3_close(db);
 }
 
-TEST_CASE("Database open file path", "[db]") {
+TEST_CASE("Storage open file path", "[db]") {
     sqlite3* db{nullptr};
     int rc = sqlite3_open_v2("test_db_temp.db", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
                              nullptr);
@@ -544,45 +544,45 @@ TEST_CASE("listTracks after schema init", "[db]") {
     sqlite3_close(db);
 }
 
-TEST_CASE("Database treats file: paths as URIs only when opted in", "[db]") {
+TEST_CASE("Storage treats file: paths as URIs only when opted in", "[db]") {
     const auto path = kanariv::test_helpers::tempDbPath("uri");
     {
-        auto created = Database::open(path.string());
+        auto created = Storage::open(path.string());
         REQUIRE(created.has_value());
-        REQUIRE((*created)->insertTrack(makeTrack(1)).has_value());
+        REQUIRE((*created)->tracks().insertTrack(makeTrack(1)).has_value());
     }
-    kanariv::db::DatabaseOptions opts;
+    kanariv::storage::StorageOptions opts;
     opts.allowUri = true;
-    auto ro = Database::open("file:" + path.string() + "?mode=ro", opts);
+    auto ro = Storage::open("file:" + path.string() + "?mode=ro", opts);
     REQUIRE(ro.has_value());
     // The URI reached SQLite (not a literal filename): mode=ro is honoured and
     // a write is rejected.
-    REQUIRE_FALSE((*ro)->insertTrack(makeTrack(2)).has_value());
+    REQUIRE_FALSE((*ro)->tracks().insertTrack(makeTrack(2)).has_value());
 }
 
-TEST_CASE("Database open emits lifecycle log", "[db]") {
+TEST_CASE("Storage open emits lifecycle log", "[db]") {
     using namespace kanariv::utils;
     std::vector<std::string> out;
     Logger logger([&](LogLevel, std::string_view msg) { out.emplace_back(msg); }, LogLevel::Trace);
-    kanariv::db::DatabaseOptions opts;
+    kanariv::storage::StorageOptions opts;
     opts.logger = &logger;
-    auto dbRes = kanariv::db::Database::open(":memory:", opts);
+    auto dbRes = kanariv::storage::Storage::open(":memory:", opts);
     REQUIRE(dbRes.has_value());
     REQUIRE(out.size() == 1);
     REQUIRE(out[0].find("database opened path=") != std::string::npos);
 }
 
 TEST_CASE("bookmark add/list/remove", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(7);
-    auto tr = db->insertTrack(t);
+    auto tr = db->tracks().insertTrack(t);
     REQUIRE(tr.has_value());
 
-    REQUIRE(db->bookmarkAdd(*tr, 1234, "note one").has_value());
-    REQUIRE(db->bookmarkAdd(*tr, 5678, "").has_value());
-    auto list = db->listBookmarks(*tr);
+    REQUIRE(db->tracks().bookmarkAdd(*tr, 1234, "note one").has_value());
+    REQUIRE(db->tracks().bookmarkAdd(*tr, 5678, "").has_value());
+    auto list = db->tracks().listBookmarks(*tr);
     REQUIRE(list.has_value());
     REQUIRE(list->size() == 2);
     REQUIRE(list->at(0).track_id == *tr);
@@ -591,34 +591,34 @@ TEST_CASE("bookmark add/list/remove", "[db]") {
     REQUIRE(list->at(0).created > 0);
     REQUIRE(list->at(1).position_ms == 5678);
 
-    REQUIRE(db->bookmarkRemove(list->at(0).id).has_value());
-    auto after = db->listBookmarks(*tr);
+    REQUIRE(db->tracks().bookmarkRemove(list->at(0).id).has_value());
+    auto after = db->tracks().listBookmarks(*tr);
     REQUIRE(after.has_value());
     REQUIRE(after->size() == 1);
     REQUIRE(after->at(0).position_ms == 5678);
 
-    auto missing = db->bookmarkRemove(999999);
+    auto missing = db->tracks().bookmarkRemove(999999);
     REQUIRE(!missing.has_value());
     REQUIRE(missing.error().code == StatusCode::NotFound);
-    REQUIRE(!db->bookmarkAdd(0, 0).has_value());
-    REQUIRE(!db->bookmarkAdd(*tr, -1).has_value());
+    REQUIRE(!db->tracks().bookmarkAdd(0, 0).has_value());
+    REQUIRE(!db->tracks().bookmarkAdd(*tr, -1).has_value());
 }
 
 TEST_CASE("history completion_pct round-trip 0/50/100", "[db]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t = makeTrack(8);
-    auto tr = db->insertTrack(t);
+    auto tr = db->tracks().insertTrack(t);
     REQUIRE(tr.has_value());
 
     for (int i = 0; i < 3; ++i) {
-        REQUIRE(db->markPlayed(*tr, 100 + i, 200 + i, i * 1000, i * 50.0, 1).has_value());
+        REQUIRE(db->history().markPlayed(*tr, 100 + i, 200 + i, i * 1000, i * 50.0, 1).has_value());
     }
 
     kanariv::types::HistoryQuery q;
     q.track_id = *tr;
-    auto list = db->queryHistory(&q);
+    auto list = db->history().queryHistory(&q);
     REQUIRE(list.has_value());
     REQUIRE(list->size() == 3);
     REQUIRE((*list)[0].completion_pct == 100.0);
@@ -627,15 +627,15 @@ TEST_CASE("history completion_pct round-trip 0/50/100", "[db]") {
 }
 
 TEST_CASE("historyList joins track metadata and historyClear empties it", "[db][history]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    auto tr = db->insertTrack(makeTrack(9));
+    auto tr = db->tracks().insertTrack(makeTrack(9));
     REQUIRE(tr.has_value());
 
-    REQUIRE(db->markPlayed(*tr, 1000, 1100, 750, 75.0, 1).has_value());
+    REQUIRE(db->history().markPlayed(*tr, 1000, 1100, 750, 75.0, 1).has_value());
 
-    auto listed = db->listHistory(10);
+    auto listed = db->history().listHistory(10);
     REQUIRE(listed.has_value());
     REQUIRE(listed->size() == 1);
     CHECK((*listed)[0].track_id == *tr);
@@ -643,8 +643,8 @@ TEST_CASE("historyList joins track metadata and historyClear empties it", "[db][
     CHECK((*listed)[0].artist == "Artist9");
     CHECK((*listed)[0].duration == 10.0);
 
-    REQUIRE(db->clearHistory().has_value());
-    auto empty = db->listHistory(10);
+    REQUIRE(db->history().clearHistory().has_value());
+    auto empty = db->history().listHistory(10);
     REQUIRE(empty.has_value());
     CHECK(empty->empty());
 }
@@ -655,28 +655,28 @@ TEST_CASE("queue repeat mode round-trips through the DB", "[db][queue][repeat]")
     static_assert(static_cast<int>(kanariv::types::RepeatMode::All) == 1);
     static_assert(static_cast<int>(kanariv::types::RepeatMode::One) == 2);
 
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    auto id = db->createQueue("repeat");
+    auto id = db->queues().createQueue("repeat");
     REQUIRE(id.has_value());
 
     // A fresh queue defaults to Off (column default 0).
-    auto fresh = db->getQueue(*id);
+    auto fresh = db->queues().getQueue(*id);
     REQUIRE(fresh.has_value());
     REQUIRE(fresh->repeat_mode == kanariv::types::RepeatMode::Off);
 
     for (auto mode : {kanariv::types::RepeatMode::Off, kanariv::types::RepeatMode::All,
                       kanariv::types::RepeatMode::One}) {
-        REQUIRE(db->setQueueRepeat(*id, mode).has_value());
-        auto stored = db->getQueue(*id);
+        REQUIRE(db->queues().setQueueRepeat(*id, mode).has_value());
+        auto stored = db->queues().getQueue(*id);
         REQUIRE(stored.has_value());
         REQUIRE(stored->repeat_mode == mode);
     }
 
     // An out-of-range legacy value must read back as Off, never as a bogus mode.
-    REQUIRE(db->setQueueRepeat(*id, static_cast<kanariv::types::RepeatMode>(99)).has_value());
-    auto fallback = db->getQueue(*id);
+    REQUIRE(db->queues().setQueueRepeat(*id, static_cast<kanariv::types::RepeatMode>(99)).has_value());
+    auto fallback = db->queues().getQueue(*id);
     REQUIRE(fallback.has_value());
     REQUIRE(fallback->repeat_mode == kanariv::types::RepeatMode::Off);
 }
@@ -685,9 +685,9 @@ TEST_CASE("schema user_version reaches current after open and reopen is a no-op"
           "[db][migration]") {
     auto path = kanariv::test_helpers::tempDbPath("schema_version");
     {
-        auto db = Database::open(path.string());
+        auto db = Storage::open(path.string());
         REQUIRE(db.has_value());
-        auto version = internal::readUserVersion(DatabaseAccess::handle(**db));
+        auto version = internal::readUserVersion(StorageAccess::handle(**db));
         REQUIRE(version.has_value());
         CHECK(*version == internal::schemaVersion);
 
@@ -698,11 +698,11 @@ TEST_CASE("schema user_version reaches current after open and reopen is a no-op"
         for (std::size_t i = 1; i < steps.size(); ++i)
             CHECK(steps[i - 1].version < steps[i].version);
     }
-    // Reopening a current database skips every step and keeps the version.
+    // Reopening a current Storage skips every step and keeps the version.
     {
-        auto db = Database::open(path.string());
+        auto db = Storage::open(path.string());
         REQUIRE(db.has_value());
-        auto version = internal::readUserVersion(DatabaseAccess::handle(**db));
+        auto version = internal::readUserVersion(StorageAccess::handle(**db));
         REQUIRE(version.has_value());
         CHECK(*version == internal::schemaVersion);
     }
@@ -733,7 +733,7 @@ TEST_CASE("failing schema migration rolls back and reports the step", "[db][migr
     CHECK(!tableExists(handle, "probe_rolled_back"));
 }
 
-TEST_CASE("legacy user_version 0 database migrates without data loss", "[db][migration]") {
+TEST_CASE("legacy user_version 0 Storage migrates without data loss", "[db][migration]") {
     auto path = kanariv::test_helpers::tempDbPath("legacy_schema");
     sqlite3* handle = nullptr;
     REQUIRE(sqlite3_open(path.string().c_str(), &handle) == SQLITE_OK);
@@ -762,20 +762,20 @@ TEST_CASE("legacy user_version 0 database migrates without data loss", "[db][mig
         REQUIRE(*version == 0);
     }
 
-    auto opened = Database::open(path.string());
+    auto opened = Storage::open(path.string());
     REQUIRE(opened.has_value());
     auto db = std::move(*opened);
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     CHECK((*tracks)[0].path == "legacy/path.mp3");
     CHECK((*tracks)[0].title == "Legacy");
     CHECK((*tracks)[0].source.key == "legacy/path.mp3");
-    auto version = internal::readUserVersion(DatabaseAccess::handle(*db));
+    auto version = internal::readUserVersion(StorageAccess::handle(*db));
     REQUIRE(version.has_value());
     CHECK(*version == internal::schemaVersion);
     // Version 7 removes the soft-delete column the legacy table carried.
-    CHECK(!columnExists(DatabaseAccess::handle(*db), "tracks", "deleted_at"));
+    CHECK(!columnExists(StorageAccess::handle(*db), "tracks", "deleted_at"));
 }
 
 TEST_CASE("migration 7 drops the unused soft-delete column", "[db][migration]") {
@@ -802,12 +802,12 @@ TEST_CASE("migration 7 drops the unused soft-delete column", "[db][migration]") 
 
     // Opening applies step 7: the column is gone, the row and its other
     // columns survive the table rewrite.
-    auto opened = Database::open(path.string());
+    auto opened = Storage::open(path.string());
     REQUIRE(opened.has_value());
     auto db = std::move(*opened);
-    sqlite3* h = DatabaseAccess::handle(*db);
+    sqlite3* h = StorageAccess::handle(*db);
     CHECK(!columnExists(h, "tracks", "deleted_at"));
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     CHECK((*tracks)[0].path == "old/soft.mp3");
@@ -818,9 +818,9 @@ TEST_CASE("migration 7 drops the unused soft-delete column", "[db][migration]") 
 }
 
 TEST_CASE("migration 8 indexes the global history timeline", "[db][migration]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    CHECK(indexExists(DatabaseAccess::handle(*dbRes.value()), "idx_history_started"));
+    CHECK(indexExists(StorageAccess::handle(*dbRes.value()), "idx_history_started"));
 }
 
 TEST_CASE("migration 5 clears gains written by the old loudness heuristic", "[db][migration]") {
@@ -845,27 +845,27 @@ TEST_CASE("migration 5 clears gains written by the old loudness heuristic", "[db
         REQUIRE(*version == 4);
     }
 
-    // Opening the database applies step 5, which must clear both columns rather
+    // Opening the Storage applies step 5, which must clear both columns rather
     // than reinterpret them as ReplayGain (M10).
-    auto opened = Database::open(path.string());
+    auto opened = Storage::open(path.string());
     REQUIRE(opened.has_value());
     auto db = std::move(*opened);
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     CHECK((*tracks)[0].replayGainTrack == 0.0);
     CHECK((*tracks)[0].replayGainAlbum == 0.0);
-    auto version = internal::readUserVersion(DatabaseAccess::handle(*db));
+    auto version = internal::readUserVersion(StorageAccess::handle(*db));
     REQUIRE(version.has_value());
     CHECK(*version == internal::schemaVersion);
 }
 
 TEST_CASE("migration 6 drops indexes that duplicate table constraints", "[db][migration]") {
     auto path = kanariv::test_helpers::tempDbPath("redundant_indexes");
-    auto opened = Database::open(path.string());
+    auto opened = Storage::open(path.string());
     REQUIRE(opened.has_value());
     auto db = std::move(*opened);
-    sqlite3* handle = DatabaseAccess::handle(*db);
+    sqlite3* handle = StorageAccess::handle(*db);
     CHECK(!indexExists(handle, "idx_tracks_fingerprint"));
     CHECK(!indexExists(handle, "idx_queue_queue_pos"));
 
@@ -907,25 +907,25 @@ TEST_CASE("migration 10 converts every stored timestamp to epoch milliseconds", 
             sqlite3_free(err);
     }
 
-    // Opening the database applies step 10: TEXT and seconds become epoch
+    // Opening the Storage applies step 10: TEXT and seconds become epoch
     // milliseconds, an existing millisecond value stays as it was, and NULL
     // stays the 0/unknown sentinel.
-    auto opened = Database::open(path.string());
+    auto opened = Storage::open(path.string());
     REQUIRE(opened.has_value());
     auto db = std::move(*opened);
     constexpr int64_t millis = 1704164645000;
-    auto libs = db->listLibraries();
+    auto libs = db->library().listLibraries();
     REQUIRE(libs.has_value());
     REQUIRE(libs->size() == 1);
     CHECK((*libs)[0].date_added == millis);
     CHECK((*libs)[0].last_scanned == millis);
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     CHECK((*tracks)[0].last_played == 1704164645123);
     CHECK((*tracks)[0].date_added == millis);
     CHECK((*tracks)[0].last_scanned == millis);
-    auto marks = db->listBookmarks(1);
+    auto marks = db->tracks().listBookmarks(1);
     REQUIRE(marks.has_value());
     REQUIRE(marks->size() == 2);
     CHECK((*marks)[0].created == 0);
@@ -934,23 +934,23 @@ TEST_CASE("migration 10 converts every stored timestamp to epoch milliseconds", 
 
 TEST_CASE("queue positions are stored ordering values and APIs take indices",
           "[db][queue][position]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    const auto a = db->insertTrack(makeTrack(1));
-    const auto b = db->insertTrack(makeTrack(2));
-    const auto c = db->insertTrack(makeTrack(3));
+    const auto a = db->tracks().insertTrack(makeTrack(1));
+    const auto b = db->tracks().insertTrack(makeTrack(2));
+    const auto c = db->tracks().insertTrack(makeTrack(3));
     REQUIRE(a.has_value());
     REQUIRE(b.has_value());
     REQUIRE(c.has_value());
 
     // qid 0 selects the default queue; -1 appends.
-    REQUIRE(db->queueEnqueue(0, *a, -1).has_value());
-    REQUIRE(db->queueEnqueue(0, *b, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(0, *a, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(0, *b, -1).has_value());
     // Insert at index 0.
-    REQUIRE(db->queueEnqueue(0, *c, 0).has_value());
+    REQUIRE(db->queues().queueEnqueue(0, *c, 0).has_value());
 
-    auto items = db->listQueueItems(0);
+    auto items = db->queues().listQueueItems(0);
     REQUIRE(items.has_value());
     REQUIRE(items->size() == 3);
     CHECK((*items)[0].track_id == *c);
@@ -961,62 +961,62 @@ TEST_CASE("queue positions are stored ordering values and APIs take indices",
     CHECK((*items)[1].position < (*items)[2].position);
     CHECK((*items)[1].position - (*items)[0].position > 1);
 
-    auto atZero = db->queueTrackAt(0, 0);
+    auto atZero = db->queues().queueTrackAt(0, 0);
     REQUIRE(atZero.has_value());
     CHECK(atZero->id == *c);
-    auto pastEnd = db->queueTrackAt(0, 3);
+    auto pastEnd = db->queues().queueTrackAt(0, 3);
     REQUIRE(!pastEnd.has_value());
     CHECK(pastEnd.error().code == StatusCode::NotFound);
 
-    auto tooFar = db->queueEnqueue(0, *a, 4);
+    auto tooFar = db->queues().queueEnqueue(0, *a, 4);
     REQUIRE(!tooFar.has_value());
     CHECK(tooFar.error().code == StatusCode::InvalidArg);
-    auto belowAppend = db->queueEnqueue(0, *a, -2);
+    auto belowAppend = db->queues().queueEnqueue(0, *a, -2);
     REQUIRE(!belowAppend.has_value());
     CHECK(belowAppend.error().code == StatusCode::InvalidArg);
 }
 
 TEST_CASE("queue remove takes a zero-based index", "[db][queue][position]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    const auto a = db->insertTrack(makeTrack(1));
-    const auto b = db->insertTrack(makeTrack(2));
-    const auto c = db->insertTrack(makeTrack(3));
+    const auto a = db->tracks().insertTrack(makeTrack(1));
+    const auto b = db->tracks().insertTrack(makeTrack(2));
+    const auto c = db->tracks().insertTrack(makeTrack(3));
     REQUIRE(a.has_value());
     REQUIRE(b.has_value());
     REQUIRE(c.has_value());
-    REQUIRE(db->queueEnqueueBatch(0, std::vector<int64_t>{*a, *b, *c}).has_value());
+    REQUIRE(db->queues().queueEnqueueBatch(0, std::vector<int64_t>{*a, *b, *c}).has_value());
 
     // Removing stored positions directly would be wrong: index 1 is b.
-    REQUIRE(db->queueRemove(0, 1).has_value());
-    auto items = db->listQueueItems(0);
+    REQUIRE(db->queues().queueRemove(0, 1).has_value());
+    auto items = db->queues().listQueueItems(0);
     REQUIRE(items.has_value());
     REQUIRE(items->size() == 2);
     CHECK((*items)[0].track_id == *a);
     CHECK((*items)[1].track_id == *c);
 
-    auto negative = db->queueRemove(0, -1);
+    auto negative = db->queues().queueRemove(0, -1);
     REQUIRE(!negative.has_value());
     CHECK(negative.error().code == StatusCode::InvalidArg);
-    auto pastEnd = db->queueRemove(0, 2);
+    auto pastEnd = db->queues().queueRemove(0, 2);
     REQUIRE(!pastEnd.has_value());
     CHECK(pastEnd.error().code == StatusCode::NotFound);
 }
 
 TEST_CASE("queue tracks join lists tracks in queue order", "[db][queue][position]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    const auto a = db->insertTrack(makeTrack(1));
-    const auto b = db->insertTrack(makeTrack(2));
-    const auto c = db->insertTrack(makeTrack(3));
+    const auto a = db->tracks().insertTrack(makeTrack(1));
+    const auto b = db->tracks().insertTrack(makeTrack(2));
+    const auto c = db->tracks().insertTrack(makeTrack(3));
     REQUIRE(a.has_value());
     REQUIRE(b.has_value());
     REQUIRE(c.has_value());
-    REQUIRE(db->queueEnqueueBatch(0, std::vector<int64_t>{*c, *a, *b, *c}).has_value());
+    REQUIRE(db->queues().queueEnqueueBatch(0, std::vector<int64_t>{*c, *a, *b, *c}).has_value());
 
-    auto tracks = db->tracksForQueue(0);
+    auto tracks = db->queues().tracksForQueue(0);
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 4);
     CHECK((*tracks)[0].id == *c);
@@ -1026,24 +1026,24 @@ TEST_CASE("queue tracks join lists tracks in queue order", "[db][queue][position
 }
 
 TEST_CASE("queue move reorders without rewriting rows", "[db][queue][position]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    const auto a = db->insertTrack(makeTrack(1));
-    const auto b = db->insertTrack(makeTrack(2));
-    const auto c = db->insertTrack(makeTrack(3));
-    const auto d = db->insertTrack(makeTrack(4));
+    const auto a = db->tracks().insertTrack(makeTrack(1));
+    const auto b = db->tracks().insertTrack(makeTrack(2));
+    const auto c = db->tracks().insertTrack(makeTrack(3));
+    const auto d = db->tracks().insertTrack(makeTrack(4));
     REQUIRE(a.has_value());
     REQUIRE(b.has_value());
     REQUIRE(c.has_value());
     REQUIRE(d.has_value());
-    REQUIRE(db->queueEnqueueBatch(0, std::vector<int64_t>{*a, *b, *c, *d}).has_value());
-    auto before = db->listQueueItems(0);
+    REQUIRE(db->queues().queueEnqueueBatch(0, std::vector<int64_t>{*a, *b, *c, *d}).has_value());
+    auto before = db->queues().listQueueItems(0);
     REQUIRE(before.has_value());
 
     // Move to the front and to the back.
-    REQUIRE(db->queueMove(0, 2, 0).has_value());
-    auto items = db->listQueueItems(0);
+    REQUIRE(db->queues().queueMove(0, 2, 0).has_value());
+    auto items = db->queues().listQueueItems(0);
     REQUIRE(items.has_value());
     REQUIRE(items->size() == 4);
     CHECK((*items)[0].track_id == *c);
@@ -1051,8 +1051,8 @@ TEST_CASE("queue move reorders without rewriting rows", "[db][queue][position]")
     CHECK((*items)[2].track_id == *b);
     CHECK((*items)[3].track_id == *d);
 
-    REQUIRE(db->queueMove(0, 0, 3).has_value());
-    items = db->listQueueItems(0);
+    REQUIRE(db->queues().queueMove(0, 0, 3).has_value());
+    items = db->queues().listQueueItems(0);
     REQUIRE(items.has_value());
     CHECK((*items)[0].track_id == *a);
     CHECK((*items)[1].track_id == *b);
@@ -1071,17 +1071,17 @@ TEST_CASE("queue move reorders without rewriting rows", "[db][queue][position]")
         CHECK((*items)[i - 1].position < (*items)[i].position);
 
     // A move to the same index is a no-op, and out-of-range is rejected.
-    REQUIRE(db->queueMove(0, 2, 2).has_value());
-    auto same = db->listQueueItems(0);
+    REQUIRE(db->queues().queueMove(0, 2, 2).has_value());
+    auto same = db->queues().listQueueItems(0);
     REQUIRE(same.has_value());
     CHECK((*same)[2].track_id == *d);
-    auto tooFar = db->queueMove(0, 0, 4);
+    auto tooFar = db->queues().queueMove(0, 0, 4);
     REQUIRE(!tooFar.has_value());
     CHECK(tooFar.error().code == StatusCode::InvalidArg);
-    auto fromFar = db->queueMove(0, 4, 0);
+    auto fromFar = db->queues().queueMove(0, 4, 0);
     REQUIRE(!fromFar.has_value());
     CHECK(fromFar.error().code == StatusCode::InvalidArg);
-    auto tracks = db->tracksForQueue(0);
+    auto tracks = db->queues().tracksForQueue(0);
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 4);
     CHECK((*tracks)[0].id == *a);
@@ -1090,27 +1090,27 @@ TEST_CASE("queue move reorders without rewriting rows", "[db][queue][position]")
 
 TEST_CASE("queue insertion renormalizes exhausted gaps without changing order",
           "[db][queue][position]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    const auto first = db->insertTrack(makeTrack(1));
-    const auto last = db->insertTrack(makeTrack(2));
+    const auto first = db->tracks().insertTrack(makeTrack(1));
+    const auto last = db->tracks().insertTrack(makeTrack(2));
     REQUIRE(first.has_value());
     REQUIRE(last.has_value());
-    REQUIRE(db->queueEnqueue(0, *first).has_value());
-    REQUIRE(db->queueEnqueue(0, *last).has_value());
+    REQUIRE(db->queues().queueEnqueue(0, *first).has_value());
+    REQUIRE(db->queues().queueEnqueue(0, *last).has_value());
 
     // >30 midpoint insertions between the same pair exhausts the gap and
     // forces renormalization.
     std::vector<int64_t> inserted;
     for (int i = 0; i < 40; ++i) {
-        auto id = db->insertTrack(makeTrack(100 + i));
+        auto id = db->tracks().insertTrack(makeTrack(100 + i));
         REQUIRE(id.has_value());
-        REQUIRE(db->queueEnqueue(0, *id, 1).has_value());
+        REQUIRE(db->queues().queueEnqueue(0, *id, 1).has_value());
         inserted.push_back(*id);
     }
 
-    auto items = db->listQueueItems(0);
+    auto items = db->queues().listQueueItems(0);
     REQUIRE(items.has_value());
     REQUIRE(items->size() == 42);
     CHECK((*items)[0].track_id == *first);
@@ -1120,7 +1120,7 @@ TEST_CASE("queue insertion renormalizes exhausted gaps without changing order",
     for (std::size_t i = 1; i < items->size(); ++i)
         CHECK((*items)[i - 1].position < (*items)[i].position);
 
-    auto middle = db->queueTrackAt(0, 1);
+    auto middle = db->queues().queueTrackAt(0, 1);
     REQUIRE(middle.has_value());
     CHECK(middle->id == inserted.back());
 }
@@ -1263,10 +1263,10 @@ TEST_CASE("migration 9 drops the legacy engine_state table", "[db][state_store][
     }
 
     // Opening applies step 9: the table is gone and no reader imports its row.
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
-    auto db = std::shared_ptr<Database>(std::move(dbRes.value()));
-    sqlite3* h = DatabaseAccess::handle(*db);
+    auto db = std::shared_ptr<Storage>(std::move(dbRes.value()));
+    sqlite3* h = StorageAccess::handle(*db);
     CHECK(!tableExists(h, "engine_state"));
     auto version = internal::readUserVersion(h);
     REQUIRE(version.has_value());

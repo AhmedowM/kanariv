@@ -7,7 +7,7 @@ target_link_libraries(kanariv_wasm PRIVATE
   kanariv::service
   kanariv::ipc
   kanariv::engine
-  kanariv::db
+  kanariv::storage
   kanariv::player
   kanariv::media
   kanariv::dsp
