@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <common.hpp>
+#include <support/engine_test_helpers.hpp>
 #include <cstdint>
 #include <engine/fade.hpp>
 #include <filesystem>
@@ -46,8 +47,8 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "cas" + std::to_string(i) + ".wav";
-        t.duration = 0.8;
+        t.path = ensureSilentWav("cas" + std::to_string(i) + "_2s.wav", 2.0);
+        t.duration = 2.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xC8 + i * 16 + b);
         auto r = db->tracks().insertTrack(t);
@@ -55,7 +56,6 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -114,8 +114,8 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "gap" + std::to_string(i) + ".wav";
-        t.duration = 0.8;
+        t.path = ensureSilentWav("gap" + std::to_string(i) + "_2s.wav", 2.0);
+        t.duration = 2.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xC0 + i * 16 + b);
         auto r = db->tracks().insertTrack(t);
@@ -123,7 +123,6 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -175,7 +174,7 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "gap_n" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("gap_n" + std::to_string(i) + ".wav", 5.0);
         t.duration = 5.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xD0 + i * 16 + b);
@@ -184,7 +183,6 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -511,7 +509,6 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     };
 
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -543,10 +540,11 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     REQUIRE((*persisted)["cursor"].getOrThrow<int64_t>() == 1);
     REQUIRE((*persisted)["current_track_id"].getOrThrow<int64_t>() == ids[0]);
 
-    // The next explicit advance targets the unreadable entry (which the
-    // simulated backend can "play") instead of skipping to the third one.
-    REQUIRE(eng->next().has_value());
-    REQUIRE(eng->currentTrackId() == ids[1]);
+    // The next explicit advance targets the unreadable entry and fails with
+    // NotFound instead of skipping to the third one.
+    auto nextRes = eng->next();
+    REQUIRE(!nextRes.has_value());
+    REQUIRE(nextRes.error().code == StatusCode::NotFound);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -600,7 +598,6 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
     std::mutex startedMutex;
     std::vector<int64_t> started;
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -671,7 +668,6 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     const int64_t* ids = tracks.ids;
 
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -762,7 +758,6 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
     };
 
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -819,7 +814,6 @@ TEST_CASE("inter-track gap holds real silence before the next track", "[engine_g
     std::mutex startedMutex;
     std::vector<int64_t> started;
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
@@ -900,7 +894,6 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
     };
 
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;

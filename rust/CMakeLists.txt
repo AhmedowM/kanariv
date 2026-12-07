@@ -267,7 +267,7 @@ if(KANARIV_USE_RUST_BACKEND)
       add_custom_command(
         OUTPUT "${_kanariv_rust_stamp}"
         COMMAND ${_kanariv_rust_backend_env}
-                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-service --features core
+                "${CARGO_EXECUTABLE}" build ${_kanariv_cargo_profile_flags} ${_kanariv_cargo_target_flags} -p kanariv-service
         COMMAND ${CMAKE_COMMAND} -E touch "${_kanariv_rust_stamp}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         DEPENDS
@@ -290,7 +290,7 @@ if(KANARIV_USE_RUST_BACKEND)
     )
     add_test(
       NAME rust_core_tests
-      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test --features core -p kanariv-service --test core_bridge
+      COMMAND ${_kanariv_rust_backend_env} "${CARGO_EXECUTABLE}" test -p kanariv-service --test core_bridge
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
     set_tests_properties(rust_workspace_tests rust_core_tests PROPERTIES

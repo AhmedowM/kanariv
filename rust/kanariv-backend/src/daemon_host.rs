@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use kanariv_db::Store;
 use kanariv_ipc::model::RepeatMode;
-use kanariv_service::{CoreMode, Options};
+use kanariv_service::Options;
 use serde_json::Value;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -98,14 +98,6 @@ fn pid_path_for_socket(socket_path: &str) -> PathBuf {
 fn lock_path_for_socket(socket_path: &str) -> PathBuf {
     let id = format!("{:016x}", fnv1a64(socket_path.as_bytes()));
     state_dir().join(format!("kanariv-{id}.lock"))
-}
-
-fn core_mode() -> CoreMode {
-    match env::var("KANARIV_RUST_CORE").ok().as_deref() {
-        Some("simulated") => CoreMode::Simulated,
-        Some("off") => CoreMode::Off,
-        _ => CoreMode::Live,
-    }
 }
 
 pub fn run_daemon() -> i32 {
@@ -239,7 +231,6 @@ pub fn run_daemon() -> i32 {
         config_path,
         version: env!("CARGO_PKG_VERSION").to_string(),
         repeat_default,
-        core: core_mode(),
         log_level,
     };
 

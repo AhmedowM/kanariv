@@ -82,14 +82,6 @@ struct PlayerOptions {
      * is never called from the destructor.
      */
     kanariv::utils::Logger* logger{nullptr};
-    /**
-     * @brief Use miniaudio's silent null backend instead of a real device.
-     *
-     * The null backend runs the data callback at the configured rate without
-     * touching hardware, so playback can be exercised headless (tests, CI).
-     * Only float32 interleaved output is supported.
-     */
-    bool nullOutput{false};
 };
 
 /**

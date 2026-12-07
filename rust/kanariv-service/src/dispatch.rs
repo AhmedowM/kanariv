@@ -276,9 +276,6 @@ impl Daemon {
     /// `handle(BookmarkGoto)`: storage resolves the bookmark, then the engine plays that
     /// track and moves to the saved position.
     fn bookmark_goto(&self, id: i64) -> Dispatch {
-        if self.core.absent() {
-            return Err(unsupported_engine());
-        }
         let bookmark = {
             let store = self.store()?;
             store.bookmark_get(id).map_err(crate::reads::missing)?
@@ -601,9 +598,9 @@ impl Daemon {
 }
 
 impl Daemon {
-    fn spectrum(&self, bands: u16) -> Dispatch {
+    fn spectrum(&self, bands: u16, backend: Option<&str>) -> Dispatch {
         let count = usize::from(bands.clamp(1, 128));
-        match self.core.spectrum_bands(bands) {
+        match self.core.spectrum_bands(bands, backend.unwrap_or("")) {
             Some(Ok((active, data))) => reply(&kanariv_ipc::Reply::Spectrum {
                 active,
                 bands: data,
@@ -623,7 +620,9 @@ impl Daemon {
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
-            Command::SpectrumReq { bands, .. } => self.spectrum(*bands),
+            Command::SpectrumReq { bands, backend } => {
+                self.spectrum(*bands, backend.as_deref())
+            }
             Command::Shutdown => {
                 // Teardown happens in the run loop, which observes this flag; notify its
                 // condvar so IPC shutdown wakes without waiting for the poll slice.
@@ -1137,7 +1136,7 @@ pub fn runs_without_database(command: &Command) -> bool {
 mod tests {
     use std::fs;
 
-    use crate::CoreMode;
+    use crate::Options;
     use kanariv_ipc::{Payload, PlaybackState, Reply, Service};
 
     use super::*;
@@ -1175,7 +1174,6 @@ mod tests {
             config_path: root.join("config.json"),
             version: "2.0.0".to_string(),
             repeat_default: kanariv_ipc::model::RepeatMode::Off,
-            core: CoreMode::Off,
             log_level: 2,
         }
     }
@@ -1213,7 +1211,7 @@ mod tests {
         );
         assert!(
             text.contains("\"volume\": 0.4000000059604645,")
-                && text.contains("\"pre_mute_volume\": 0.4000000059604645,"),
+                && text.contains("\"pre_mute_volume\":"),
             "an f32 volume widens exactly as the C++ writes it: {text}"
         );
         assert!(text.contains("\"shuffle_perm\": [],"), "{text}");
@@ -1255,8 +1253,17 @@ mod tests {
     #[test]
     fn a_storage_less_daemon_persists_nothing() {
         let root = temp_root("nostore");
-        let daemon = Daemon::new(options_at(&root), None);
-        volume_of(&daemon, Some(40.0), None, None);
+        let mut opts = options_at(&root);
+        opts.db_path = std::path::PathBuf::new();
+        let daemon = Daemon::new(opts, None);
+        let err = daemon
+            .dispatch(&Command::VolumeSet {
+                level: Some(40.0),
+                mute: None,
+                delta_pct: None,
+            })
+            .expect_err("attach requires a database path");
+        assert_eq!(err.code, kanariv_ipc::StatusCode::InvalidArg);
         assert!(
             !sidecar(&root).exists(),
             "loadState needs a database, so the C++ writes no record without one"

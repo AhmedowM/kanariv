@@ -216,7 +216,6 @@ fn library_remove(daemon: &Daemon, query: &str) -> Dispatch {
 
 use crate::util::{parse_id, separators, trim_ascii};
 
-#[cfg(feature = "core")]
 fn preview_file(_daemon: &Daemon, file: &str) -> Dispatch {
     if file.is_empty() {
         return Err(WireError::new(
@@ -235,11 +234,6 @@ fn preview_file(_daemon: &Daemon, file: &str) -> Dispatch {
     while player.is_playing() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    reply(&kanariv_ipc::Reply::Empty)
-}
-
-#[cfg(not(feature = "core"))]
-fn preview_file(_daemon: &Daemon, _file: &str) -> Dispatch {
     reply(&kanariv_ipc::Reply::Empty)
 }
 

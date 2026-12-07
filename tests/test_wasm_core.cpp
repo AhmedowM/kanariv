@@ -83,7 +83,6 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
     cfg.enableProducerThread = false;
-    cfg.allowSimulatedPlayback = true;
     auto engRes = kanariv::engine::Engine::create(cfg);
     REQUIRE(engRes.has_value());
     auto& engine = *engRes.value();

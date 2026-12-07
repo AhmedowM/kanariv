@@ -108,17 +108,9 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         outCfg.volume = openVol;
         outCfg.gain = openGain;
         outCfg.logger = cfg_.logger;
-        outCfg.nullBackend = cfg_.nullBackend;
         outCfg.deviceId = cfg_.deviceId;
         outCfg.deviceName = cfg_.deviceName;
         auto outResult = AudioOutput::create(outCfg);
-        if (!outResult && cfg_.nullFallback) {
-            // The owner allows playback without a real device: retry once on
-            // the silent backend so the ring keeps a consumer and the decode
-            // path (gapless, crossfade) still progresses.
-            outCfg.nullBackend = true;
-            outResult = AudioOutput::create(outCfg);
-        }
         if (!outResult) {
             std::lock_guard<std::mutex> lk(mtx_);
             lastErr_ = outResult.error().message;

@@ -10,7 +10,7 @@ mod ffi {
     use kanariv_db::Store;
     use kanariv_ipc::model::RepeatMode;
     use kanariv_ipc::Service;
-    use kanariv_service::{CoreMode, Daemon, Options};
+    use kanariv_service::{Daemon, Options};
 
     static WASM_DAEMON: Mutex<Option<Daemon>> = Mutex::new(None);
     static WASM_LAST_JSON: Mutex<Option<CString>> = Mutex::new(None);
@@ -91,7 +91,6 @@ mod ffi {
                 config_path: PathBuf::new(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 repeat_default: RepeatMode::Off,
-                core: CoreMode::Live,
                 log_level: 2,
             };
             *guard = Some(Daemon::new(options, Some(store)));

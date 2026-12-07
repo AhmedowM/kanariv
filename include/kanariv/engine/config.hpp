@@ -76,13 +76,7 @@ struct EngineCallbacks {
  * `gaplessMs` is the preroll window for gapless transition (default 300 ms);
  * `historyThresholdPct`/`historyThresholdSecs` are thresholds for
  * shouldMarkPlayed (defaults 60 / 90). `enableMonitorThread` gates
- * monitorLoop creation. `allowSimulatedPlayback` (default off) gates the
- * timer-only fallback for tracks whose file/decoder/device cannot be
- * opened; with it off, play/next/prev return an error instead of
- * reporting Playing with no sound. When a device is unavailable but the
- * track decodes, the engine first retries the output on miniaudio's silent
- * null backend while this flag is set, so the real decode/ring path (and
- * therefore gapless/crossfade) still runs headlessly.
+ * monitorLoop creation.
  *
  * Playback polish (all configurable, default off = gapless/raw):
  * - `replayGain`: TrackRow/Album/Off normalization applied as a volume
@@ -108,11 +102,6 @@ struct EngineConfig {
     int gaplessMs{300}; ///< Gapless preroll window in ms (300 ms).
     int historyThresholdPct{60};        ///< History pct threshold (60%).
     int historyThresholdSecs{90};       ///< History absolute seconds threshold (90 s).
-    bool allowSimulatedPlayback{false}; ///< Timer-only fallback for unplayable tracks (no audio
-                                        ///< device; wall-clock position) and silent null-backend
-                                        ///< retry when the device is missing. Tests/headless only:
-                                        ///< with it off, play/next/prev fail instead of
-                                        ///< reporting Playing with zero sound.
     /// Engine-level override populated by the service from
     /// `config::Config::autoResumeOnPlay`; not a duplicate public type.
     /// If true, play() in Stopped state resumes the persisted track/position

@@ -13,7 +13,7 @@ mod ffi {
 
     use kanariv_db::Store;
     use kanariv_ipc::model::RepeatMode;
-    use kanariv_service::{CoreMode, Options};
+    use kanariv_service::Options;
 
     const _: () = assert!(std::mem::size_of::<AtomicBool>() == 1);
 
@@ -61,7 +61,6 @@ mod ffi {
         lock_path: *const c_char,
         config_path: *const c_char,
         version: *const c_char,
-        simulated: bool,
         stop_flag: *const AtomicBool,
     ) -> i32 {
         let res = catch_unwind(AssertUnwindSafe(|| {
@@ -95,11 +94,6 @@ mod ffi {
                 config_path: PathBuf::from(to_string(config_path)),
                 version: to_string(version),
                 repeat_default: RepeatMode::Off,
-                core: if simulated {
-                    CoreMode::Simulated
-                } else {
-                    CoreMode::Live
-                },
                 log_level: 2,
             };
             let local_stop = Arc::new(AtomicBool::new(false));

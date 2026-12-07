@@ -6,15 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 description = "Daemon-side service state and command dispatch, wire-compatible with the C++ service"
 
-[features]
-# Playback through `kanariv-core-bridge`. Off by default because the bridge links
-# C++ and needs a release-CRT build tree (see that crate's docs), which the crate's
-# own tests and the `kanariv_rs_check` gate do not have. With it off the daemon
-# keeps its state-only mirror and the transport commands answer `Unsupported`.
-core = ["dep:kanariv-core-bridge"]
-
 [dependencies]
-kanariv-core-bridge = { path = "../kanariv-core-bridge", optional = true }
+kanariv-core-bridge = { path = "../kanariv-core-bridge" }
 kanariv-db = { path = "../kanariv-db" }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-media = { path = "../kanariv-media" }
@@ -25,7 +18,6 @@ serde_json.workspace = true
 
 [[test]]
 name = "core_bridge"
-required-features = ["core"]
 
 [lints]
 workspace = true

@@ -217,9 +217,9 @@ fn a_suspended_track_reopens_where_it_stopped() {
     let track_id = seed_one_track(&db, &path);
 
     let mut host = CoreHost::create();
-    host.attach(&db.to_string_lossy().replace('\\', "/"), true)
+    host.attach(&db.to_string_lossy().replace('\\', "/"))
         .expect("attach the seeded database");
-    host.play(1).expect("the simulated core plays");
+    host.play(1).expect("the core plays");
     let status = host.status().expect("status");
     assert_eq!(status.track_id, track_id);
     assert_eq!(status.state, PlaybackState::Playing);
@@ -260,7 +260,7 @@ fn a_suspend_with_nothing_loaded_reports_the_engines_own_state_error() {
     let root = scratch("nosuspend");
     let db = root.join("library.sqlite");
     let mut host = CoreHost::create();
-    host.attach(&db.to_string_lossy().replace('\\', "/"), true)
+    host.attach(&db.to_string_lossy().replace('\\', "/"))
         .expect("attach");
     // With no track loaded the engine's own guard answers, and its text is the bridge's.
     let error = host

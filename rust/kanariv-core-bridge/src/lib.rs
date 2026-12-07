@@ -267,15 +267,11 @@ impl CoreHost {
     /// Opens `db_path` and attaches an engine that reads the same queue the
     /// daemon serves.
     ///
-    /// `simulated` selects the engine's timer-only playback, which is how a
-    /// host without an audio device — CI included — still exercises the whole
-    /// control path.
-    ///
     /// # Errors
     ///
     /// [`Code::InvalidArg`] for an empty path, [`Code::AlreadyExists`] when a
     /// core is already attached, and whatever the database or engine reports.
-    pub fn attach(&mut self, db_path: &str, simulated: bool) -> Verdict {
+    pub fn attach(&mut self, db_path: &str) -> Verdict {
         if db_path.is_empty() {
             return Err(BridgeError {
                 code: Code::InvalidArg,
@@ -286,7 +282,7 @@ impl CoreHost {
             code: Code::from_wire(code),
             message,
         })?;
-        let outcome = self.inner.pin_mut().attach(Box::new(storage), simulated);
+        let outcome = self.inner.pin_mut().attach(Box::new(storage));
         check(outcome.code, &outcome.message)
     }
 
@@ -333,12 +329,12 @@ impl CoreHost {
     ///
     /// # Panics
     /// Panics if the internal C++ host pointer is null.
-    pub fn spectrum_bands(&self, bands: u16) -> Result<(bool, Vec<u8>), BridgeError> {
+    pub fn spectrum_bands(&self, bands: u16, backend: &str) -> Result<(bool, Vec<u8>), BridgeError> {
         let host = self
             .inner
             .as_ref()
             .expect("create_host always returns a host");
-        let raw = host.spectrum_bands(bands);
+        let raw = host.spectrum_bands(bands, backend);
         check(raw.code, &raw.message)?;
         Ok((raw.active, raw.bands))
     }

@@ -86,7 +86,7 @@ option(KANARIV_USE_RUST_BACKEND "build kanariv executable and shared library wit
 # Interactive TUI (rust/kanariv-tui): embedded into the single `kanariv` binary
 # via `kanariv-tui-ffi` staticlib when using the C++ backend, or via Cargo when
 # KANARIV_USE_RUST_BACKEND=ON.
-option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" OFF)
+option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" ON)
 # Shared mode builds per-component DLLs/import libraries by default.
 # KANARIV_BUILD_STATIC can be enabled to build the static component libraries too.
 option(KANARIV_BUILD_SHARED "build per-component shared libraries" ON)

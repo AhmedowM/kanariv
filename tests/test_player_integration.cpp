@@ -110,10 +110,8 @@ class FailingReader final : public kanariv::media::Reader {
     kanariv::media::ReadStatus status_{kanariv::media::ReadStatus::Ok};
 };
 
-/// @brief Player whose audio output uses miniaudio's silent null backend, so
-/// playback runs (and must not be skipped) under KANARIV_TEST_NOAUDIO=1.
-std::unique_ptr<Player> makeSilentPlayer() {
-    auto res = Player::create(PlayerOptions{.logger = nullptr, .nullOutput = true});
+std::unique_ptr<Player> makePlayer() {
+    auto res = Player::create(PlayerOptions{.logger = nullptr});
     REQUIRE(res.has_value());
     return std::move(*res);
 }
@@ -431,7 +429,7 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
 }
 
 TEST_CASE("player stop then play restarts playback", "[player_integration][lifecycle]") {
-    auto player = makeSilentPlayer();
+    auto player = makePlayer();
     REQUIRE(player->open(fixturePath("sample.wav")).has_value());
     REQUIRE(player->play().has_value());
     REQUIRE(player->state() == State::Playing);
@@ -453,7 +451,7 @@ TEST_CASE("player stop then play restarts playback", "[player_integration][lifec
 }
 
 TEST_CASE("player end of stream stops cleanly and play rewinds", "[player_integration][eos]") {
-    auto player = makeSilentPlayer();
+    auto player = makePlayer();
     REQUIRE(player->open(fixturePath("sample.wav")).has_value());
     REQUIRE(player->seek(0.8).has_value());
     REQUIRE(player->play().has_value());
@@ -480,7 +478,7 @@ TEST_CASE("player decode error reports Error not Stopped", "[player_integration]
     auto inner = std::move(*fileRes);
     REQUIRE(inner->size() > 160000);
 
-    auto player = makeSilentPlayer();
+    auto player = makePlayer();
     // Fail roughly 0.85 s into a 1 s file: after probe + preroll, mid-playback.
     auto reader = std::make_unique<FailingReader>(std::move(inner), 150000);
     REQUIRE(player->openReader(std::move(reader)).has_value());
@@ -505,7 +503,7 @@ TEST_CASE("player start seek stop stress", "[player_integration][stress]") {
     // Exercises the control mutex / graph mutex protocol (P1) against the
     // decode thread and the miniaudio (null) callback. Runs headless: the
     // output uses the silent null backend, so no KANARIV_SKIP_IF_NOAUDIO.
-    auto player = makeSilentPlayer();
+    auto player = makePlayer();
     REQUIRE(player->open(fixturePath("sample.wav")).has_value());
     REQUIRE(player->play().has_value());
 

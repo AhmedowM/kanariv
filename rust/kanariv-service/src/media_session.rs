@@ -331,7 +331,7 @@ const fn map_repeat(mode: IpcRepeat) -> RepeatMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CoreMode, Options};
+    use crate::Options;
 
     #[test]
     fn dispatch_media_event_routes_commands_through_daemon() {
@@ -344,7 +344,6 @@ mod tests {
             config_path: dir.join("config.json"),
             version: "test".to_string(),
             repeat_default: IpcRepeat::Off,
-            core: CoreMode::Off,
             log_level: 0,
         };
         let daemon = Daemon::new(options, None);

@@ -186,15 +186,8 @@ class KANARIV_API Pipeline {
         float gain{1.0f};
         /// Non-owning logger; must outlive the pipeline.
         kanariv::utils::Logger* logger{nullptr};
-        /// Use miniaudio's silent null backend (headless tests, simulations).
-        bool nullBackend{false};
         /// Start the background decode producer thread (set false for pull-driven pump()).
         bool enableProducerThread{true};
-        /// Retry a failed device creation once on the silent null backend.
-        /// @details Owners whose configuration allows playback without a real
-        /// device (the engine's `allowSimulatedPlayback`) set this so the real
-        /// decode path keeps running instead of degrading to a bare clock.
-        bool nullFallback{false};
         /// Configured playback device (opaque id, name, or legacy index).
         std::string deviceId{};
         /// Display name paired with deviceId.

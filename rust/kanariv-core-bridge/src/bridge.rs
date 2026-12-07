@@ -296,7 +296,7 @@ pub(crate) mod ffi {
         fn create_host() -> UniquePtr<CoreHost>;
 
         /// Attaches an engine backed by Rust-owned persistence (`kanariv-db`).
-        fn attach(self: Pin<&mut CoreHost>, storage: Box<RustStorage>, simulated: bool) -> Outcome;
+        fn attach(self: Pin<&mut CoreHost>, storage: Box<RustStorage>) -> Outcome;
 
         /// Stops the engine's threads and persists its state.
         fn shutdown(self: Pin<&mut CoreHost>);
@@ -305,7 +305,7 @@ pub(crate) mod ffi {
         fn status(self: &CoreHost) -> HostStatus;
 
         /// Computes real-time spectrum bands from the active audio tap.
-        fn spectrum_bands(self: &CoreHost, bands: u16) -> SpectrumSnapshot;
+        fn spectrum_bands(self: &CoreHost, bands: u16, backend: &str) -> SpectrumSnapshot;
 
         /// Starts the active queue from its cursor.
         fn play(self: Pin<&mut CoreHost>, queue_id: i64) -> Outcome;

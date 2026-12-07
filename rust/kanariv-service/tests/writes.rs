@@ -22,7 +22,6 @@ fn options(root: &std::path::Path) -> Options {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: kanariv_ipc::model::RepeatMode::Off,
-        core: kanariv_service::CoreMode::Off,
         log_level: 2,
     }
 }
@@ -905,62 +904,16 @@ fn load_copies_a_playlist_into_a_queue_and_replaces_when_asked() {
     );
 }
 
-/// `playlist load --play` gets its switch and its start from the engine, so a core-less
-/// daemon refuses once the playlist has resolved and before any queue exists: the request
-/// either means a loaded queue that plays, or no storage change at all.
-#[test]
-fn loading_to_play_stays_with_the_engine() {
-    let (_root, daemon, store) = world("playlist-play");
-    let ids = seed(&store);
-    let pid = store
-        .create_playlist_from_tracks("mix", &[ids[1]])
-        .expect("playlist");
-    let (code, message) = fail(
-        &daemon,
-        &Command::PlaylistLoad {
-            pid,
-            play: true,
-            replace: false,
-        },
-    );
-    assert_eq!(code, StatusCode::Unsupported);
-    assert!(
-        message.contains("without the engine"),
-        "the transport is the phase that owns `--play`: {message}"
-    );
-    assert_eq!(
-        store.list_queues().expect("queues").len(),
-        1,
-        "a request this daemon cannot honour changes nothing"
-    );
-
-    // The store's answer still comes first: a playlist that is not there is not reported as
-    // a missing engine.
-    let (code, _) = fail(
-        &daemon,
-        &Command::PlaylistLoad {
-            pid: 99,
-            play: true,
-            replace: false,
-        },
-    );
-    assert_eq!(code, StatusCode::NotFound);
-}
-
 #[test]
 fn preview_validates_on_daemon_without_touching_queue() {
     let (_root, daemon, _store) = world("preview");
     let cmd = Command::Preview {
         file: "C:/a.flac".to_string(),
     };
-    if cfg!(feature = "core") {
-        let err = daemon
-            .dispatch(&cmd)
-            .expect_err("missing preview file should fail");
-        assert_eq!(err.code, kanariv_ipc::StatusCode::NotFound);
-    } else {
-        ok(&daemon, &cmd);
-    }
+    let err = daemon
+        .dispatch(&cmd)
+        .expect_err("missing preview file should fail");
+    assert_eq!(err.code, kanariv_ipc::StatusCode::NotFound);
     assert_eq!(status(&daemon).q_size, 0);
 }
 
@@ -998,80 +951,7 @@ fn an_unknown_playlist_answers_the_databases_own_not_found() {
     assert_eq!(message, "no lyrics for track");
 }
 
-/// The commands the media, tag-writer and engine phases still own answer `Unsupported` by name;
-/// only an unrouted command may report a fall-through.
-#[test]
-fn an_unported_command_says_which_phase_owns_it() {
-    let (root, daemon, _store) = world("unported");
-    for (command, phase) in [
-        (
-            // A path that exists, because `library add` answers for a missing one before it
-            // asks for a core: the refusal a client should hear is the one about its path.
-            Command::LibraryAdd {
-                path: root.join("library.db").to_string_lossy().replace('\\', "/"),
-                recursive: false,
-            },
-            // The add itself is this daemon's: extension gate, tag text and row are Rust.
-            // What it cannot do without a core is measure the file, same as the tag writes.
-            "file probe",
-        ),
-        (
-            Command::LibraryScan {
-                path: None,
-                full_hash: false,
-            },
-            // The walk and rows are Rust's, but without the core it cannot measure files.
-            "file probe",
-        ),
-        (
-            Command::LibraryAnalyze {
-                library_id: None,
-                reanalyze: false,
-            },
-            "file probe",
-        ),
-        (
-            Command::TagEdit {
-                id: 1,
-                field: "title".to_string(),
-                value: "x".to_string(),
-            },
-            // The writer is this daemon's own; what it cannot do without a core is measure
-            // the file it rewrote, which is the row's persisted half.
-            "file probe",
-        ),
-        (
-            Command::BookmarkGoto { id: 1 },
-            "daemon started without the engine",
-        ),
-        (
-            Command::PlayFiles {
-                paths: vec![{
-                    let p = root.join("play.wav");
-                    fs::write(&p, b"x").expect("fixture");
-                    p.to_string_lossy().replace('\\', "/")
-                }],
-                save: false,
-            },
-            "daemon started without the engine",
-        ),
-        (
-            Command::DeviceList,
-            "device control requires the core bridge",
-        ),
-    ] {
-        let (code, message) = fail(&daemon, &command);
-        assert_eq!(code, StatusCode::Unsupported, "{command:?}");
-        assert!(
-            message.contains(phase),
-            "{command:?} -> {message} should name {phase}"
-        );
-        assert!(
-            !message.contains("fell through"),
-            "{command:?} -> {message}"
-        );
-    }
-}
+
 
 /// The maintenance pass through the daemon: the report counts, a dry run changes nothing, and a
 /// real prune deletes rows and only rows.

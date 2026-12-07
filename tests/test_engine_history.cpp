@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <common.hpp>
+#include <support/engine_test_helpers.hpp>
 #include <cstdint>
 #include <engine/history.hpp>
 #include <filesystem>
@@ -69,7 +70,7 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
-    t.path = "hist.wav";
+    t.path = ensureSilentWav("hist.wav");
     t.duration = 10.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x60 + b);
@@ -83,7 +84,6 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     REQUIRE(db->queues().queueEnqueue(1, tid, -1).has_value());
     // engine with small thresholds: 10% and 1 sec, poll 10ms
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.historyThresholdPct = 10;
@@ -204,13 +204,12 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
         REQUIRE(ins.has_value());
         return *ins;
     };
-    const int64_t a = addTrack("hist_next_a.wav", 0x10);
-    const int64_t b = addTrack("hist_next_b.wav", 0x90);
+    const int64_t a = addTrack(ensureSilentWav("hist_next_a.wav", 10.0).c_str(), 0x10);
+    const int64_t b = addTrack(ensureSilentWav("hist_next_b.wav", 10.0).c_str(), 0x90);
     REQUIRE(db->queues().queueEnqueue(1, a, -1).has_value());
     REQUIRE(db->queues().queueEnqueue(1, b, -1).has_value());
 
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
     cfg.historyThresholdPct = 60; // 60% of the 10 s track = 6 s

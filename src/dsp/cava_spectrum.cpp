@@ -17,7 +17,7 @@ struct CavaAnalyzer::Impl {
         const int nBars = std::clamp<int>(bands, 1, 128);
         const unsigned int rate = std::max<unsigned int>(sampleRate, 8000);
         // Match standalone cava's default linear scaling (config.c:542).
-        plan = cava_init(nBars, rate, 1, 1, 0.77, 50, 10000, CAVA_SCALING_LINEAR);
+        plan = cava_init(nBars, rate, 1, 1, 0.55, 50, 10000, CAVA_SCALING_LINEAR);
         if (plan && plan->status != 0) {
             cava_destroy(plan);
             plan = nullptr;

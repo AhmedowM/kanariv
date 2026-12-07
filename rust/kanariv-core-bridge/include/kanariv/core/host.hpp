@@ -31,6 +31,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace kanariv::dsp::cava {
+class CavaAnalyzer;
+}
+
 namespace kanariv::core {
 
 // The bridge owns these two structs: cxx declares them in the generated header,
@@ -74,9 +78,8 @@ class CoreHost {
     /**
      * @brief Attaches an engine backed by Rust-owned persistence (`kanariv-db`).
      * @param storage Boxed `RustStorage` handle owning `kanariv_db::Store` and `StateStore`.
-     * @param simulated Timer-only playback, for hosts with no audio device.
      */
-    [[nodiscard]] Outcome attach(rust::Box<RustStorage> storage, bool simulated);
+    [[nodiscard]] Outcome attach(rust::Box<RustStorage> storage);
 
     /** @brief Tears the engine down; the host stays usable and can re-attach. */
     void shutdown();
@@ -84,8 +87,8 @@ class CoreHost {
     /** @brief Snapshot of the core, in the shape the daemon polls. */
     [[nodiscard]] HostStatus status() const;
 
-    /** @brief Real-time FFT spectrum snapshot from the active audio tap. */
-    [[nodiscard]] SpectrumSnapshot spectrum_bands(std::uint16_t bands) const;
+    /** @brief Real-time spectrum snapshot from the active audio tap (`cava`, `auto`, or `fft`). */
+    [[nodiscard]] SpectrumSnapshot spectrum_bands(std::uint16_t bands, rust::Str backend) const;
 
     [[nodiscard]] Outcome play(std::int64_t queue_id);
 
@@ -224,6 +227,8 @@ class CoreHost {
     std::shared_ptr<rust::Box<RustStorage>> rust_storage_;
     kanariv::contracts::Storage storage_;
     std::unique_ptr<kanariv::engine::Engine> engine_;
+    mutable std::uint64_t cava_cursor_{0};
+    mutable std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
 };
 
 class PreviewHost;

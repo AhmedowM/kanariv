@@ -33,7 +33,7 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 4; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "p" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("p" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(i * 10 + b);
@@ -42,7 +42,6 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -71,7 +70,7 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "p" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("p" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(i + 1 + b);
@@ -80,7 +79,6 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -110,7 +108,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "p" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("p" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x10 + i * 32 + b);
@@ -119,7 +117,6 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -171,7 +168,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "q" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("q" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x20 + i * 32 + b);
@@ -180,7 +177,6 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -228,7 +224,7 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
-    t.path = "one.wav";
+    t.path = ensureSilentWav("one.wav");
     t.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x30 + b);
@@ -238,7 +234,7 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     // add second track to have queue non-empty for non-shuffle One path? But One with !shuffle uses
     // seek path, not queue
     kanariv::types::TrackRow t2;
-    t2.path = "two.wav";
+    t2.path = ensureSilentWav("two.wav");
     t2.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t2.fingerprint[b] = (uint8_t)(0x40 + b);
@@ -246,7 +242,6 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     REQUIRE(r2.has_value());
     REQUIRE(db->queues().queueEnqueue(1, *r2, -1).has_value());
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -273,7 +268,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
         auto db = std::move(dbRes.value());
         for (int i = 0; i < 3; ++i) {
             kanariv::types::TrackRow t;
-            t.path = "persist" + std::to_string(i) + ".wav";
+            t.path = ensureSilentWav("persist" + std::to_string(i) + ".wav");
             t.duration = 1.0;
             for (int b = 0; b < 32; ++b)
                 t.fingerprint[b] = (uint8_t)(0x50 + i * 32 + b);
@@ -282,7 +277,6 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
             REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
         }
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -311,7 +305,6 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
 
 TEST_CASE("engine queue invalid repeat returns InvalidArg", "[engine_queue]") {
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -367,7 +360,7 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "resume" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("resume" + std::to_string(i) + ".wav");
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x60 + i * 32 + b);
@@ -376,7 +369,6 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -407,7 +399,7 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "prev" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("prev" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x70 + i * 32 + b);
@@ -416,7 +408,6 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -445,7 +436,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
         auto db = std::move(dbRes.value());
         for (int i = 0; i < 4; ++i) {
             kanariv::types::TrackRow t;
-            t.path = "persist_cursor" + std::to_string(i) + ".wav";
+            t.path = ensureSilentWav("persist_cursor" + std::to_string(i) + ".wav");
             t.duration = 1.0;
             for (int b = 0; b < 32; ++b)
                 t.fingerprint[b] = (uint8_t)(0x80 + i * 32 + b);
@@ -456,7 +447,6 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
             REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
         }
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -495,7 +485,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
     }
     auto e2Res = openEngineWithDatabase(
         dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false,
-                                              .allowSimulatedPlayback = true});
+                                              });
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // next should continue from cursor 2 -> third track
@@ -551,7 +541,6 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
         REQUIRE(db->queues().setQueueRepeat(*qid, mode).has_value());
 
         kanariv::engine::EngineConfig cfg;
-        cfg.allowSimulatedPlayback = true;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
@@ -608,7 +597,7 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 3; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "stop_rewind" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("stop_rewind" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x90 + i * 32 + b);
@@ -617,7 +606,6 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
         REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -653,7 +641,7 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
     constexpr int tracks = 4;
     for (int i = 0; i < tracks; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "stop_perm" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("stop_perm" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0xE0 + i * 16 + b);
@@ -662,7 +650,6 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
         REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -869,7 +856,7 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
     constexpr std::size_t tracks = 5;
     for (std::size_t i = 0; i < tracks; ++i) {
         kanariv::types::TrackRow t;
-        t.path = "move_perm" + std::to_string(i) + ".wav";
+        t.path = ensureSilentWav("move_perm" + std::to_string(i) + ".wav");
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x40 + i * 16 + b);
@@ -878,7 +865,6 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
         REQUIRE(sharedDb->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
-    cfg.allowSimulatedPlayback = true;
     cfg.enableMonitorThread = false;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());

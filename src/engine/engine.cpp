@@ -254,10 +254,6 @@ Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_
     pcfg.logger = cfg_.logger;
     pcfg.deviceId = cfg_.device;
     pcfg.deviceName = cfg_.deviceName;
-    // allowSimulatedPlayback means "this process may run without a device", so
-    // a failed real device falls back to the silent backend instead of a bare
-    // clock (same contract the engine's own output setup had).
-    pcfg.nullFallback = cfg_.allowSimulatedPlayback;
     pcfg.enableProducerThread = cfg_.enableProducerThread;
     pipeline_ = std::make_unique<kanariv::player::detail::Pipeline>(std::move(pcfg));
 }

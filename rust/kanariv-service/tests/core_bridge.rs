@@ -21,7 +21,7 @@ use std::time::Duration;
 use kanariv_db::{Store, TrackRow};
 use kanariv_ipc::model::RepeatMode;
 use kanariv_ipc::{Command, Connection, Payload, PlaybackState, Reply, Service, StatusCode};
-use kanariv_service::{CoreMode, Daemon, Options};
+use kanariv_service::{Daemon, Options};
 
 /// A third of a second of silence at 8 kHz mono: enough length for a seek to land inside
 /// the track and a clamp to bite.
@@ -52,7 +52,7 @@ fn root_for(tag: &str) -> PathBuf {
     root
 }
 
-fn options(root: &Path, core: CoreMode) -> Options {
+fn options(root: &Path) -> Options {
     let _ = fs::create_dir_all(root);
     Options {
         db_path: root.join("library.db"),
@@ -62,7 +62,6 @@ fn options(root: &Path, core: CoreMode) -> Options {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
-        core,
         log_level: 2,
     }
 }
@@ -108,13 +107,13 @@ fn write_silent_wav_frames(path: &Path, frames: u32) {
 }
 
 /// A daemon over a library of three silent tracks, queued in order in queue 1.
-fn world(tag: &str, core: CoreMode) -> (PathBuf, Daemon, Vec<i64>) {
-    world_n(tag, core, 3)
+fn world(tag: &str) -> (PathBuf, Daemon, Vec<i64>) {
+    world_n(tag, 3)
 }
 
 /// The same with `count` tracks. The listing test wants six so that an identity
 /// permutation is a coincidence rather than the likely answer.
-fn world_n(tag: &str, core: CoreMode, count: u32) -> (PathBuf, Daemon, Vec<i64>) {
+fn world_n(tag: &str, count: u32) -> (PathBuf, Daemon, Vec<i64>) {
     let root = root_for(tag);
     let _ = fs::create_dir_all(&root);
     let db = root.join("library.db");
@@ -148,15 +147,15 @@ fn world_n(tag: &str, core: CoreMode, count: u32) -> (PathBuf, Daemon, Vec<i64>)
         ids
     };
     let daemon = Daemon::new(
-        options(&root, core),
+        options(&root),
         Some(Store::open(&db).expect("daemon store")),
     );
     (root, daemon, ids)
 }
 
-fn device_world(tag: &str, core: CoreMode) -> (PathBuf, Daemon) {
+fn device_world(tag: &str) -> (PathBuf, Daemon) {
     let root = root_for(tag);
-    let daemon = Daemon::new(options(&root, core), None);
+    let daemon = Daemon::new(options(&root), None);
     (root, daemon)
 }
 
@@ -194,37 +193,9 @@ fn play(daemon: &Daemon) -> kanariv_ipc::Status {
     status
 }
 
-/// The default mode, in a binary that *can* attach an engine: nothing about the mirror's
-/// old answers changes, and the transport stays with the phase that owns it.
-#[test]
-fn a_core_capable_daemon_still_runs_without_a_core() {
-    let (_root, daemon, _ids) = world("off", CoreMode::Off);
-    let (code, message) = fail(&daemon, &Command::Play);
-    assert_eq!(code, StatusCode::Unsupported);
-    assert!(
-        message.contains("without the engine"),
-        "the off mode keeps the pre-bridge wording: {message}"
-    );
-    assert_eq!(status(&daemon).state, PlaybackState::Stopped);
-    // The bridge is compiled in, but Off still has no facade host for device calls.
-    let (code, message) = fail(&daemon, &Command::DeviceList);
-    assert_eq!(code, StatusCode::Unsupported);
-    assert!(message.contains("core bridge"), "{message}");
-
-    let (code, message) = fail(
-        &daemon,
-        &Command::LibraryScan {
-            path: Some(String::new()),
-            full_hash: false,
-        },
-    );
-    assert_eq!(code, StatusCode::Unsupported);
-    assert!(message.contains("file probe"), "{message}");
-}
-
 #[test]
 fn device_list_and_set_use_the_cpp_enumeration_and_persist_the_match() {
-    let (root, daemon) = device_world("devices", CoreMode::Simulated);
+    let (root, daemon) = device_world("devices");
     let Reply::Devices(devices) = ask(&daemon, &Command::DeviceList) else {
         panic!("device list reply");
     };
@@ -282,7 +253,7 @@ fn device_list_and_set_use_the_cpp_enumeration_and_persist_the_match() {
 
 #[test]
 fn device_test_uses_config_but_a_bad_read_falls_back_to_auto() {
-    let (root, daemon) = device_world("device-test", CoreMode::Simulated);
+    let (root, daemon) = device_world("device-test");
     let Reply::Devices(devices) = ask(&daemon, &Command::DeviceList) else {
         panic!("device list reply");
     };
@@ -345,7 +316,7 @@ fn device_test_uses_config_but_a_bad_read_falls_back_to_auto() {
 /// engine, and the daemon reports the engine's state, track and duration.
 #[test]
 fn an_attached_engine_answers_play_and_stop() {
-    let (_root, daemon, ids) = world("play", CoreMode::Simulated);
+    let (_root, daemon, ids) = world("play");
     let started = play(&daemon);
     assert_eq!(started.state, PlaybackState::Playing, "play starts");
     assert_eq!(started.transition, "started");
@@ -394,7 +365,7 @@ fn an_attached_engine_answers_play_and_stop() {
 /// and a resume while already playing is a success the reply labels.
 #[test]
 fn pause_and_resume_follow_the_engine() {
-    let (_root, daemon, _ids) = world("pause", CoreMode::Simulated);
+    let (_root, daemon, _ids) = world("pause");
     play(&daemon);
     let Reply::Status(paused) = ask(&daemon, &Command::Pause) else {
         panic!("pause answers with a status");
@@ -425,7 +396,7 @@ fn pause_and_resume_follow_the_engine() {
 /// before the engine ever sees them.
 #[test]
 fn the_engine_clamps_what_the_daemon_reports() {
-    let (_root, daemon, _ids) = world("seek", CoreMode::Simulated);
+    let (_root, daemon, _ids) = world("seek");
     play(&daemon);
 
     let Reply::Status(seeked) = ask(&daemon, &Command::Seek { seconds: 1.0 }) else {
@@ -471,7 +442,7 @@ fn the_engine_clamps_what_the_daemon_reports() {
 /// client reads without the daemon touching its mirror.
 #[test]
 fn next_and_prev_walk_the_rust_queue() {
-    let (_root, daemon, ids) = world("walk", CoreMode::Simulated);
+    let (_root, daemon, ids) = world("walk");
     let first = play(&daemon).track_id;
     let Reply::Status(nexted) = ask(&daemon, &Command::Next) else {
         panic!("next answers with a status");
@@ -492,7 +463,7 @@ fn next_and_prev_walk_the_rust_queue() {
 /// stopped -- which is the one case the C++ treats as a start rather than a seek.
 #[test]
 fn restart_returns_to_the_head_or_starts_the_queue() {
-    let (_root, daemon, ids) = world("restart", CoreMode::Simulated);
+    let (_root, daemon, ids) = world("restart");
     play(&daemon);
     ask(&daemon, &Command::Seek { seconds: 2.0 });
     let Reply::Status(restarted) = ask(&daemon, &Command::Restart) else {
@@ -518,7 +489,7 @@ fn restart_returns_to_the_head_or_starts_the_queue() {
 /// plays that track and moves to the saved position.
 #[test]
 fn a_bookmark_goto_lands_where_the_engine_put_it() {
-    let (_root, daemon, ids) = world("bookmark", CoreMode::Simulated);
+    let (_root, daemon, ids) = world("bookmark");
     let target = ids[2];
     let bookmark = {
         let store = Store::open(daemon.options().db_path.clone()).expect("probe");
@@ -550,7 +521,7 @@ fn a_bookmark_goto_lands_where_the_engine_put_it() {
 /// `status` agree because the daemon adopts rather than guesses.
 #[test]
 fn a_volume_change_lands_on_the_engine() {
-    let (_root, daemon, _ids) = world("volume", CoreMode::Simulated);
+    let (_root, daemon, _ids) = world("volume");
     let Reply::VolumeInfo { vol, muted } = ask(
         &daemon,
         &Command::VolumeSet {
@@ -613,7 +584,6 @@ fn the_engine_owns_the_record_the_daemon_restarts_from() {
         config_path: root.join("config.json"),
         version: "2.0.0".to_string(),
         repeat_default: RepeatMode::Off,
-        core: CoreMode::Simulated,
         log_level: 2,
     };
     let seed = Store::open(&db).expect("seed store");
@@ -677,7 +647,7 @@ fn the_engine_owns_the_record_the_daemon_restarts_from() {
 /// heard about reads back as the engine's value, not as the mirror's.
 #[test]
 fn the_engine_owns_the_queue_settings() {
-    let (_root, daemon, _ids) = world("settings", CoreMode::Simulated);
+    let (_root, daemon, _ids) = world("settings");
     ask(&daemon, &Command::QueueShuffle { on: Some(true) });
     ask(
         &daemon,
@@ -724,7 +694,7 @@ fn the_engine_owns_the_queue_settings() {
 /// reads -- a switch that only moved the mirror would still play queue one.
 #[test]
 fn switching_a_queue_switches_what_plays() {
-    let (root, daemon, ids) = world("switch", CoreMode::Simulated);
+    let (root, daemon, ids) = world("switch");
     let (other, solo) = {
         let store = Store::open(root.join("library.db")).expect("probe");
         let file = root.join("track9.wav");
@@ -766,7 +736,7 @@ fn switching_a_queue_switches_what_plays() {
 /// appears exactly once.
 #[test]
 fn the_playback_listing_follows_the_engine() {
-    let (_root, daemon, ids) = world_n("listing", CoreMode::Simulated, 10);
+    let (_root, daemon, ids) = world_n("listing", 10);
     let plain = listed(&daemon, &ids);
     assert_eq!(
         plain, ids,
@@ -806,7 +776,7 @@ fn listed(daemon: &Daemon, ids: &[i64]) -> Vec<i64> {
 /// which neither half alone could do.
 #[test]
 fn a_tag_edit_writes_the_file_and_persists_what_it_measured() {
-    let (root, daemon, ids) = world("tagedit", CoreMode::Simulated);
+    let (root, daemon, ids) = world("tagedit");
     let store = Store::open(root.join("library.db")).expect("probe");
     let before = store.get_track(ids[0]).expect("row");
 
@@ -871,7 +841,7 @@ fn a_tag_edit_refuses_a_format_the_writer_does_not_take() {
             .expect("seed")
     };
     let daemon = Daemon::new(
-        options(&root, CoreMode::Simulated),
+        options(&root),
         Some(Store::open(&db).expect("daemon store")),
     );
 
@@ -905,7 +875,7 @@ fn a_tag_edit_refuses_a_format_the_writer_does_not_take() {
 /// the reply. The entry texts are the C++'s, path included in the format refusal.
 #[test]
 fn a_tag_batch_reports_every_entry_on_its_own() {
-    let (root, daemon, ids) = world("tagbatch", CoreMode::Simulated);
+    let (root, daemon, ids) = world("tagbatch");
     let Reply::TagBatchEditResult {
         succeeded,
         failed,
@@ -972,7 +942,7 @@ fn a_tag_batch_reports_every_entry_on_its_own() {
 /// the write releases it, reopens it at the same position, and playback goes on.
 #[test]
 fn a_tag_edit_on_a_playing_track_leaves_it_playing() {
-    let (_root, daemon, ids) = world("tagplay", CoreMode::Simulated);
+    let (_root, daemon, ids) = world("tagplay");
     play(&daemon);
     let before = status(&daemon);
     assert_eq!(before.track_id, ids[0]);
@@ -1017,7 +987,7 @@ fn entry(
 /// what this asserts too, alongside the queue id the new playlist landed on.
 #[test]
 fn playlist_load_play_starts_the_loaded_queue() {
-    let (root, daemon, ids) = world("loadplay", CoreMode::Simulated);
+    let (root, daemon, ids) = world("loadplay");
     let pid = {
         let store = Store::open(root.join("library.db")).expect("probe");
         store
@@ -1053,7 +1023,7 @@ fn playlist_load_play_starts_the_loaded_queue() {
 /// `a_path_already_in_the_library_adds_the_row_the_cpp_would_return` pins.
 #[test]
 fn with_a_core_a_new_file_joins_the_library_and_the_queue() {
-    let (root, daemon, ids) = world("queue-add", CoreMode::Simulated);
+    let (root, daemon, ids) = world("queue-add");
     let file = root.join("unseen.wav");
     // 4 seconds, because a fingerprint is content plus size: equal to a seeded track would
     // dedupe onto that row and the command would report a duplicate rather than a new file.
@@ -1104,7 +1074,7 @@ fn is_empty(reply: &Reply) -> bool {
 /// text half from `lofty`, which is the split the tag writes established.
 #[test]
 fn library_add_records_what_the_core_measured_and_lofty_read() {
-    let (root, daemon, _ids) = world("add", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("add");
     let file = root.join("fresh.wav");
     write_silent_wav(&file, 2.0);
     // The native spelling, so the reply proves the row is stored generic.
@@ -1155,7 +1125,7 @@ fn library_add_records_what_the_core_measured_and_lofty_read() {
 /// The three refusals `handle(LibraryAdd)` produces before it opens a file, in its order.
 #[test]
 fn library_add_refuses_before_it_probes() {
-    let (root, daemon, _ids) = world("add-refuse", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("add-refuse");
     let (code, message) = fail(
         &daemon,
         &Command::LibraryAdd {
@@ -1201,7 +1171,7 @@ fn library_add_refuses_before_it_probes() {
 /// rather than ending the walk, and `recursive: false` stays at one level.
 #[test]
 fn library_add_walks_a_directory_the_way_the_iterator_does() {
-    let (root, daemon, _ids) = world("add-dir", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("add-dir");
     let dir = root.join("music");
     let deep = dir.join("deeper");
     fs::create_dir_all(&deep).expect("dirs");
@@ -1267,7 +1237,7 @@ fn scan_added(reply: &Reply) -> u64 {
 /// and reports a missing directory as an empty successful scan.
 #[test]
 fn library_scan_direct_inserts_and_repeats_without_duplicates() {
-    let (root, daemon, _ids) = world("scan-direct", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-direct");
     let dir = root.join("direct");
     fs::create_dir_all(dir.join("nested")).expect("scan dirs");
     write_silent_wav(&dir.join("one.wav"), 1.0);
@@ -1318,7 +1288,7 @@ fn library_scan_direct_inserts_and_repeats_without_duplicates() {
 /// rewritten file, and advances the library's `last_scanned` marker even on a no-op scan.
 #[test]
 fn library_scan_configured_updates_the_existing_row_and_touches_the_library() {
-    let (root, daemon, _ids) = world("scan-configured", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-configured");
     let dir = root.join("configured");
     fs::create_dir_all(&dir).expect("scan dir");
     let file = dir.join("one.wav");
@@ -1386,7 +1356,7 @@ fn library_scan_configured_updates_the_existing_row_and_touches_the_library() {
 /// The configured scanner flushes at 500 rows without losing the tail of a larger library.
 #[test]
 fn library_scan_flushes_five_hundred_row_batches() {
-    let (root, daemon, _ids) = world("scan-batches", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-batches");
     let dir = root.join("batches");
     fs::create_dir_all(&dir).expect("scan dir");
     for index in 0..501_u32 {
@@ -1418,7 +1388,7 @@ fn library_scan_flushes_five_hundred_row_batches() {
 /// A failed C++ metadata probe clears scan-owned fields while preserving user-owned columns.
 #[test]
 fn library_scan_clears_stale_tags_when_the_audio_probe_fails() {
-    let (root, daemon, _ids) = world("scan-metadata-failure", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-metadata-failure");
     let dir = root.join("metadata-failure");
     fs::create_dir_all(&dir).expect("scan dir");
     let file = dir.join("broken.wav");
@@ -1485,7 +1455,7 @@ fn library_scan_clears_stale_tags_when_the_audio_probe_fails() {
 /// successful report; both come from the C++ handler's two branches.
 #[test]
 fn library_scan_distinguishes_missing_configured_and_direct_roots() {
-    let (root, daemon, _ids) = world("scan-missing", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-missing");
     let configured = root.join("configured-missing");
     let native = configured.to_string_lossy().into_owned();
     let store = Store::open(root.join("library.db")).expect("configure store");
@@ -1521,7 +1491,7 @@ fn library_scan_distinguishes_missing_configured_and_direct_roots() {
 /// the sampled head/tail fingerprint used by `library add`.
 #[test]
 fn library_scan_full_hash_records_the_full_file_digest() {
-    let (root, daemon, _ids) = world("scan-full", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("scan-full");
     let dir = root.join("full");
     fs::create_dir_all(&dir).expect("scan dir");
     let file = dir.join("one.wav");
@@ -1621,7 +1591,7 @@ fn analyze_reply(
 
 #[test]
 fn library_analyze_measures_album_groups_skips_analyzed_and_reanalyzes() {
-    let (root, daemon, ids) = world("analyze", CoreMode::Simulated);
+    let (root, daemon, ids) = world("analyze");
     let store = Store::open(root.join("library.db")).expect("open");
     for id in ids {
         store.delete_track(id).expect("clear seed");
@@ -1699,7 +1669,7 @@ fn library_analyze_measures_album_groups_skips_analyzed_and_reanalyzes() {
 
 #[test]
 fn library_analyze_preserves_previous_album_gain_when_a_member_fails() {
-    let (root, daemon, ids) = world("analyze-incomplete", CoreMode::Simulated);
+    let (root, daemon, ids) = world("analyze-incomplete");
     let store = Store::open(root.join("library.db")).expect("open");
     for id in ids {
         store.delete_track(id).expect("clear seed");
@@ -1746,7 +1716,7 @@ fn library_analyze_preserves_previous_album_gain_when_a_member_fails() {
 
 #[test]
 fn play_files_validates_paths_before_mutating_storage() {
-    let (root, daemon, _ids) = world("play-files-validate", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("play-files-validate");
     let store = Store::open(root.join("library.db")).expect("open");
     let queues_before = store.list_queues().expect("queues").len();
     let tracks_before = store.count_tracks().expect("tracks");
@@ -1798,7 +1768,7 @@ fn play_files_validates_paths_before_mutating_storage() {
 
 #[test]
 fn play_files_dedupes_preserves_order_and_switches_from_playing_track() {
-    let (root, daemon, _ids) = world("play-files-live", CoreMode::Simulated);
+    let (root, daemon, _ids) = world("play-files-live");
     // Start playing the seeded queue so `play_files` must stop it before switching.
     let Reply::Status(_) = ask(&daemon, &Command::Play) else {
         panic!("expected Status");
