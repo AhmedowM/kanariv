@@ -253,11 +253,10 @@ const aliases = [
   ['dsp', 'DSP', 'Signal processing, FFT plans, windowing, and EBU R128 loudness'],
   ['media', 'Media', 'Reading, decoding, metadata, and library discovery'],
   ['player', 'Player', 'Audio output and playback primitives'],
-  ['db', 'Database', 'SQLite storage and full-text search'],
+  ['storage', 'Storage', 'SQLite storage, domain stores, and full-text search'],
   ['library', 'Library', 'Database-coupled library scanner and ReplayGain analysis'],
   ['engine', 'Engine', 'Queue, shuffle, repeat, history, and playback state'],
   ['ipc', 'IPC', 'Daemon protocol, framing, and configuration'],
-  ['client', 'Client', 'Daemon client and output formatting'],
   ['service', 'Service', 'Daemon service and in-process hosting'],
   ['config', 'Config', 'Configuration management'],
 ];

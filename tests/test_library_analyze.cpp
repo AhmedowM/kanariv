@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/library/analyze.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/record.hpp>
@@ -66,13 +66,13 @@ void writeSineWav(const std::filesystem::path& path, double amplitude, double se
     f.write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
 }
 
-std::shared_ptr<kanariv::db::Database> openDb() {
-    auto db = kanariv::db::Database::open(":memory:");
+std::shared_ptr<kanariv::storage::Storage> openDb() {
+    auto db = kanariv::storage::Storage::open(":memory:");
     REQUIRE(db.has_value());
     return std::move(*db);
 }
 
-int64_t insertTrack(kanariv::db::Database& db, const std::filesystem::path& path, uint8_t fpByte,
+int64_t insertTrack(kanariv::storage::Storage& db, const std::filesystem::path& path, uint8_t fpByte,
                     std::string album, std::string artist = "Band", std::string albumArtist = {}) {
     kanariv::types::TrackRow t;
     t.path = path.string();
@@ -80,7 +80,7 @@ int64_t insertTrack(kanariv::db::Database& db, const std::filesystem::path& path
     t.artist = std::move(artist);
     t.album_artist = std::move(albumArtist);
     t.fingerprint.fill(fpByte);
-    auto id = db.insertTrack(t);
+    auto id = db.tracks().insertTrack(t);
     REQUIRE(id.has_value());
     return *id;
 }
@@ -102,7 +102,7 @@ TEST_CASE("analyze measures a stereo sine and persists track and album gain", "[
     CHECK(report->failed == 0);
     CHECK(report->skipped == 0);
 
-    auto row = db->getTrack(id);
+    auto row = db->tracks().getTrack(id);
     REQUIRE(row.has_value());
     // Stereo 1 kHz sine at amplitude 0.1 reads -20 LUFS (K-weighting cancels
     // the BS.1770 offset), so the RG2 gain against -18 LUFS is +2 dB.
@@ -139,9 +139,9 @@ TEST_CASE("album gain integrates the whole album, not the per-track average", "[
     REQUIRE(report.has_value());
     CHECK(report->analyzed == 3);
 
-    auto loudRow = db->getTrack(loudId);
-    auto quietRow = db->getTrack(quietId);
-    auto otherRow = db->getTrack(otherId);
+    auto loudRow = db->tracks().getTrack(loudId);
+    auto quietRow = db->tracks().getTrack(quietId);
+    auto otherRow = db->tracks().getTrack(otherId);
     REQUIRE(loudRow.has_value());
     REQUIRE(quietRow.has_value());
     REQUIRE(otherRow.has_value());
@@ -169,7 +169,7 @@ TEST_CASE("a track without an album tag gains its album value from itself", "[an
     REQUIRE(report.has_value());
     CHECK(report->analyzed == 1);
 
-    auto row = db->getTrack(id);
+    auto row = db->tracks().getTrack(id);
     REQUIRE(row.has_value());
     CHECK_THAT(row->replayGainTrack, WithinAbs(2.0, 0.05));
     CHECK(row->replayGainAlbum == row->replayGainTrack);
@@ -189,8 +189,8 @@ TEST_CASE("an undecodable track fails alone and keeps its album unmeasured", "[a
     CHECK(report->analyzed == 1);
     CHECK(report->failed == 1);
 
-    auto goodRow = db->getTrack(goodId);
-    auto badRow = db->getTrack(badId);
+    auto goodRow = db->tracks().getTrack(goodId);
+    auto badRow = db->tracks().getTrack(badId);
     REQUIRE(goodRow.has_value());
     REQUIRE(badRow.has_value());
     CHECK_THAT(goodRow->replayGainTrack, WithinAbs(2.0, 0.05));

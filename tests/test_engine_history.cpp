@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <engine/history.hpp>
 #include <filesystem>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
@@ -17,7 +17,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::engine;
 using namespace kanariv::utils;
 using namespace kanariv::test_helpers;
@@ -65,7 +65,7 @@ TEST_CASE("CAS exactly-once markedPlayed atomic", "[engine_history]") {
 TEST_CASE("history insert increments play_count and last_played", "[engine_history]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_hist_inc").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -73,14 +73,14 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     t.duration = 10.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x60 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     int64_t tid = *ins;
-    auto before = db->getTrack(tid);
+    auto before = db->tracks().getTrack(tid);
     REQUIRE(before.has_value());
     REQUIRE(before->play_count == 0);
     // ensure queue has track for engine play
-    REQUIRE(db->queueEnqueue(1, tid, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, tid, -1).has_value());
     // engine with small thresholds: 10% and 1 sec, poll 10ms
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -93,7 +93,7 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     const int64_t wallLo = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch())
@@ -190,7 +190,7 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
 TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_hist_next").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -200,14 +200,14 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
         t.duration = 10.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<uint8_t>(seed + b);
-        auto ins = db->insertTrack(t);
+        auto ins = db->tracks().insertTrack(t);
         REQUIRE(ins.has_value());
         return *ins;
     };
     const int64_t a = addTrack("hist_next_a.wav", 0x10);
     const int64_t b = addTrack("hist_next_b.wav", 0x90);
-    REQUIRE(db->queueEnqueue(1, a, -1).has_value());
-    REQUIRE(db->queueEnqueue(1, b, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, a, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, b, -1).has_value());
 
     kanariv::engine::EngineConfig cfg;
     cfg.allowSimulatedPlayback = true;
@@ -220,7 +220,7 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
 
     auto playCount = [&](int64_t id) -> int64_t {

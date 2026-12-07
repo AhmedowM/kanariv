@@ -7,9 +7,9 @@ description: Install kanariv, build your first project, and start playing music.
 
 Choose a path to start using kanariv:
 
-- [Overview](/getting-started/overview) — understand the project and its capabilities
-- [Installation](/getting-started/installation) — install prerequisites and build
-- [Quick Start](/getting-started/quickstart) — scan, queue, and play your first track
+- [Overview](/getting-started/overview) â€” understand the project and its capabilities
+- [Installation](/getting-started/installation) â€” install prerequisites and build
+- [Quick Start](/getting-started/quickstart) â€” scan, queue, and play your first track
 
 ## The shortest path
 
@@ -73,7 +73,7 @@ kanariv provides thirteen installable library targets plus an optional CLI:
 | `kanariv::dsp` | Signal processing (`FftPlan`, windowing, EBU R128 loudness/true peak) |
 | `kanariv::media` | Reading, decoding, metadata, library discovery, and ReplayGain 2.0 analysis |
 | `kanariv::player` | Audio output and playback primitives |
-| `kanariv::db` | SQLite storage and FTS5 search |
+| `kanariv::storage` | SQLite storage and FTS5 search |
 | `kanariv::library` | DB-coupled library scan and ReplayGain analysis (`Scanner`, `Analyzer`) |
 | `kanariv::engine` | Queue, shuffle, repeat, history, and playback state |
 | `kanariv::ipc` | Daemon protocol, framing, and configuration |
@@ -85,7 +85,7 @@ kanariv provides thirteen installable library targets plus an optional CLI:
 
 Modules are opt-in and mirror the public library targets. Available named
 modules include `kanariv`, `kanariv.utils`, `kanariv.dsp`, `kanariv.media`,
-`kanariv.player`, `kanariv.db`, `kanariv.engine`, `kanariv.ipc`,
+`kanariv.player`, `kanariv.storage`, `kanariv.engine`, `kanariv.ipc`,
 `kanariv.service`, and `kanariv.client`.
 
 Configure with:
@@ -98,7 +98,7 @@ Consumers use `import kanariv.*` rather than public headers.
 
 ## Next steps
 
-- [Installation](/getting-started/installation) — build from source
-- [Quick Start](/getting-started/quickstart) — scan, queue, play
-- [API Reference](/reference/api/) — C++ library API documentation
-- [Download](/download) — release status and source availability
+- [Installation](/getting-started/installation) â€” build from source
+- [Quick Start](/getting-started/quickstart) â€” scan, queue, play
+- [API Reference](/reference/api/) â€” C++ library API documentation
+- [Download](/download) â€” release status and source availability

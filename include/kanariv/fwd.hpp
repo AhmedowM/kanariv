@@ -47,12 +47,17 @@ namespace kanariv::config {
 struct Config;
 } // namespace kanariv::config
 
-namespace kanariv::db {
-/** @brief Database implementation. */
-class Database;
+namespace kanariv::storage {
+/** @brief SQLite storage facade. */
+class Storage;
+class TrackStore;
+class PlaylistStore;
+class QueueStore;
+class LibraryStore;
+class HistoryStore;
 /** @brief SQLite statement wrapper. */
 class SqliteStatement;
-} // namespace kanariv::db
+} // namespace kanariv::storage
 
 namespace kanariv::contracts {
 /** @brief Health and diagnostics shared by the persistence ports. */

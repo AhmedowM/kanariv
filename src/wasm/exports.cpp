@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <format>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
@@ -30,7 +30,7 @@ namespace {
 
 struct WasmState {
     std::mutex stateMtx;
-    std::shared_ptr<kanariv::db::Database> db;
+    std::shared_ptr<kanariv::storage::Storage> db;
     std::unique_ptr<kanariv::service::Service> service;
     std::mutex memMtx;
     std::unordered_map<std::string, std::shared_ptr<std::vector<std::byte>>> memTracks;
@@ -65,16 +65,16 @@ EMSCRIPTEN_KEEPALIVE int kanariv_wasm_init(const char* db_path) {
             return 0;
         }
         const std::string resolvedPath = (db_path && *db_path) ? std::string(db_path) : ":memory:";
-        auto dbRes = kanariv::db::Database::open(resolvedPath);
+        auto dbRes = kanariv::storage::Storage::open(resolvedPath);
         if (!dbRes) {
             return 1;
         }
-        auto dbShared = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
+        auto dbShared = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
 
         kanariv::service::ServiceConfig cfg;
         cfg.inProcess = true;
         cfg.runtime.database = resolvedPath;
-        auto svcRes = kanariv::service::Service::create(cfg, kanariv::db::makeStorage(dbShared));
+        auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(dbShared));
         if (!svcRes) {
             return 2;
         }

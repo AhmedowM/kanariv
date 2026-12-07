@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
@@ -28,7 +28,7 @@
 #include "../src/ipc/ipc_client.hpp"
 using namespace kanariv::ipc;
 using namespace kanariv::utils;
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::engine;
 using namespace kanariv::service;
 using namespace kanariv::ipc;
@@ -828,9 +828,9 @@ TEST_CASE("daemon track rate and smart playlist roundtrip", "[ipc][cli]") {
     cfg.base.dbPath = dbPath;
     cfg.base.configPath = dir / "config.json";
 
-    // Open the database once and share it with the service so the test can
+    // Open the Storage once and share it with the service so the test can
     // insert tracks directly while the daemon runs (WAL allows this).
-    auto dbRes = kanariv::db::Database::open(dbPath.generic_string());
+    auto dbRes = kanariv::storage::Storage::open(dbPath.generic_string());
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -840,12 +840,12 @@ TEST_CASE("daemon track rate and smart playlist roundtrip", "[ipc][cli]") {
     t.artist = "Test Artist";
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(b * 3);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
     int64_t trackId = *ins;
 
-    std::shared_ptr<kanariv::db::Database> sharedDb(std::move(db));
-    auto svcRes = kanariv::service::Service::create(cfg, kanariv::db::makeStorage(sharedDb));
+    std::shared_ptr<kanariv::storage::Storage> sharedDb(std::move(db));
+    auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(sharedDb));
     REQUIRE(svcRes.has_value());
     auto svc = std::move(svcRes.value());
 
@@ -914,7 +914,7 @@ TEST_CASE("daemon library list rating filter and maintenance", "[ipc][cli]") {
     std::filesystem::path dbPath = dir / "library.db";
     std::error_code ec;
 
-    auto dbRes = kanariv::db::Database::open(dbPath.generic_string());
+    auto dbRes = kanariv::storage::Storage::open(dbPath.generic_string());
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -925,7 +925,7 @@ TEST_CASE("daemon library list rating filter and maintenance", "[ipc][cli]") {
     t1.rating = 5;
     for (int b = 0; b < 32; ++b)
         t1.fingerprint[b] = (uint8_t)(b + 1);
-    auto ins1 = db->insertTrack(t1);
+    auto ins1 = db->tracks().insertTrack(t1);
     REQUIRE(ins1.has_value());
 
     kanariv::types::TrackRow t2{};
@@ -934,14 +934,14 @@ TEST_CASE("daemon library list rating filter and maintenance", "[ipc][cli]") {
     t2.rating = 0;
     for (int b = 0; b < 32; ++b)
         t2.fingerprint[b] = (uint8_t)(b + 2);
-    auto ins2 = db->insertTrack(t2);
+    auto ins2 = db->tracks().insertTrack(t2);
     REQUIRE(ins2.has_value());
 
     ServiceConfig cfg;
     cfg.base.dbPath = dbPath;
     cfg.base.configPath = dir / "config.json";
 
-    auto svcRes = kanariv::service::Service::create(cfg, kanariv::db::makeStorage(std::move(db)));
+    auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(std::move(db)));
     REQUIRE(svcRes.has_value());
     auto svc = std::move(svcRes.value());
 

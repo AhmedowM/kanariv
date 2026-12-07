@@ -10,7 +10,7 @@
 #include <app/app_impl.hpp>
 #include <app/detail.hpp>
 #include <app/format_internal.hpp>
-#include <app/paths_internal.hpp>
+#include <app/paths.hpp>
 #include <app/app.hpp>
 #include <app/paths.hpp>
 #include "output_formatter.hpp"

@@ -52,6 +52,3 @@ if(KANARIV_ENABLE_MODULES)
   ca_set_module_warnings(player)
 endif()
 
-if(KANARIV_BUILD_SHARED)
-  kanariv_add_shared_variant(player)
-endif()

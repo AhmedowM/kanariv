@@ -6,7 +6,7 @@
 #include <format>
 #include <iostream>
 #include <kanariv/config/config.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/library/analyze.hpp>
 #include <kanariv/library/scan.hpp>
 #include <kanariv/service/service.hpp>
@@ -209,15 +209,15 @@ int main(int argc, char** argv) {
 
     kanariv::service::ServiceConfig scfg{cfg};
     scfg.logToStderr = true;
-    auto db = kanariv::db::Database::open(scfg.base.dbPath.generic_string());
+    auto db = kanariv::storage::Storage::open(scfg.base.dbPath.generic_string());
     if (!db) {
         std::cerr << std::format("start failed: {} (db: {})\n", db.error().message,
                                  scfg.base.dbPath.generic_string());
         return 1;
     }
 
-    std::shared_ptr<kanariv::db::Database> database = std::move(db.value());
-    auto storage = kanariv::db::makeStorage(database);
+    std::shared_ptr<kanariv::storage::Storage> database = std::move(db.value());
+    auto storage = kanariv::storage::makeStorage(database);
     storage.scanner = std::make_shared<kanariv::library::Scanner>(database);
     storage.analyzer = std::make_shared<kanariv::library::Analyzer>(database);
     auto svc = kanariv::service::Service::create(scfg, std::move(storage));

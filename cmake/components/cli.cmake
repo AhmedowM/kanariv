@@ -108,7 +108,7 @@ target_include_directories(kanarivd PRIVATE
 if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
   target_link_libraries(kanarivd PRIVATE kanariv::combined)
 else()
-  target_link_libraries(kanarivd PRIVATE kanariv::service kanariv::library kanariv::db kanariv::config kanariv::utils)
+  target_link_libraries(kanarivd PRIVATE kanariv::service kanariv::library kanariv::storage kanariv::config kanariv::utils)
 endif()
 target_link_libraries(kanarivd PRIVATE CLI11::CLI11 Threads::Threads)
 ca_set_warnings(kanarivd)

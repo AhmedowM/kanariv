@@ -11,7 +11,7 @@
 #include <fstream>
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
@@ -134,7 +134,7 @@ TEST_CASE("host destroy stops worker without explicit stop", "[service][host]") 
     // Out of scope: destructor must join the worker and stop the loop.
 }
 
-TEST_CASE("host missing database path fails cleanly", "[service][host]") {
+TEST_CASE("host missing Storage path fails cleanly", "[service][host]") {
     auto dir = tempDirPath("host_fail");
     // A path whose parent is a file (not a directory) cannot be created.
     auto blocker = dir / "blocker";
@@ -173,11 +173,11 @@ TEST_CASE("queue create maps repeatDefault to RepeatMode", "[service][queue][rep
         auto cfg = inProcessConfig(dbPath, logsDir);
         cfg.base.repeatDefault = c.repeatDefault;
 
-        auto dbRes = kanariv::db::Database::open(dbPath.generic_string());
+        auto dbRes = kanariv::storage::Storage::open(dbPath.generic_string());
         REQUIRE(dbRes.has_value());
-        std::shared_ptr<kanariv::db::Database> db(std::move(*dbRes));
+        std::shared_ptr<kanariv::storage::Storage> db(std::move(*dbRes));
 
-        auto svcRes = Service::create(cfg, kanariv::db::makeStorage(db));
+        auto svcRes = Service::create(cfg, kanariv::storage::makeStorage(db));
         REQUIRE(svcRes.has_value());
         auto svc = std::move(*svcRes);
 
@@ -186,7 +186,7 @@ TEST_CASE("queue create maps repeatDefault to RepeatMode", "[service][queue][rep
         auto* created = std::get_if<kanariv::ipc::QueueCreated>(&*res);
         REQUIRE(created != nullptr);
 
-        auto q = db->getQueue(created->id);
+        auto q = db->queues().getQueue(created->id);
         REQUIRE(q.has_value());
         REQUIRE(q->repeat_mode == c.expected);
     }
@@ -223,7 +223,7 @@ TEST_CASE("runtime paths ensure directories", "[service][runtime]") {
     REQUIRE(std::filesystem::is_directory(dir / "logs"));
     REQUIRE(std::filesystem::is_directory(dir / "cache"));
     REQUIRE(std::filesystem::is_directory(dir / "imported"));
-    REQUIRE(std::filesystem::exists(dir / "sub")); // database parent created
+    REQUIRE(std::filesystem::exists(dir / "sub")); // Storage parent created
 }
 
 namespace {
@@ -564,7 +564,7 @@ TEST_CASE("ipc server shutdown joins an idle client promptly", "[service][ipc][s
     REQUIRE(elapsed < std::chrono::milliseconds{1500});
 }
 
-TEST_CASE("service without a database reports status and rejects db commands", "[service][s4]") {
+TEST_CASE("service without a Storage reports status and rejects db commands", "[service][s4]") {
     auto dir = tempDirPath("service_nodb");
     auto cfg = inProcessConfig(dir / "library.db", dir / "logs");
     std::filesystem::create_directories(cfg.runtime.logs);
@@ -574,7 +574,7 @@ TEST_CASE("service without a database reports status and rejects db commands", "
     auto svc = std::move(*svcRes);
     REQUIRE_FALSE(svc->storage().complete());
 
-    // Status is a pure engine read and must work without a database (S4).
+    // Status is a pure engine read and must work without a Storage (S4).
     auto statusRes = svc->dispatchCommand(kanariv::ipc::StatusReq{});
     REQUIRE(statusRes.has_value());
     auto* status = std::get_if<kanariv::ipc::Status>(&*statusRes);
@@ -656,9 +656,9 @@ TEST_CASE("a volume change wakes a waiting StatusWait", "[service][s5]") {
 TEST_CASE("queue remove distinguishes positions from track ids", "[service][queue][s6]") {
     auto dir = tempDirPath("queue_remove_s6");
     std::filesystem::create_directories(dir / "logs");
-    auto dbRes = kanariv::db::Database::open((dir / "library.db").generic_string());
+    auto dbRes = kanariv::storage::Storage::open((dir / "library.db").generic_string());
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<kanariv::db::Database> db(std::move(*dbRes));
+    std::shared_ptr<kanariv::storage::Storage> db(std::move(*dbRes));
 
     std::vector<int64_t> ids;
     for (int i = 0; i < 3; ++i) {
@@ -667,14 +667,14 @@ TEST_CASE("queue remove distinguishes positions from track ids", "[service][queu
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(i * 10 + b);
-        auto id = db->insertTrack(t);
+        auto id = db->tracks().insertTrack(t);
         REQUIRE(id.has_value());
         ids.push_back(*id);
-        REQUIRE(db->queueEnqueue(1, *id, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *id, -1).has_value());
     }
 
     auto svcRes = Service::create(inProcessConfig(dir / "library.db", dir / "logs"),
-                                  kanariv::db::makeStorage(db));
+                                  kanariv::storage::makeStorage(db));
     REQUIRE(svcRes.has_value());
     auto svc = std::move(*svcRes);
 
@@ -704,7 +704,7 @@ TEST_CASE("queue remove distinguishes positions from track ids", "[service][queu
     REQUIRE(remaining(first) == std::vector<int64_t>{ids[0], ids[2]});
 
     // Explicit track id removes the named track, not the same-numbered slot.
-    REQUIRE(db->queueEnqueue(1, ids[1], -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, ids[1], -1).has_value());
     auto byId = remove("#id:" + std::to_string(ids[1]));
     REQUIRE(byId.has_value());
     REQUIRE(remaining(byId) == std::vector<int64_t>{ids[0], ids[2]});
@@ -725,9 +725,9 @@ TEST_CASE("queue remove distinguishes positions from track ids", "[service][queu
 TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b]") {
     auto dir = tempDirPath("queue_batch_a2b");
     std::filesystem::create_directories(dir / "logs");
-    auto dbRes = kanariv::db::Database::open((dir / "library.db").generic_string());
+    auto dbRes = kanariv::storage::Storage::open((dir / "library.db").generic_string());
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<kanariv::db::Database> db(std::move(*dbRes));
+    std::shared_ptr<kanariv::storage::Storage> db(std::move(*dbRes));
 
     std::vector<int64_t> ids;
     for (int i = 0; i < 3; ++i) {
@@ -736,13 +736,13 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
         t.duration = 1.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = static_cast<std::uint8_t>(i * 10 + b);
-        auto id = db->insertTrack(t);
+        auto id = db->tracks().insertTrack(t);
         REQUIRE(id.has_value());
         ids.push_back(*id);
     }
 
     auto svcRes = Service::create(inProcessConfig(dir / "library.db", dir / "logs"),
-                                  kanariv::db::makeStorage(db));
+                                  kanariv::storage::makeStorage(db));
     REQUIRE(svcRes.has_value());
     auto svc = std::move(*svcRes);
 
@@ -847,8 +847,8 @@ TEST_CASE("explicit sockets give daemons independent pid and lock files", "[serv
     REQUIRE(svcd::lockPathForSocket(dbPath, cfg1.base.socketPath) !=
             svcd::lockPathForSocket(dbPath, cfg2.base.socketPath));
 
-    // Same database, different explicit sockets: both must start (before S9
-    // the second one lost the database-derived lock and failed AlreadyExists).
+    // Same Storage, different explicit sockets: both must start (before S9
+    // the second one lost the Storage-derived lock and failed AlreadyExists).
     auto svc1 = Service::create(cfg1);
     REQUIRE(svc1.has_value());
     auto svc2 = Service::create(cfg2);

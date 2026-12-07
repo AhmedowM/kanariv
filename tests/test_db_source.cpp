@@ -2,7 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <filesystem>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/error.hpp>
@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 using namespace kanariv::types;
 
@@ -31,44 +31,44 @@ static TrackRow makeSourceTrack(int idx, SourceKind kind, std::string key) {
 }
 
 TEST_CASE("findBySource not found", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
     SourceRef source;
     source.kind = SourceKind::External;
     source.key = "doc://never";
-    auto r = db->findBySource(source);
+    auto r = db->tracks().findBySource(source);
     REQUIRE(!r.has_value());
     REQUIRE(r.error().code == StatusCode::NotFound);
 }
 
 TEST_CASE("findBySource invalid empty key", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
     SourceRef empty;
     empty.kind = SourceKind::External;
-    auto r = db->findBySource(empty);
+    auto r = db->tracks().findBySource(empty);
     REQUIRE(!r.has_value());
     REQUIRE(r.error().code == StatusCode::InvalidArg);
 }
 
 TEST_CASE("insert then find by source kind/key", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
     TrackRow t = makeSourceTrack(1, SourceKind::External, "doc://abc");
-    auto id = db->insertTrack(t);
+    auto id = db->tracks().insertTrack(t);
     REQUIRE(id.has_value());
     REQUIRE(*id > 0);
 
     SourceRef probe;
     probe.kind = SourceKind::External;
     probe.key = "doc://abc";
-    auto found = db->findBySource(probe);
+    auto found = db->tracks().findBySource(probe);
     REQUIRE(found.has_value());
     REQUIRE(found->id == *id);
     REQUIRE(found->title == "Title1");
@@ -77,48 +77,48 @@ TEST_CASE("insert then find by source kind/key", "[db][source]") {
 }
 
 TEST_CASE("source dedup keyed on kind and key", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
     TrackRow a = makeSourceTrack(10, SourceKind::Path, "/Music/song.mp3");
     TrackRow b = makeSourceTrack(11, SourceKind::External, "/Music/song.mp3");
-    auto idA = db->insertTrack(a);
+    auto idA = db->tracks().insertTrack(a);
     REQUIRE(idA.has_value());
-    auto idB = db->insertTrack(b);
+    auto idB = db->tracks().insertTrack(b);
     REQUIRE(idB.has_value());
     // Same key, different kind => distinct rows.
     REQUIRE(*idA != *idB);
 
     TrackRow c = makeSourceTrack(12, SourceKind::Path, "/Music/song.mp3");
-    auto idC = db->insertTrack(c);
+    auto idC = db->tracks().insertTrack(c);
     REQUIRE(idC.has_value());
     // Same kind + same key => another row (no unique constraint on source key
     // alone), but findBySource returns one match.
     SourceRef probe;
     probe.kind = SourceKind::Path;
     probe.key = "/Music/song.mp3";
-    auto found = db->findBySource(probe);
+    auto found = db->tracks().findBySource(probe);
     REQUIRE(found.has_value());
 }
 
 TEST_CASE("updateTrack preserves source columns", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
     TrackRow t = makeSourceTrack(3, SourceKind::Imported, "import://song");
-    auto id = db->insertTrack(t);
+    auto id = db->tracks().insertTrack(t);
     REQUIRE(id.has_value());
 
-    auto found = db->getTrack(*id);
+    auto found = db->tracks().getTrack(*id);
     REQUIRE(found.has_value());
     found->title = "Renamed";
     found->source.available = false;
-    auto upd = db->updateTrack(*found);
+    auto upd = db->tracks().updateTrack(*found);
     REQUIRE(upd.has_value());
 
-    found = db->getTrack(*id);
+    found = db->tracks().getTrack(*id);
     REQUIRE(found.has_value());
     REQUIRE(found->title == "Renamed");
     REQUIRE(found->source.kind == SourceKind::Imported);
@@ -150,7 +150,7 @@ TEST_CASE("normalizedSource leaves external key intact", "[db][source]") {
 }
 
 TEST_CASE("legacy path-only migration backfills source", "[db][source]") {
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
 
@@ -162,10 +162,10 @@ TEST_CASE("legacy path-only migration backfills source", "[db][source]") {
     t.title = "M";
     t.source.kind = SourceKind::Path;
     t.source.key = ""; // unnormalized before insert
-    auto id = db->insertTrack(t);
+    auto id = db->tracks().insertTrack(t);
     REQUIRE(id.has_value());
 
-    auto found = db->getTrack(*id);
+    auto found = db->tracks().getTrack(*id);
     REQUIRE(found.has_value());
     REQUIRE(found->source.key == "/tmp/migrated.mp3");
 }

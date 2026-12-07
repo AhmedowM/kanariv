@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -28,7 +28,7 @@
 #include <vector>
 using namespace kanariv::player;
 using namespace kanariv::utils;
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::engine;
 using namespace kanariv::test_helpers;
 using kanariv::media::Decoder;
@@ -165,7 +165,7 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("pl_pos").string();
     {
-        auto dbRes = Database::open(dbPath);
+        auto dbRes = Storage::open(dbPath);
         REQUIRE(dbRes.has_value());
         auto db = std::move(dbRes.value());
         kanariv::types::TrackRow t;
@@ -173,16 +173,16 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
         t.duration = 2.0;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x55 + b);
-        auto ins = db->insertTrack(t);
+        auto ins = db->tracks().insertTrack(t);
         REQUIRE(ins.has_value());
-        REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
         kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
-        REQUIRE(eng->attachStorage(kanariv::db::makeStorage(
-                                       std::shared_ptr<kanariv::db::Database>(std::move(db))))
+        REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                       std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
         REQUIRE(eng->play(1).has_value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
@@ -241,7 +241,7 @@ TEST_CASE("player decode ogg via ffmpeg", "[player_integration]") {
 TEST_CASE("player seek-while-playing race via Engine", "[player_integration][seek]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("seek_race").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -249,9 +249,9 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     t.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0x60 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
@@ -259,7 +259,7 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     // Loop the single track: natural end stops on repeat Off, which would
@@ -297,7 +297,7 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
 TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("control_lock_wait").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     kanariv::types::TrackRow t;
@@ -305,9 +305,9 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     t.duration = 5.0;
     for (int b = 0; b < 32; ++b)
         t.fingerprint[b] = (uint8_t)(0xA0 + b);
-    auto ins = db->insertTrack(t);
+    auto ins = db->tracks().insertTrack(t);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins, -1).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 1;
@@ -315,7 +315,7 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::All).has_value());
@@ -394,7 +394,7 @@ TEST_CASE("race player open concurrent", "[player_integration][race]") {
 TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gapless]") {
     KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_player").string();
-    auto dbRes = Database::open(dbPath);
+    auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
     for (int i = 0; i < 2; ++i) {
@@ -403,9 +403,9 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
         t.duration = 0.9;
         for (int b = 0; b < 32; ++b)
             t.fingerprint[b] = (uint8_t)(0x70 + i * 16 + b);
-        auto r = db->insertTrack(t);
+        auto r = db->tracks().insertTrack(t);
         REQUIRE(r.has_value());
-        REQUIRE(db->queueEnqueue(1, *r, -1).has_value());
+        REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
@@ -416,7 +416,7 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(
-                   kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(std::move(db))))
+                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play(1).has_value());
     int64_t first = eng->currentTrackId();

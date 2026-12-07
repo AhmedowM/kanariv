@@ -19,7 +19,7 @@
  *   library scan discovery (filesystem walk, fingerprint, tags).
  * - @ref kanariv_player "kanariv.player" -- Audio playback: miniaudio output,
  *   gapless playback. Reader/decoder are re-exported from `kanariv.media`.
- * - @ref kanariv_db "kanariv.db" -- Database layer: SQLite with WAL, track/playlist/queue
+ * - @ref kanariv_storage "kanariv.storage" -- Storage layer: SQLite with WAL, track/playlist/queue
  *   management, full-text search (FTS5), JSON import/export.
  * - @ref kanariv_library "kanariv.library" -- Library scan orchestration: walks a
  *   configured root with the media stack and upserts the discovered tracks.
@@ -28,7 +28,7 @@
  * - @ref kanariv_ipc "kanariv.ipc" -- Daemon wire protocol: Command/Result
  *   variants, JSON serialization, length-prefixed framing, Client/Session.
  * - @ref kanariv_service "kanariv.service" -- Daemon runtime: Service owning
- *   Engine, Database and the IPC server.
+ *   Engine, Storage and the IPC server.
  * - config -- JSON config file, socket/pid/lock path derivation.
  *
  * Layer rule (each line lists its direct kanariv dependencies; the
@@ -39,11 +39,11 @@
  * kanariv.contracts (types, utils)
  * kanariv.media     (utils, types)
  * kanariv.player    (utils, types, media)
- * kanariv.db        (contracts, utils, types)
- * kanariv.library   (contracts, db, media, utils)
+ * kanariv.storage   (contracts, utils, types)
+ * kanariv.library   (contracts, storage, media, utils)
  * kanariv.engine    (contracts, utils, types; private: player, media)
  * kanariv.ipc       (utils, types, config)
- * kanariv.service   (config, ipc, utils, contracts; private: engine, db, media, player)
+ * kanariv.service   (config, ipc, utils, contracts; private: engine, storage, media, player)
  * @endcode
  *
  * Threading model:
@@ -67,7 +67,7 @@
  * @see kanariv.utils
  * @see kanariv.media
  * @see kanariv.player
- * @see kanariv.db
+ * @see kanariv.storage
  * @see kanariv.library
  * @see kanariv.engine
  * @see kanariv.ipc
@@ -76,7 +76,7 @@
  */
 
 #include <kanariv/config.hpp>
-#include <kanariv/db.hpp>
+#include <kanariv/storage.hpp>
 #include <kanariv/engine.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc.hpp>

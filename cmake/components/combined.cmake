@@ -34,7 +34,7 @@ if(KANARIV_BUILD_SHARED AND KANARIV_BUILD_COMBINED)
     $<TARGET_OBJECTS:dsp_objects>
     $<TARGET_OBJECTS:media_objects>
     $<TARGET_OBJECTS:player_objects>
-    $<TARGET_OBJECTS:db_objects>
+    $<TARGET_OBJECTS:storage_objects>
     $<TARGET_OBJECTS:library_objects>
     $<TARGET_OBJECTS:engine_objects>
     $<TARGET_OBJECTS:ipc_objects>

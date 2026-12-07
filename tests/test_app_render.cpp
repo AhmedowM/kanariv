@@ -117,8 +117,8 @@ TEST_CASE("a failed daemon start is an unexpected, not a failed outcome", "[app_
     TempDir dir{fs::temp_directory_path() / ("kanariv-app-start-" + stamp)};
     fs::create_directories(dir.path);
 
-    // The database path's parent is a regular file, so the foreground host
-    // cannot open the database: the failure must surface through the error
+    // The Storage path's parent is a regular file, so the foreground host
+    // cannot open the Storage: the failure must surface through the error
     // channel, which is what sendPlay() checks after a failed start.
     const auto notADir = dir.path / "notadir";
     {

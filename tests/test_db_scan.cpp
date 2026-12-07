@@ -7,12 +7,12 @@
 #include <common.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <db/database_access.hpp>
+#include <storage/storage_access.hpp>
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <kanariv/db/database.hpp>
-#include <kanariv/db/maintenance.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/storage/maintenance.hpp>
 #include <kanariv/library/scan.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/media/scan.hpp>
@@ -26,7 +26,7 @@
 #include <utility>
 #include <utils/path_utf8.hpp>
 #include <vector>
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 using kanariv::library::Scanner;
 using namespace kanariv::test_helpers;
@@ -184,22 +184,22 @@ TEST_CASE("scanLibrary inserts and dedup by fingerprint", "[db_scan]") {
             d2[i] = (uint8_t)((i + 1) & 0xFF);
         f2.write((char*)d2.data(), d2.size());
     }
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<Database> db = std::move(dbRes.value());
-    auto libIdRes = db->libraryAdd(dir.string(), "testlib");
+    std::shared_ptr<Storage> db = std::move(dbRes.value());
+    auto libIdRes = db->library().libraryAdd(dir.string(), "testlib");
     REQUIRE(libIdRes.has_value());
     int64_t libId = *libIdRes;
     Scanner scanner{db};
     auto sr = scanner.scanLibrary(libId);
     REQUIRE(sr.has_value());
-    auto stats = db->libraryStats();
+    auto stats = db->library().libraryStats();
     REQUIRE(stats.has_value());
     REQUIRE(stats->tracks == 2);
     // second scan should dedup (same path+size+mtime -> skip) and not increase count
     auto sr2 = scanner.scanLibrary(libId);
     REQUIRE(sr2.has_value());
-    auto stats2 = db->libraryStats();
+    auto stats2 = db->library().libraryStats();
     REQUIRE(stats2.has_value());
     REQUIRE(stats2->tracks == 2);
     {
@@ -216,16 +216,16 @@ TEST_CASE("scanLibrary never persists an all-zero fingerprint or synthesised gai
         f.write(reinterpret_cast<const char*>(wav.data()),
                 static_cast<std::streamsize>(wav.size()));
     }
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<Database> db = std::move(dbRes.value());
-    auto libIdRes = db->libraryAdd(dir.string(), "testlib");
+    std::shared_ptr<Storage> db = std::move(dbRes.value());
+    auto libIdRes = db->library().libraryAdd(dir.string(), "testlib");
     REQUIRE(libIdRes.has_value());
     Scanner scanner{db};
     auto sr = scanner.scanLibrary(*libIdRes);
     REQUIRE(sr.has_value());
 
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     // Media layer already skips unhashable files; this asserts the stored
@@ -266,29 +266,29 @@ TEST_CASE("library maintenance reports missing and duplicate rows", "[db_scan]")
     auto present = root / "present.mp3";
     std::ofstream(present, std::ios::binary) << "present";
 
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    auto library = db->libraryAdd(root.string(), "maintenance");
+    auto library = db->library().libraryAdd(root.string(), "maintenance");
     REQUIRE(library.has_value());
 
     kanariv::types::TrackRow first;
     first.path = present.string();
     first.library_id = *library;
     first.fingerprint.fill(0x11);
-    auto firstId = db->insertTrack(first);
+    auto firstId = db->tracks().insertTrack(first);
     REQUIRE(firstId.has_value());
 
     kanariv::types::TrackRow duplicate = first;
     duplicate.path = present.string();
     duplicate.fingerprint.fill(0x33);
-    auto duplicateId = db->insertTrack(duplicate);
+    auto duplicateId = db->tracks().insertTrack(duplicate);
     REQUIRE(duplicateId.has_value());
 
     kanariv::types::TrackRow missing = first;
     missing.path = (root / "missing.mp3").string();
     missing.fingerprint.fill(0x22);
-    auto missingId = db->insertTrack(missing);
+    auto missingId = db->tracks().insertTrack(missing);
     REQUIRE(missingId.has_value());
 
     auto dryRun = libraryReport(*db, *library);
@@ -301,15 +301,15 @@ TEST_CASE("library maintenance reports missing and duplicate rows", "[db_scan]")
         *db, *library, LibraryMaintenanceOptions{.dry_run = true, .prune_missing = true});
     REQUIRE(preview.has_value());
     REQUIRE(preview->missingFiles() == 1);
-    REQUIRE(db->getTrack(*missingId).has_value());
+    REQUIRE(db->tracks().getTrack(*missingId).has_value());
 
     auto prune = libraryApplyMaintenance(
         *db, *library, LibraryMaintenanceOptions{.dry_run = false, .prune_missing = true});
     REQUIRE(prune.has_value());
     REQUIRE(prune->missingFiles() == 1);
-    REQUIRE(!db->getTrack(*missingId).has_value());
-    REQUIRE(db->getTrack(*firstId).has_value());
-    REQUIRE(db->getTrack(*duplicateId).has_value());
+    REQUIRE(!db->tracks().getTrack(*missingId).has_value());
+    REQUIRE(db->tracks().getTrack(*firstId).has_value());
+    REQUIRE(db->tracks().getTrack(*duplicateId).has_value());
 
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
@@ -426,27 +426,27 @@ TEST_CASE("scanLibrary preserves play_count", "[db_scan]") {
         std::ofstream f(p, std::ios::binary);
         f.write((char*)d1.data(), d1.size());
     }
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<Database> db = std::move(dbRes.value());
-    auto libIdRes = db->libraryAdd(dir.string(), "lib");
+    std::shared_ptr<Storage> db = std::move(dbRes.value());
+    auto libIdRes = db->library().libraryAdd(dir.string(), "lib");
     REQUIRE(libIdRes.has_value());
     int64_t libId = *libIdRes;
     Scanner scanner{db};
     REQUIRE(scanner.scanLibrary(libId).has_value());
-    auto tracks = db->listTracks();
+    auto tracks = db->library().listTracks();
     REQUIRE(tracks.has_value());
     REQUIRE(tracks->size() == 1);
     int64_t tid = tracks->front().id;
     // set play_count and rating, then modify file content (same path, different fingerprint) and
     // rescan
     {
-        auto t = db->getTrack(tid);
+        auto t = db->tracks().getTrack(tid);
         REQUIRE(t.has_value());
         t->play_count = 42;
         t->rating = 5;
         t->title = "Custom Title";
-        REQUIRE(db->updateTrack(*t).has_value());
+        REQUIRE(db->tracks().updateTrack(*t).has_value());
     }
     // modify file to trigger content-changed path: change size as well to guarantee early-exit
     // fails (size != trk.size)
@@ -460,7 +460,7 @@ TEST_CASE("scanLibrary preserves play_count", "[db_scan]") {
         f.write((char*)d2.data(), d2.size());
     }
     REQUIRE(scanner.scanLibrary(libId).has_value());
-    auto t2 = db->getTrack(tid);
+    auto t2 = db->tracks().getTrack(tid);
     REQUIRE(t2.has_value());
     REQUIRE(t2->play_count == 42);
     REQUIRE(t2->rating == 5);
@@ -478,19 +478,19 @@ TEST_CASE("scanLibrary reports start/finish summary", "[db_scan]") {
     }
     std::vector<std::string> out;
     Logger logger([&](LogLevel, std::string_view msg) { out.emplace_back(msg); }, LogLevel::Trace);
-    DatabaseOptions opts;
+    StorageOptions opts;
     opts.logger = &logger;
-    auto dbRes = Database::open(":memory:", opts);
+    auto dbRes = Storage::open(":memory:", opts);
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<Database> db = std::move(dbRes.value());
-    auto libIdRes = db->libraryAdd(dir.string(), "testlib");
+    std::shared_ptr<Storage> db = std::move(dbRes.value());
+    auto libIdRes = db->library().libraryAdd(dir.string(), "testlib");
     REQUIRE(libIdRes.has_value());
     Scanner scanner{db};
     auto sr = scanner.scanLibrary(*libIdRes);
     REQUIRE(sr.has_value());
     bool started = false;
     bool finished = false;
-    // NOTE: no metadata-failure assertion — FFmpeg opens even garbage
+    // NOTE: no metadata-failure assertion Ã¢â‚¬â€ FFmpeg opens even garbage
     // successfully (empty tags), so the "scan metadata failed" debug line
     // only fires on hard open_input errors; covered by review, not fixtures.
     for (const auto& m : out) {
@@ -511,28 +511,28 @@ TEST_CASE("scanLibrary reports start/finish summary", "[db_scan]") {
 TEST_CASE("maintenance reports non-ASCII paths without pruning representable rows",
           "[db_scan][utf8]") {
     const auto root = tempDirPath("utf8_maintenance");
-    const auto present = root / kanariv::utils::detail::pathFromUtf8("İ present.mp3");
+    const auto present = root / kanariv::utils::detail::pathFromUtf8("Ã„Â° present.mp3");
     std::ofstream(present, std::ios::binary) << "present";
     REQUIRE(std::filesystem::is_regular_file(present));
 
-    auto dbRes = Database::open(":memory:");
+    auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
     auto db = std::move(dbRes.value());
-    auto library = db->libraryAdd(kanariv::utils::detail::pathToUtf8(root), "utf8 maintenance");
+    auto library = db->library().libraryAdd(kanariv::utils::detail::pathToUtf8(root), "utf8 maintenance");
     REQUIRE(library.has_value());
 
     kanariv::types::TrackRow presentTrack;
     presentTrack.path = kanariv::utils::detail::pathToUtf8(present);
     presentTrack.library_id = *library;
     presentTrack.fingerprint.fill(0x44);
-    auto presentId = db->insertTrack(presentTrack);
+    auto presentId = db->tracks().insertTrack(presentTrack);
     REQUIRE(presentId.has_value());
 
     kanariv::types::TrackRow missingTrack = presentTrack;
     missingTrack.path = kanariv::utils::detail::pathToUtf8(
-        root / kanariv::utils::detail::pathFromUtf8("İ missing.mp3"));
+        root / kanariv::utils::detail::pathFromUtf8("Ã„Â° missing.mp3"));
     missingTrack.fingerprint.fill(0x55);
-    auto missingId = db->insertTrack(missingTrack);
+    auto missingId = db->tracks().insertTrack(missingTrack);
     REQUIRE(missingId.has_value());
 
     auto report = libraryReport(*db, *library);
@@ -544,8 +544,8 @@ TEST_CASE("maintenance reports non-ASCII paths without pruning representable row
     auto pruned = libraryPruneMissing(*db, *report);
     REQUIRE(pruned.has_value());
     CHECK(*pruned == 1);
-    CHECK(db->getTrack(*presentId).has_value());
-    auto gone = db->getTrack(*missingId);
+    CHECK(db->tracks().getTrack(*presentId).has_value());
+    auto gone = db->tracks().getTrack(*missingId);
     REQUIRE(!gone.has_value());
     CHECK(gone.error().code == StatusCode::NotFound);
 
@@ -559,13 +559,13 @@ TEST_CASE("scanLibrary BEGIN failure returns Busy promptly instead of deadlockin
     std::ofstream(root / "track.mp3", std::ios::binary) << "fingerprint input";
     auto dbPath = tempDbPath("scan_busy");
 
-    auto dbRes = Database::open(dbPath.string());
+    auto dbRes = Storage::open(dbPath.string());
     REQUIRE(dbRes.has_value());
-    std::shared_ptr<Database> db = std::move(dbRes.value());
-    auto library = db->libraryAdd(kanariv::utils::detail::pathToUtf8(root), "busy scan");
+    std::shared_ptr<Storage> db = std::move(dbRes.value());
+    auto library = db->library().libraryAdd(kanariv::utils::detail::pathToUtf8(root), "busy scan");
     REQUIRE(library.has_value());
 
-    sqlite3* handle = DatabaseAccess::handle(*db);
+    sqlite3* handle = StorageAccess::handle(*db);
     REQUIRE(handle != nullptr);
     // Bound the wait so a regression that blocks on the lock fails fast.
     REQUIRE(sqlite3_busy_timeout(handle, 100) == SQLITE_OK);

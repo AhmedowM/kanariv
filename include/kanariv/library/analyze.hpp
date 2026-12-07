@@ -27,8 +27,8 @@
 #include <memory>
 #include <string_view>
 
-namespace kanariv::db {
-class Database;
+namespace kanariv::storage {
+class Storage;
 }
 
 namespace kanariv::library {
@@ -74,7 +74,8 @@ struct AnalyzeReport {
  * Takes the database lock per group write. The caller must not hold it.
  */
 KANARIV_API kanariv::utils::Expected<AnalyzeReport>
-analyzeLibrary(kanariv::db::Database& db, int64_t libraryId = 0, AnalyzeOptions options = {},
+analyzeLibrary(kanariv::storage::Storage& storage, int64_t libraryId = 0,
+               AnalyzeOptions options = {},
                std::function<void(int64_t, int64_t, std::string_view)> progress = {});
 
 /**
@@ -93,7 +94,7 @@ class KANARIV_API Analyzer final : public contracts::ILibraryAnalyzer {
      * @brief Creates an analyzer over an open database.
      * @param db Database to read tracks from and write gains to; must not be null.
      */
-    explicit Analyzer(std::shared_ptr<kanariv::db::Database> db);
+    explicit Analyzer(std::shared_ptr<kanariv::storage::Storage> storage);
 
     /**
      * @brief Measures one library's tracks (or all) and writes the gains.
@@ -107,7 +108,7 @@ class KANARIV_API Analyzer final : public contracts::ILibraryAnalyzer {
                    std::function<void(int64_t, int64_t, std::string_view)> progress = {}) override;
 
   private:
-    std::shared_ptr<kanariv::db::Database> db_;
+    std::shared_ptr<kanariv::storage::Storage> db_;
 };
 
 } // namespace kanariv::library

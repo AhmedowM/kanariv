@@ -2,7 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -76,9 +76,9 @@ TEST_CASE("MemorySource opens and decodes in-memory WAV", "[wasm][media]") {
 }
 
 TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver", "[wasm][engine]") {
-    auto dbRes = kanariv::db::Database::open(":memory:");
+    auto dbRes = kanariv::storage::Storage::open(":memory:");
     REQUIRE(dbRes.has_value());
-    auto db = std::shared_ptr<kanariv::db::Database>(std::move(dbRes.value()));
+    auto db = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
 
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
@@ -87,7 +87,7 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
     auto engRes = kanariv::engine::Engine::create(cfg);
     REQUIRE(engRes.has_value());
     auto& engine = *engRes.value();
-    REQUIRE(engine.attachStorage(kanariv::db::makeStorage(db)).has_value());
+    REQUIRE(engine.attachStorage(kanariv::storage::makeStorage(db)).has_value());
 
     auto wav = std::make_shared<std::vector<std::byte>>(makeTestWav(44100, 4410));
     engine.setSourceResolver(
@@ -109,9 +109,9 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
     row.source.kind = kanariv::types::SourceKind::External;
     row.source.key = "mem://tone";
     row.source.available = true;
-    auto ins = db->insertTrack(row);
+    auto ins = db->tracks().insertTrack(row);
     REQUIRE(ins.has_value());
-    REQUIRE(db->queueEnqueue(1, *ins).has_value());
+    REQUIRE(db->queues().queueEnqueue(1, *ins).has_value());
 
     REQUIRE(engine.play().has_value());
     REQUIRE(engine.state() == kanariv::types::PlaybackState::Playing);

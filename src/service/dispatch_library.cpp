@@ -405,7 +405,11 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
         return std::unexpected{playRes.error()};
     }
     while (player.state() == kanariv::player::State::Playing) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (runStop_.stop_requested() || shuttingDown_.load(std::memory_order_acquire)) {
+            (void)player.stop();
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     return Result{Empty{}};
 }

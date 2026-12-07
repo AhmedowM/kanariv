@@ -5,9 +5,9 @@
  */
 
 #include <cstddef>
-#include <db/database_access.hpp>
+#include <storage/storage_access.hpp>
 #include <expected>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/dsp/loudness.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/library/analyze.hpp>
@@ -48,7 +48,7 @@ bool alreadyAnalyzed(const kanariv::types::TrackRow& t) {
 } // namespace
 
 kanariv::utils::Expected<AnalyzeReport>
-analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions options,
+analyzeLibrary(kanariv::storage::Storage& db, int64_t libraryId, AnalyzeOptions options,
                std::function<void(int64_t, int64_t, std::string_view)> progress) {
     std::optional<kanariv::types::TrackQuery> query;
     if (libraryId != 0) {
@@ -56,7 +56,7 @@ analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions opti
         q.library_id = libraryId;
         query = std::move(q);
     }
-    auto listed = db.listTracks(query);
+    auto listed = db.library().listTracks(query);
     if (!listed)
         return std::unexpected{listed.error()};
 
@@ -126,13 +126,13 @@ analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions opti
             albumGainDb = kanariv::dsp::loudness::replayGainDb({albumLufs, albumTruePeak});
         }
 
-        std::unique_lock<std::mutex> lk(kanariv::db::DatabaseAccess::mutex(db));
-        auto txRes = kanariv::db::DatabaseAccess::withTransactionLocked(db, [&] {
+        std::unique_lock<std::mutex> lk(kanariv::storage::StorageAccess::mutex(db));
+        auto txRes = kanariv::storage::StorageAccess::withTransactionLocked(db, [&] {
             for (const auto& m : measured) {
                 // An incomplete group keeps whatever album gain its members already
                 // had: it will be recomputed once every track of the album decodes.
                 const double albumValue = groupComplete ? albumGainDb : m.track->replayGainAlbum;
-                auto stored = kanariv::db::DatabaseAccess::setReplayGainLocked(
+                auto stored = kanariv::storage::StorageAccess::setReplayGainLocked(
                     db, m.track->id, m.trackGainDb, albumValue);
                 if (!stored) {
                     report.failed++;
@@ -157,7 +157,7 @@ analyzeLibrary(kanariv::db::Database& db, int64_t libraryId, AnalyzeOptions opti
     return report;
 }
 
-Analyzer::Analyzer(std::shared_ptr<kanariv::db::Database> db) : db_(std::move(db)) {}
+Analyzer::Analyzer(std::shared_ptr<kanariv::storage::Storage> db) : db_(std::move(db)) {}
 
 kanariv::utils::Expected<contracts::LibraryAnalyzeReport>
 Analyzer::analyzeLibrary(int64_t libraryId, contracts::LibraryAnalyzeOptions options,

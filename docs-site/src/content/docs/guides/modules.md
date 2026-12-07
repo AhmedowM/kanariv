@@ -34,14 +34,14 @@ cmake --build build/modules --parallel 4
 | `kanariv.contracts` | `<kanariv/contracts/storage.hpp>` |
 | `kanariv.media` | `<kanariv/media.hpp>` |
 | `kanariv.player` | `<kanariv/player.hpp>` |
-| `kanariv.db` | `<kanariv/db.hpp>` |
+| `kanariv.storage` | `<kanariv/storage.hpp>` |
 | `kanariv.engine` | `<kanariv/engine.hpp>` |
 | `kanariv.ipc` | `<kanariv/ipc.hpp>` |
 | `kanariv.client` | `<kanariv/client.hpp>` |
 | `kanariv.service` | `<kanariv/service.hpp>` |
 | `kanariv.config` | `<kanariv/config.hpp>` |
 
-Partitions such as `kanariv.db:scan` are also available.
+Partitions such as `kanariv.storage:scan` are also available.
 
 ## Using modules
 
@@ -56,7 +56,7 @@ int main() {
 
 ```cpp
 import kanariv.engine;
-import kanariv.db;
+import kanariv.storage;
 
 int main() {
     auto engine = kanariv::engine::Engine::create();
@@ -73,5 +73,5 @@ int main() {
 
 ## Next steps
 
-- [API Reference](/reference/api/) — C++ library API documentation
-- [Build from Source](/guides/build-from-source) — build options
+- [API Reference](/reference/api/) â€” C++ library API documentation
+- [Build from Source](/guides/build-from-source) â€” build options

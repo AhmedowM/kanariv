@@ -358,6 +358,7 @@ kanariv::utils::Expected<void> Service::Impl::run(std::stop_token st) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::State, "already running")};
     }
+    runStop_ = st;
     {
         // Publish readiness under the lock the waiter reads it under, so a
         // waiter cannot miss the notification between predicate and sleep.

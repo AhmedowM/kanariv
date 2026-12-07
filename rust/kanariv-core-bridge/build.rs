@@ -102,7 +102,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .include(repo.join("include"))
         .include(repo.join("src"))
         .include(build_dir.join("include"))
-        .std("c++23")
+        .std(if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            "c++latest"
+        } else {
+            "c++23"
+        })
         .flag_if_supported("-Wall")
         .flag_if_supported("-Wextra")
         .flag_if_supported("-Wpedantic")

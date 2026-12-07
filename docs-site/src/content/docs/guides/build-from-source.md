@@ -137,7 +137,7 @@ still build.
 find_package(kanariv CONFIG REQUIRED)
 
 add_executable(my_player main.cpp)
-target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
+target_link_libraries(my_player PRIVATE kanariv::engine kanariv::storage)
 ```
 
 ```cpp
@@ -146,7 +146,7 @@ target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
 #include <print>
 
 int main() {
-    auto database = kanariv::db::Database::open(":memory:");
+    auto database = kanariv::storage::Storage::open(":memory:");
     if (!database) {
         std::println(stderr, "database open failed: {}",
                      database.error().message);
@@ -164,10 +164,10 @@ int main() {
 }
 ```
 
-Runnable examples are in `examples/` — see the repository for the full list.
+Runnable examples are in `examples/` â€” see the repository for the full list.
 
 ## Next steps
 
-- [Command-Line Client](/guides/cli) — CLI reference
-- [Configuration](/guides/configuration) — runtime configuration
-- [API Reference](/reference/api/) — C++ library API documentation
+- [Command-Line Client](/guides/cli) â€” CLI reference
+- [Configuration](/guides/configuration) â€” runtime configuration
+- [API Reference](/reference/api/) â€” C++ library API documentation
