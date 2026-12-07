@@ -88,16 +88,15 @@ jobs:
           ffmpeg -version || echo "ffmpeg not on PATH, relying on SetupFFmpeg fallback"
           cpack --version || cmake --version
 
-      # The per-OS trimmed FFmpeg asset comes from deps-private; a failed
+      # The per-OS trimmed FFmpeg asset comes from kanariv-ffmpeg; a failed
       # download falls back to the system/SetupFFmpeg provider (a trim
       # outage must never block a release).
       - name: Download trimmed FFmpeg
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2-2
+          deps-tag: ffmpeg-trimmed-8.1.2
           asset-pattern: ${{ matrix.trim_asset }}
-          token: ${{ secrets.DEPS_PAT }}
 
       # Release packaging only -- testing lives in ci.yml. The trimmed-first
       # cascade in CMakeLists.txt picks the trimmed provider when

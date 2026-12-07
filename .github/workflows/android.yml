@@ -84,7 +84,15 @@ jobs:
           cmake --version
           ninja --version
 
-      - name: Build trimmed Android FFmpeg
+      - name: Download trimmed Android FFmpeg
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-android-${{ matrix.abi }}.tar.gz
+
+      - name: Build trimmed Android FFmpeg (fallback)
+        if: steps.trimdl.outputs.trim-root == ''
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
@@ -107,7 +115,7 @@ jobs:
             --ndk "$ANDROID_NDK_HOME" \
             --android-abi "${{ matrix.abi }}" \
             --android-api "$ANDROID_API" \
-            --ffmpeg-root "$FFMPEG_ROOT" \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root || env.FFMPEG_ROOT }}" \
             --build-dir "$BUILD_DIR" \
             --jobs "$(nproc)" \
             --build \
@@ -177,7 +185,15 @@ jobs:
         with:
           workspaces: rust
 
-      - name: Build trimmed Android FFmpeg
+      - name: Download trimmed Android FFmpeg
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-android-${{ matrix.abi }}.tar.gz
+
+      - name: Build trimmed Android FFmpeg (fallback)
+        if: steps.trimdl.outputs.trim-root == ''
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
@@ -201,7 +217,7 @@ jobs:
             --ndk "$ANDROID_NDK_HOME" \
             --android-abi "${{ matrix.abi }}" \
             --android-api "$ANDROID_API" \
-            --ffmpeg-root "$FFMPEG_ROOT" \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root || env.FFMPEG_ROOT }}" \
             --build-dir "$BUILD_DIR" \
             --jobs "$(nproc)" \
             --build \

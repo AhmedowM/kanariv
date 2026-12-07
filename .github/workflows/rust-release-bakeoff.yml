@@ -3,7 +3,7 @@
 # Mirrors release-bakeoff.yml for --backend rust across macOS, Linux, and Windows
 # (compiler x intent-family x architecture) on size, provenance, and shippability.
 #
-# - FFmpeg: deps-private trimmed asset (DEPS_PAT) via KANARIV_TRIMMED_ROOT,
+# - FFmpeg: kanariv-ffmpeg trimmed asset via KANARIV_TRIMMED_ROOT,
 #   else system / downloaded prebuilt fallback.
 # - Legs are informational (continue-on-error) unless `strict` is true.
 
@@ -40,8 +40,8 @@ name: Rust Release bake-off (manual)
         default: false
       deps_tag:
         required: false
-        description: 'deps-private trimmed FFmpeg release tag'
-        default: 'ffmpeg-trimmed-8.1.2-2'
+        description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
+        default: 'ffmpeg-trimmed-8.1.2'
       force_system:
         required: false
         description: 'Skip trimmed download; exercise the system/fallback provider path'
@@ -82,7 +82,7 @@ jobs:
           - { compiler: brew, arch: x86_64 }
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
       CARGO_BUILD_JOBS: 2
@@ -135,7 +135,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Install fallback FFmpeg (macOS)
         if: steps.trimdl.outputs.trim-root == ''
@@ -234,7 +233,7 @@ jobs:
         arch: ${{ fromJSON(inputs.run_linux_arm && '["x86_64", "arm64"]' || '["x86_64"]') }}
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
       CARGO_BUILD_JOBS: 2
@@ -276,7 +275,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg
@@ -364,7 +362,7 @@ jobs:
           - { compiler: msvc, arch: arm64 }
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
       CARGO_BUILD_JOBS: 2
@@ -404,7 +402,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Download FFmpeg (Windows fallback)
         if: steps.trimdl.outputs.trim-root == ''

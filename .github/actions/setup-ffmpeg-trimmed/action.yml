@@ -1,21 +1,22 @@
 name: Setup Trimmed FFmpeg
-description: Download and extract a trimmed FFmpeg archive from deps-private with optional fallback.
+description: Download and extract a trimmed FFmpeg archive from AhmedowM/kanariv-ffmpeg with optional fallback.
 
 inputs:
   deps-tag:
     description: Release tag in deps-repo
     required: false
-    default: "ffmpeg-trimmed-8.1.2-2"
+    default: "ffmpeg-trimmed-8.1.2"
   asset-pattern:
     description: Release asset filename pattern
     required: true
   deps-repo:
     description: Repository hosting trimmed FFmpeg releases
     required: false
-    default: "AhmedowM/deps-private"
+    default: "AhmedowM/kanariv-ffmpeg"
   token:
-    description: GitHub token with read access to deps-repo
-    required: true
+    description: Optional GitHub token (defaults to github.token for public repos)
+    required: false
+    default: ""
   required:
     description: Fail if the trimmed asset cannot be downloaded
     required: false
@@ -33,7 +34,7 @@ runs:
       id: dl
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.token }}
+        GH_TOKEN: ${{ inputs.token || github.token }}
         DEPS_TAG: ${{ inputs.deps-tag }}
         ASSET_PATTERN: ${{ inputs.asset-pattern }}
         DEPS_REPO: ${{ inputs.deps-repo }}
