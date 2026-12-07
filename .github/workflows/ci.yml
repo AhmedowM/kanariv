@@ -468,22 +468,21 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
+      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Download trimmed archive from deps-private
+      - name: Download trimmed archive from kanariv-ffmpeg
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.RELEASE_TAG }}
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Download FFmpeg (Windows MSVC fallback)
         if: steps.trimdl.outputs.trim-root == ''
@@ -556,22 +555,21 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
+      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Download trimmed archive from deps-private
+      - name: Download trimmed archive from kanariv-ffmpeg
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.RELEASE_TAG }}
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure (trimmed, fallback to default provider)
         id: pick
@@ -607,9 +605,9 @@ jobs:
     env:
       KANARIV_TEST_NOAUDIO: 1
       KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2-2"
+      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -627,13 +625,12 @@ jobs:
           cmake --version
           ninja --version
 
-      - name: Download trimmed archive from deps-private
+      - name: Download trimmed archive from kanariv-ffmpeg
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.RELEASE_TAG }}
           asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Install fallback FFmpeg (macOS)
         if: steps.trimdl.outputs.trim-root == ''

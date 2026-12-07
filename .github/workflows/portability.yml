@@ -27,8 +27,8 @@ name: Portability gate (manual)
         default: clang
       deps_tag:
         required: false
-        description: 'deps-private trimmed FFmpeg release tag'
-        default: 'ffmpeg-trimmed-8.1.2-2'
+        description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
+        default: 'ffmpeg-trimmed-8.1.2'
 
 permissions:
   contents: read
@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 60
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       FAMILY: ${{ inputs.family }}
       TOOLCHAIN: ${{ inputs.toolchain }}
@@ -68,7 +68,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-linux-x86_64.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
           required: "true"
 
       - name: Configure + build + install

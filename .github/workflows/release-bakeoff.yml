@@ -4,7 +4,7 @@
 # Legs are build + install + smoke + measure (no tests; correctness is
 # gated by ci.yml, not here).
 #
-# - FFmpeg: deps-private trimmed asset (DEPS_PAT) via KANARIV_TRIMMED_ROOT,
+# - FFmpeg: kanariv-ffmpeg trimmed asset via KANARIV_TRIMMED_ROOT,
 #   else system provider. The winning provider is recorded per leg.
 # - Apple legs do NOT install brew llvm; they use --toolchain apple
 #   (xcrun resolves the compiler) plus --allow-unsupported-compiler, because
@@ -39,8 +39,8 @@ name: Release bake-off (manual)
         default: false
       deps_tag:
         required: false
-        description: 'deps-private trimmed FFmpeg release tag'
-        default: 'ffmpeg-trimmed-8.1.2-2'
+        description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
+        default: 'ffmpeg-trimmed-8.1.2'
       force_system:
         required: false
         description: 'Skip trimmed download; exercise the system-provider path'
@@ -84,7 +84,7 @@ jobs:
           - { compiler: brew, arch: x86_64 }
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
@@ -127,7 +127,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg
@@ -214,7 +213,7 @@ jobs:
         arch: ${{ fromJSON(inputs.run_linux_arm && '["x86_64", "arm64"]' || '["x86_64"]') }}
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
@@ -245,7 +244,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg
@@ -345,7 +343,7 @@ jobs:
           - { compiler: msvc, arch: arm64 }
     env:
       KANARIV_TEST_NOAUDIO: 1
-      DEPS_REPO: "AhmedowM/deps-private"
+      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
       DEPS_TAG: ${{ inputs.deps_tag }}
       SMOKE_DEBUG: ${{ inputs.smoke_debug }}
     steps:
@@ -374,7 +372,6 @@ jobs:
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz
-          token: ${{ secrets.DEPS_PAT }}
 
       - name: Configure
         id: cfg

@@ -45,21 +45,21 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
 
-      - name: Cache FFmpeg WASM
-        id: cache-ffmpeg
-        uses: actions/cache@v4
+      - name: Download trimmed FFmpeg for Emscripten
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          path: build/ffmpeg-wasm
-          key: ffmpeg-wasm-8.1.2-${{ hashFiles('cmake/ffmpeg_trimmed_flags.txt', 'scripts/build-ffmpeg.py') }}
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-wasm.tar.gz
 
-      - name: Build trimmed FFmpeg for Emscripten
-        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
-        run: python3 scripts/build-ffmpeg.py --emscripten --prefix build/ffmpeg-wasm --jobs 4
+      - name: Build trimmed FFmpeg for Emscripten (fallback)
+        if: steps.trimdl.outputs.trim-root == ''
+        run: python3 scripts/build-ffmpeg.py --emscripten --prefix "${{ github.workspace }}/ffmpeg-trimmed" --jobs 4
 
       - name: Configure and build (${{ matrix.backend }})
         run: |
           python3 scripts/configure.py wasm \
             --backend ${{ matrix.backend }} \
-            --ffmpeg-root build/ffmpeg-wasm \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root || format('{0}/ffmpeg-trimmed', github.workspace) }}" \
             --jobs 4 \
             --build
