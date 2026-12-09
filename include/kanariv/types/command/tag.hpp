@@ -72,6 +72,10 @@ struct TagGet final {
      * Reads the file at track.cover_art_path.
      */
     bool cover{false};
+    /**
+     * @brief When true, daemon may return cover art in a binary frame instead of base64 JSON.
+     */
+    bool binary{false};
 };
 
 /**

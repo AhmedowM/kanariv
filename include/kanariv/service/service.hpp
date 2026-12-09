@@ -16,8 +16,8 @@
 #include <kanariv/config/config.hpp>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <memory>
 #include <stop_token>
 #include <string>

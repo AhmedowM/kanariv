@@ -138,7 +138,8 @@ struct StatusReq final {};
  *         returned anyway. Use a short timeout (e.g. 1000 ms) for polling.
  */
 struct StatusWait final {
-    int timeout_ms{5000}; ///< Max milliseconds to wait for status change.
+    int timeout_ms{5000};  ///< Max milliseconds to wait for status change.
+    bool subscribe{false}; ///< When true, server keeps streaming Status replies on state changes.
 };
 
 // ---------------------------------------------------------------------------

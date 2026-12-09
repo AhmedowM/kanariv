@@ -9,7 +9,7 @@
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils.hpp>
 
 namespace kanariv::engine {

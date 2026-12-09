@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use image::imageops::FilterType;
 use kanariv_ipc::command::Command;
-use kanariv_ipc::encode_request;
+use kanariv_ipc::{encode_request, encode_request_binary, encode_request_subscribe};
 use kanariv_ipc::frame::encode;
-use kanariv_ipc::reply::{parse_reply, Payload, Reply};
+use kanariv_ipc::reply::{parse_frame_with_cover, parse_reply, Payload, Reply};
 use kanariv_ipc::transport::Connection;
 
 use crate::app::{Action, CoverPayload, Effect};
@@ -230,34 +230,66 @@ impl DaemonBridge {
         let status_tx = action_tx.clone();
         let status_socket = target.socket_path.clone();
         let status_thread = thread::spawn(move || {
-            let mut first = true;
             let mut conn: Option<Connection> = None;
             while !status_stop.load(Ordering::Acquire) {
-                let cmd = if first {
-                    Command::StatusReq
-                } else {
-                    Command::StatusWait {
+                if conn.is_none() {
+                    let sub_cmd = Command::StatusWait {
                         timeout_ms: STATUS_WAIT_MS,
-                    }
-                };
-                match send_persistent(&mut conn, &status_socket, &cmd, STATUS_WAIT_TIMEOUT) {
-                    Ok(payload) => {
-                        if let Some(status) = payload.status().cloned() {
-                            first = false;
-                            let _ = status_tx.send(Action::StatusUpdated {
-                                status,
-                                now: Instant::now(),
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        conn = None;
-                        if status_stop.load(Ordering::Acquire) {
-                            break;
-                        }
-                        first = true;
-                        let _ = status_tx.send(Action::DaemonDisconnected(err));
+                    };
+                    let framed = encode_request_subscribe(1, &sub_cmd)
+                        .ok()
+                        .and_then(|req| serde_json::to_vec(&req).ok())
+                        .and_then(|bytes| encode(&bytes).ok());
+                    let Some(framed) = framed else {
                         thread::sleep(Duration::from_millis(800));
+                        continue;
+                    };
+                    match Connection::connect_timeout(&status_socket, DEFAULT_TIMEOUT)
+                        .and_then(|mut c| {
+                            let raw = c.transact_until(&framed, STATUS_WAIT_TIMEOUT)?;
+                            Ok((c, raw))
+                        }) {
+                        Ok((c, raw)) => {
+                            if let Ok(payload) = parse_reply(&raw) {
+                                if let Some(status) = payload.status().cloned() {
+                                    let _ = status_tx.send(Action::StatusUpdated {
+                                        status,
+                                        now: Instant::now(),
+                                    });
+                                }
+                            }
+                            conn = Some(c);
+                        }
+                        Err(err) => {
+                            if status_stop.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let _ = status_tx.send(Action::DaemonDisconnected(err.to_string()));
+                            thread::sleep(Duration::from_millis(800));
+                        }
+                    }
+                    continue;
+                }
+                if let Some(c) = conn.as_mut() {
+                    match c.recv_bytes_until(STATUS_WAIT_TIMEOUT) {
+                        Ok(raw) => {
+                            if let Ok(payload) = parse_reply(&raw) {
+                                if let Some(status) = payload.status().cloned() {
+                                    let _ = status_tx.send(Action::StatusUpdated {
+                                        status,
+                                        now: Instant::now(),
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            conn = None;
+                            if status_stop.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let _ = status_tx.send(Action::DaemonDisconnected(err.to_string()));
+                            thread::sleep(Duration::from_millis(800));
+                        }
                     }
                 }
             }
@@ -386,6 +418,33 @@ impl Drop for DaemonBridge {
     }
 }
 
+fn send_persistent_binary_cover(
+    conn: &mut Option<Connection>,
+    socket_path: &str,
+    cmd: &Command,
+    timeout: Duration,
+) -> Result<(Payload, Option<Vec<u8>>), String> {
+    let req = encode_request_binary(1, cmd).map_err(|err| err.message)?;
+    let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
+    let framed = encode(&bytes).map_err(|err| err.message)?;
+
+    if let Some(c) = conn.as_mut() {
+        if let Ok(frame) = c.transact_frame_until(&framed, timeout) {
+            return parse_frame_with_cover(frame).map_err(|err| err.message);
+        }
+        *conn = None;
+    }
+
+    let mut fresh = Connection::connect_timeout(socket_path, timeout)
+        .map_err(|err| format!("daemon not reachable ({err})"))?;
+    let frame = fresh
+        .transact_frame_until(&framed, timeout)
+        .map_err(|err| format!("ipc transfer failed: {err}"))?;
+    let res = parse_frame_with_cover(frame).map_err(|err| err.message)?;
+    *conn = Some(fresh);
+    Ok(res)
+}
+
 fn fetch_cover(
     conn: &mut Option<Connection>,
     socket_path: &str,
@@ -399,32 +458,34 @@ fn fetch_cover(
         path: None,
         cover: true,
     };
-    match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
-        Ok(payload) => {
+    match send_persistent_binary_cover(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+        Ok((payload, raw_cover)) => {
             if latest_cover_req.load(Ordering::Acquire) != req_id {
                 return;
             }
-            let cover = match payload.reply {
+            let bytes = raw_cover.or_else(|| match payload.reply {
                 Reply::SingleTrack { cover_data, .. } => cover_data.and_then(|b64| {
-                    let bytes = base64::engine::general_purpose::STANDARD
+                    base64::engine::general_purpose::STANDARD
                         .decode(b64.trim())
-                        .ok()?;
-                    if latest_cover_req.load(Ordering::Acquire) != req_id {
-                        return None;
-                    }
-                    let img = image::load_from_memory(&bytes).ok()?;
-                    let img = if img.width() > 512 || img.height() > 512 {
-                        img.resize(512, 512, FilterType::Triangle)
-                    } else {
-                        img
-                    };
-                    Some(CoverPayload {
-                        track_id,
-                        image: Arc::new(img),
-                    })
+                        .ok()
                 }),
                 _ => None,
-            };
+            });
+            let cover = bytes.and_then(|raw| {
+                if latest_cover_req.load(Ordering::Acquire) != req_id {
+                    return None;
+                }
+                let img = image::load_from_memory(&raw).ok()?;
+                let img = if img.width() > 512 || img.height() > 512 {
+                    img.resize(512, 512, FilterType::Triangle)
+                } else {
+                    img
+                };
+                Some(CoverPayload {
+                    track_id,
+                    image: Arc::new(img),
+                })
+            });
             let _ = action_tx.send(Action::CoverLoaded {
                 req_id,
                 payload: cover,

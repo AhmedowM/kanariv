@@ -1,6 +1,10 @@
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <kanariv/fwd.hpp>
@@ -12,9 +16,12 @@
 #include <kanariv/utils/generator.hpp>
 #include <kanariv/utils/math.hpp>
 #include <media/scan_walker.hpp>
+#include <mutex>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <utils/path_utf8.hpp>
 #include <vector>
@@ -89,29 +96,55 @@ buildTrack(const std::filesystem::path& path, ScanMode mode,
 } // namespace
 
 struct ScanWalker::Impl {
+    struct WorkResult {
+        std::optional<kanariv::types::TrackRow> track;
+        std::optional<ScanIssue> issue;
+        std::optional<kanariv::utils::Error> walkErr;
+    };
+
     std::filesystem::path root;
     ScanMode mode{ScanMode::Sampled};
     ScanIssueSink onIssue;
     FingerprintProvider fingerprint;
-    std::filesystem::recursive_directory_iterator it;
-    std::filesystem::recursive_directory_iterator end;
     bool opened{false};
     std::optional<kanariv::utils::Error> walkError;
+
+    std::mutex mtx;
+    std::condition_variable spaceCv;
+    std::condition_variable workCv;
+    std::condition_variable resultCv;
+    std::deque<std::filesystem::path> pathQueue;
+    std::deque<WorkResult> resultQueue;
+    bool walkDone{false};
+    std::size_t activeWorkers{0};
+    bool stopRequested{false};
+    std::jthread walkerThread;
+    std::vector<std::jthread> workers;
+
+    ~Impl() {
+        stopPipeline();
+    }
+
+    void stopPipeline() {
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            stopRequested = true;
+        }
+        spaceCv.notify_all();
+        workCv.notify_all();
+        resultCv.notify_all();
+        if (walkerThread.joinable())
+            walkerThread.join();
+        for (auto& w : workers) {
+            if (w.joinable())
+                w.join();
+        }
+        workers.clear();
+    }
 
     void report(ScanIssueKind kind, std::string path, std::string message) {
         if (onIssue)
             onIssue(ScanIssue{kind, std::move(path), std::move(message)});
-    }
-
-    void failWalk(const std::filesystem::path& where, const std::string& cause) {
-        const std::string whereUtf8 = kanariv::utils::detail::pathToUtf8(where);
-        auto error =
-            makeError(StatusCode::Io, "directory walk failed at '" + whereUtf8 + "': " + cause);
-        report(ScanIssueKind::WalkError, whereUtf8, error.message);
-        walkError = std::move(error);
-        // Standard-library contract: an iterator whose increment failed is
-        // end, but be explicit so the loop cannot resume on stale state.
-        it = end;
     }
 };
 
@@ -137,52 +170,148 @@ kanariv::utils::Expected<void> ScanWalker::open() {
             makeError(StatusCode::NotFound, "scan root does not exist: " +
                                                 kanariv::utils::detail::pathToUtf8(impl_->root))};
     }
-    // The constructor's error_code is checked explicitly: without it a
-    // permission or I/O problem would look like an empty directory.
-    impl_->it = std::filesystem::recursive_directory_iterator(
-        impl_->root, std::filesystem::directory_options::skip_permission_denied, ec);
-    if (ec) {
-        const std::string cause = ec.message();
-        impl_->failWalk(impl_->root, cause);
-        return std::unexpected{makeError(
-            StatusCode::Io, "cannot open scan root '" +
-                                kanariv::utils::detail::pathToUtf8(impl_->root) + "': " + cause)};
+    std::error_code itEc;
+    auto it = std::filesystem::recursive_directory_iterator(
+        impl_->root, std::filesystem::directory_options::skip_permission_denied, itEc);
+    if (itEc) {
+        const std::string whereUtf8 = kanariv::utils::detail::pathToUtf8(impl_->root);
+        const std::string cause = itEc.message();
+        auto error = makeError(
+            StatusCode::Io, "cannot open scan root '" + whereUtf8 + "': " + cause);
+        impl_->report(ScanIssueKind::WalkError, whereUtf8, error.message);
+        impl_->walkError = error;
+        return std::unexpected{std::move(error)};
     }
     impl_->opened = true;
+
+#ifdef __EMSCRIPTEN__
+    const std::size_t numWorkers = 1;
+#else
+    const unsigned hc = std::thread::hardware_concurrency();
+    const std::size_t numWorkers = static_cast<std::size_t>(std::clamp(hc == 0 ? 4u : hc, 2u, 8u));
+#endif
+    impl_->activeWorkers = numWorkers;
+
+    impl_->walkerThread = std::jthread([this, it = std::move(it)](std::stop_token) mutable {
+        const std::filesystem::recursive_directory_iterator end{};
+        constexpr std::size_t maxQueuedPaths = 128;
+        while (it != end) {
+            {
+                std::lock_guard<std::mutex> lk(impl_->mtx);
+                if (impl_->stopRequested)
+                    break;
+            }
+            const auto path = it->path();
+            std::error_code entryEc;
+            const bool regular = it->is_regular_file(entryEc);
+            if (entryEc) {
+                Impl::WorkResult wr;
+                wr.issue = ScanIssue{ScanIssueKind::FileSkipped,
+                                     kanariv::utils::detail::pathToUtf8(path), entryEc.message()};
+                std::lock_guard<std::mutex> lk(impl_->mtx);
+                impl_->resultQueue.push_back(std::move(wr));
+                impl_->resultCv.notify_one();
+            } else if (regular && kanariv::media::hasAudioExt(path)) {
+                std::unique_lock<std::mutex> lk(impl_->mtx);
+                impl_->spaceCv.wait(lk, [this] {
+                    return impl_->stopRequested || impl_->pathQueue.size() < maxQueuedPaths;
+                });
+                if (impl_->stopRequested)
+                    break;
+                impl_->pathQueue.push_back(path);
+                impl_->workCv.notify_one();
+            }
+            std::error_code stepEc;
+            it.increment(stepEc);
+            if (stepEc) {
+                const std::string whereUtf8 = kanariv::utils::detail::pathToUtf8(path);
+                auto err = makeError(
+                    StatusCode::Io, "directory walk failed at '" + whereUtf8 + "': " + stepEc.message());
+                Impl::WorkResult wr;
+                wr.issue = ScanIssue{ScanIssueKind::WalkError, whereUtf8, err.message};
+                wr.walkErr = std::move(err);
+                std::lock_guard<std::mutex> lk(impl_->mtx);
+                impl_->resultQueue.push_back(std::move(wr));
+                impl_->resultCv.notify_one();
+                break;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lk(impl_->mtx);
+            impl_->walkDone = true;
+        }
+        impl_->workCv.notify_all();
+    });
+
+    impl_->workers.reserve(numWorkers);
+    for (std::size_t wi = 0; wi < numWorkers; ++wi) {
+        impl_->workers.emplace_back([this](std::stop_token) {
+            for (;;) {
+                std::filesystem::path path;
+                {
+                    std::unique_lock<std::mutex> lk(impl_->mtx);
+                    impl_->workCv.wait(lk, [this] {
+                        return impl_->stopRequested || !impl_->pathQueue.empty() || impl_->walkDone;
+                    });
+                    if (impl_->stopRequested || (impl_->pathQueue.empty() && impl_->walkDone)) {
+                        if (impl_->activeWorkers > 0)
+                            --impl_->activeWorkers;
+                        impl_->resultCv.notify_all();
+                        return;
+                    }
+                    path = std::move(impl_->pathQueue.front());
+                    impl_->pathQueue.pop_front();
+                    impl_->spaceCv.notify_one();
+                }
+                Impl::WorkResult res;
+                if (auto track = buildTrack(path, impl_->mode, impl_->fingerprint)) {
+                    res.track = std::move(*track);
+                } else {
+                    res.issue = ScanIssue{ScanIssueKind::FileSkipped,
+                                          kanariv::utils::detail::pathToUtf8(path),
+                                          track.error().message};
+                }
+                {
+                    std::lock_guard<std::mutex> lk(impl_->mtx);
+                    impl_->resultQueue.push_back(std::move(res));
+                }
+                impl_->resultCv.notify_one();
+            }
+        });
+    }
     return {};
 }
 
 std::optional<kanariv::types::TrackRow> ScanWalker::next() {
     if (!impl_ || !impl_->opened)
         return std::nullopt;
-    while (impl_->it != impl_->end) {
-        // Copy the path: the iterator is invalidated by increment() below,
-        // which must happen before any return so the next call continues past
-        // this entry instead of re-processing it forever.
-        const auto path = impl_->it->path();
-        std::error_code entryEc;
-        const bool regular = impl_->it->is_regular_file(entryEc);
-        std::optional<kanariv::types::TrackRow> result;
-        if (entryEc) {
-            impl_->report(ScanIssueKind::FileSkipped, kanariv::utils::detail::pathToUtf8(path),
-                          entryEc.message());
-        } else if (regular && kanariv::media::hasAudioExt(path)) {
-            if (auto track = buildTrack(path, impl_->mode, impl_->fingerprint))
-                result = std::move(*track);
-            else
-                impl_->report(ScanIssueKind::FileSkipped, kanariv::utils::detail::pathToUtf8(path),
-                              track.error().message);
+    for (;;) {
+        Impl::WorkResult res;
+        {
+            std::unique_lock<std::mutex> lk(impl_->mtx);
+            impl_->resultCv.wait(lk, [this] {
+                return !impl_->resultQueue.empty() || impl_->activeWorkers == 0;
+            });
+            if (impl_->resultQueue.empty())
+                return std::nullopt;
+            res = std::move(impl_->resultQueue.front());
+            impl_->resultQueue.pop_front();
         }
-        std::error_code stepEc;
-        impl_->it.increment(stepEc);
-        if (stepEc) {
-            impl_->failWalk(path, stepEc.message());
+        if (res.walkErr) {
+            impl_->walkError = std::move(res.walkErr);
+            if (res.issue)
+                impl_->report(res.issue->kind, std::move(res.issue->path),
+                              std::move(res.issue->message));
+            impl_->stopPipeline();
             return std::nullopt;
         }
-        if (result)
-            return result;
+        if (res.issue) {
+            impl_->report(res.issue->kind, std::move(res.issue->path),
+                          std::move(res.issue->message));
+        }
+        if (res.track)
+            return std::move(res.track);
     }
-    return std::nullopt;
 }
 
 const std::optional<kanariv::utils::Error>& ScanWalker::walkError() const noexcept {

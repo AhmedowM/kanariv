@@ -41,11 +41,6 @@ namespace kanariv::ipc {
 
 namespace {
 
-#ifdef _WIN32
-/// @brief Poll interval while a transfer waits for the peer.
-constexpr std::chrono::milliseconds pollInterval{2};
-#endif
-
 /// @brief Longest single wait for a free named-pipe instance (Windows connect).
 constexpr std::chrono::milliseconds connectPollSlice{20};
 
@@ -98,7 +93,74 @@ kanariv::utils::Error transferError(IoStatus status) {
 
 #ifdef _WIN32
 
-/// @brief Reads exactly `out.size()` bytes, polling so the stop token and deadline are honoured.
+/// @brief Helper for cancellable, bounded OVERLAPPED I/O on a Windows named pipe.
+inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD len,
+                                   DWORD& transferred, IpcClient::Deadline deadline,
+                                   std::stop_token st) {
+    struct EventHandle {
+        HANDLE h{nullptr};
+        EventHandle() noexcept : h(::CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+        ~EventHandle() {
+            if (h)
+                ::CloseHandle(h);
+        }
+    };
+    thread_local EventHandle ioEvent;
+    if (!ioEvent.h)
+        return IoStatus::Closed;
+    ::ResetEvent(ioEvent.h);
+
+    OVERLAPPED ov{};
+    ov.hEvent = ioEvent.h;
+    const BOOL ok = isRead ? ::ReadFile(pipe, buf, len, &transferred, &ov)
+                           : ::WriteFile(pipe, buf, len, &transferred, &ov);
+    if (ok) {
+        if (isRead && transferred == 0)
+            return IoStatus::Closed;
+        return IoStatus::Ok;
+    }
+    const DWORD err = ::GetLastError();
+    if (err != ERROR_IO_PENDING)
+        return IoStatus::Closed;
+
+    // Wait for completion, stop_token, or deadline without polling.
+    HANDLE stopEvt = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stopEvt) {
+        (void)::CancelIoEx(pipe, &ov);
+        DWORD ignored = 0;
+        (void)::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
+        return IoStatus::Closed;
+    }
+    struct StopEvtGuard {
+        HANDLE h;
+        ~StopEvtGuard() { ::CloseHandle(h); }
+    } stopGuard{stopEvt};
+    if (st.stop_requested())
+        ::SetEvent(stopEvt);
+    std::stop_callback cb(st, [stopEvt] { ::SetEvent(stopEvt); });
+
+    const auto now = std::chrono::steady_clock::now();
+    DWORD waitMs = 0;
+    if (now < deadline) {
+        const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+        waitMs = rem.count() > 0xFFFFFFFELL ? 0xFFFFFFFEUL : static_cast<DWORD>(rem.count());
+    }
+    HANDLE handles[2] = {ioEvent.h, stopEvt};
+    const DWORD w = ::WaitForMultipleObjects(2, handles, FALSE, waitMs);
+    if (w == WAIT_OBJECT_0) {
+        if (!::GetOverlappedResult(pipe, &ov, &transferred, FALSE))
+            return IoStatus::Closed;
+        if (isRead && transferred == 0)
+            return IoStatus::Closed;
+        return IoStatus::Ok;
+    }
+    (void)::CancelIoEx(pipe, &ov);
+    DWORD ignored = 0;
+    (void)::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
+    return (w == WAIT_OBJECT_0 + 1 || st.stop_requested()) ? IoStatus::Stopped : IoStatus::Timeout;
+}
+
+/// @brief Reads exactly `out.size()` bytes using OVERLAPPED I/O.
 IoStatus readExact(HANDLE pipe, std::span<std::byte> out, IpcClient::Deadline deadline,
                    std::stop_token st) {
     std::size_t got = 0;
@@ -107,24 +169,16 @@ IoStatus readExact(HANDLE pipe, std::span<std::byte> out, IpcClient::Deadline de
             return IoStatus::Stopped;
         DWORD read = 0;
         const auto chunk = static_cast<DWORD>(out.size() - got);
-        if (::ReadFile(pipe, out.data() + got, chunk, &read, nullptr) == 0) {
-            // A nowait pipe reports "nothing buffered yet" as ERROR_NO_DATA;
-            // every other failure means the connection is gone.
-            if (::GetLastError() != ERROR_NO_DATA)
-                return IoStatus::Closed;
-            if (deadlineExpired(deadline))
-                return IoStatus::Timeout;
-            std::this_thread::sleep_for(pollInterval);
-            continue;
-        }
-        if (read == 0)
-            return IoStatus::Closed; // The daemon closed the pipe.
+        const IoStatus stIo =
+            overlappedTransfer(pipe, true, out.data() + got, chunk, read, deadline, st);
+        if (stIo != IoStatus::Ok)
+            return stIo;
         got += static_cast<std::size_t>(read);
     }
     return IoStatus::Ok;
 }
 
-/// @brief Writes every byte of `data`, polling so the stop token and deadline are honoured.
+/// @brief Writes every byte of `data` using OVERLAPPED I/O.
 IoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, IpcClient::Deadline deadline,
                   std::stop_token st) {
     std::size_t sent = 0;
@@ -134,20 +188,13 @@ IoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, IpcClient::Deadl
         const std::size_t chunk =
             (data.size() - sent < writeChunk) ? data.size() - sent : writeChunk;
         DWORD written = 0;
-        if (::WriteFile(pipe, data.data() + sent, static_cast<DWORD>(chunk), &written, nullptr) ==
-            0) {
-            // A full pipe buffer surfaces as ERROR_NO_DATA; anything else is a
-            // dead connection.
-            if (::GetLastError() != ERROR_NO_DATA)
-                return IoStatus::Closed;
-            written = 0;
-        }
-        if (written == 0) {
-            if (deadlineExpired(deadline))
-                return IoStatus::Timeout;
-            std::this_thread::sleep_for(pollInterval);
-            continue;
-        }
+        const IoStatus stIo =
+            overlappedTransfer(pipe, false, const_cast<std::byte*>(data.data() + sent),
+                               static_cast<DWORD>(chunk), written, deadline, st);
+        if (stIo != IoStatus::Ok)
+            return stIo;
+        if (written == 0)
+            return IoStatus::Closed;
         sent += static_cast<std::size_t>(written);
     }
     return IoStatus::Ok;
@@ -306,8 +353,8 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
         if (st.stop_requested())
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::Busy, "cancelled")};
-        h = ::CreateFileW(w.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0,
-                          nullptr);
+        h = ::CreateFileW(w.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                          FILE_FLAG_OVERLAPPED, nullptr);
         if (h != INVALID_HANDLE_VALUE)
             break;
         const DWORD err = ::GetLastError();
@@ -325,16 +372,6 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
                                                              "connect timed out")};
         }
         (void)::WaitNamedPipeW(w.c_str(), static_cast<DWORD>(waitSlice(deadline).count()));
-    }
-    // Non-blocking byte mode: an idle or stalled daemon must not park our
-    // transfer loops past the caller's deadline or stop token.
-    DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-    if (::SetNamedPipeHandleState(h, &mode, nullptr, nullptr) == 0) {
-        const DWORD modeErr = ::GetLastError();
-        ::CloseHandle(h);
-        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
-                                                         "SetNamedPipeHandleState failed: " +
-                                                             std::to_string(modeErr))};
     }
     IpcClient c;
     c.impl_->pipeHandle.store(reinterpret_cast<std::intptr_t>(h));

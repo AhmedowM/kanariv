@@ -66,6 +66,7 @@ struct Preview final {
 struct SpectrumReq final {
     std::uint16_t bands{32};
     std::optional<std::string> backend{};
+    bool binary{false};
 };
 
 } // namespace kanariv::ipc

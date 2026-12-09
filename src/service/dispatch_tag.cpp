@@ -30,8 +30,8 @@ void kanariv_tag_free_cover(KanarivCoverArt* cover);
 #include <fstream>
 #include <iterator>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/base64.hpp>
@@ -418,31 +418,38 @@ Service::Impl::handle(const kanariv::ipc::TagGet& cmd) {
         // embedded cover art (APIC / FLAC picture / MP4 cover art / etc.)
         // extracted from the audio file itself.
         if (!st.track.cover_art_path.empty()) {
-            std::ifstream ifs(st.track.cover_art_path, std::ios::binary);
+            std::ifstream ifs(st.track.cover_art_path, std::ios::binary | std::ios::ate);
             if (ifs) {
-                std::string content((std::istreambuf_iterator<char>(ifs)),
-                                    std::istreambuf_iterator<char>());
-                if (!content.empty()) {
-                    st.cover_mime =
-                        kanariv::utils::Base64::mimeTypeFromPath(st.track.cover_art_path);
-                    std::vector<std::byte> data;
-                    data.reserve(content.size());
-                    for (char c : content)
-                        data.push_back(static_cast<std::byte>(c));
-                    st.cover_data = kanariv::utils::Base64::encode(
-                        std::span<const std::byte>(data.data(), data.size()));
+                const auto sz = ifs.tellg();
+                if (sz > 0) {
+                    ifs.seekg(0, std::ios::beg);
+                    std::vector<std::byte> data(static_cast<std::size_t>(sz));
+                    if (ifs.read(reinterpret_cast<char*>(data.data()), sz)) {
+                        st.cover_mime =
+                            kanariv::utils::Base64::mimeTypeFromPath(st.track.cover_art_path);
+                        if (cmd.binary) {
+                            st.cover_bytes = std::move(data);
+                        } else {
+                            st.cover_data = kanariv::utils::Base64::encode(
+                                std::span<const std::byte>(data.data(), data.size()));
+                        }
+                    }
                 }
             }
         }
-        if (st.cover_data.empty() && !st.track.path.empty()) {
+        if (st.cover_data.empty() && st.cover_bytes.empty() && !st.track.path.empty()) {
             auto embedded = extractEmbeddedCoverArt(st.track.path, logger_.get());
             if (embedded) {
-                st.cover_data = kanariv::utils::Base64::encode(
-                    std::span<const std::byte>(embedded->first.data(), embedded->first.size()));
                 st.cover_mime = embedded->second;
+                if (cmd.binary) {
+                    st.cover_bytes = std::move(embedded->first);
+                } else {
+                    st.cover_data = kanariv::utils::Base64::encode(
+                        std::span<const std::byte>(embedded->first.data(), embedded->first.size()));
+                }
             }
         }
-        if (st.cover_data.empty())
+        if (st.cover_data.empty() && st.cover_bytes.empty())
             return std::unexpected{kanariv::utils::makeError(
                 kanariv::utils::StatusCode::NotFound,
                 std::format("tag get: no cover art for track {}", trackId))};

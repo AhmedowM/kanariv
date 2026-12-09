@@ -259,6 +259,26 @@ decodeFrameLength(std::span<const std::byte, frameHeaderBytes> header);
 KANARIV_API kanariv::utils::Expected<std::vector<std::byte>> frame(std::string_view json);
 
 /**
+ * @brief Binary frame kind tags (bit 31 set in the 4-byte length header).
+ * @ingroup kanariv_ipc
+ */
+enum class BinaryFrameKind : std::uint8_t {
+    Spectrum = 1,
+    SingleTrackCover = 2,
+};
+
+/// MSB bit in the 4-byte frame length header indicating a binary reply frame.
+inline constexpr std::uint32_t binaryFrameFlag = 0x8000'0000u;
+
+/**
+ * @brief Frame an IpcReply, using binary encoding when `allowBinary` is true
+ * and the reply holds `Spectrum` or `SingleTrack` with raw `cover_bytes`.
+ * @ingroup kanariv_ipc
+ */
+KANARIV_API kanariv::utils::Expected<std::vector<std::byte>> frameReply(const IpcReply& rep,
+                                                                        bool allowBinary = false);
+
+/**
  * @brief Extract JSON payload from framed buffer.
  * @ingroup kanariv_ipc
  * @param buf Buffer containing exactly one `[4-byte BE len][json...]` frame.

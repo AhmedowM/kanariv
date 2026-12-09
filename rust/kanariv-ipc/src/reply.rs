@@ -649,3 +649,54 @@ pub fn parse_reply(bytes: &[u8]) -> Result<Payload> {
         .ok_or_else(|| WireError::invalid_arg("missing result"))?;
     Payload::from_json(result)
 }
+
+/// Parses a JSON or Binary wire frame, returning `(Payload, Option<raw_cover_bytes>)`.
+///
+/// # Errors
+/// Fails on malformed payloads, truncated binary frames, or daemon error replies.
+pub fn parse_frame_with_cover(frame: crate::frame::Frame) -> Result<(Payload, Option<Vec<u8>>)> {
+    match frame {
+        crate::frame::Frame::Json(bytes) => parse_reply(&bytes).map(|p| (p, None)),
+        crate::frame::Frame::Binary(bytes) => {
+            if bytes.len() < 5 {
+                return Err(WireError::corrupt("binary frame too short"));
+            }
+            let kind = bytes[4];
+            match kind {
+                1 => {
+                    if bytes.len() < 6 {
+                        return Err(WireError::corrupt("binary spectrum frame too short"));
+                    }
+                    let active = bytes[5] != 0;
+                    let bands = bytes[6..].to_vec();
+                    Ok((
+                        Payload {
+                            json: Value::Null,
+                            reply: Reply::Spectrum { active, bands },
+                        },
+                        None,
+                    ))
+                }
+                2 => {
+                    if bytes.len() < 9 {
+                        return Err(WireError::corrupt("binary cover frame too short"));
+                    }
+                    let meta_len =
+                        u32::from_be_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]) as usize;
+                    let meta_end = 9usize
+                        .checked_add(meta_len)
+                        .ok_or_else(|| WireError::corrupt("binary cover meta length overflow"))?;
+                    if meta_end > bytes.len() {
+                        return Err(WireError::corrupt("binary cover meta truncated"));
+                    }
+                    let meta_val: Value = serde_json::from_slice(&bytes[9..meta_end])
+                        .map_err(|err| WireError::corrupt(format!("malformed cover meta: {err}")))?;
+                    let payload = Payload::from_json(&meta_val)?;
+                    let cover = bytes[meta_end..].to_vec();
+                    Ok((payload, Some(cover)))
+                }
+                other => Err(WireError::corrupt(format!("unknown binary frame kind: {other}"))),
+            }
+        }
+    }
+}

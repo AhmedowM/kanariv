@@ -6,7 +6,6 @@ set(KANARIV_SERVICE_MODULE_SOURCES
   modules/kanariv/service/host.cppm
 )
 set(KANARIV_SERVICE_SOURCES
-  src/service/ipc_server.cpp
   src/service/service_paths.cpp
   src/service/service_status.cpp
   src/service/service_impl.cpp
@@ -21,6 +20,9 @@ set(KANARIV_SERVICE_SOURCES
   src/service/tag_writer.cpp
   src/service/media_session.cpp
 )
+if(KANARIV_ENABLE_IPC)
+  list(APPEND KANARIV_SERVICE_SOURCES src/service/ipc_server.cpp)
+endif()
 
 # OS media-session backends: one platform file compiles per target.
 if(WIN32)
@@ -47,11 +49,19 @@ endif()
 # INCLUDES vendor: src/service/service_status.cpp includes <blake3.h>.
 # PRIVATE_DEPS kanariv::tag_ffi: the tag writer links kanariv-tag-ffi (lofty),
 # so the shared flavour derives the same dependency instead of repeating it.
-kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS kanariv::config kanariv::contracts kanariv::ipc PRIVATE_DEPS kanariv::types kanariv::utils ${_kanariv_service_private_deps} INCLUDES ${_kanariv_service_includes})
+set(_kanariv_service_deps kanariv::config kanariv::contracts)
+if(KANARIV_ENABLE_IPC)
+  list(APPEND _kanariv_service_deps kanariv::ipc)
+endif()
+kanariv_add_component(service SOURCES ${KANARIV_SERVICE_SOURCES} MODULE_SOURCES ${KANARIV_SERVICE_MODULE_SOURCES} DEPS ${_kanariv_service_deps} PRIVATE_DEPS kanariv::types kanariv::utils ${_kanariv_service_private_deps} INCLUDES ${_kanariv_service_includes})
 kanariv_component_target(service KANARIV_SERVICE_TARGET)
 if(KANARIV_ENABLE_TAG_WRITER)
   target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_TAG_WRITER=1)
 endif()
+if(KANARIV_ENABLE_IPC)
+  target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_IPC=1)
+endif()
+unset(_kanariv_service_deps)
 unset(_kanariv_service_private_deps)
 unset(_kanariv_service_includes)
 # The media-session backend pulls in platform libraries (WinRT/COM, MediaPlayer,

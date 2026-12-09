@@ -13,7 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command/variant.hpp>
+#include <kanariv/types/command/variant.hpp>
 
 namespace kanariv::ipc {
 

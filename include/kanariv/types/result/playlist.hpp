@@ -6,7 +6,7 @@
  * @ingroup kanariv_ipc
  */
 
-#include <kanariv/ipc/result/playback.hpp>
+#include <kanariv/types/result/playback.hpp>
 #include <kanariv/types/record.hpp>
 #include <cstddef>
 #include <cstdint>

@@ -137,6 +137,10 @@ struct SingleTrack final {
      * @brief Base64-encoded cover art (RFC 4648), empty when no cover.
      */
     std::string cover_data{};
+    /**
+     * @brief Raw cover art bytes when binary framing is requested (not serialized in JSON).
+     */
+    std::vector<std::byte> cover_bytes{};
 };
 
 /**

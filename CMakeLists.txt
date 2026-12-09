@@ -17,6 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(KANARIV_ENABLE_MODULES "build/install C++23 modules (optional, headers are canonical)" OFF)
 option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
 option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
+option(KANARIV_ENABLE_IPC "build socket/pipe IPC server, client, and JSON wire codecs" ON)
 option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" OFF)
 if(EMSCRIPTEN)
   set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build the shared kanariv library (OFF: static)" FORCE)
@@ -24,6 +25,7 @@ if(EMSCRIPTEN)
   set(KANARIV_ENABLE_MODULES OFF CACHE BOOL "build/install C++23 modules" FORCE)
   set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv executable (requires CLI11)" FORCE)
   set(KANARIV_ENABLE_TAG_WRITER OFF CACHE BOOL "enable TagLib file-tag writing" FORCE)
+  set(KANARIV_ENABLE_IPC OFF CACHE BOOL "build socket/pipe IPC server, client, and JSON wire codecs" FORCE)
   if(KANARIV_WASM_PTHREADS AND NOT KANARIV_USE_RUST_BACKEND)
     add_compile_options(-pthread)
     add_link_options(-pthread)
@@ -419,7 +421,7 @@ target_include_directories(sqlite3 SYSTEM PRIVATE vendor)
 # and exported, and no installed header includes sqlite3.h (fwd.hpp only
 # forward-declares `struct sqlite3`), so consumers must not inherit them.
 target_compile_definitions(sqlite3 PRIVATE SQLITE_ENABLE_FTS5=1)
-target_compile_options(sqlite3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
+target_compile_options(sqlite3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 # Trimmed amalgamation: only the API surface
 # in use (prepare/bind/step/column/finalize, exec, open_v2, WAL + foreign_keys
 # + FTS5). OMIT_LOAD_EXTENSION is also hardening. None of the omitted areas
@@ -446,7 +448,7 @@ endif() # NOT KANARIV_USE_RUST_BACKEND
 add_library(blake3 STATIC vendor/blake3.c vendor/blake3_portable.c)
 target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
-target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
+target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 
 # Vendor: KissFFT kernels for kanariv::dsp. Always STATIC:
 # it keeps no process-global state (twiddles live in each plan), so embedding it
@@ -531,9 +533,11 @@ else()
     storage
     library
     engine
-    ipc
-    service
   )
+  if(KANARIV_ENABLE_IPC)
+    list(APPEND KANARIV_COMPONENTS ipc)
+  endif()
+  list(APPEND KANARIV_COMPONENTS service)
   if(NOT EMSCRIPTEN)
     list(APPEND KANARIV_COMPONENTS
       combined

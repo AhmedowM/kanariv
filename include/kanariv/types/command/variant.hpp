@@ -12,18 +12,18 @@
  * @note This header is fully inline/template; no .cpp is required.
  */
 
-#include <kanariv/ipc/command/bookmark.hpp>
-#include <kanariv/ipc/command/config.hpp>
-#include <kanariv/ipc/command/device.hpp>
-#include <kanariv/ipc/command/history.hpp>
-#include <kanariv/ipc/command/library.hpp>
-#include <kanariv/ipc/command/lyrics.hpp>
-#include <kanariv/ipc/command/playback.hpp>
-#include <kanariv/ipc/command/playlist.hpp>
-#include <kanariv/ipc/command/queue.hpp>
-#include <kanariv/ipc/command/system.hpp>
-#include <kanariv/ipc/command/tag.hpp>
-#include <kanariv/ipc/command/track.hpp>
+#include <kanariv/types/command/bookmark.hpp>
+#include <kanariv/types/command/config.hpp>
+#include <kanariv/types/command/device.hpp>
+#include <kanariv/types/command/history.hpp>
+#include <kanariv/types/command/library.hpp>
+#include <kanariv/types/command/lyrics.hpp>
+#include <kanariv/types/command/playback.hpp>
+#include <kanariv/types/command/playlist.hpp>
+#include <kanariv/types/command/queue.hpp>
+#include <kanariv/types/command/system.hpp>
+#include <kanariv/types/command/tag.hpp>
+#include <kanariv/types/command/track.hpp>
 #include <type_traits>
 #include <variant>
 

@@ -7,7 +7,7 @@
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/db/database.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>

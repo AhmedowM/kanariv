@@ -18,9 +18,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <list>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace kanariv::service {
 
@@ -29,9 +31,9 @@ namespace kanariv::service {
  * @ingroup kanariv_service
  */
 struct ArtCacheEntry final {
-    /// Media-session Base64 payload (absent when the track has no art).
-    std::optional<std::string> base64;
-    /// MIME type of @ref base64 (empty when absent).
+    /// Raw encoded image payload (absent when the track has no art).
+    std::shared_ptr<const std::vector<std::byte>> bytes;
+    /// MIME type of @ref bytes (empty when absent).
     std::string mime;
 };
 
@@ -124,12 +126,12 @@ inline void ArtCache::put(std::int64_t track_id, const std::filesystem::path& so
                           std::filesystem::file_time_type mtime, std::uintmax_t size,
                           ArtCacheEntry entry) {
     if (auto it = nodes_.find(track_id); it != nodes_.end()) {
-        bytes_ -= it->second.entry.base64 ? it->second.entry.base64->size() : 0;
+        bytes_ -= it->second.entry.bytes ? it->second.entry.bytes->size() : 0;
         order_.erase(it->second.order);
         nodes_.erase(it);
     }
     order_.push_back(track_id);
-    bytes_ += entry.base64 ? entry.base64->size() : 0;
+    bytes_ += entry.bytes ? entry.bytes->size() : 0;
     nodes_.emplace(track_id, Node{source, mtime, size, std::move(entry), std::prev(order_.end())});
     evictToFit();
 }
@@ -146,7 +148,7 @@ inline void ArtCache::evictToFit() {
         const std::int64_t victim = order_.front();
         order_.pop_front();
         if (auto it = nodes_.find(victim); it != nodes_.end()) {
-            bytes_ -= it->second.entry.base64 ? it->second.entry.base64->size() : 0;
+            bytes_ -= it->second.entry.bytes ? it->second.entry.bytes->size() : 0;
             nodes_.erase(it);
         }
     }
