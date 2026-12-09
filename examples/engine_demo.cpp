@@ -4,7 +4,7 @@
 #include <expected>
 #include <filesystem>
 #include <iostream>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/db.hpp>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 using namespace kanariv::engine;
-using namespace kanariv::db;
+using namespace kanariv::storage;
 
 namespace {
 
@@ -52,16 +52,16 @@ std::string findSample() {
     return "tests/fixtures/sample.wav";
 }
 
-std::expected<std::unique_ptr<Database>, kanariv::utils::Error>
+std::expected<std::unique_ptr<Storage>, kanariv::utils::Error>
 openDbWithFallback(const std::string& path, std::string& used) {
-    auto r = Database::open(path);
+    auto r = Storage::open(path);
     if (r) {
         used = path;
         return r;
     }
-    std::cerr << "[engine_demo] Database::open('" << path << "') failed: " << r.error().message
+    std::cerr << "[engine_demo] Storage::open('" << path << "') failed: " << r.error().message
               << ", fallback :memory:\n";
-    auto m = Database::open(":memory:");
+    auto m = Storage::open(":memory:");
     if (m) {
         used = ":memory:";
         std::cout << "[engine_demo] using :memory: DB\n";
@@ -69,8 +69,8 @@ openDbWithFallback(const std::string& path, std::string& used) {
     return m;
 }
 
-void ensureQueueHasTracks(Database& db, const std::string& samplePath) {
-    auto q = db.listQueueItems(1);
+void ensureQueueHasTracks(Storage& db, const std::string& samplePath) {
+    auto q = db.queues().listQueueItems(1);
     if (q && !q->empty())
         return;
     std::cout << "[engine_demo] queue empty, populating 2 demo tracks sample='" << samplePath
@@ -93,11 +93,11 @@ void ensureQueueHasTracks(Database& db, const std::string& samplePath) {
         t.year = 2026;
         t.track_num = i + 1;
         t.library_id = 1;
-        auto ins = db.insertTrack(t);
+        auto ins = db.tracks().insertTrack(t);
         int64_t tid = 0;
         if (!ins) {
             if (ins.error().code == kanariv::utils::StatusCode::AlreadyExists) {
-                auto ex = db.findByFingerprint(t.fingerprint);
+                auto ex = db.tracks().findByFingerprint(t.fingerprint);
                 if (ex)
                     tid = ex->id;
                 else {
@@ -110,7 +110,7 @@ void ensureQueueHasTracks(Database& db, const std::string& samplePath) {
             }
         } else
             tid = *ins;
-        auto eq = db.queueEnqueue(1, tid, -1);
+        auto eq = db.queues().queueEnqueue(1, tid, -1);
         if (!eq)
             std::cerr << "[engine_demo] enqueue tid=" << tid << " failed: " << eq.error().message
                       << "\n";
@@ -133,15 +133,15 @@ int main(int argc, char** argv) {
         return 1;
     }
     // The caller owns the backend and attaches it to the Engine.
-    auto dbShared = std::shared_ptr<Database>(std::move(dbRes.value()));
+    auto dbShared = std::shared_ptr<Storage>(std::move(dbRes.value()));
     std::cout << "[engine_demo] opening DB: " << used << "\n";
 
-    auto q1 = dbShared->listQueueItems(1);
+    auto q1 = dbShared->queues().listQueueItems(1);
     int count = q1 ? static_cast<int>(q1->size()) : 0;
     std::cout << "[engine_demo] queue 1 has " << count << " item(s)\n";
     if (count == 0) {
         ensureQueueHasTracks(*dbShared, findSample());
-        auto q2 = dbShared->listQueueItems(1);
+        auto q2 = dbShared->queues().listQueueItems(1);
         count = q2 ? static_cast<int>(q2->size()) : 0;
         std::cout << "[engine_demo] after populate queue has " << count << " item(s)\n";
     }
@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto engine = std::move(engineRes.value());
-    auto att = engine->attachStorage(kanariv::db::makeStorage(dbShared));
+    auto att = engine->attachStorage(kanariv::storage::makeStorage(dbShared));
     if (!att) {
         std::cerr << "[engine_demo] attachStorage failed: " << att.error().message << "\n";
         return 1;

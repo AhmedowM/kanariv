@@ -714,11 +714,15 @@ Outcome CoreHost::resume_after_tag_write(std::int64_t track_id, double position,
     // The service resumes with the row it just re-registered; that row is now in the
     // database the host owns, so reading it back is the same argument. A resume on a
     // track the listener moved away from is a success in the C++ too.
-    auto row = storage_.tracks->getTrack(track_id);
-    if (!row) {
-        return make(std::to_underlying(row.error().code), row.error().message);
+    if (!rust_storage_) {
+        return make(k_code_state, "resume_after_tag_write: storage not attached");
     }
-    return from(kanariv::engine::detail::EngineAccess::resumeAfterTagWrite(*engine_, *row, position,
+    const auto res = (**rust_storage_).get_track(track_id);
+    if (res.code != 0) {
+        return make(res.code, detail::to_std(res.message));
+    }
+    const auto row = detail::convert_track(res.track);
+    return from(kanariv::engine::detail::EngineAccess::resumeAfterTagWrite(*engine_, row, position,
                                                                            was_paused));
 }
 
