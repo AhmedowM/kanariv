@@ -11,8 +11,8 @@
 #include <iterator>
 #include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/utils/error.hpp>

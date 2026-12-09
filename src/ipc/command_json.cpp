@@ -198,6 +198,8 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
+                if (v.subscribe)
+                    j["subscribe"] = true;
             } else if constexpr (std::is_same_v<T, VolumeSet>) {
                 if (v.level.has_value())
                     j["level"] = *v.level;
@@ -366,6 +368,8 @@ Json toJson(const Command& cmd) {
                 if (v.path.has_value())
                     j["path"] = *v.path;
                 j["cover"] = v.cover;
+                if (v.binary)
+                    j["binary"] = true;
             } else if constexpr (std::is_same_v<T, TagBatchEdit>) {
                 j["dry_run"] = v.dry_run;
                 j["entries"] = Json::array();
@@ -454,6 +458,8 @@ Json toJson(const Command& cmd) {
                 j["bands"] = v.bands;
                 if (v.backend)
                     j["backend"] = *v.backend;
+                if (v.binary)
+                    j["binary"] = true;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -499,6 +505,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             StatusWait v{};
             if (auto r = detail::requiredNumber(j, "timeout_ms", v.timeout_ms); !r)
                 return std::unexpected{std::move(r.error())};
+            if (j.contains("subscribe") && j["subscribe"].isBoolean())
+                v.subscribe = j["subscribe"].getOrThrow<bool>();
             return v;
         } else if constexpr (std::is_same_v<T, VolumeSet>) {
             VolumeSet v{};
@@ -778,6 +786,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredBool(j, "cover", v.cover); !r)
                 return std::unexpected{std::move(r.error())};
+            if (j.contains("binary") && j["binary"].isBoolean())
+                v.binary = j["binary"].getOrThrow<bool>();
             return v;
         } else if constexpr (std::is_same_v<T, TagBatchEdit>) {
             TagBatchEdit v{};
@@ -931,6 +941,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             }
             if (auto r = detail::optionalString(j, "backend", v.backend); !r)
                 return std::unexpected{std::move(r.error())};
+            if (j.contains("binary") && j["binary"].isBoolean())
+                v.binary = j["binary"].getOrThrow<bool>();
             return v;
         } else {
             static_assert(alwaysFalse<T>, "Command alternative has no JSON parser");

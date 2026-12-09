@@ -18,23 +18,25 @@ use std::time::Duration;
 use crate::Endpoint;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-    WAIT_TIMEOUT,
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, OPEN_ALWAYS, PIPE_ACCESS_DUPLEX, SYNCHRONIZE,
+    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_ALWAYS,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SYNCHRONIZE,
 };
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
     SetNamedPipeHandleState, NAMED_PIPE_MODE, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, OpenProcess, WaitForSingleObject, DETACHED_PROCESS, PROCESS_INFORMATION,
-    STARTUPINFOW,
+    CreateEventW, CreateProcessW, OpenProcess, ResetEvent, WaitForSingleObject, DETACHED_PROCESS,
+    PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 /// `pipeSddl`: owner, built-in administrators and system get `GENERIC_ALL`; the
@@ -128,6 +130,18 @@ pub struct Stream {
     /// Set once the instance is in `PIPE_NOWAIT` mode, where a read has to be
     /// peeked before it is issued.
     polled: bool,
+    /// Manual-reset event handle for `FILE_FLAG_OVERLAPPED` client pipes (`0` if synchronous).
+    io_event: isize,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if self.io_event != 0 {
+            unsafe {
+                CloseHandle(self.io_event as HANDLE);
+            }
+        }
+    }
 }
 
 impl Listener {
@@ -223,6 +237,7 @@ impl Listener {
                 // only by the listener; the CAS above uniquely transferred ownership.
                 file: unsafe { std::fs::File::from_raw_handle(listening as *mut _) },
                 polled: false,
+                io_event: 0,
             };
             if let Ok(handle) = create_instance(&self.path, &self.security) {
                 self.install_handle(handle);
@@ -299,37 +314,59 @@ impl Stream {
     /// # Errors
     /// Propagates the OS open error once `budget` elapses or a non-busy error occurs.
     pub fn connect(endpoint: &Endpoint, budget: Duration) -> io::Result<Self> {
+        let name = wide(endpoint.path());
         let deadline = std::time::Instant::now() + budget;
         loop {
-            match OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(endpoint.path())
-            {
-                Ok(file) => {
-                    return Ok(Self {
-                        file,
-                        polled: false,
-                    });
-                }
-                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY_I32) => {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(err);
+            let handle = unsafe {
+                CreateFileW(
+                    name.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OVERLAPPED,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle != INVALID_HANDLE_VALUE {
+                let evt = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+                if evt.is_null() {
+                    let err = io::Error::last_os_error();
+                    unsafe {
+                        CloseHandle(handle);
                     }
-                    std::thread::sleep(CONNECT_BUSY_SLICE);
+                    return Err(err);
                 }
-                Err(err) => return Err(err),
+                let file = unsafe { std::fs::File::from_raw_handle(handle.cast()) };
+                return Ok(Self {
+                    file,
+                    polled: false,
+                    io_event: evt as isize,
+                });
+            }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_PIPE_BUSY_I32) {
+                if std::time::Instant::now() >= deadline {
+                    return Err(err);
+                }
+                std::thread::sleep(CONNECT_BUSY_SLICE);
+            } else {
+                return Err(err);
             }
         }
     }
 
     /// Mirrors `detail::setNonBlocking`: byte read mode plus `PIPE_NOWAIT`, so a
-    /// stalled peer can never park a connection thread. The daemon drops the
-    /// connection when this fails, exactly as the C++ returns early.
+    /// stalled peer can never park a connection thread. Overlapped client pipes
+    /// already support bounded non-polling waits and stay in `PIPE_WAIT` mode.
     ///
     /// # Errors
     /// The `SetNamedPipeHandleState` error from the OS.
     pub fn set_nonblocking(&mut self) -> io::Result<()> {
+        if self.io_event != 0 {
+            self.polled = true;
+            return Ok(());
+        }
         let mode: NAMED_PIPE_MODE = PIPE_READMODE_BYTE | PIPE_NOWAIT;
         // SAFETY: the handle is the connected pipe instance this `Stream` owns
         // and stays alive for the call; `mode` outlives the call and the two
@@ -375,8 +412,72 @@ impl Stream {
     }
 }
 
+impl Stream {
+    fn overlapped_io(&self, is_read: bool, buf: &mut [u8]) -> io::Result<usize> {
+        let evt = self.io_event as HANDLE;
+        let handle = self.file.as_raw_handle() as HANDLE;
+        unsafe {
+            ResetEvent(evt);
+        }
+        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        ov.hEvent = evt;
+        let mut transferred = 0u32;
+        let ok = unsafe {
+            if is_read {
+                ReadFile(
+                    handle,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &raw mut transferred,
+                    &raw mut ov,
+                )
+            } else {
+                WriteFile(
+                    handle,
+                    buf.as_ptr(),
+                    buf.len() as u32,
+                    &raw mut transferred,
+                    &raw mut ov,
+                )
+            }
+        };
+        if ok != 0 {
+            return Ok(transferred as usize);
+        }
+        let err = unsafe { GetLastError() };
+        if err != ERROR_IO_PENDING {
+            return Err(io::Error::from_raw_os_error(err as i32));
+        }
+        // Blocking callers (`polled == false`, e.g. `std::io::Read::read_exact`)
+        // cannot handle `WouldBlock`, so wait until I/O completes or fails;
+        // `set_nonblocking` callers (`polled == true`) use 50ms slices so
+        // `Deadline` cancellation can run.
+        let slice_ms = if self.polled { 50 } else { u32::MAX };
+        let wait = unsafe { WaitForSingleObject(evt, slice_ms) };
+        if wait == WAIT_OBJECT_0 {
+            let gok = unsafe { GetOverlappedResult(handle, &raw mut ov, &raw mut transferred, 0) };
+            if gok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            return Ok(transferred as usize);
+        }
+        unsafe {
+            CancelIoEx(handle, &raw const ov);
+            let mut ignored = 0u32;
+            let _ = GetOverlappedResult(handle, &raw mut ov, &raw mut ignored, 1);
+        }
+        if wait == WAIT_TIMEOUT {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        Err(io::Error::last_os_error())
+    }
+}
+
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.io_event != 0 {
+            return self.overlapped_io(true, buf);
+        }
         if self.polled && !self.poll_readable()? {
             return Err(io::ErrorKind::WouldBlock.into());
         }
@@ -386,6 +487,10 @@ impl Read for Stream {
 
 impl Write for Stream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.io_event != 0 {
+            let slice = unsafe { std::slice::from_raw_parts_mut(buf.as_ptr().cast_mut(), buf.len()) };
+            return self.overlapped_io(false, slice);
+        }
         self.file.write(buf)
     }
 

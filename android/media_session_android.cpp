@@ -171,8 +171,13 @@ MediaSessionAndroid::setMetadata(const Metadata& meta) {
         meta.artworkPath ? env->NewStringUTF(meta.artworkPath->c_str()) : nullptr;
     jstring jArtMime =
         env->NewStringUTF(meta.artworkMime.empty() ? "image/jpeg" : meta.artworkMime.c_str());
+    std::optional<std::string> artBase64;
+    if (meta.artworkBytes && !meta.artworkBytes->empty()) {
+        artBase64 = kanariv::utils::Base64::encode(
+            std::span<const std::byte>(meta.artworkBytes->data(), meta.artworkBytes->size()));
+    }
     jstring jArtBase64 =
-        meta.artworkBase64 ? env->NewStringUTF(meta.artworkBase64->c_str()) : nullptr;
+        artBase64 ? env->NewStringUTF(artBase64->c_str()) : nullptr;
     jlong jTrackId = meta.trackId;
 
     env->CallVoidMethod(callback, mid, jTitle, jArtist, jAlbum, jArtPath, jArtMime,

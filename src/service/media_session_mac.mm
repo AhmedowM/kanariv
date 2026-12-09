@@ -392,13 +392,9 @@ class MacImpl final : public Impl {
             // are supported on macOS via MPMediaItemArtwork's blocks-based
             // initializer, which takes an NSImage.
             NSData* artworkData = nil;
-            if (metadata_.artworkBase64 && !metadata_.artworkBase64->empty()) {
-                auto decoded =
-                    kanariv::utils::Base64::decode(*metadata_.artworkBase64);
-                if (decoded && !decoded->empty()) {
-                    artworkData = [NSData dataWithBytes:decoded->data()
-                                                length:decoded->size()];
-                }
+            if (metadata_.artworkBytes && !metadata_.artworkBytes->empty()) {
+                artworkData = [NSData dataWithBytes:metadata_.artworkBytes->data()
+                                            length:metadata_.artworkBytes->size()];
             } else if (metadata_.artworkPath && !metadata_.artworkPath->empty()) {
                 NSString* path = [NSString stringWithUTF8String:
                                                metadata_.artworkPath->c_str()];

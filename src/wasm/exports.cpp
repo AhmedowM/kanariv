@@ -7,8 +7,10 @@
 #include <format>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
+#ifdef KANARIV_ENABLE_IPC
 #include <kanariv/ipc/protocol.hpp>
+#endif
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/media/reader.hpp>
@@ -203,6 +205,7 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_register_memory_track(const std::u
     }
 }
 
+#ifdef KANARIV_ENABLE_IPC
 EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_dispatch_json(const char* cmd_json) {
     auto& st = wasmState();
     std::lock_guard<std::mutex> stateLk(st.stateMtx);
@@ -240,6 +243,7 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_dispatch_json(const char* cmd_json
         return st.lastJson.c_str();
     }
 }
+#endif
 
 EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_probe_memory(const std::uint8_t* ptr,
                                                            std::size_t len,
@@ -366,6 +370,108 @@ EMSCRIPTEN_KEEPALIVE int kanariv_wasm_set_volume(float vol) {
     } catch (...) {
         return 3;
     }
+}
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_resume() {
+    try {
+        auto& st = wasmState();
+        std::lock_guard<std::mutex> stateLk(st.stateMtx);
+        if (!st.service)
+            return 1;
+        return st.service->dispatchCommand(kanariv::ipc::Resume{}) ? 0 : 2;
+    } catch (...) {
+        return 3;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_next() {
+    try {
+        auto& st = wasmState();
+        std::lock_guard<std::mutex> stateLk(st.stateMtx);
+        if (!st.service)
+            return 1;
+        return st.service->dispatchCommand(kanariv::ipc::Next{}) ? 0 : 2;
+    } catch (...) {
+        return 3;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_prev() {
+    try {
+        auto& st = wasmState();
+        std::lock_guard<std::mutex> stateLk(st.stateMtx);
+        if (!st.service)
+            return 1;
+        return st.service->dispatchCommand(kanariv::ipc::Prev{}) ? 0 : 2;
+    } catch (...) {
+        return 3;
+    }
+}
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_seek(double seconds) {
+    try {
+        auto& st = wasmState();
+        std::lock_guard<std::mutex> stateLk(st.stateMtx);
+        if (!st.service)
+            return 1;
+        return st.service->dispatchCommand(kanariv::ipc::Seek{seconds}) ? 0 : 2;
+    } catch (...) {
+        return 3;
+    }
+}
+
+struct KanarivWasmStatus {
+    std::int32_t initialized;
+    std::int32_t state;
+    double volume;
+    double position;
+    double duration;
+    std::int64_t current_track_id;
+    std::int32_t shuffle;
+    std::int32_t repeat;
+};
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_status_struct(KanarivWasmStatus* out) {
+    if (!out)
+        return 1;
+    auto& st = wasmState();
+    std::lock_guard<std::mutex> stateLk(st.stateMtx);
+    if (!st.service) {
+        *out = KanarivWasmStatus{};
+        return 1;
+    }
+    auto& eng = st.service->engine();
+    out->initialized = 1;
+    out->state = static_cast<std::int32_t>(eng.state());
+    out->volume = finiteOrZero(eng.volume());
+    out->position = finiteOrZero(eng.position());
+    out->duration = finiteOrZero(eng.duration());
+    out->current_track_id = eng.currentTrackId();
+    out->shuffle = eng.shuffle() ? 1 : 0;
+    out->repeat = static_cast<std::int32_t>(eng.repeat());
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int kanariv_wasm_spectrum(std::uint8_t* out_bands, int max_bands) {
+    if (!out_bands || max_bands <= 0)
+        return 0;
+    auto& st = wasmState();
+    std::lock_guard<std::mutex> stateLk(st.stateMtx);
+    if (!st.service)
+        return 0;
+    const auto reqCount = static_cast<std::uint16_t>(max_bands > 128 ? 128 : max_bands);
+    auto res = st.service->dispatchCommand(kanariv::ipc::SpectrumReq{reqCount, std::nullopt, true});
+    if (!res)
+        return 0;
+    const auto* sp = std::get_if<kanariv::ipc::Spectrum>(&*res);
+    if (!sp || !sp->active)
+        return 0;
+    const int n = static_cast<int>(sp->bands.size() < static_cast<std::size_t>(max_bands)
+                                       ? sp->bands.size()
+                                       : static_cast<std::size_t>(max_bands));
+    for (int i = 0; i < n; ++i)
+        out_bands[i] = sp->bands[static_cast<std::size_t>(i)];
+    return n;
 }
 
 } // extern "C"

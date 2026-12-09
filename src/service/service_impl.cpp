@@ -18,9 +18,11 @@
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
+#ifdef KANARIV_ENABLE_IPC
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/ipc/result.hpp>
+#endif
+#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/base64.hpp>
@@ -31,6 +33,13 @@
 #include <memory>
 #include <optional>
 #include <service/ipc_server.hpp>
+#ifndef KANARIV_ENABLE_IPC
+namespace kanariv::service {
+struct IpcServer::Impl {};
+IpcServer::~IpcServer() = default;
+void IpcServer::shutdown() {}
+} // namespace kanariv::service
+#endif
 #include <span>
 #include <stop_token>
 #include <string>
@@ -208,12 +217,18 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
     std::unique_ptr<IpcServer> srvPtr;
     std::string pidStr;
     if (!inProcess) {
+#ifdef KANARIV_ENABLE_IPC
         srvPtr = std::make_unique<IpcServer>();
         auto listenRes = srvPtr->listen(dbPath, spStr);
         if (!listenRes) {
             detail::releaseLock(lockFd);
             return std::unexpected{listenRes.error()};
         }
+#else
+        detail::releaseLock(lockFd);
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::Unsupported, "IPC server is disabled in this build")};
+#endif
 
         // Create PID file with current PID
         try {
@@ -365,6 +380,7 @@ kanariv::utils::Expected<void> Service::Impl::run(std::stop_token st) {
         ready_ = true;
     }
     lifeCv_.notify_all();
+#ifdef KANARIV_ENABLE_IPC
     // build dispatcher
     auto dispatcher =
         [this](const kanariv::ipc::Command& cmd) -> kanariv::utils::Expected<kanariv::ipc::Result> {
@@ -372,6 +388,7 @@ kanariv::utils::Expected<void> Service::Impl::run(std::stop_token st) {
     };
     if (server_)
         server_->run(st, dispatcher);
+#endif
     // block until stop requested
     while (!st.stop_requested() && !shutdownRequested_.load(std::memory_order_acquire)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -607,26 +624,27 @@ std::optional<ArtCacheEntry> Service::Impl::artworkFor(const kanariv::types::Tra
     ArtCacheEntry entry;
     if (embedded) {
         if (auto art = extractEmbeddedCoverArt(source, logger_.get())) {
-            entry.base64 = kanariv::utils::Base64::encode(
-                std::span<const std::byte>(art->first.data(), art->first.size()));
-            entry.mime = art->second;
+            entry.bytes = std::make_shared<std::vector<std::byte>>(std::move(art->first));
+            entry.mime = std::move(art->second);
         }
     } else {
-        std::ifstream ifs(source, std::ios::binary);
+        std::ifstream ifs(source, std::ios::binary | std::ios::ate);
         if (ifs) {
-            const std::string content((std::istreambuf_iterator<char>(ifs)),
-                                      std::istreambuf_iterator<char>());
-            if (!content.empty()) {
-                entry.base64 = kanariv::utils::Base64::encode(std::span<const std::byte>(
-                    reinterpret_cast<const std::byte*>(content.data()), content.size()));
-                entry.mime = kanariv::utils::Base64::mimeTypeFromPath(source.string());
+            const auto sz = ifs.tellg();
+            if (sz > 0) {
+                ifs.seekg(0, std::ios::beg);
+                auto vec = std::make_shared<std::vector<std::byte>>(static_cast<std::size_t>(sz));
+                if (ifs.read(reinterpret_cast<char*>(vec->data()), sz)) {
+                    entry.bytes = std::move(vec);
+                    entry.mime = kanariv::utils::Base64::mimeTypeFromPath(source.string());
+                }
             }
         }
     }
     // Misses are cached too: a track without art is demuxed once, not per
     // command, and the stat check still invalidates it when the file changes.
     artCache_.put(track.id, source, mtime, size, entry);
-    if (!entry.base64)
+    if (!entry.bytes || entry.bytes->empty())
         return std::nullopt;
     return entry;
 }
@@ -657,7 +675,7 @@ void Service::Impl::publishMediaSession() {
                             .artist = tr->artist,
                             .album = tr->album,
                             .artworkPath = artworkPath,
-                            .artworkBase64 = art ? art->base64 : std::nullopt,
+                            .artworkBytes = art ? art->bytes : nullptr,
                             .artworkMime = art ? art->mime : std::string{},
                             .trackId = track_id});
                         !e && logger_) {
@@ -734,12 +752,14 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
     // Per-command trace at debug: what the daemon was asked to do. Guarded
     // by enabled() (dump() walks the whole command) and try/catch (a log
     // line must never break dispatch on adversarial input).
+#ifdef KANARIV_ENABLE_IPC
     if (logger_ && logger_->enabled(kanariv::utils::LogLevel::Debug)) {
         try {
             logger_->debug("dispatch {}", kanariv::ipc::toJson(cmd).dump());
         } catch (...) {
         }
     }
+#endif
     // A handler that throws (e.g. a filesystem call on a path outside the
     // ANSI code page) must surface as an error reply, not escape into the
     // connection thread -- which used to close the pipe and leave the client

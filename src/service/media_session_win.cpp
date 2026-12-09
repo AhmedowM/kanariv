@@ -311,20 +311,27 @@ class WinImpl final : public Impl {
         }
     }
 
+    static std::size_t hashBytes(std::span<const std::byte> data) noexcept {
+        std::size_t h = 14695981039346656037ull;
+        for (const std::byte b : data) {
+            h ^= static_cast<std::size_t>(std::to_integer<unsigned char>(b));
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
     bool prepareArtworkFile(const Metadata& metadata) {
-        if (!metadata.artworkBase64 || metadata.artworkBase64->empty()) {
+        if (!metadata.artworkBytes || metadata.artworkBytes->empty()) {
             removeArtworkFile();
             return false;
         }
 
-        const auto key = std::hash<std::string>{}(*metadata.artworkBase64);
-        const auto len = metadata.artworkBase64->size();
+        const auto& bytes = *metadata.artworkBytes;
+        const auto key = hashBytes(bytes);
+        const auto len = bytes.size();
         if (key == artworkHash_ && len == artworkLen_ && !artworkFile_.empty())
             return true;
 
-        auto decoded = kanariv::utils::Base64::decode(*metadata.artworkBase64);
-        if (!decoded || decoded->empty())
-            return false;
         std::string extension = ".img";
         if (metadata.artworkMime == "image/jpeg")
             extension = ".jpg";
@@ -338,8 +345,8 @@ class WinImpl final : public Impl {
         if (!output)
             return false;
 
-        output.write(reinterpret_cast<const char*>(decoded->data()),
-                     static_cast<std::streamsize>(decoded->size()));
+        output.write(reinterpret_cast<const char*>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
         if (!output)
             return false;
 
@@ -441,11 +448,11 @@ class WinImpl final : public Impl {
         if (metadata.album)
             properties.AlbumTitle(winrt::to_hstring(*metadata.album));
 
-        if (metadata.artworkBase64 && !metadata.artworkBase64->empty()) {
+        if (metadata.artworkBytes && !metadata.artworkBytes->empty()) {
             try {
                 if (logger_)
-                    logger_->debug("SMTC decoding artwork ({} chars)",
-                                   metadata.artworkBase64->size());
+                    logger_->debug("SMTC writing artwork ({} bytes)",
+                                   metadata.artworkBytes->size());
                 if (prepareArtworkFile(metadata)) {
                     winrt::Windows::Storage::Streams::IRandomAccessStream stream{nullptr};
                     winrt::check_hresult(CreateRandomAccessStreamOnFile(

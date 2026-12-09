@@ -10,17 +10,17 @@
  */
 
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/result/bookmark.hpp>
-#include <kanariv/ipc/result/config.hpp>
-#include <kanariv/ipc/result/device.hpp>
-#include <kanariv/ipc/result/history.hpp>
-#include <kanariv/ipc/result/library.hpp>
-#include <kanariv/ipc/result/lyrics.hpp>
-#include <kanariv/ipc/result/playback.hpp>
-#include <kanariv/ipc/result/playlist.hpp>
-#include <kanariv/ipc/result/queue.hpp>
-#include <kanariv/ipc/result/special.hpp>
-#include <kanariv/ipc/result/tag.hpp>
+#include <kanariv/types/result/bookmark.hpp>
+#include <kanariv/types/result/config.hpp>
+#include <kanariv/types/result/device.hpp>
+#include <kanariv/types/result/history.hpp>
+#include <kanariv/types/result/library.hpp>
+#include <kanariv/types/result/lyrics.hpp>
+#include <kanariv/types/result/playback.hpp>
+#include <kanariv/types/result/playlist.hpp>
+#include <kanariv/types/result/queue.hpp>
+#include <kanariv/types/result/special.hpp>
+#include <kanariv/types/result/tag.hpp>
 #include <variant>
 
 namespace kanariv::ipc {

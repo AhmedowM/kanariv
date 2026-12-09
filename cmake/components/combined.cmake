@@ -35,7 +35,7 @@ if(KANARIV_BUILD_SHARED)
     $<TARGET_OBJECTS:storage_objects>
     $<TARGET_OBJECTS:library_objects>
     $<TARGET_OBJECTS:engine_objects>
-    $<TARGET_OBJECTS:ipc_objects>
+    $<$<BOOL:${KANARIV_ENABLE_IPC}>:$<TARGET_OBJECTS:ipc_objects>>
     $<TARGET_OBJECTS:service_objects>
   )
   target_link_libraries(combined PRIVATE

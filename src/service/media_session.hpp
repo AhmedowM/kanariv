@@ -10,6 +10,7 @@
  * pending a Java/JNI implementation.
  */
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -21,6 +22,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace kanariv::media_session {
 
@@ -32,9 +34,9 @@ struct Metadata {
     std::string title;                        ///< TrackRow title.
     std::string artist;                       ///< TrackRow artist.
     std::optional<std::string> album;         ///< Album (optional).
-    std::optional<std::string> artworkPath;   ///< Local artwork file path (optional).
-    std::optional<std::string> artworkBase64; ///< RFC 4648 artwork bytes.
-    std::string artworkMime;                  ///< Artwork MIME type.
+    std::optional<std::string> artworkPath;                   ///< Local artwork file path (optional).
+    std::shared_ptr<const std::vector<std::byte>> artworkBytes; ///< Raw encoded image bytes (optional).
+    std::string artworkMime;                                  ///< Artwork MIME type.
     std::int64_t trackId{0};                  ///< kanariv track id for correlation.
 };
 

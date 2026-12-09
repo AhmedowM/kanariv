@@ -48,3 +48,30 @@ pub fn encode_request(id: u32, command: &Command) -> Result<serde_json::Value> {
         .map_err(|err| WireError::corrupt(format!("malformed command: {err}")))?;
     Ok(serde_json::json!({ "id": id, "cmd": cmd }))
 }
+
+/// Builds the `IpcRequest` JSON envelope with `"binary": true` set on `cmd`
+/// so the daemon may reply with a binary frame for `SpectrumReq` / `TagGet`.
+///
+/// # Errors
+/// Fails only if [`Command`] cannot be serialized.
+pub fn encode_request_binary(id: u32, command: &Command) -> Result<serde_json::Value> {
+    let mut cmd = serde_json::to_value(command)
+        .map_err(|err| WireError::corrupt(format!("malformed command: {err}")))?;
+    if let Some(obj) = cmd.as_object_mut() {
+        obj.insert("binary".to_string(), serde_json::Value::Bool(true));
+    }
+    Ok(serde_json::json!({ "id": id, "cmd": cmd }))
+}
+
+/// Builds the `IpcRequest` JSON envelope with `"subscribe": true` set on `StatusWait`.
+///
+/// # Errors
+/// Fails only if [`Command`] cannot be serialized.
+pub fn encode_request_subscribe(id: u32, command: &Command) -> Result<serde_json::Value> {
+    let mut cmd = serde_json::to_value(command)
+        .map_err(|err| WireError::corrupt(format!("malformed command: {err}")))?;
+    if let Some(obj) = cmd.as_object_mut() {
+        obj.insert("subscribe".to_string(), serde_json::Value::Bool(true));
+    }
+    Ok(serde_json::json!({ "id": id, "cmd": cmd }))
+}

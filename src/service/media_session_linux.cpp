@@ -386,10 +386,22 @@ class LinuxImpl final : public Impl {
         }
     }
 
+    static std::size_t hashBytes(const std::vector<std::byte>& data) noexcept {
+        std::size_t h = 14695981039346656037ull;
+        for (const std::byte b : data) {
+            h ^= static_cast<std::size_t>(std::to_integer<unsigned char>(b));
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
     static bool sameMetadata(const Metadata& left, const Metadata& right) {
+        const bool sameBytes =
+            left.artworkBytes == right.artworkBytes ||
+            (left.artworkBytes && right.artworkBytes && *left.artworkBytes == *right.artworkBytes);
         return left.title == right.title && left.artist == right.artist &&
                left.album == right.album && left.artworkPath == right.artworkPath &&
-               left.artworkBase64 == right.artworkBase64 && left.artworkMime == right.artworkMime &&
+               sameBytes && left.artworkMime == right.artworkMime &&
                left.trackId == right.trackId;
     }
 
@@ -446,28 +458,23 @@ class LinuxImpl final : public Impl {
             const bool staleTemp = !artworkFilePath_.empty() &&
                                    artworkFilePath_.string() == *metadata_.artworkPath &&
                                    !std::filesystem::exists(artworkFilePath_) &&
-                                   metadata_.artworkBase64 && !metadata_.artworkBase64->empty();
+                                   metadata_.artworkBytes && !metadata_.artworkBytes->empty();
             if (!staleTemp) {
                 removeArtworkFileLocked();
                 return;
             }
         }
 
-        const auto& base64 = metadata_.artworkBase64;
-        if (!base64 || base64->empty()) {
+        const auto& raw = metadata_.artworkBytes;
+        if (!raw || raw->empty()) {
             removeArtworkFileLocked();
             return;
         }
 
-        if (*base64 == artworkKey_ && !artworkFilePath_.empty() &&
+        const std::size_t bytesHash = hashBytes(*raw);
+        if (bytesHash == artworkHash_ && raw->size() == artworkLen_ && !artworkFilePath_.empty() &&
             std::filesystem::exists(artworkFilePath_)) {
             metadata_.artworkPath = artworkFilePath_.string();
-            return;
-        }
-
-        const auto decoded = kanariv::utils::Base64::decode(*base64);
-        if (!decoded || decoded->empty()) {
-            removeArtworkFileLocked();
             return;
         }
 
@@ -492,7 +499,7 @@ class LinuxImpl final : public Impl {
         std::filesystem::permissions(directory, std::filesystem::perms::owner_all,
                                      std::filesystem::perm_options::replace, error);
 
-        const std::string name = "mpris-" + std::to_string(std::hash<std::string>{}(*base64)) +
+        const std::string name = "mpris-" + std::to_string(bytesHash) +
                                  artworkExtension(metadata_.artworkMime);
         const auto path = directory / name;
         const auto tmpPath = directory / (name + ".tmp." + std::to_string(::getpid()));
@@ -507,15 +514,16 @@ class LinuxImpl final : public Impl {
             std::filesystem::remove(artworkFilePath_, removeError);
         }
         artworkFilePath_.clear();
-        artworkKey_.clear();
+        artworkHash_ = 0;
+        artworkLen_ = 0;
         metadata_.artworkPath.reset();
 
         {
             std::ofstream output(tmpPath, std::ios::binary | std::ios::trunc);
             if (!output)
                 return;
-            output.write(reinterpret_cast<const char*>(decoded->data()),
-                         static_cast<std::streamsize>(decoded->size()));
+            output.write(reinterpret_cast<const char*>(raw->data()),
+                         static_cast<std::streamsize>(raw->size()));
             output.close();
             if (!output) {
                 std::filesystem::remove(tmpPath, error);
@@ -528,7 +536,8 @@ class LinuxImpl final : public Impl {
             return;
         }
 
-        artworkKey_ = *base64;
+        artworkHash_ = bytesHash;
+        artworkLen_ = raw->size();
         artworkFilePath_ = path;
         metadata_.artworkPath = artworkFilePath_.string();
     }
@@ -543,7 +552,8 @@ class LinuxImpl final : public Impl {
         if (metadata_.artworkPath && *metadata_.artworkPath == artworkFilePath_.string())
             metadata_.artworkPath.reset();
         artworkFilePath_.clear();
-        artworkKey_.clear();
+        artworkHash_ = 0;
+        artworkLen_ = 0;
     }
 
     // Copies the callback list so it can be invoked without holding mtx_.
@@ -1501,7 +1511,8 @@ class LinuxImpl final : public Impl {
     // Cached temp file for embedded (base64) cover art, published as
     // mpris:artUrl. Removed on artwork change and on deactivate().
     std::filesystem::path artworkFilePath_;
-    std::string artworkKey_;
+    std::size_t artworkHash_{0};
+    std::size_t artworkLen_{0};
 };
 
 MediaSession::ExpectedSession createLinux(std::string appName, std::string appIcon,

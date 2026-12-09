@@ -6,9 +6,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kanariv_ipc::command::Command;
-use kanariv_ipc::encode_request;
+use kanariv_ipc::encode_request_binary;
 use kanariv_ipc::frame::encode;
-use kanariv_ipc::reply::{parse_reply, Payload, Reply};
+use kanariv_ipc::reply::{parse_frame_with_cover, Payload, Reply};
 use kanariv_ipc::transport::Connection;
 
 use crate::app::Action;
@@ -40,7 +40,7 @@ fn encode_spectrum_req(bands: u16, backend: Option<&str>) -> Result<Vec<u8>, Str
         bands,
         backend: backend.map(str::to_string),
     };
-    let req = encode_request(1, &cmd).map_err(|err| err.message)?;
+    let req = encode_request_binary(1, &cmd).map_err(|err| err.message)?;
     let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
     encode(&bytes).map_err(|err| err.message)
 }
@@ -52,18 +52,20 @@ fn query_persistent(
 ) -> Result<Payload, String> {
     let timeout = Duration::from_millis(150);
     if let Some(c) = conn.as_mut() {
-        if let Ok(raw) = c.transact_until(framed, timeout) {
-            return parse_reply(&raw).map_err(|err| err.message);
+        if let Ok(frame) = c.transact_frame_until(framed, timeout) {
+            return parse_frame_with_cover(frame)
+                .map(|(p, _)| p)
+                .map_err(|err| err.message);
         }
         *conn = None;
     }
 
     let mut fresh = Connection::connect_timeout(socket_path, timeout)
         .map_err(|err| format!("daemon not reachable ({err})"))?;
-    let raw = fresh
-        .transact_until(framed, timeout)
+    let frame = fresh
+        .transact_frame_until(framed, timeout)
         .map_err(|err| format!("ipc transfer failed: {err}"))?;
-    let payload = parse_reply(&raw).map_err(|err| err.message)?;
+    let (payload, _) = parse_frame_with_cover(frame).map_err(|err| err.message)?;
     *conn = Some(fresh);
     Ok(payload)
 }

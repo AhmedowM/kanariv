@@ -7,6 +7,32 @@ use crate::error::{Result, WireError};
 /// Same ceiling as the C++ `IpcClient::rawRecv`: larger frames are refused.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+/// MSB bit in the 4-byte length header indicating a binary reply frame.
+pub const BINARY_FRAME_FLAG: u32 = 0x8000_0000;
+
+/// Decoded wire frame payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// Standard UTF-8 JSON frame.
+    Json(Vec<u8>),
+    /// Binary reply frame (`BINARY_FRAME_FLAG` set on header).
+    Binary(Vec<u8>),
+}
+
+/// Decodes a 4-byte big-endian frame header into `(is_binary, payload_len)`, enforcing [`MAX_FRAME`].
+pub fn decode_header(header: [u8; 4]) -> io::Result<(bool, usize)> {
+    let raw = u32::from_be_bytes(header);
+    let is_binary = (raw & BINARY_FRAME_FLAG) != 0;
+    let len = (raw & !BINARY_FRAME_FLAG) as usize;
+    if len > MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame too large: {len} bytes"),
+        ));
+    }
+    Ok((is_binary, len))
+}
+
 /// Prefixes `payload` with its big-endian length.
 ///
 /// # Errors

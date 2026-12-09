@@ -84,16 +84,80 @@ impl Connection {
         }
         let mut header = [0u8; 4];
         read_exact_until(&mut self.stream, &mut header, &budget)?;
-        let len = u32::from_be_bytes(header) as usize;
-        if len > super::frame::MAX_FRAME {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("frame too large: {len} bytes"),
-            ));
-        }
+        let (is_binary, len) = super::frame::decode_header(header)?;
         let mut payload = vec![0u8; len];
         if !payload.is_empty() {
             read_exact_until(&mut self.stream, &mut payload, &budget)?;
+        }
+        if is_binary {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected binary frame in JSON transact_until",
+            ));
+        }
+        Ok(payload)
+    }
+
+    /// Sends a pre-framed request and reads one framed reply (JSON or Binary) within `timeout`.
+    ///
+    /// # Errors
+    /// Returns `TimedOut` when `timeout` expires, or the underlying I/O error.
+    pub fn transact_frame_until(
+        &mut self,
+        framed_request: &[u8],
+        timeout: Duration,
+    ) -> io::Result<super::frame::Frame> {
+        if !self.nonblocking {
+            self.stream.set_nonblocking()?;
+            self.nonblocking = true;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let budget = Deadline::after(timeout, &stop);
+        if let Err(err) = write_all_until(&mut self.stream, framed_request, &budget) {
+            if !matches!(
+                err.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            ) {
+                return Err(err);
+            }
+        }
+        let mut header = [0u8; 4];
+        read_exact_until(&mut self.stream, &mut header, &budget)?;
+        let (is_binary, len) = super::frame::decode_header(header)?;
+        let mut payload = vec![0u8; len];
+        if !payload.is_empty() {
+            read_exact_until(&mut self.stream, &mut payload, &budget)?;
+        }
+        Ok(if is_binary {
+            super::frame::Frame::Binary(payload)
+        } else {
+            super::frame::Frame::Json(payload)
+        })
+    }
+
+    /// Reads one framed JSON payload within `timeout` (used by streaming subscriptions).
+    ///
+    /// # Errors
+    /// Returns `TimedOut` when `timeout` expires, or the underlying I/O error.
+    pub fn recv_bytes_until(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
+        if !self.nonblocking {
+            self.stream.set_nonblocking()?;
+            self.nonblocking = true;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let budget = Deadline::after(timeout, &stop);
+        let mut header = [0u8; 4];
+        read_exact_until(&mut self.stream, &mut header, &budget)?;
+        let (is_binary, len) = super::frame::decode_header(header)?;
+        let mut payload = vec![0u8; len];
+        if !payload.is_empty() {
+            read_exact_until(&mut self.stream, &mut payload, &budget)?;
+        }
+        if is_binary {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected binary frame in recv_bytes_until",
+            ));
         }
         Ok(payload)
     }
