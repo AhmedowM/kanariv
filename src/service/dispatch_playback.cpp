@@ -295,21 +295,42 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     }
     const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
     if (useCava) {
+        constexpr std::size_t kCavaInternalBands = 128;
         std::array<float, 4096> pcm{};
         std::uint32_t sampleRate = 48000;
         std::size_t newSamples = 0;
         std::scoped_lock lock(cavaMtx_);
         if (!engine_->copyPcmSince(pcm, sampleRate, cavaCursor_, newSamples)) {
+            lastCavaBands_.clear();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
-        if (!cava_ || cava_->bands() != bandCount || cava_->sampleRate() != sampleRate) {
+        if (!cava_ || cava_->sampleRate() != sampleRate) {
             cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate);
+                static_cast<std::uint16_t>(kCavaInternalBands), sampleRate);
+            lastCavaBands_.clear();
+        }
+        if (newSamples > 0 || lastCavaBands_.empty()) {
+            lastCavaBands_ = cava_->execute(std::span<const float>(pcm.data(), newSamples));
         }
         sp.active = true;
-        sp.bands = cava_->execute(std::span<const float>(pcm.data(), newSamples));
+        if (bandCount == lastCavaBands_.size()) {
+            sp.bands = lastCavaBands_;
+        } else if (lastCavaBands_.empty()) {
+            sp.bands.assign(bandCount, 0);
+        } else {
+            sp.bands.resize(bandCount);
+            const std::size_t srcN = lastCavaBands_.size();
+            for (std::size_t i = 0; i < bandCount; ++i) {
+                const std::size_t lo = (i * srcN) / bandCount;
+                const std::size_t hi = std::max(lo + 1, ((i + 1) * srcN) / bandCount);
+                std::uint8_t peak = 0;
+                for (std::size_t j = lo; j < hi && j < srcN; ++j)
+                    peak = std::max(peak, lastCavaBands_[j]);
+                sp.bands[i] = peak;
+            }
+        }
         return Result{std::move(sp)};
     }
     std::array<float, 2048> pcm{};
