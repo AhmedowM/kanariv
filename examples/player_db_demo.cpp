@@ -1,4 +1,4 @@
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 using namespace kanariv::player;
-using namespace kanariv::db;
+using namespace kanariv::storage;
 using namespace kanariv::utils;
 using kanariv::media::Decoder;
 using kanariv::media::FileReader;
@@ -55,16 +55,16 @@ std::string findSample() {
     return "tests/fixtures/sample.wav";
 }
 
-std::expected<std::unique_ptr<Database>, Error> openDbWithFallback(const std::string& path,
-                                                                   std::string& usedPath) {
-    auto r = Database::open(path);
+std::expected<std::unique_ptr<Storage>, Error> openDbWithFallback(const std::string& path,
+                                                                  std::string& usedPath) {
+    auto r = Storage::open(path);
     if (r) {
         usedPath = path;
         return r;
     }
-    std::cerr << "[demo] Database::open('" << path << "') failed: " << r.error().message
+    std::cerr << "[demo] Storage::open('" << path << "') failed: " << r.error().message
               << ", fallback :memory:\n";
-    auto m = Database::open(":memory:");
+    auto m = Storage::open(":memory:");
     if (m) {
         usedPath = ":memory:";
         std::cout << "[demo] using :memory: DB\n";
@@ -72,9 +72,9 @@ std::expected<std::unique_ptr<Database>, Error> openDbWithFallback(const std::st
     return m;
 }
 
-void ensureQueueHasTracks(Database& db, const std::string& samplePath, const std::string& prefix,
+void ensureQueueHasTracks(Storage& db, const std::string& samplePath, const std::string& prefix,
                           uint8_t fpBase) {
-    auto q = db.listQueueItems(1);
+    auto q = db.queues().listQueueItems(1);
     if (q && !q->empty())
         return;
     std::cout << "[demo] queue empty, populating 2 demo tracks sample='" << samplePath << "'\n";
@@ -96,11 +96,11 @@ void ensureQueueHasTracks(Database& db, const std::string& samplePath, const std
         t.year = 2026;
         t.track_num = i + 1;
         t.library_id = 1;
-        auto ins = db.insertTrack(t);
+        auto ins = db.tracks().insertTrack(t);
         int64_t tid = 0;
         if (!ins) {
             if (ins.error().code == StatusCode::AlreadyExists) {
-                auto ex = db.findByFingerprint(t.fingerprint);
+                auto ex = db.tracks().findByFingerprint(t.fingerprint);
                 if (ex)
                     tid = ex->id;
                 else {
@@ -115,7 +115,7 @@ void ensureQueueHasTracks(Database& db, const std::string& samplePath, const std
         } else {
             tid = *ins;
         }
-        auto eq = db.queueEnqueue(1, tid, -1);
+        auto eq = db.queues().queueEnqueue(1, tid, -1);
         if (!eq)
             std::cerr << "[demo] queueEnqueue tid=" << tid << " failed: " << eq.error().message
                       << "\n";
@@ -213,13 +213,13 @@ int main(int argc, char** argv) {
     auto db = std::move(dbRes.value());
     std::cout << "[demo] opening DB: " << usedPath << "\n";
 
-    auto countRes = db->listQueueItems(1);
+    auto countRes = db->queues().listQueueItems(1);
     int count = countRes ? static_cast<int>(countRes->size()) : 0;
     std::cout << "[demo] queue 1 has " << count << " item(s)\n";
 
     if (count == 0) {
         ensureQueueHasTracks(*db, findSample(), "player_db_demo", 0xA0);
-        auto c2 = db->listQueueItems(1);
+        auto c2 = db->queues().listQueueItems(1);
         count = c2 ? static_cast<int>(c2->size()) : 0;
         std::cout << "[demo] after populate queue has " << count << " item(s)\n";
     }
@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    auto itemsRes = db->listQueueItems(1);
+    auto itemsRes = db->queues().listQueueItems(1);
     if (!itemsRes) {
         std::cerr << "[demo] listQueueItems failed: " << itemsRes.error().message << "\n";
         return 1;
@@ -237,7 +237,7 @@ int main(int argc, char** argv) {
 
     int played = 0, errors = 0;
     for (auto& qi : *itemsRes) {
-        auto tr = db->getTrack(qi.track_id);
+        auto tr = db->tracks().getTrack(qi.track_id);
         if (!tr) {
             std::cerr << "[demo] getTrack(" << qi.track_id << ") failed: " << tr.error().message
                       << "\n";

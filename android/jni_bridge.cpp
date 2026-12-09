@@ -5,7 +5,7 @@
 #include <jni_bridge.hpp>
 #include <jni_helpers.hpp>
 #include <kanariv/config/runtime.hpp>
-#include <kanariv/db/database.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/media/audio_ext.hpp>
@@ -107,14 +107,15 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
     }
 
     // Open the database before creating the service.
-    auto dbRes = kanariv::db::Database::open(runtime.database.string());
+    auto dbRes = kanariv::storage::Storage::open(runtime.database.string());
     if (!dbRes) {
         LOGE("nativeStartDaemon: database open failed: %s", dbRes.error().message.c_str());
         return 0;
     }
 
+    auto storage = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
     auto hostRes =
-        kanariv::service::Host::create(cfg, kanariv::db::makeStorage(std::move(dbRes.value())));
+        kanariv::service::Host::create(cfg, kanariv::storage::makeStorage(std::move(storage)));
     if (!hostRes) {
         if (env) {
             jclass reCls = env->FindClass("java/lang/RuntimeException");

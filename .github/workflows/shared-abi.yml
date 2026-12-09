@@ -12,7 +12,7 @@
 #   - every component lib exports kanariv symbols and no vendor symbols
 #   - the vendor libs (sqlite3, blake3, tag) still export their own ABI
 #   - the installed tree runs, with and without an explicit loader path
-#   - a downstream find_package(kanariv) consumer links kanariv::app and runs
+#   - a downstream find_package(kanariv) consumer links kanariv::combined and runs
 #   - no staged binary references the build tree
 #   - the runtime archive carries every component lib the CLI needs
 # Informational (::warning + step summary, never fatal):
@@ -393,7 +393,7 @@ jobs:
             -DCMAKE_CXX_STANDARD=23
           cmake --build "$CONSUMER/build"
           $LOADER "$CONSUMER/build/smoke"
-          echo "- downstream find_package(kanariv) consumer linked kanariv::app and ran" >> "$GITHUB_STEP_SUMMARY"
+          echo "- downstream find_package(kanariv) consumer linked kanariv::combined and ran" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package and inspect archives
         run: |
