@@ -1,9 +1,11 @@
-//! Cover art decoding, terminal image protocol detection, and ASCII fallback.
+//! Cover art decoding, terminal image protocol detection, async encoding, and cached ASCII fallback.
 
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, Rgba};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
@@ -18,12 +20,54 @@ use crate::theme::Theme;
 
 const ASCII_RAMP: &[u8] = b" .:-=+*#%@";
 
-/// Holds the terminal image protocol picker and the currently decoded cover art.
+struct AsciiCache {
+    track_id: i64,
+    width: u16,
+    height: u16,
+    use_color: bool,
+    lines: Vec<Line<'static>>,
+}
+
+type EncodeJob = (u64, StatefulProtocol, Resize, Rect);
+
+struct EncodeWorker {
+    tx: Sender<EncodeJob>,
+    rx: Receiver<(u64, StatefulProtocol)>,
+    _handle: JoinHandle<()>,
+}
+
+impl EncodeWorker {
+    fn spawn() -> Self {
+        let (tx, job_rx) = mpsc::channel::<EncodeJob>();
+        let (done_tx, rx) = mpsc::channel::<(u64, StatefulProtocol)>();
+        let handle = std::thread::Builder::new()
+            .name("kanariv-tui-cover".to_string())
+            .spawn(move || {
+                while let Ok((gen, mut proto, resize, area)) = job_rx.recv() {
+                    proto.resize_encode(&resize, Rgba([0, 0, 0, 0]), area);
+                    if done_tx.send((gen, proto)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn cover encode thread");
+        Self {
+            tx,
+            rx,
+            _handle: handle,
+        }
+    }
+}
+
+/// Holds the terminal image protocol picker, cached ASCII lines, and async protocol encoder.
 pub struct CoverRenderer {
     picker: Picker,
     image: Option<Arc<DynamicImage>>,
     protocol: Option<StatefulProtocol>,
     cached_track_id: i64,
+    ascii_cache: Option<AsciiCache>,
+    worker: Option<EncodeWorker>,
+    proto_gen: u64,
 }
 
 impl CoverRenderer {
@@ -59,6 +103,9 @@ impl CoverRenderer {
             image: None,
             protocol: None,
             cached_track_id: 0,
+            ascii_cache: None,
+            worker: None,
+            proto_gen: 0,
         }
     }
 
@@ -70,6 +117,9 @@ impl CoverRenderer {
             image: None,
             protocol: None,
             cached_track_id: 0,
+            ascii_cache: None,
+            worker: None,
+            proto_gen: 0,
         }
     }
 
@@ -83,11 +133,13 @@ impl CoverRenderer {
     pub fn set_cover(&mut self, track_id: i64, img: Arc<DynamicImage>, mode: CoverMode) {
         self.cached_track_id = track_id;
         self.image = Some(img);
+        self.ascii_cache = None;
         self.rebuild_protocol(mode);
     }
 
     /// Rebuilds the protocol state when [`CoverMode`] changes.
     pub fn rebuild_protocol(&mut self, mode: CoverMode) {
+        self.proto_gen = self.proto_gen.wrapping_add(1);
         let Some(img) = self.image.as_ref() else {
             self.protocol = None;
             return;
@@ -95,6 +147,9 @@ impl CoverRenderer {
         if matches!(mode, CoverMode::Off | CoverMode::Ascii) {
             self.protocol = None;
             return;
+        }
+        if self.worker.is_none() {
+            self.worker = Some(EncodeWorker::spawn());
         }
         let mut picker = self.picker;
         match mode {
@@ -110,15 +165,32 @@ impl CoverRenderer {
 
     /// Clears the current cover art.
     pub fn clear(&mut self) {
+        self.proto_gen = self.proto_gen.wrapping_add(1);
         self.image = None;
         self.protocol = None;
         self.cached_track_id = 0;
+        self.ascii_cache = None;
     }
 
     /// Returns true if a decoded cover image is currently loaded.
     #[must_use]
     pub const fn has_cover(&self) -> bool {
         self.image.is_some()
+    }
+
+    /// Polls the background cover-encoding worker and installs finished protocol state.
+    pub fn poll_encoded(&mut self) -> bool {
+        let Some(worker) = self.worker.as_ref() else {
+            return false;
+        };
+        let mut updated = false;
+        while let Ok((gen, proto)) = worker.rx.try_recv() {
+            if gen == self.proto_gen {
+                self.protocol = Some(proto);
+                updated = true;
+            }
+        }
+        updated
     }
 
     /// Renders the cover art into `area`, scaled to fill and centered.
@@ -128,14 +200,44 @@ impl CoverRenderer {
         }
         let target = centered_image_rect(area, self.image.as_deref(), self.picker.font_size());
         if mode == CoverMode::Ascii {
-            if let Some(img) = self.image.as_ref() {
-                render_ascii(frame, target, img.as_ref(), theme);
+            let Some(img) = self.image.as_ref() else {
+                return;
+            };
+            let use_color = !matches!(theme.support, crate::theme::ColorSupport::Mono);
+            let cache_hit = self.ascii_cache.as_ref().is_some_and(|c| {
+                c.track_id == self.cached_track_id
+                    && c.width == target.width
+                    && c.height == target.height
+                    && c.use_color == use_color
+            });
+            if !cache_hit {
+                let lines = build_ascii_lines(target, img.as_ref(), use_color);
+                self.ascii_cache = Some(AsciiCache {
+                    track_id: self.cached_track_id,
+                    width: target.width,
+                    height: target.height,
+                    use_color,
+                    lines,
+                });
+            }
+            if let Some(cache) = self.ascii_cache.as_ref() {
+                frame.render_widget(Paragraph::new(cache.lines.clone()), target);
             }
             return;
         }
-        if let Some(proto) = self.protocol.as_mut() {
-            let widget = StatefulImage::default().resize(Resize::Scale(Some(FilterType::Triangle)));
-            frame.render_stateful_widget(widget, target, proto);
+
+        let _ = self.poll_encoded();
+        let resize = Resize::Scale(Some(FilterType::Triangle));
+        if let Some(mut proto) = self.protocol.take() {
+            if let Some(req_area) = proto.needs_resize(&resize, target) {
+                if let Some(worker) = self.worker.as_ref() {
+                    let _ = worker.tx.send((self.proto_gen, proto, resize, req_area));
+                    return;
+                }
+            }
+            let widget = StatefulImage::default().resize(resize);
+            frame.render_stateful_widget(widget, target, &mut proto);
+            self.protocol = Some(proto);
         }
     }
 }
@@ -167,7 +269,7 @@ fn centered_image_rect(area: Rect, image: Option<&DynamicImage>, font_size: (u16
     Rect::new(x, y, fit_w, fit_h)
 }
 
-fn render_ascii(frame: &mut Frame<'_>, area: Rect, img: &DynamicImage, theme: Theme) {
+fn build_ascii_lines(area: Rect, img: &DynamicImage, use_color: bool) -> Vec<Line<'static>> {
     let area_w = u32::from(area.width);
     let area_h = u32::from(area.height);
     // Terminal cells are roughly 1:2 width:height, so double the width for square aspect.
@@ -176,8 +278,6 @@ fn render_ascii(frame: &mut Frame<'_>, area: Rect, img: &DynamicImage, theme: Th
     let resized = img.resize_exact(target_w, target_h, FilterType::Triangle);
 
     let mut lines = Vec::with_capacity(target_h as usize);
-    let use_color = !matches!(theme.support, crate::theme::ColorSupport::Mono);
-
     for py in 0..target_h {
         let mut spans = Vec::with_capacity(target_w as usize);
         for px in 0..target_w {
@@ -197,6 +297,5 @@ fn render_ascii(frame: &mut Frame<'_>, area: Rect, img: &DynamicImage, theme: Th
         }
         lines.push(Line::from(spans));
     }
-
-    frame.render_widget(Paragraph::new(lines), area);
+    lines
 }

@@ -235,6 +235,9 @@ fn run_loop(
             apply_action(action, &mut state, guard, cover, &bridge);
             needs_redraw = true;
         }
+        if cover.poll_encoded() {
+            needs_redraw = true;
+        }
 
         let had_banner = state.status_banner.is_some();
         let had_vis_energy = has_vis_energy(&state);

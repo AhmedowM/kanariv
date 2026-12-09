@@ -617,8 +617,8 @@ fn execute_effect(
                                 .decode(b64.trim())
                                 .ok()?;
                             let img = image::load_from_memory(&bytes).ok()?;
-                            let img = if img.width() > 1024 || img.height() > 1024 {
-                                img.resize(1024, 1024, FilterType::Triangle)
+                            let img = if img.width() > 512 || img.height() > 512 {
+                                img.resize(512, 512, FilterType::Triangle)
                             } else {
                                 img
                             };
