@@ -481,7 +481,13 @@ impl Read for Stream {
         if self.polled && !self.poll_readable()? {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        self.file.read(buf)
+        self.file.read(buf).map_err(|err| {
+            if self.polled && err.raw_os_error() == Some(232) {
+                io::ErrorKind::WouldBlock.into()
+            } else {
+                err
+            }
+        })
     }
 }
 
@@ -491,7 +497,13 @@ impl Write for Stream {
             let slice = unsafe { std::slice::from_raw_parts_mut(buf.as_ptr().cast_mut(), buf.len()) };
             return self.overlapped_io(false, slice);
         }
-        self.file.write(buf)
+        self.file.write(buf).map_err(|err| {
+            if self.polled && err.raw_os_error() == Some(232) {
+                io::ErrorKind::WouldBlock.into()
+            } else {
+                err
+            }
+        })
     }
 
     fn flush(&mut self) -> io::Result<()> {

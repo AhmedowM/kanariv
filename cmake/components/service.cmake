@@ -12,14 +12,22 @@ set(KANARIV_SERVICE_SOURCES
   src/service/host.cpp
   src/service/dispatch_playback.cpp
   src/service/dispatch_queue.cpp
-  src/service/dispatch_library.cpp
-  src/service/dispatch_tag.cpp
-  src/service/dispatch_playlist.cpp
-  src/service/dispatch_lyrics_bookmark.cpp
   src/service/dispatch_config.cpp
   src/service/tag_writer.cpp
   src/service/media_session.cpp
 )
+if(KANARIV_ENABLE_DATABASE)
+  list(APPEND KANARIV_SERVICE_SOURCES
+    src/service/dispatch_library.cpp
+    src/service/dispatch_tag.cpp
+    src/service/dispatch_playlist.cpp
+    src/service/dispatch_lyrics_bookmark.cpp
+  )
+else()
+  list(APPEND KANARIV_SERVICE_SOURCES
+    src/service/dispatch_nodb_stubs.cpp
+  )
+endif()
 if(KANARIV_ENABLE_IPC)
   list(APPEND KANARIV_SERVICE_SOURCES src/service/ipc_server.cpp)
 endif()
@@ -40,7 +48,13 @@ elseif(UNIX)
   list(APPEND KANARIV_SERVICE_SOURCES src/service/media_session_linux.cpp)
 endif()
 
-set(_kanariv_service_private_deps kanariv::engine kanariv::storage kanariv::media kanariv::player kanariv::dsp)
+set(_kanariv_service_private_deps kanariv::engine kanariv::media kanariv::player)
+if(KANARIV_ENABLE_DATABASE)
+  list(APPEND _kanariv_service_private_deps kanariv::storage kanariv::library)
+endif()
+if(KANARIV_ENABLE_DSP)
+  list(APPEND _kanariv_service_private_deps kanariv::dsp)
+endif()
 set(_kanariv_service_includes vendor)
 if(KANARIV_ENABLE_TAG_WRITER)
   list(APPEND _kanariv_service_private_deps kanariv::tag_ffi)
@@ -60,6 +74,12 @@ if(KANARIV_ENABLE_TAG_WRITER)
 endif()
 if(KANARIV_ENABLE_IPC)
   target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_IPC=1)
+endif()
+if(KANARIV_ENABLE_DATABASE)
+  target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_DATABASE=1)
+endif()
+if(KANARIV_ENABLE_DSP)
+  target_compile_definitions(service_objects PRIVATE KANARIV_ENABLE_DSP=1)
 endif()
 unset(_kanariv_service_deps)
 unset(_kanariv_service_private_deps)

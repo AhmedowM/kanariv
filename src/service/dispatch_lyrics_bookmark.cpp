@@ -15,6 +15,9 @@
 #include <string>
 #include <utility>
 
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 #include "service_impl.hpp"
 
 namespace kanariv::service {
@@ -46,7 +49,7 @@ Service::Impl::handle(const kanariv::ipc::BookmarkList& cmd) {
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    auto list = storage_.tracks->listBookmarks(tid);
+    auto list = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().listBookmarks(tid);
     if (!list)
         return std::unexpected{list.error()};
     return Result{kanariv::ipc::Bookmarks{std::move(*list)}};
@@ -61,9 +64,9 @@ Service::Impl::handle(const kanariv::ipc::BookmarkAdd& cmd) {
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    if (auto tr = storage_.tracks->getTrack(tid); !tr)
+    if (auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(tid); !tr)
         return std::unexpected{tr.error()};
-    auto r = storage_.tracks->bookmarkAdd(tid, cmd.position_ms, cmd.note);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().bookmarkAdd(tid, cmd.position_ms, cmd.note);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -71,7 +74,7 @@ Service::Impl::handle(const kanariv::ipc::BookmarkAdd& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::BookmarkRemove& cmd) {
-    auto r = storage_.tracks->bookmarkRemove(cmd.id);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().bookmarkRemove(cmd.id);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -79,7 +82,7 @@ Service::Impl::handle(const kanariv::ipc::BookmarkRemove& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::BookmarkGoto& cmd) {
-    auto b = storage_.tracks->bookmarkGet(cmd.id);
+    auto b = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().bookmarkGet(cmd.id);
     if (!b)
         return std::unexpected{b.error()};
     auto pr = engine_->playTrack(b->track_id);
@@ -96,7 +99,7 @@ Service::Impl::handle(const kanariv::ipc::LyricsGet& cmd) {
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    auto l = storage_.tracks->lyricsGet(tid);
+    auto l = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().lyricsGet(tid);
     if (!l)
         return std::unexpected{l.error()};
     return Result{kanariv::ipc::Lyrics{l->id, l->track_id, std::move(l->lrc_text), l->is_synced,
@@ -112,9 +115,9 @@ Service::Impl::handle(const kanariv::ipc::LyricsSet& cmd) {
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    if (auto tr = storage_.tracks->getTrack(tid); !tr)
+    if (auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(tid); !tr)
         return std::unexpected{tr.error()};
-    auto r = storage_.tracks->lyricsSet(tid, cmd.lrc_text, cmd.is_synced, cmd.source);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().lyricsSet(tid, cmd.lrc_text, cmd.is_synced, cmd.source);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -126,7 +129,7 @@ Service::Impl::handle(const kanariv::ipc::LyricsRemove& cmd) {
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    auto r = storage_.tracks->lyricsRemove(tid);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().lyricsRemove(tid);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};

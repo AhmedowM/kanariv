@@ -7,7 +7,6 @@
  */
 
 #include <cstdint>
-#include <kanariv/contracts/playlist_store.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/error.hpp>
@@ -24,29 +23,29 @@ struct SqliteConnection;
  * @brief Playlist persistence over a shared SqliteConnection.
  * @ingroup kanariv_storage
  */
-class KANARIV_API PlaylistStore final : public kanariv::contracts::IPlaylistStore {
+class KANARIV_API PlaylistStore final {
   public:
     explicit PlaylistStore(std::shared_ptr<SqliteConnection> conn);
-    ~PlaylistStore() override;
+    ~PlaylistStore();
     PlaylistStore(const PlaylistStore&) = delete;
     PlaylistStore& operator=(const PlaylistStore&) = delete;
 
-    bool isOpen() const noexcept override;
+    bool isOpen() const noexcept;
 
     kanariv::utils::Expected<int64_t> createPlaylist(std::string_view name, int type = 0,
-                                                     std::string_view smart_query = {}) override;
-    kanariv::utils::Expected<kanariv::types::Playlist> getPlaylist(int64_t id) override;
-    kanariv::utils::Expected<void> deletePlaylist(int64_t id) override;
-    kanariv::utils::Expected<void> renamePlaylist(int64_t id, std::string_view newName) override;
+                                                     std::string_view smart_query = {});
+    kanariv::utils::Expected<kanariv::types::Playlist> getPlaylist(int64_t id);
+    kanariv::utils::Expected<void> deletePlaylist(int64_t id);
+    kanariv::utils::Expected<void> renamePlaylist(int64_t id, std::string_view newName);
     kanariv::utils::Expected<int64_t>
-    createPlaylistFromTracks(std::string_view name, std::span<const int64_t> trackIds) override;
-    kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> listPlaylists() override;
+    createPlaylistFromTracks(std::string_view name, std::span<const int64_t> trackIds);
+    kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> listPlaylists();
     kanariv::utils::Expected<void> playlistAddTrack(int64_t pid, int64_t tid,
-                                                    int64_t pos = -1) override;
-    kanariv::utils::Expected<void> playlistRemoveTrack(int64_t pid, int64_t tid) override;
-    kanariv::utils::Expected<void> playlistReorder(int64_t pid, int64_t from, int64_t to) override;
+                                                    int64_t pos = -1);
+    kanariv::utils::Expected<void> playlistRemoveTrack(int64_t pid, int64_t tid);
+    kanariv::utils::Expected<void> playlistReorder(int64_t pid, int64_t from, int64_t to);
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
-    playlistGetTracks(int64_t pid) override;
+    playlistGetTracks(int64_t pid);
 
   private:
     std::shared_ptr<SqliteConnection> conn_;

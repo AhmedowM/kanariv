@@ -209,8 +209,7 @@ TEST_CASE("Analyzer adapter forwards through the daemon port", "[analyze]") {
     auto db = openDb();
     insertTrack(*db, wav, 0x51, "Adapter Album");
 
-    kanariv::library::Analyzer analyzer{db};
-    kanariv::contracts::ILibraryAnalyzer& port = analyzer;
+    kanariv::library::Analyzer port{db};
 
     // A library id with no rows is an empty pass, not an error.
     auto empty = port.analyzeLibrary(999);
@@ -225,7 +224,7 @@ TEST_CASE("Analyzer adapter forwards through the daemon port", "[analyze]") {
     CHECK(report->skipped == 0);
 
     auto again = port.analyzeLibrary(kanariv::types::defaultLibraryId,
-                                     kanariv::contracts::LibraryAnalyzeOptions{});
+                                     kanariv::library::AnalyzeOptions{});
     REQUIRE(again.has_value());
     CHECK(again->analyzed == 0);
     CHECK(again->skipped == 1);

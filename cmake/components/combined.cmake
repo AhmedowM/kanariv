@@ -29,20 +29,20 @@ if(KANARIV_BUILD_SHARED)
   target_sources(combined PRIVATE
     $<TARGET_OBJECTS:utils_objects>
     $<TARGET_OBJECTS:config_objects>
-    $<TARGET_OBJECTS:dsp_objects>
+    $<$<BOOL:${KANARIV_ENABLE_DSP}>:$<TARGET_OBJECTS:dsp_objects>>
     $<TARGET_OBJECTS:media_objects>
     $<TARGET_OBJECTS:player_objects>
-    $<TARGET_OBJECTS:storage_objects>
-    $<TARGET_OBJECTS:library_objects>
+    $<$<BOOL:${KANARIV_ENABLE_DATABASE}>:$<TARGET_OBJECTS:storage_objects>>
+    $<$<BOOL:${KANARIV_ENABLE_DATABASE}>:$<TARGET_OBJECTS:library_objects>>
     $<TARGET_OBJECTS:engine_objects>
     $<$<BOOL:${KANARIV_ENABLE_IPC}>:$<TARGET_OBJECTS:ipc_objects>>
     $<TARGET_OBJECTS:service_objects>
   )
   target_link_libraries(combined PRIVATE
-    $<BUILD_INTERFACE:kanariv::sqlite3>
+    $<$<BOOL:${KANARIV_ENABLE_DATABASE}>:$<BUILD_INTERFACE:kanariv::sqlite3>>
     $<BUILD_INTERFACE:blake3>
-    $<BUILD_INTERFACE:kissfft>
-    $<BUILD_INTERFACE:cavacore>
+    $<$<BOOL:${KANARIV_ENABLE_DSP}>:$<BUILD_INTERFACE:kissfft>>
+    $<$<BOOL:${KANARIV_ENABLE_DSP}>:$<BUILD_INTERFACE:cavacore>>
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample
     Threads::Threads)
   if(KANARIV_ENABLE_TAG_WRITER)

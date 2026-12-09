@@ -1,5 +1,8 @@
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/engine.hpp>
@@ -16,9 +19,9 @@
 namespace kanariv::engine {
 
 Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage storage) {
-    if (!storage.complete() || !storage.queues->isOpen())
+    if (!storage.hasQueues() || !storage.queues->isOpen())
         return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "null db"));
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "null queue store"));
     // loadState() writes the queue-locked state_/queue_ fields, and publishing
     // storage_ first would let a monitor tick observe (and persist) a
     // half-loaded state: take the queue lock across the attach.
@@ -31,33 +34,47 @@ Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage sto
 }
 
 kanariv::utils::Expected<kanariv::types::LibraryStats> Engine::Impl::stats() {
-    if (!hasDb())
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    return storage_.library->libraryStats();
+#ifdef KANARIV_ENABLE_DATABASE
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
+        return db->library().libraryStats();
+#endif
+    return std::unexpected(
+        kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>>
 Engine::Impl::listHistory(int limit) {
-    if (!hasDb())
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    return storage_.history->listHistory(limit);
+#ifdef KANARIV_ENABLE_DATABASE
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
+        return db->history().listHistory(limit);
+#else
+    (void)limit;
+#endif
+    return std::unexpected(
+        kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
 }
 
 kanariv::utils::Expected<void> Engine::Impl::clearHistory() {
-    if (!hasDb())
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    return storage_.history->clearHistory();
+#ifdef KANARIV_ENABLE_DATABASE
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
+        return db->history().clearHistory();
+#endif
+    return std::unexpected(
+        kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
 }
 
 std::optional<kanariv::utils::Error> Engine::Impl::loadState() {
     if (!hasDb())
         return kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "no db");
-    auto loaded = storage_.state->load();
-    if (!loaded)
-        return loaded.error();
+    std::optional<kanariv::types::EngineState> loaded;
+    if (storage_.state) {
+        auto res = storage_.state->load();
+        if (!res)
+            return res.error();
+        loaded = *res;
+    } else {
+        loaded = kanariv::types::EngineState{};
+    }
     state_.shuffleEnabled.store(loaded->shuffle_enabled ? 1 : 0, std::memory_order_relaxed);
     state_.repeatMode.store(loaded->repeat_mode, std::memory_order_relaxed);
     state_.cursorPos.store(loaded->cursor_pos, std::memory_order_relaxed);
@@ -112,18 +129,22 @@ std::optional<kanariv::utils::Error> Engine::Impl::loadState() {
     // The optional id is a hint; the path is the identity.
     int64_t trackId = 0;
     std::string trackPath = loaded->current_path;
-    if (loaded->current_track_id) {
-        if (auto track = storage_.tracks->getTrack(*loaded->current_track_id); track) {
-            trackId = track->id;
-            trackPath = track->path;
+#ifdef KANARIV_ENABLE_DATABASE
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+        if (loaded->current_track_id) {
+            if (auto track = db->tracks().getTrack(*loaded->current_track_id); track) {
+                trackId = track->id;
+                trackPath = track->path;
+            }
+        }
+        if (trackId <= 0 && !trackPath.empty()) {
+            if (auto track = db->tracks().findByPath(trackPath); track) {
+                trackId = track->id;
+                trackPath = track->path;
+            }
         }
     }
-    if (trackId <= 0 && !trackPath.empty()) {
-        if (auto track = storage_.tracks->findByPath(trackPath); track) {
-            trackId = track->id;
-            trackPath = track->path;
-        }
-    }
+#endif
     state_.currentTrackId.store(trackId, std::memory_order_release);
     state_.currentPath = std::move(trackPath);
     return std::nullopt;
@@ -164,6 +185,8 @@ Engine::Impl::saveStateLocked(std::optional<int64_t> livePositionMs) {
     }
     if (persisted.position_ms < 0)
         persisted.position_ms = 0;
+    if (!storage_.state)
+        return {};
     auto result = storage_.state->save(persisted);
     if (result) {
         state_.positionMs = persisted.position_ms;

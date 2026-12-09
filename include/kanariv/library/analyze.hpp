@@ -21,7 +21,6 @@
 
 #include <cstdint>
 #include <functional>
-#include <kanariv/contracts/library_analyze.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -88,7 +87,7 @@ analyzeLibrary(kanariv::storage::Storage& storage, int64_t libraryId = 0,
  * Thread-safe: the pass takes the database lock per group write. The caller
  * must not hold the database lock across the call.
  */
-class KANARIV_API Analyzer final : public contracts::ILibraryAnalyzer {
+class KANARIV_API Analyzer final {
   public:
     /**
      * @brief Creates an analyzer over an open database.
@@ -103,9 +102,9 @@ class KANARIV_API Analyzer final : public contracts::ILibraryAnalyzer {
      * @param progress Optional callback `progress(done, total, path)`.
      * @return Counters, or the store error when the track list cannot be read.
      */
-    kanariv::utils::Expected<contracts::LibraryAnalyzeReport>
-    analyzeLibrary(int64_t libraryId, contracts::LibraryAnalyzeOptions options = {},
-                   std::function<void(int64_t, int64_t, std::string_view)> progress = {}) override;
+    kanariv::utils::Expected<AnalyzeReport>
+    analyzeLibrary(int64_t libraryId, AnalyzeOptions options = {},
+                   std::function<void(int64_t, int64_t, std::string_view)> progress = {});
 
   private:
     std::shared_ptr<kanariv::storage::Storage> db_;

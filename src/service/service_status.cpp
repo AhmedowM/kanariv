@@ -1,4 +1,9 @@
 #include "service_status.hpp"
+#include "memory_queue.hpp"
+
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 
 #include <blake3.h>
 
@@ -42,10 +47,22 @@ buildStatus(kanariv::engine::Engine& eng, const kanariv::contracts::Storage& sto
     s.repeat = eng.repeat();
     s.track_id = eng.currentTrackId();
     // A storage-less service (S4) still reports usable playback state.
-    if (!storage.tracks || !storage.queues)
+    if (!storage.hasQueues())
         return s;
     if (s.track_id != 0) {
-        auto tr = storage.tracks->getTrack(s.track_id);
+        std::optional<kanariv::types::TrackRow> tr;
+#ifdef KANARIV_ENABLE_DATABASE
+        if (storage.hasDatabase()) {
+            if (auto exp = static_cast<kanariv::storage::Storage*>(storage.database.get())
+                               ->tracks()
+                               .getTrack(s.track_id)) {
+                tr = std::move(*exp);
+            }
+        } else
+#endif
+        if (const auto* mq = dynamic_cast<const MemoryQueueStore*>(storage.queues.get())) {
+            tr = mq->findTrack(s.track_id);
+        }
         if (tr) {
             s.title = tr->title;
             s.artist = tr->artist;

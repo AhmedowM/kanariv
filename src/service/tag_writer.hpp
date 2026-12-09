@@ -13,10 +13,9 @@
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 
-namespace kanariv::contracts {
-// Reference params need only the declaration: the definition is the track port.
-class ITrackStore;
-} // namespace kanariv::contracts
+namespace kanariv::storage {
+class TrackStore;
+}
 
 namespace kanariv::service::detail {
 
@@ -46,6 +45,6 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
  * lookup is path-keyed, never fingerprint-keyed (the fingerprint changed).
  */
 kanariv::utils::Expected<kanariv::types::TrackRow>
-reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::TrackRow t);
+reregisterTrackRow(kanariv::storage::TrackStore& tracks, kanariv::types::TrackRow t);
 
 } // namespace kanariv::service::detail

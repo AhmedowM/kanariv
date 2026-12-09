@@ -18,6 +18,8 @@ option(KANARIV_ENABLE_MODULES "build/install C++23 modules (optional, headers ar
 option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
 option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
 option(KANARIV_ENABLE_IPC "build socket/pipe IPC server, client, and JSON wire codecs" ON)
+option(KANARIV_ENABLE_DATABASE "build SQLite storage and library components" ON)
+option(KANARIV_ENABLE_DSP "build DSP (FFT/cava/loudness) component" ON)
 option(KANARIV_WASM_PTHREADS "enable Emscripten pthreads (-pthread) for WebAssembly" OFF)
 if(EMSCRIPTEN)
   set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build the shared kanariv library (OFF: static)" FORCE)
@@ -405,7 +407,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(KANARIV_BUILD_LIBRARIES)
 
-if(NOT KANARIV_USE_RUST_BACKEND)
+if(NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_DATABASE)
 # Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
 # in shared mode it is linked into the single `combined` (`kanariv.dll`)
 # umbrella so the process has exactly one SQLite copy.
@@ -441,7 +443,7 @@ target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_SHARED_CACHE=1
   SQLITE_OMIT_COMPILEOPTION_DIAGS=1
 )
-endif() # NOT KANARIV_USE_RUST_BACKEND
+endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_DATABASE
 
 # Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
 # linked into `combined` (`kanariv.dll`) in C++ shared mode and into Rust.
@@ -450,6 +452,7 @@ target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURREN
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 
+if(KANARIV_ENABLE_DSP)
 # Vendor: KissFFT kernels for kanariv::dsp. Always STATIC:
 # it keeps no process-global state (twiddles live in each plan), so embedding it
 # in dsp and combined is harmless and avoids an extra DLL export table.
@@ -459,6 +462,7 @@ add_library(kanariv::kissfft ALIAS kissfft)
 target_include_directories(kissfft SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/kissfft>)
 target_compile_options(kissfft PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(kissfft PROPERTIES C_VISIBILITY_PRESET hidden)
+endif() # KANARIV_ENABLE_DSP
 
 # FetchContent deps needed before components. CLI11/Catch2 are lazy: prefer
 # a system/vcpkg/Conan package first so plain configures don't pay for a git
@@ -486,6 +490,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(glaze)
 set(KANARIV_JSON_PRIVATE_INCLUDE "${glaze_SOURCE_DIR}/include")
 
+if(KANARIV_ENABLE_DSP)
 # Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
 # FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).
 FetchContent_Declare(
@@ -507,6 +512,7 @@ target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 message(STATUS "cavacore fetched (0.10.4): native Cava DSP enabled")
+endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
 # its target via kanariv_add_component; including them here builds the surface.
@@ -516,7 +522,11 @@ if(KANARIV_USE_RUST_BACKEND)
     utils
     contracts
     config
-    dsp
+  )
+  if(KANARIV_ENABLE_DSP)
+    list(APPEND KANARIV_COMPONENTS dsp)
+  endif()
+  list(APPEND KANARIV_COMPONENTS
     media
     player
     engine
@@ -527,11 +537,21 @@ else()
     utils
     contracts
     config
-    dsp
+  )
+  if(KANARIV_ENABLE_DSP)
+    list(APPEND KANARIV_COMPONENTS dsp)
+  endif()
+  list(APPEND KANARIV_COMPONENTS
     media
     player
-    storage
-    library
+  )
+  if(KANARIV_ENABLE_DATABASE)
+    list(APPEND KANARIV_COMPONENTS
+      storage
+      library
+    )
+  endif()
+  list(APPEND KANARIV_COMPONENTS
     engine
   )
   if(KANARIV_ENABLE_IPC)

@@ -8,7 +8,9 @@
 #include <storage/storage_access.hpp>
 #include <expected>
 #include <kanariv/storage/storage.hpp>
+#ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/loudness.hpp>
+#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/library/analyze.hpp>
 #include <kanariv/library/loudness.hpp>
@@ -50,6 +52,14 @@ bool alreadyAnalyzed(const kanariv::types::TrackRow& t) {
 kanariv::utils::Expected<AnalyzeReport>
 analyzeLibrary(kanariv::storage::Storage& db, int64_t libraryId, AnalyzeOptions options,
                std::function<void(int64_t, int64_t, std::string_view)> progress) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)db;
+    (void)libraryId;
+    (void)options;
+    (void)progress;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
     std::optional<kanariv::types::TrackQuery> query;
     if (libraryId != 0) {
         kanariv::types::TrackQuery q;
@@ -155,19 +165,15 @@ analyzeLibrary(kanariv::storage::Storage& db, int64_t libraryId, AnalyzeOptions 
         lg->info("analyze finished tracks={} analyzed={} failed={} skipped={}", report.tracks,
                  report.analyzed, report.failed, report.skipped);
     return report;
+#endif
 }
 
 Analyzer::Analyzer(std::shared_ptr<kanariv::storage::Storage> db) : db_(std::move(db)) {}
 
-kanariv::utils::Expected<contracts::LibraryAnalyzeReport>
-Analyzer::analyzeLibrary(int64_t libraryId, contracts::LibraryAnalyzeOptions options,
+kanariv::utils::Expected<AnalyzeReport>
+Analyzer::analyzeLibrary(int64_t libraryId, AnalyzeOptions options,
                          std::function<void(int64_t, int64_t, std::string_view)> progress) {
-    auto report = kanariv::library::analyzeLibrary(
-        *db_, libraryId, AnalyzeOptions{options.reanalyze}, std::move(progress));
-    if (!report)
-        return std::unexpected{report.error()};
-    return contracts::LibraryAnalyzeReport{report->tracks, report->analyzed, report->failed,
-                                           report->skipped};
+    return kanariv::library::analyzeLibrary(*db_, libraryId, options, std::move(progress));
 }
 
 } // namespace kanariv::library
