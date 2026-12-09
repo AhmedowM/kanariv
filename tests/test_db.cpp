@@ -21,7 +21,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <support/null_history_store.hpp>
 #include <utility>
 #include <vector>
 using namespace kanariv::storage;
@@ -1123,16 +1122,6 @@ TEST_CASE("queue insertion renormalizes exhausted gaps without changing order",
     auto middle = db->queues().queueTrackAt(0, 1);
     REQUIRE(middle.has_value());
     CHECK(middle->id == inserted.back());
-}
-
-TEST_CASE("NullHistoryStore accepts writes and lists nothing", "[db][contracts]") {
-    kanariv::test_helpers::NullHistoryStore store;
-    CHECK(store.isOpen());
-    CHECK(store.markPlayed(1, 10, 20, 1000, 50.0, 1).has_value());
-    auto listed = store.listHistory(10);
-    REQUIRE(listed.has_value());
-    CHECK(listed->empty());
-    CHECK(store.clearHistory().has_value());
 }
 
 namespace {

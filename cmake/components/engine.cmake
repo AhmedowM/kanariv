@@ -13,6 +13,14 @@ set(KANARIV_ENGINE_SOURCES
   src/engine/engine_decode.cpp
   src/engine/history.cpp
 )
-kanariv_add_component(engine SOURCES ${KANARIV_ENGINE_SOURCES} MODULE_SOURCES ${KANARIV_ENGINE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils PRIVATE_DEPS kanariv::player kanariv::media)
+set(_kanariv_engine_private_deps kanariv::player kanariv::media)
+if(KANARIV_ENABLE_DATABASE)
+  list(APPEND _kanariv_engine_private_deps kanariv::storage)
+endif()
+kanariv_add_component(engine SOURCES ${KANARIV_ENGINE_SOURCES} MODULE_SOURCES ${KANARIV_ENGINE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils PRIVATE_DEPS ${_kanariv_engine_private_deps})
+if(KANARIV_ENABLE_DATABASE)
+  target_compile_definitions(engine_objects PRIVATE KANARIV_ENABLE_DATABASE=1)
+endif()
+unset(_kanariv_engine_private_deps)
 ca_set_module_warnings(engine)
 

@@ -549,22 +549,19 @@ StorageAccess::withTransactionLocked(Storage& db, const std::function<void()>& f
 
 contracts::Storage Storage::contracts() const {
     return contracts::Storage{
-        .tracks = tracks_,
-        .playlists = playlists_,
         .queues = queues_,
-        .library = library_,
-        .history = history_,
         .state = std::make_shared<JsonPlaybackStateStore>(
             path().empty() ? std::filesystem::path{} : std::filesystem::path(path().string() + ".state.json"),
             logger()),
-        .scanner = nullptr,
-        .analyzer = nullptr,
+        .database = nullptr,
     };
 }
 
 contracts::Storage makeStorage(std::shared_ptr<Storage> db) {
     if (!db)
         return {};
-    return db->contracts();
+    auto c = db->contracts();
+    c.database = std::move(db);
+    return c;
 }
 } // namespace kanariv::storage

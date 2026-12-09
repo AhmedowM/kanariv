@@ -17,7 +17,9 @@
 #include <expected>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
+#ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/cava.hpp>
+#endif
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/command.hpp>
@@ -235,9 +237,11 @@ struct Service::Impl {
     std::mutex status_mtx_;
     std::condition_variable status_cv_;
 
+#ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;
     std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
     std::uint64_t cavaCursor_{0};
+#endif
 };
 
 } // namespace kanariv::service

@@ -590,6 +590,31 @@ TEST_CASE("service without a Storage reports status and rejects db commands", "[
     REQUIRE(volumeRes.has_value());
 }
 
+TEST_CASE("service with enableMemoryQueue supports queue operations without a database",
+          "[service][memoryqueue]") {
+    auto dir = tempDirPath("service_memqueue");
+    auto cfg = inProcessConfig(dir / "library.db", dir / "logs");
+    cfg.enableMemoryQueue = true;
+    std::filesystem::create_directories(cfg.runtime.logs);
+
+    auto svcRes = Service::create(cfg);
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(*svcRes);
+    REQUIRE(svc->storage().hasQueues());
+    REQUIRE_FALSE(svc->storage().hasDatabase());
+    REQUIRE_FALSE(svc->storage().complete());
+
+    auto qList = svc->dispatchCommand(kanariv::ipc::QueueList{});
+    REQUIRE(qList.has_value());
+    auto* qt = std::get_if<kanariv::ipc::QueueTracks>(&*qList);
+    REQUIRE(qt != nullptr);
+    CHECK(qt->tracks.empty());
+
+    // Library commands still fail cleanly when no database is attached.
+    auto libRes = svc->dispatchCommand(kanariv::ipc::LibraryStats{});
+    REQUIRE_FALSE(libRes.has_value());
+}
+
 TEST_CASE("status reads do not wake a waiting StatusWait", "[service][s5]") {
     auto dir = tempDirPath("service_status_read");
     auto cfg = inProcessConfig(dir / "library.db", dir / "logs");

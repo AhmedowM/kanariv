@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/loudness.hpp>
+#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/library/loudness.hpp>
 #include <kanariv/media/decoder.hpp>
@@ -22,6 +24,11 @@
 namespace kanariv::library {
 
 kanariv::utils::Expected<LoudnessAnalysis> analyzeLoudness(std::string_view path) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)path;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
     auto readerRes = kanariv::media::FileReader::open(std::filesystem::path{path});
     if (!readerRes) {
         return std::unexpected{readerRes.error()};
@@ -84,6 +91,7 @@ kanariv::utils::Expected<LoudnessAnalysis> analyzeLoudness(std::string_view path
     const auto energies = meter->blockEnergies();
     analysis.blockEnergies.assign(energies.begin(), energies.end());
     return analysis;
+#endif
 }
 
 } // namespace kanariv::library

@@ -339,11 +339,14 @@ function(kanariv_check_src_boundaries)
     # supplies the Source and drives the graph; the header is exported for the
     # split-DLL build (KANARIV_API) but is not an installed contract.
     "engine:player/pipeline.hpp"
-    "library:storage/storage_access.hpp"
-    "library:storage/transaction.hpp"
     "service:config/raw.hpp"
     "service:config_detail.hpp"
     "service:engine/engine_access.hpp")
+  if("library" IN_LIST KANARIV_COMPONENTS)
+    list(APPEND _allowed
+      "library:storage/storage_access.hpp"
+      "library:storage/transaction.hpp")
+  endif()
   set(_matched "")
   foreach(_from IN LISTS KANARIV_COMPONENTS)
     set(_from_dir "${CMAKE_SOURCE_DIR}/src/${_from}")

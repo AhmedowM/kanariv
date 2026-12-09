@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <engine/engine_access.hpp>
 #include <expected>
+#ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
+#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
@@ -280,6 +282,11 @@ Service::Impl::handle(const kanariv::ipc::VolumeSet& v) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)req;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
     Spectrum sp{};
     const std::size_t bandCount = std::clamp<std::size_t>(req.bands == 0 ? 32 : req.bands, 1, 128);
     if (!engine_) {
@@ -325,6 +332,7 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     sp.active = true;
     sp.bands = std::move(*bands);
     return Result{std::move(sp)};
+#endif
 }
 
 } // namespace kanariv::service

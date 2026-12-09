@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#ifdef KANARIV_ENABLE_DATABASE
 #include <kanariv/storage/storage.hpp>
+#endif
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/utils/error.hpp>
@@ -96,8 +98,9 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
 
 #endif // KANARIV_ENABLE_TAG_WRITER
 
+#ifdef KANARIV_ENABLE_DATABASE
 kanariv::utils::Expected<kanariv::types::TrackRow>
-reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::TrackRow t) {
+reregisterTrackRow(kanariv::storage::TrackStore& tracks, kanariv::types::TrackRow t) {
     auto fpRes = kanariv::media::internal::computeFingerprint(t.path);
     if (!fpRes)
         return std::unexpected{fpRes.error()};
@@ -118,5 +121,6 @@ reregisterTrackRow(kanariv::contracts::ITrackStore& tracks, kanariv::types::Trac
         return std::unexpected{upd.error()};
     return t;
 }
+#endif
 
 } // namespace kanariv::service::detail

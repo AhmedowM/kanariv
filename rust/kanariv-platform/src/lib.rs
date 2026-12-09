@@ -151,10 +151,9 @@ impl Deadline {
     }
 }
 
-/// `ERROR_NO_DATA`: a nonblocking pipe with nothing buffered, and the same code
-/// for a write whose buffer is momentarily full. Never a dead connection.
+/// Returns true when the stream reported a non-blocking `WouldBlock` condition.
 fn would_block(err: &io::Error) -> bool {
-    err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(232)
+    err.kind() == io::ErrorKind::WouldBlock
 }
 
 /// Reads exactly `out.len()` bytes before the budget runs out.

@@ -23,6 +23,9 @@
 #include <vector>
 
 #include "engine_impl.hpp"
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 #include "replay_gain.hpp"
 
 namespace kanariv::engine {
@@ -77,11 +80,19 @@ void Engine::Impl::doHistoryMark(const TickSnapshot& snap) {
         if (completionPct > 100.0)
             completionPct = 100.0;
     }
-    auto result = storage_.history->markPlayed(snap.trackId, snap.startedMs, completion,
-                                               static_cast<int64_t>(pos * 1000.0), completionPct,
-                                               snap.queueId ? snap.queueId : 1);
+#ifdef KANARIV_ENABLE_DATABASE
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return;
+    auto result = db->history().markPlayed(snap.trackId, snap.startedMs, completion,
+                                           static_cast<int64_t>(pos * 1000.0), completionPct,
+                                           snap.queueId ? snap.queueId : 1);
     if (!result)
         markedPlayed_.store(false, std::memory_order_release);
+#else
+    (void)completion;
+    (void)completionPct;
+#endif
 }
 
 Engine::Impl::TickSnapshot Engine::Impl::snapshotLocked() const {

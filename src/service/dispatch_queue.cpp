@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <format>
 #include <kanariv/contracts/queue_store.hpp>
-#include <kanariv/contracts/track_store.hpp>
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
@@ -31,6 +33,7 @@
 #include <utils/path_utf8.hpp>
 #include <vector>
 
+#include "memory_queue.hpp"
 #include "service_impl.hpp"
 
 namespace kanariv::service {
@@ -50,13 +53,9 @@ inline std::string_view trimAscii(std::string_view s) {
 }
 
 inline kanariv::utils::Expected<kanariv::types::TrackRow>
-ensureLibraryTrack(kanariv::contracts::ITrackStore& tracks, const std::filesystem::path& p) {
-    auto fpRes = kanariv::media::internal::computeFingerprint(p);
-    if (!fpRes)
-        return std::unexpected{fpRes.error()};
+ensureTrack(kanariv::contracts::Storage& storage, const std::filesystem::path& p) {
     kanariv::types::TrackRow t;
     t.path = kanariv::utils::detail::pathToUtf8(p);
-    t.fingerprint = *fpRes;
     t.duration = durationFromDecoder(p);
     std::error_code ec2;
     auto sz = std::filesystem::file_size(p, ec2);
@@ -80,18 +79,30 @@ ensureLibraryTrack(kanariv::contracts::ITrackStore& tracks, const std::filesyste
         t.channels = static_cast<uint32_t>(meta->channels);
         t.bitrate = meta->bitrate;
     }
-    auto ins = tracks.insertTrack(t);
-    if (ins) {
-        t.id = *ins;
-        return t;
+#ifdef KANARIV_ENABLE_DATABASE
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage.database.get())) {
+        auto fpRes = kanariv::media::internal::computeFingerprint(p);
+        if (!fpRes)
+            return std::unexpected{fpRes.error()};
+        t.fingerprint = *fpRes;
+        auto ins = db->tracks().insertTrack(t);
+        if (ins) {
+            t.id = *ins;
+            return t;
+        }
+        if (ins.error().code == kanariv::utils::StatusCode::AlreadyExists) {
+            if (auto existing = db->tracks().findByFingerprint(t.fingerprint))
+                return std::move(*existing);
+            if (auto byPath = db->tracks().findByPath(t.path))
+                return std::move(*byPath);
+        }
+        return std::unexpected{ins.error()};
     }
-    if (ins.error().code == kanariv::utils::StatusCode::AlreadyExists) {
-        if (auto existing = tracks.findByFingerprint(t.fingerprint))
-            return std::move(*existing);
-        if (auto byPath = tracks.findByPath(t.path))
-            return std::move(*byPath);
-    }
-    return std::unexpected{ins.error()};
+#endif
+    if (auto* mq = dynamic_cast<MemoryQueueStore*>(storage.queues.get()))
+        return mq->registerEphemeralTrack(std::move(t));
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                     "no track or memory queue store")};
 }
 
 kanariv::utils::Expected<void> enqueueInChunks(kanariv::contracts::IQueueStore& queues, int64_t qid,
@@ -142,8 +153,18 @@ kanariv::utils::Expected<QueueSelector> parseQueueSelector(std::string_view raw)
  */
 kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
 resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bool search) {
+#ifdef KANARIV_ENABLE_DATABASE
+    auto* db = static_cast<kanariv::storage::Storage*>(storage.database.get());
+#else
+    void* db = nullptr;
+#endif
     if (search) {
-        auto sr = storage.library->searchTracks(query, 50);
+#ifdef KANARIV_ENABLE_DATABASE
+        if (!db) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::State, "database unavailable: search requires a database")};
+        }
+        auto sr = db->library().searchTracks(query, 50);
         if (!sr)
             return std::unexpected{sr.error()};
         if (sr->empty()) {
@@ -151,6 +172,10 @@ resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bo
                 kanariv::utils::StatusCode::NotFound, std::format("no matches for: {}", query))};
         }
         return std::move(*sr);
+#else
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::Unsupported, "library search is disabled in this build")};
+#endif
     }
     std::filesystem::path p(query);
     std::error_code ec;
@@ -160,7 +185,7 @@ resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bo
             return std::unexpected{kanariv::utils::makeError(
                 kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", query))};
         }
-        auto trRes = ensureLibraryTrack(*storage.tracks, p);
+        auto trRes = ensureTrack(storage, p);
         if (!trRes)
             return std::unexpected{trRes.error()};
         std::vector<kanariv::types::TrackRow> single;
@@ -168,10 +193,15 @@ resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bo
         single.push_back(std::move(*trRes));
         return single;
     }
+#ifdef KANARIV_ENABLE_DATABASE
+    if (!db) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", query))};
+    }
     // A numeric query is a library id (paths are resolved below).
     const auto id = kanariv::utils::parseId(trimAscii(query));
     if (id && *id != 0) {
-        auto tr = storage.tracks->getTrack(*id);
+        auto tr = db->tracks().getTrack(*id);
         if (!tr)
             return std::unexpected{tr.error()};
         std::vector<kanariv::types::TrackRow> single;
@@ -179,13 +209,13 @@ resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bo
         single.push_back(std::move(*tr));
         return single;
     }
-    if (auto tr = storage.tracks->findByPath(query)) {
+    if (auto tr = db->tracks().findByPath(query)) {
         std::vector<kanariv::types::TrackRow> single;
         single.reserve(1);
         single.push_back(std::move(*tr));
         return single;
     }
-    auto sr = storage.library->searchTracks(query, 50);
+    auto sr = db->library().searchTracks(query, 50);
     if (!sr)
         return std::unexpected{sr.error()};
     if (sr->empty()) {
@@ -193,6 +223,11 @@ resolveAddQuery(kanariv::contracts::Storage& storage, std::string_view query, bo
             kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", query))};
     }
     return std::move(*sr);
+#else
+    (void)db;
+    return std::unexpected{kanariv::utils::makeError(
+        kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", query))};
+#endif
 }
 
 double durationFromDecoder(const std::filesystem::path& path) noexcept {
@@ -339,8 +374,7 @@ Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
     std::vector<int64_t> ids;
     ids.reserve(cmd.paths.size());
     for (auto& ps : cmd.paths) {
-        auto trRes =
-            detail::ensureLibraryTrack(*storage_.tracks, kanariv::utils::detail::pathFromUtf8(ps));
+        auto trRes = detail::ensureTrack(storage_, kanariv::utils::detail::pathFromUtf8(ps));
         if (!trRes)
             return std::unexpected{trRes.error()};
         ids.push_back(trRes->id);

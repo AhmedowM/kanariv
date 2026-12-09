@@ -268,7 +268,7 @@ std::optional<kanariv::utils::Error> Engine::Impl::init() {
 }
 
 bool Engine::Impl::hasDb() const noexcept {
-    return storageReady_.load(std::memory_order_acquire) && storage_.complete() &&
+    return storageReady_.load(std::memory_order_acquire) && storage_.hasQueues() &&
            storage_.queues->isOpen();
 }
 

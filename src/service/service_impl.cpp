@@ -16,6 +16,9 @@
 #include <iostream>
 #include <kanariv/config/config.hpp>
 #include <kanariv/contracts/storage.hpp>
+#ifdef KANARIV_ENABLE_DATABASE
+#include <kanariv/storage/storage.hpp>
+#endif
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/command.hpp>
@@ -51,6 +54,7 @@ void IpcServer::shutdown() {}
 #include <variant>
 
 #include "config_detail.hpp"
+#include "memory_queue.hpp"
 #include "service_impl.hpp"
 #include "service_paths.hpp"
 #include "service_status.hpp"
@@ -206,7 +210,12 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
         return std::unexpected{engRes.error()};
     }
     std::unique_ptr<kanariv::engine::Engine> eng = std::move(engRes.value());
-    if (storage.complete()) {
+    if (!storage.hasQueues() && cfg.enableMemoryQueue) {
+        storage.queues = std::make_shared<detail::MemoryQueueStore>();
+        if (!storage.state)
+            storage.state = std::make_shared<detail::NullPlaybackStateStore>();
+    }
+    if (storage.hasQueues()) {
         if (auto e = eng->attachStorage(storage); !e) {
             detail::releaseLock(lockFd);
             return std::unexpected{e.error()};
@@ -490,9 +499,9 @@ kanariv::contracts::Storage Service::storage() noexcept {
 }
 
 kanariv::utils::Expected<void> Service::attachStorage(kanariv::contracts::Storage storage) {
-    if (!storage.complete() || !storage.queues->isOpen()) {
+    if (!storage.hasQueues() || !storage.queues->isOpen()) {
         return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "null db")};
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "null queue store")};
     }
     std::lock_guard<std::mutex> dlk(impl_->dispatchMtx_);
     impl_->storage_ = std::move(storage);
@@ -658,8 +667,19 @@ void Service::Impl::publishMediaSession() {
         const int64_t track_id = engine_->currentTrackId();
         double duration = lastMediaDuration_;
 
-        if (track_id != 0 && storage_.tracks) {
-            if (auto tr = storage_.tracks->getTrack(track_id); tr) {
+        if (track_id != 0) {
+            std::optional<kanariv::types::TrackRow> tr;
+#ifdef KANARIV_ENABLE_DATABASE
+            if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+                if (auto got = db->tracks().getTrack(track_id); got)
+                    tr = *got;
+            }
+#endif
+            if (!tr) {
+                if (auto* mq = dynamic_cast<detail::MemoryQueueStore*>(storage_.queues.get()))
+                    tr = mq->findTrack(track_id);
+            }
+            if (tr) {
                 duration = tr->duration;
                 std::optional<std::string> artworkPath;
                 if (!tr->cover_art_path.empty())
@@ -720,6 +740,7 @@ namespace {
  * engine or the config file; everything else reads or writes library data and
  * must fail cleanly instead of dereferencing a null database (S4).
  */
+#ifdef KANARIV_ENABLE_DATABASE
 bool commandRunsWithoutDatabase(const kanariv::ipc::Command& cmd) {
     return std::holds_alternative<kanariv::ipc::Play>(cmd) ||
            std::holds_alternative<kanariv::ipc::Pause>(cmd) ||
@@ -743,6 +764,35 @@ bool commandRunsWithoutDatabase(const kanariv::ipc::Command& cmd) {
            std::holds_alternative<kanariv::ipc::DeviceList>(cmd) ||
            std::holds_alternative<kanariv::ipc::DeviceSet>(cmd) ||
            std::holds_alternative<kanariv::ipc::DeviceTest>(cmd);
+}
+
+bool commandIsQueueOp(const kanariv::ipc::Command& cmd) {
+    return std::holds_alternative<kanariv::ipc::QueueAdd>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueRemove>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueMove>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueClear>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueList>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueJump>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueCreate>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueSwitch>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueDelete>(cmd) ||
+           std::holds_alternative<kanariv::ipc::QueueQueues>(cmd);
+}
+#endif
+
+bool commandRequiresDatabase(const kanariv::ipc::Command& cmd,
+                             const kanariv::contracts::Storage& st) {
+#ifndef KANARIV_ENABLE_DATABASE
+    (void)cmd;
+    (void)st;
+    return false;
+#else
+    if (st.hasDatabase())
+        return false;
+    if (st.hasQueues() && commandIsQueueOp(cmd))
+        return false;
+    return !commandRunsWithoutDatabase(cmd);
+#endif
 }
 
 } // namespace
@@ -786,7 +836,7 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
         // matching the documented IPC model and keeping the status sequence a
         // single ordered stream for StatusWait.
         std::lock_guard<std::mutex> lk(dispatchMtx_);
-        if (!storage_.complete() && !commandRunsWithoutDatabase(cmd)) {
+        if (commandRequiresDatabase(cmd, storage_)) {
             return std::unexpected{
                 kanariv::utils::makeError(kanariv::utils::StatusCode::State,
                                           "database unavailable: command requires a database")};

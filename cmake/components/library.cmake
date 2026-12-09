@@ -11,6 +11,14 @@ set(KANARIV_LIBRARY_MODULE_SOURCES
   modules/kanariv/library/analyze.cppm
   modules/kanariv/library/loudness.cppm
 )
-kanariv_add_component(library SOURCES src/library/scan.cpp src/library/analyze.cpp src/library/loudness.cpp MODULE_SOURCES ${KANARIV_LIBRARY_MODULE_SOURCES} DEPS kanariv::contracts kanariv::storage kanariv::utils PRIVATE_DEPS kanariv::dsp kanariv::media kanariv::types)
+set(_kanariv_library_private_deps kanariv::media kanariv::types)
+if(KANARIV_ENABLE_DSP)
+  list(APPEND _kanariv_library_private_deps kanariv::dsp)
+endif()
+kanariv_add_component(library SOURCES src/library/scan.cpp src/library/analyze.cpp src/library/loudness.cpp MODULE_SOURCES ${KANARIV_LIBRARY_MODULE_SOURCES} DEPS kanariv::contracts kanariv::storage kanariv::utils PRIVATE_DEPS ${_kanariv_library_private_deps})
+if(KANARIV_ENABLE_DSP)
+  target_compile_definitions(library_objects PRIVATE KANARIV_ENABLE_DSP=1)
+endif()
+unset(_kanariv_library_private_deps)
 ca_set_module_warnings(library)
 

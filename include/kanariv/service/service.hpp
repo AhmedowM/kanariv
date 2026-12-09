@@ -50,6 +50,12 @@ struct ServiceConfig {
     bool inProcess{false};
 
     /**
+     * @brief Populate an in-memory queue when no SQLite database is provided.
+     * @details Used for DB-less minimal playback (`KANARIV_ENABLE_DATABASE=OFF` or `--no-db`).
+     */
+    bool enableMemoryQueue{false};
+
+    /**
      * @brief Explicit host-supplied directories and transport path.
      *
      * Empty fields retain existing desktop behavior. When `database` is set it

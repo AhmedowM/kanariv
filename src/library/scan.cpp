@@ -26,25 +26,15 @@
 
 namespace kanariv::library {
 
-namespace {
-
-kanariv::media::ScanMode toMediaMode(kanariv::contracts::ScanMode mode) {
-    return mode == kanariv::contracts::ScanMode::Full ? kanariv::media::ScanMode::Full
-                                                      : kanariv::media::ScanMode::Sampled;
-}
-
-} // namespace
-
 Scanner::Scanner(std::shared_ptr<kanariv::storage::Storage> db) : db_(std::move(db)) {}
 
 kanariv::utils::Expected<void>
 Scanner::scanLibrary(int64_t libraryId,
                      std::function<void(int64_t, int64_t, std::string_view)> progress,
-                     kanariv::contracts::ScanMode mode) {
+                     kanariv::media::ScanMode mediaMode) {
     if (libraryId == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     auto& db = *db_;
-    const auto mediaMode = toMediaMode(mode);
     auto libs = db.library().listLibraries();
     if (!libs)
         return std::unexpected{libs.error()};
@@ -63,7 +53,7 @@ Scanner::scanLibrary(int64_t libraryId,
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "path not found")};
     if (auto* lg = db.logger())
         lg->info("scan started root={} mode={}", libPath,
-                 mode == kanariv::contracts::ScanMode::Sampled ? "sampled" : "full");
+                 mediaMode == kanariv::media::ScanMode::Sampled ? "sampled" : "full");
     int64_t scanned = 0;
     int64_t added = 0;
     int64_t updated = 0;

@@ -53,8 +53,14 @@ struct WireSeek {
     double seconds{0.0};
 };
 
+struct WireSeekBy {
+    double delta{0.0};
+};
+
 struct WireVolumeSet {
-    float level{1.0f};
+    std::optional<float> level;
+    std::optional<bool> mute;
+    std::optional<int> delta_pct;
 };
 
 struct WireQueueList {
@@ -181,13 +187,13 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
                 if (detail::parseFast(cmdSv, w))
                     return IpcRequest{id, Seek{w.seconds}};
             } else if (ct.type == "SeekBy") {
-                detail::WireSeek w{};
+                detail::WireSeekBy w{};
                 if (detail::parseFast(cmdSv, w))
-                    return IpcRequest{id, SeekBy{w.seconds}};
+                    return IpcRequest{id, SeekBy{w.delta}};
             } else if (ct.type == "VolumeSet") {
                 detail::WireVolumeSet w{};
                 if (detail::parseFast(cmdSv, w))
-                    return IpcRequest{id, VolumeSet{w.level}};
+                    return IpcRequest{id, VolumeSet{w.level, w.mute, w.delta_pct}};
             } else if (ct.type == "QueueList") {
                 detail::WireQueueList w{};
                 if (detail::parseFast(cmdSv, w))

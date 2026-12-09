@@ -19,6 +19,7 @@
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
@@ -40,7 +41,7 @@ using namespace kanariv::ipc;
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistList&) {
-    auto pls = storage_.playlists->listPlaylists();
+    auto pls = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().listPlaylists();
     if (!pls)
         return std::unexpected{pls.error()};
     std::span<const kanariv::types::Playlist> span{*pls};
@@ -50,7 +51,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistList&) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistTracks& cmd) {
-    auto tracks = storage_.playlists->playlistGetTracks(cmd.pid);
+    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistGetTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
     std::span<const kanariv::types::TrackRow> span{*tracks};
@@ -60,10 +61,10 @@ Service::Impl::handle(const kanariv::ipc::PlaylistTracks& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
-    auto tracks = storage_.playlists->playlistGetTracks(cmd.pid);
+    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistGetTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
-    auto pl = storage_.playlists->getPlaylist(cmd.pid);
+    auto pl = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().getPlaylist(cmd.pid);
     if (!pl)
         return std::unexpected{pl.error()};
     int64_t qid;
@@ -109,7 +110,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistSave& cmd) {
     if (cmd.name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "empty playlist name")};
-    auto pidRes = storage_.playlists->createPlaylist(cmd.name);
+    auto pidRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().createPlaylist(cmd.name);
     if (!pidRes)
         return std::unexpected{pidRes.error()};
     int64_t pid = *pidRes;
@@ -124,7 +125,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistSave& cmd) {
         if (std::find(seen.begin(), seen.end(), it.track_id) != seen.end())
             continue;
         seen.push_back(it.track_id);
-        auto r = storage_.playlists->playlistAddTrack(pid, it.track_id);
+        auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistAddTrack(pid, it.track_id);
         if (!r)
             return std::unexpected{r.error()};
     }
@@ -137,7 +138,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistCreate& cmd) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "playlist create: missing name")};
     int type = cmd.smart_query.empty() ? 0 : 1;
-    auto id = storage_.playlists->createPlaylist(cmd.name, type, cmd.smart_query);
+    auto id = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().createPlaylist(cmd.name, type, cmd.smart_query);
     if (!id)
         return std::unexpected{id.error()};
     return Result{kanariv::ipc::PlaylistCreated{*id, cmd.name}};
@@ -145,13 +146,13 @@ Service::Impl::handle(const kanariv::ipc::PlaylistCreate& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistAdd& cmd) {
-    auto pl = storage_.playlists->getPlaylist(cmd.pid);
+    auto pl = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().getPlaylist(cmd.pid);
     if (!pl)
         return std::unexpected{pl.error()};
-    auto tr = storage_.tracks->getTrack(cmd.track_id);
+    auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(cmd.track_id);
     if (!tr)
         return std::unexpected{tr.error()};
-    if (auto items = storage_.playlists->playlistGetTracks(cmd.pid)) {
+    if (auto items = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistGetTracks(cmd.pid)) {
         for (auto& t : std::span<const kanariv::types::TrackRow>(*items)) {
             if (t.id == cmd.track_id) {
                 return std::unexpected{kanariv::utils::makeError(
@@ -159,7 +160,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistAdd& cmd) {
             }
         }
     }
-    auto r = storage_.playlists->playlistAddTrack(cmd.pid, cmd.track_id);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistAddTrack(cmd.pid, cmd.track_id);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -167,7 +168,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistAdd& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistDelete& cmd) {
-    auto r = storage_.playlists->deletePlaylist(cmd.pid);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().deletePlaylist(cmd.pid);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -178,7 +179,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistRename& cmd) {
     if (cmd.newName.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "empty playlist name")};
-    auto r = storage_.playlists->renamePlaylist(cmd.pid, cmd.newName);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().renamePlaylist(cmd.pid, cmd.newName);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -186,7 +187,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistRename& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistExport& cmd) {
-    auto tracks = storage_.playlists->playlistGetTracks(cmd.pid);
+    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistGetTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
     std::vector<kanariv::types::TrackRow> out;
@@ -271,7 +272,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
     trackIds.reserve(lines.size());
     // Separator-insensitive lookup: stored rows mix native and generic forms.
     auto findTrack = [&](const std::string& line, kanariv::types::TrackRow& out) -> bool {
-        if (auto tr = storage_.tracks->findByPath(line)) {
+        if (auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(line)) {
             out = std::move(*tr);
             return true;
         }
@@ -291,7 +292,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
 #endif
         }
         if (changed) {
-            if (auto tr = storage_.tracks->findByPath(alt)) {
+            if (auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(alt)) {
                 out = std::move(*tr);
                 return true;
             }
@@ -317,7 +318,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
                                                          "no matching tracks found in library")};
     }
     std::string name = cmd.name.value_or(kanariv::utils::detail::pathToUtf8(path.stem()));
-    auto pidRes = storage_.playlists->createPlaylistFromTracks(name, trackIds);
+    auto pidRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().createPlaylistFromTracks(name, trackIds);
     if (!pidRes)
         return std::unexpected{pidRes.error()};
     kanariv::ipc::PlaylistImportReport rep{};
@@ -326,7 +327,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
     rep.matched = matched;
     rep.skipped = skipped;
     rep.duplicates = duplicates;
-    auto tracksRes = storage_.playlists->playlistGetTracks(*pidRes);
+    auto tracksRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->playlists().playlistGetTracks(*pidRes);
     if (tracksRes) {
         for (auto& t : std::span<const kanariv::types::TrackRow>(*tracksRes))
             rep.tracks.push_back(std::move(t));
