@@ -26,8 +26,7 @@ set(KANARIV_UTILS_SOURCES
   src/utils/thread.cpp
   src/utils/version_info.cpp
 )
-# vendor/ is scoped to this component: src/utils/json.cpp is the only TU that
-# includes <nlohmann/json.hpp> (KANARIV_NLOHMANN_PRIVATE_INCLUDE, see the root
-# CMakeLists).
-kanariv_add_component(utils SOURCES ${KANARIV_UTILS_SOURCES} MODULE_SOURCES ${KANARIV_UTILS_MODULE_SOURCES} DEPS kanariv::types Threads::Threads INCLUDES ${KANARIV_NLOHMANN_PRIVATE_INCLUDE})
+# Glaze is scoped privately to this component: src/utils/json.cpp is the only
+# TU that includes <glaze/json.hpp> (KANARIV_JSON_PRIVATE_INCLUDE, see root CMakeLists).
+kanariv_add_component(utils SOURCES ${KANARIV_UTILS_SOURCES} MODULE_SOURCES ${KANARIV_UTILS_MODULE_SOURCES} DEPS kanariv::types Threads::Threads INCLUDES ${KANARIV_JSON_PRIVATE_INCLUDE})
 ca_set_module_warnings(utils)

@@ -2,9 +2,9 @@
 
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders};
 use ratatui::Frame;
 
 use crate::app::AppState;
@@ -62,6 +62,35 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
     }
 }
 
+fn paint_bar_cells(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    row: usize,
+    resampled: &[f32],
+    (bar_w, stride): (usize, usize),
+    style: Style,
+    mut glyph_for: impl FnMut(f32) -> char,
+) {
+    let buf = frame.buffer_mut();
+    let y = area.y + row as u16;
+    for (idx_bar, &val) in resampled.iter().enumerate() {
+        let ch = glyph_for(val);
+        if ch == ' ' {
+            continue;
+        }
+        let x_start = idx_bar * stride;
+        for dx in 0..bar_w {
+            let x = x_start + dx;
+            if x >= usize::from(area.width) {
+                break;
+            }
+            if let Some(cell) = buf.cell_mut((area.x + x as u16, y)) {
+                cell.set_char(ch).set_style(style);
+            }
+        }
+    }
+}
+
 fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
     let h = usize::from(area.height);
     let w = usize::from(area.width);
@@ -70,33 +99,31 @@ fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
     let num_bars = (w + gap_w) / stride;
     let resampled = resample(bands, num_bars.max(1));
 
-    let mut lines = Vec::with_capacity(h);
     for row in 0..h {
         let row_from_bottom = h - 1 - row;
-        let mut spans = Vec::with_capacity(w);
         let style = if row_from_bottom * 3 >= h * 2 {
             Style::new().fg(theme.accent)
         } else {
             Style::new().fg(theme.accent_dim)
         };
-        for (idx_bar, &val) in resampled.iter().enumerate() {
+        paint_bar_cells(
+            frame,
+            area,
+            row,
+            &resampled,
+            (bar_w, stride),
+            style,
+            |val| {
             let scaled = val.clamp(0.0, 1.0) * h as f32;
             let cell_fill = (scaled - row_from_bottom as f32).clamp(0.0, 1.0);
-            let ch = if cell_fill <= 0.02 {
+            if cell_fill <= 0.02 {
                 ' '
             } else {
                 let idx = ((cell_fill * 7.0).round() as usize).min(7);
                 BAR_GLYPHS[idx]
-            };
-            let bar_str: String = std::iter::repeat_n(ch, bar_w).collect();
-            spans.push(Span::styled(bar_str, style));
-            if idx_bar + 1 < resampled.len() && gap_w > 0 {
-                spans.push(Span::raw(" "));
             }
-        }
-        lines.push(Line::from(spans));
+        });
     }
-    frame.render_widget(Paragraph::new(lines), area);
 }
 
 fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
@@ -108,7 +135,6 @@ fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Them
     let resampled = resample(bands, num_bars.max(1));
     let mid = h as f32 / 2.0;
 
-    let mut lines = Vec::with_capacity(h);
     for row in 0..h {
         let dist = ((row as f32 + 0.5) - mid).abs() / mid.max(1.0);
         let style = if dist > 0.6 {
@@ -116,10 +142,16 @@ fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Them
         } else {
             Style::new().fg(theme.accent_dim)
         };
-        let mut spans = Vec::with_capacity(w);
-        for (idx_bar, &val) in resampled.iter().enumerate() {
+        paint_bar_cells(
+            frame,
+            area,
+            row,
+            &resampled,
+            (bar_w, stride),
+            style,
+            |val| {
             let amp = val.clamp(0.0, 1.0);
-            let ch = if amp >= dist {
+            if amp >= dist {
                 if amp - dist > 0.2 {
                     '█'
                 } else {
@@ -127,16 +159,9 @@ fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Them
                 }
             } else {
                 ' '
-            };
-            let bar_str: String = std::iter::repeat_n(ch, bar_w).collect();
-            spans.push(Span::styled(bar_str, style));
-            if idx_bar + 1 < resampled.len() && gap_w > 0 {
-                spans.push(Span::raw(" "));
             }
-        }
-        lines.push(Line::from(spans));
+        });
     }
-    frame.render_widget(Paragraph::new(lines), area);
 }
 
 const fn bar_geometry(width: usize) -> (usize, usize) {

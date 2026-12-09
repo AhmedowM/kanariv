@@ -63,6 +63,41 @@ inline constexpr DWORD pipeNoWait = 0x00000001UL;     ///< PIPE_NOWAIT.
 inline constexpr DWORD errorNoData = 232UL;           ///< ERROR_NO_DATA.
 inline constexpr DWORD errorBrokenPipe = 109UL;       ///< ERROR_BROKEN_PIPE.
 inline constexpr DWORD errorPipeNotConnected = 233UL; ///< ERROR_PIPE_NOT_CONNECTED.
+inline constexpr DWORD timerHighRes = 0x00000002UL;   ///< CREATE_WAITABLE_TIMER_HIGH_RESOLUTION.
+inline constexpr DWORD timerAllAccess = 0x001F0003UL; ///< TIMER_ALL_ACCESS.
+inline constexpr DWORD waitInfinite = 0xFFFFFFFFUL;   ///< INFINITE.
+
+extern "C" {
+__declspec(dllimport) HANDLE __stdcall CreateWaitableTimerExW(void*, const wchar_t*, DWORD, DWORD);
+__declspec(dllimport) int __stdcall SetWaitableTimer(HANDLE, const long long*, long, void*, void*, int);
+__declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE, DWORD);
+}
+
+/**
+ * @brief Sleeps for `d` using a high-resolution Windows waitable timer when available.
+ * @details Standard `std::this_thread::sleep_for(2ms)` quantizes to the default
+ * 15.625 ms system tick on Windows unless `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`
+ * is used (matching Rust's `std::thread::sleep` behaviour).
+ */
+inline void sleepShort(std::chrono::milliseconds d) noexcept {
+    struct TimerHandle {
+        HANDLE h{nullptr};
+        TimerHandle() noexcept : h(CreateWaitableTimerExW(nullptr, nullptr, timerHighRes, timerAllAccess)) {}
+        ~TimerHandle() {
+            if (h != nullptr)
+                ::CloseHandle(h);
+        }
+    };
+    thread_local TimerHandle timer;
+    if (timer.h != nullptr) {
+        const long long due = -static_cast<long long>(d.count()) * 10'000LL; // 100ns units, negative = relative
+        if (SetWaitableTimer(timer.h, &due, 0, nullptr, nullptr, 0) != 0) {
+            WaitForSingleObject(timer.h, waitInfinite);
+            return;
+        }
+    }
+    std::this_thread::sleep_for(d);
+}
 
 /**
  * @brief Switches a connected pipe instance to nonblocking byte mode.
@@ -105,7 +140,7 @@ inline IoStatus readExact(HANDLE pipe, std::span<std::byte> out, std::stop_token
             return IoStatus::Closed;
         if (std::chrono::steady_clock::now() >= deadline)
             return IoStatus::Timeout;
-        std::this_thread::sleep_for(ioPollInterval);
+        sleepShort(ioPollInterval);
     }
     return IoStatus::Ok;
 }
@@ -135,7 +170,7 @@ inline IoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, std::stop
         if (transferred == 0) {
             if (std::chrono::steady_clock::now() >= deadline)
                 return IoStatus::Timeout;
-            std::this_thread::sleep_for(ioPollInterval);
+            sleepShort(ioPollInterval);
             continue;
         }
         sent += static_cast<std::size_t>(transferred);

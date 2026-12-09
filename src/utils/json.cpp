@@ -1,7 +1,13 @@
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
+#if defined(__OPTIMIZE_SIZE__)
+#define GLZ_DEFAULT_OPTIMIZATION_SIZE
+#define GLZ_DISABLE_ALWAYS_INLINE
+#endif
+#include <glaze/json.hpp>
 #include <iterator>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
@@ -9,16 +15,15 @@
 #include <kanariv/utils/status_format.hpp>
 #include <limits>
 #include <memory>
-#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 
-#include "nlohmann/json_fwd.hpp"
-
 namespace kanariv::utils {
 
+using BackendJson = glz::generic_json<glz::num_mode::u64, glz::ordered_small_map>;
+
 struct Json::Impl {
-    nlohmann::ordered_json v = nlohmann::ordered_json(nullptr);
+    BackendJson v{};
 };
 
 namespace {
@@ -73,7 +78,7 @@ Json::Impl& Json::resolveImpl(Json* owner, [[maybe_unused]] std::string_view key
         return impl;
     }
     if (v.is_null())
-        v = nlohmann::ordered_json::object();
+        v = BackendJson::object_t{};
     if (!v.is_object())
         throwJson("json: key access on non-object");
     return impl;
@@ -90,7 +95,7 @@ const Json::Impl& Json::resolveConstImpl(const Json* owner, std::string_view key
             throwJson("json: array index out of range");
         return impl;
     }
-    if (!v.is_object() || !v.contains(std::string(key)))
+    if (!v.is_object() || !v.contains(key))
         throwJson("json: missing key");
     return impl;
 }
@@ -99,19 +104,19 @@ const Json::Impl& Json::resolveConstImpl(const Json* owner, std::string_view key
 // A befriended file-local struct so no backend type appears in any header
 // declaration; Json/JsonRef members call through it.
 struct JsonSlots {
-    static nlohmann::ordered_json& mut(Json::Impl& impl, std::string_view key, std::size_t index,
-                                       bool byIndex) {
+    static BackendJson& mut(Json::Impl& impl, std::string_view key, std::size_t index,
+                            bool byIndex) {
         auto& v = impl.v;
         if (byIndex)
-            return v.at(index);
-        return v[std::string(key)];
+            return v.get_array().at(index);
+        return v[key];
     }
-    static const nlohmann::ordered_json& get(const Json::Impl& impl, std::string_view key,
-                                             std::size_t index, bool byIndex) {
+    static const BackendJson& get(const Json::Impl& impl, std::string_view key, std::size_t index,
+                                  bool byIndex) {
         const auto& v = impl.v;
         if (byIndex)
-            return v.at(index);
-        return v.at(std::string(key));
+            return v.get_array().at(index);
+        return v.get_object().find(key)->second;
     }
 };
 
@@ -132,7 +137,7 @@ Json::Json(const Json& other) : impl_(std::make_unique<Impl>()) {
 Json& Json::operator=(const Json& other) {
     if (this != &other) {
         ensureImpl();
-        impl_->v = other.impl_ ? other.impl_->v : nlohmann::ordered_json(nullptr);
+        impl_->v = other.impl_ ? other.impl_->v : BackendJson{};
     }
     return *this;
 }
@@ -141,7 +146,7 @@ Json& Json::operator=(Json&& other) noexcept = default;
 
 Json& Json::operator=(std::string_view v) {
     ensureImpl();
-    impl_->v = std::string(v);
+    impl_->v = v;
     return *this;
 }
 
@@ -181,31 +186,34 @@ void Json::assignDouble(double v) {
 bool Json::erase(std::string_view key) {
     if (!impl_ || !impl_->v.is_object())
         return false;
-    return impl_->v.erase(std::string(key)) > 0;
+    auto& obj = impl_->v.get_object();
+    auto it = obj.find(key);
+    if (it == obj.end())
+        return false;
+    obj.erase(it);
+    return true;
 }
 
 Json Json::object() {
     Json j;
-    j.impl_->v = nlohmann::ordered_json::object();
+    j.impl_->v = BackendJson::object_t{};
     return j;
 }
 
 Json Json::array() {
     Json j;
-    j.impl_->v = nlohmann::ordered_json::array();
+    j.impl_->v = BackendJson::array_t{};
     return j;
 }
 
 Json Json::parse(std::string_view text) {
     if (!nestingWithinLimit(text, jsonMaxDepth))
         throwJson("json parse: nesting deeper than " + std::to_string(jsonMaxDepth) + " levels");
-    try {
-        Json j;
-        j.impl_->v = nlohmann::ordered_json::parse(text.begin(), text.end());
-        return j;
-    } catch (const nlohmann::json::exception& e) {
-        throwJson(std::string("json parse: ") + e.what());
-    }
+    Json j;
+    const auto ec = glz::read_json(j.impl_->v, text);
+    if (ec)
+        throwJson("json parse: " + glz::format_error(ec, text));
+    return j;
 }
 
 kanariv::utils::Expected<Json> Json::tryParse(std::string_view text) {
@@ -221,13 +229,16 @@ kanariv::utils::Expected<Json> Json::tryParse(std::string_view text) {
 std::string Json::dump(int indent) const {
     if (!impl_)
         return "null";
-    try {
-        if (indent < 0)
-            return impl_->v.dump();
-        return impl_->v.dump(indent);
-    } catch (const nlohmann::json::exception& e) {
-        throwJson(std::string("json dump: ") + e.what());
+    std::string out;
+    glz::error_ctx ec{};
+    if (indent >= 0) {
+        ec = glz::write<glz::opts{.prettify = true}>(impl_->v, out);
+    } else {
+        ec = glz::write_json(impl_->v, out);
     }
+    if (ec)
+        throwJson("json dump: failed to serialize");
+    return out;
 }
 
 bool Json::isObject() const noexcept {
@@ -243,10 +254,10 @@ bool Json::isNumber() const noexcept {
     return impl_ && impl_->v.is_number();
 }
 bool Json::isInteger() const noexcept {
-    return impl_ && impl_->v.is_number_integer();
+    return impl_ && (impl_->v.is_int64() || impl_->v.is_uint64());
 }
 bool Json::isUnsigned() const noexcept {
-    return impl_ && impl_->v.is_number_unsigned();
+    return impl_ && impl_->v.is_uint64();
 }
 bool Json::isBoolean() const noexcept {
     return impl_ && impl_->v.is_boolean();
@@ -258,7 +269,7 @@ bool Json::isNull() const noexcept {
 bool Json::contains(std::string_view key) const {
     if (!impl_ || !impl_->v.is_object())
         return false;
-    return impl_->v.contains(std::string(key));
+    return impl_->v.contains(key);
 }
 
 std::size_t Json::size() const noexcept {
@@ -312,9 +323,10 @@ kanariv::utils::Expected<std::string> Json::keyAt(std::size_t index) const {
     try {
         if (!impl_ || !impl_->v.is_object() || index >= impl_->v.size())
             throwJson("json: key index out of range");
-        auto it = impl_->v.begin();
+        const auto& obj = impl_->v.get_object();
+        auto it = obj.begin();
         std::advance(it, static_cast<std::ptrdiff_t>(index));
-        return it.key();
+        return it->first;
     } catch (const std::exception& e) {
         return std::unexpected{makeError(StatusCode::Corrupt, e.what())};
     }
@@ -323,28 +335,28 @@ kanariv::utils::Expected<std::string> Json::keyAt(std::size_t index) const {
 std::string Json::getString() const {
     if (!impl_ || !impl_->v.is_string())
         throwJson("json: not a string");
-    return impl_->v.get<std::string>();
+    return impl_->v.get_string();
 }
 
 bool Json::getBool() const {
     if (!impl_ || !impl_->v.is_boolean())
         throwJson("json: not a boolean");
-    return impl_->v.get<bool>();
+    return impl_->v.get_boolean();
 }
 
 int64_t Json::getInt64() const {
     if (!impl_)
         throwJson("json: null value");
     const auto& v = impl_->v;
-    if (v.is_number_unsigned()) {
-        auto u = v.get<uint64_t>();
+    if (v.is_uint64()) {
+        const auto u = v.get<uint64_t>();
         if (u > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
             throwJson("json: unsigned out of int64 range");
         return static_cast<int64_t>(u);
     }
-    if (v.is_number_integer())
+    if (v.is_int64())
         return v.get<int64_t>();
-    if (v.is_number_float()) {
+    if (v.is_double()) {
         const double d = v.get<double>();
         if (!std::isfinite(d) || d < -9223372036854775808.0 || d >= 9223372036854775808.0)
             throwJson("json: float out of int64 range");
@@ -357,15 +369,15 @@ uint64_t Json::getUInt64() const {
     if (!impl_)
         throwJson("json: null value");
     const auto& v = impl_->v;
-    if (v.is_number_unsigned())
+    if (v.is_uint64())
         return v.get<uint64_t>();
-    if (v.is_number_integer()) {
-        auto s = v.get<int64_t>();
+    if (v.is_int64()) {
+        const auto s = v.get<int64_t>();
         if (s < 0)
             throwJson("json: negative out of uint64 range");
         return static_cast<uint64_t>(s);
     }
-    if (v.is_number_float()) {
+    if (v.is_double()) {
         const double d = v.get<double>();
         if (!std::isfinite(d) || d < 0.0 || d >= 18446744073709551616.0)
             throwJson("json: float out of uint64 range");
@@ -378,12 +390,8 @@ double Json::getDouble() const {
     if (!impl_)
         throwJson("json: null value");
     const auto& v = impl_->v;
-    if (v.is_number_float())
-        return v.get<double>();
-    if (v.is_number_unsigned())
-        return static_cast<double>(v.get<uint64_t>());
-    if (v.is_number_integer())
-        return static_cast<double>(v.get<int64_t>());
+    if (v.is_number())
+        return v.as_number();
     throwJson("json: not a number");
 }
 
@@ -392,13 +400,12 @@ JsonRef::JsonRef(Json* owner, std::size_t index) : owner_(owner), index_(index),
 
 JsonRef& JsonRef::operator=(const Json& v) {
     JsonSlots::mut(Json::resolveImpl(owner_, key_, index_, byIndex_), key_, index_, byIndex_) =
-        v.impl_ ? v.impl_->v : nlohmann::ordered_json(nullptr);
+        v.impl_ ? v.impl_->v : BackendJson{};
     return *this;
 }
 
 JsonRef& JsonRef::operator=(std::string_view v) {
-    JsonSlots::mut(Json::resolveImpl(owner_, key_, index_, byIndex_), key_, index_, byIndex_) =
-        std::string(v);
+    JsonSlots::mut(Json::resolveImpl(owner_, key_, index_, byIndex_), key_, index_, byIndex_) = v;
     return *this;
 }
 
@@ -438,7 +445,7 @@ void JsonRef::push_back(const Json& v) {
         JsonSlots::mut(Json::resolveImpl(owner_, key_, index_, byIndex_), key_, index_, byIndex_);
     if (!dst.is_array())
         throwJson("json: push_back on non-array");
-    dst.push_back(v.impl_ ? v.impl_->v : nlohmann::ordered_json(nullptr));
+    dst.get_array().push_back(v.impl_ ? v.impl_->v : BackendJson{});
 }
 
 Json JsonRef::snapshot() const {

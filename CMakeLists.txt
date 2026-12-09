@@ -467,14 +467,22 @@ set_target_properties(kissfft PROPERTIES C_VISIBILITY_PRESET hidden)
 # only through their own INCLUDES list (utils declares the path below); there
 # is no blanket vendor include in the component helper.
 include(FetchContent)
-# Vendored single-header backend, version locked in vendor/README.md.
-# Consumed by utils only: INCLUDES ${KANARIV_NLOHMANN_PRIVATE_INCLUDE}.
-set(KANARIV_NLOHMANN_PRIVATE_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/vendor)
 
 # FetchContent dependencies are pinned to commits, not tags, so a moved tag
 # cannot change what a build produces (W20). GIT_SHALLOW is incompatible with an
 # arbitrary SHA, hence the full clones. For offline builds configure once, then
 # pass -DFETCHCONTENT_FULLY_DISCONNECTED=ON to reuse _deps without network.
+
+# Header-only JSON backend (stephenberry/glaze v9.1.0, MIT) scoped privately to
+# src/utils/json.cpp only -- headers never enter public/installed headers.
+FetchContent_Declare(
+  glaze
+  GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+  GIT_TAG        43b175e7446862b84ed07b2e5f5138433777680e
+  SOURCE_SUBDIR  _kanariv_no_cmake
+)
+FetchContent_MakeAvailable(glaze)
+set(KANARIV_JSON_PRIVATE_INCLUDE "${glaze_SOURCE_DIR}/include")
 
 # Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
 # FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).

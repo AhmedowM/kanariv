@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -46,6 +46,37 @@ pub fn send_command(
         .transact_until(&framed, remaining)
         .map_err(|err| format!("ipc transfer failed: {err}"))?;
     parse_reply(&raw_reply).map_err(|err| err.message)
+}
+
+fn send_persistent(
+    conn: &mut Option<Connection>,
+    socket_path: &str,
+    command: &Command,
+    timeout: Duration,
+) -> Result<Payload, String> {
+    let request = encode_request(1, command).map_err(|err| err.message)?;
+    let bytes = serde_json::to_vec(&request).map_err(|err| err.to_string())?;
+    let framed = encode(&bytes).map_err(|err| err.message)?;
+
+    if let Some(existing) = conn.as_mut() {
+        if let Ok(raw_reply) = existing.transact_until(&framed, timeout) {
+            return parse_reply(&raw_reply).map_err(|err| err.message);
+        }
+        *conn = None;
+    }
+
+    let started = Instant::now();
+    let mut fresh = Connection::connect_timeout(socket_path, timeout)
+        .map_err(|err| format!("daemon not reachable ({err})"))?;
+    let remaining = timeout
+        .saturating_sub(started.elapsed())
+        .max(Duration::from_millis(250));
+    let raw_reply = fresh
+        .transact_until(&framed, remaining)
+        .map_err(|err| format!("ipc transfer failed: {err}"))?;
+    let payload = parse_reply(&raw_reply).map_err(|err| err.message)?;
+    *conn = Some(fresh);
+    Ok(payload)
 }
 
 /// Attaches to a running daemon or spawns a detached one and waits for readiness.
@@ -170,24 +201,37 @@ fn detach_process(_cmd: &mut ProcessCommand) {
 
 /// Manages background `StatusWait` streaming and async IPC command execution.
 pub struct DaemonBridge {
-    effect_tx: Option<mpsc::Sender<Effect>>,
+    ctrl_tx: Option<mpsc::Sender<Effect>>,
+    bg_tx: Option<mpsc::Sender<Effect>>,
+    cover_tx: Option<mpsc::Sender<(u64, i64)>>,
+    latest_cover_req: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     status_thread: Option<JoinHandle<()>>,
-    worker_thread: Option<JoinHandle<()>>,
+    ctrl_thread: Option<JoinHandle<()>>,
+    bg_thread: Option<JoinHandle<()>>,
+    cover_thread: Option<JoinHandle<()>>,
 }
 
 impl DaemonBridge {
-    /// Spawns the `StatusWait` watcher and command worker threads.
+    /// Spawns the `StatusWait` watcher, fast control worker, background data worker, and cover worker threads.
+    ///
+    /// # Panics
+    /// Panics if the OS fails to spawn any of the background worker threads.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn spawn(target: &RuntimeTarget, action_tx: mpsc::Sender<Action>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let (effect_tx, effect_rx) = mpsc::channel::<Effect>();
+        let latest_cover_req = Arc::new(AtomicU64::new(0));
+        let (ctrl_tx, ctrl_rx) = mpsc::channel::<Effect>();
+        let (bg_tx, bg_rx) = mpsc::channel::<Effect>();
+        let (cover_tx, cover_rx) = mpsc::channel::<(u64, i64)>();
 
         let status_stop = Arc::clone(&stop);
         let status_tx = action_tx.clone();
         let status_socket = target.socket_path.clone();
         let status_thread = thread::spawn(move || {
             let mut first = true;
+            let mut conn: Option<Connection> = None;
             while !status_stop.load(Ordering::Acquire) {
                 let cmd = if first {
                     Command::StatusReq
@@ -196,7 +240,7 @@ impl DaemonBridge {
                         timeout_ms: STATUS_WAIT_MS,
                     }
                 };
-                match send_command(&status_socket, &cmd, STATUS_WAIT_TIMEOUT) {
+                match send_persistent(&mut conn, &status_socket, &cmd, STATUS_WAIT_TIMEOUT) {
                     Ok(payload) => {
                         if let Some(status) = payload.status().cloned() {
                             first = false;
@@ -207,6 +251,7 @@ impl DaemonBridge {
                         }
                     }
                     Err(err) => {
+                        conn = None;
                         if status_stop.load(Ordering::Acquire) {
                             break;
                         }
@@ -218,33 +263,105 @@ impl DaemonBridge {
             }
         });
 
-        let worker_stop = Arc::clone(&stop);
-        let worker_socket = target.socket_path.clone();
-        let config_path = target.config_path.clone();
-        let worker_thread = thread::spawn(move || {
-            while !worker_stop.load(Ordering::Acquire) {
-                let Ok(effect) = effect_rx.recv() else {
-                    break;
-                };
-                if worker_stop.load(Ordering::Acquire) {
-                    break;
+        let spawn_effect_worker = |name: &str, rx: mpsc::Receiver<Effect>| {
+            let w_stop = Arc::clone(&stop);
+            let w_socket = target.socket_path.clone();
+            let w_config = target.config_path.clone();
+            let w_tx = action_tx.clone();
+            thread::Builder::new()
+                .name(name.to_string())
+                .spawn(move || {
+                    let mut conn: Option<Connection> = None;
+                    while !w_stop.load(Ordering::Acquire) {
+                        let Ok(effect) = rx.recv() else {
+                            break;
+                        };
+                        if w_stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        execute_effect(&mut conn, &w_socket, &w_config, effect, &w_tx);
+                    }
+                })
+                .expect("spawn daemon effect worker")
+        };
+
+        let ctrl_thread = spawn_effect_worker("kanariv-tui-ctrl", ctrl_rx);
+        let bg_thread = spawn_effect_worker("kanariv-tui-bg", bg_rx);
+
+        let cover_stop = Arc::clone(&stop);
+        let cover_latest = Arc::clone(&latest_cover_req);
+        let cover_socket = target.socket_path.clone();
+        let cover_action_tx = action_tx;
+        let cover_thread = thread::Builder::new()
+            .name("kanariv-tui-cover-fetch".to_string())
+            .spawn(move || {
+                let mut conn: Option<Connection> = None;
+                while !cover_stop.load(Ordering::Acquire) {
+                    let Ok(mut job) = cover_rx.recv() else {
+                        break;
+                    };
+                    while let Ok(newer) = cover_rx.try_recv() {
+                        job = newer;
+                    }
+                    if cover_stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let (req_id, track_id) = job;
+                    if cover_latest.load(Ordering::Acquire) != req_id {
+                        continue;
+                    }
+                    fetch_cover(
+                        &mut conn,
+                        &cover_socket,
+                        req_id,
+                        track_id,
+                        &cover_latest,
+                        &cover_action_tx,
+                    );
                 }
-                execute_effect(&worker_socket, &config_path, effect, &action_tx);
-            }
-        });
+            })
+            .expect("spawn daemon cover worker");
 
         Self {
-            effect_tx: Some(effect_tx),
+            ctrl_tx: Some(ctrl_tx),
+            bg_tx: Some(bg_tx),
+            cover_tx: Some(cover_tx),
+            latest_cover_req,
             stop,
             status_thread: Some(status_thread),
-            worker_thread: Some(worker_thread),
+            ctrl_thread: Some(ctrl_thread),
+            bg_thread: Some(bg_thread),
+            cover_thread: Some(cover_thread),
         }
     }
 
-    /// Enqueues an effect for background execution.
+    /// Enqueues an effect for background execution on the appropriate worker lane.
     pub fn dispatch(&self, effect: Effect) {
-        if let Some(tx) = &self.effect_tx {
-            let _ = tx.send(effect);
+        match effect {
+            Effect::FetchCover { req_id, track_id } => {
+                self.latest_cover_req.store(req_id, Ordering::Release);
+                if let Some(tx) = &self.cover_tx {
+                    let _ = tx.send((req_id, track_id));
+                }
+            }
+            Effect::FetchLibrary { .. }
+            | Effect::FetchPlaylists
+            | Effect::FetchPlaylistTracks { .. }
+            | Effect::FetchStatsAndHistory
+            | Effect::FetchSettings
+            | Effect::SendRemoveLibraryTrack { .. }
+            | Effect::SendScanLibrary { .. }
+            | Effect::SendSetDevice(_)
+            | Effect::SendSetConfig { .. } => {
+                if let Some(tx) = &self.bg_tx {
+                    let _ = tx.send(effect);
+                }
+            }
+            _ => {
+                if let Some(tx) = &self.ctrl_tx {
+                    let _ = tx.send(effect);
+                }
+            }
         }
     }
 }
@@ -252,17 +369,79 @@ impl DaemonBridge {
 impl Drop for DaemonBridge {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        // Drop the sender before joining so worker_thread wakes from recv() immediately.
-        drop(self.effect_tx.take());
-        if let Some(h) = self.worker_thread.take() {
+        // Drop senders before joining so worker threads wake from recv() immediately.
+        drop(self.ctrl_tx.take());
+        drop(self.bg_tx.take());
+        drop(self.cover_tx.take());
+        if let Some(h) = self.ctrl_thread.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.bg_thread.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.cover_thread.take() {
             let _ = h.join();
         }
         let _ = self.status_thread.take();
     }
 }
 
+fn fetch_cover(
+    conn: &mut Option<Connection>,
+    socket_path: &str,
+    req_id: u64,
+    track_id: i64,
+    latest_cover_req: &AtomicU64,
+    action_tx: &mpsc::Sender<Action>,
+) {
+    let cmd = Command::TagGet {
+        id: Some(track_id),
+        path: None,
+        cover: true,
+    };
+    match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+        Ok(payload) => {
+            if latest_cover_req.load(Ordering::Acquire) != req_id {
+                return;
+            }
+            let cover = match payload.reply {
+                Reply::SingleTrack { cover_data, .. } => cover_data.and_then(|b64| {
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(b64.trim())
+                        .ok()?;
+                    if latest_cover_req.load(Ordering::Acquire) != req_id {
+                        return None;
+                    }
+                    let img = image::load_from_memory(&bytes).ok()?;
+                    let img = if img.width() > 512 || img.height() > 512 {
+                        img.resize(512, 512, FilterType::Triangle)
+                    } else {
+                        img
+                    };
+                    Some(CoverPayload {
+                        track_id,
+                        image: Arc::new(img),
+                    })
+                }),
+                _ => None,
+            };
+            let _ = action_tx.send(Action::CoverLoaded {
+                req_id,
+                payload: cover,
+            });
+        }
+        Err(_) => {
+            let _ = action_tx.send(Action::CoverLoaded {
+                req_id,
+                payload: None,
+            });
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn execute_effect(
+    conn: &mut Option<Connection>,
     socket_path: &str,
     config_path: &Path,
     effect: Effect,
@@ -277,29 +456,29 @@ fn execute_effect(
 
     match effect {
         Effect::SendTogglePlayPause => {
-            if let Ok(payload) = send_command(socket_path, &Command::StatusReq, DEFAULT_TIMEOUT) {
+            if let Ok(payload) = send_persistent(conn, socket_path, &Command::StatusReq, DEFAULT_TIMEOUT) {
                 let cmd = match payload.status() {
                     Some(st) if st.is_playing() => Command::Pause,
                     Some(st) if st.is_paused() => Command::Resume,
                     _ => Command::Play,
                 };
-                if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+                if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                     report_err(err);
                 }
             }
         }
         Effect::SendNext => {
-            if let Err(err) = send_command(socket_path, &Command::Next, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &Command::Next, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendPrev => {
-            if let Err(err) = send_command(socket_path, &Command::Prev, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &Command::Prev, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendSeekBy(delta) => {
-            if let Err(err) = send_command(socket_path, &Command::SeekBy { delta }, DEFAULT_TIMEOUT)
+            if let Err(err) = send_persistent(conn, socket_path, &Command::SeekBy { delta }, DEFAULT_TIMEOUT)
             {
                 report_err(err);
             }
@@ -310,45 +489,45 @@ fn execute_effect(
                 mute: None,
                 delta_pct: Some(delta_pct),
             };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendToggleMute => {
-            if let Ok(payload) = send_command(socket_path, &Command::StatusReq, DEFAULT_TIMEOUT) {
+            if let Ok(payload) = send_persistent(conn, socket_path, &Command::StatusReq, DEFAULT_TIMEOUT) {
                 let muted = payload.status().is_some_and(|s| s.muted);
                 let cmd = Command::VolumeSet {
                     level: None,
                     mute: Some(!muted),
                     delta_pct: None,
                 };
-                if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+                if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                     report_err(err);
                 }
             }
         }
         Effect::SendToggleShuffle => {
             let cmd = Command::QueueShuffle { on: None };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendSetRepeat(mode) => {
             let cmd = Command::QueueRepeat { mode: Some(mode) };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendJumpQueueTrack(track_id) => {
             let cmd = Command::QueueJump { track_id };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendSwitchQueue(qid) => {
             let cmd = Command::QueueSwitch { qid };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx),
                 Err(err) => report_err(err),
             }
         }
@@ -356,8 +535,8 @@ fn execute_effect(
             let cmd = Command::QueueRemove {
                 id_or_index: format!("#id:{track_id}"),
             };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx),
                 Err(err) => report_err(err),
             }
         }
@@ -369,8 +548,9 @@ fn execute_effect(
             let cmd = Command::LibraryRemove {
                 query: track_id.to_string(),
             };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(_) => execute_effect(
+                    conn,
                     socket_path,
                     config_path,
                     Effect::FetchLibrary { req_id, query },
@@ -388,8 +568,9 @@ fn execute_effect(
                 path: (!path.is_empty()).then_some(path),
                 full_hash: false,
             };
-            match send_command(socket_path, &cmd, Duration::from_secs(30)) {
+            match send_persistent(conn, socket_path, &cmd, Duration::from_secs(30)) {
                 Ok(_) => execute_effect(
+                    conn,
                     socket_path,
                     config_path,
                     Effect::FetchLibrary { req_id, query },
@@ -399,36 +580,38 @@ fn execute_effect(
             }
         }
         Effect::SendClearQueue => {
-            match send_command(socket_path, &Command::QueueClear, DEFAULT_TIMEOUT) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+            match send_persistent(conn, socket_path, &Command::QueueClear, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx),
                 Err(err) => report_err(err),
             }
         }
         Effect::SendPlayTrackId(track_id) => {
-            if send_command(
+            if send_persistent(
+                conn,
                 socket_path,
                 &Command::QueueJump { track_id },
                 DEFAULT_TIMEOUT,
             )
             .is_ok()
             {
-                execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx);
+                execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx);
                 return;
             }
             let cmd = Command::QueueAdd {
                 query: track_id.to_string(),
                 search: false,
             };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
                 return;
             }
-            match send_command(
+            match send_persistent(
+                conn,
                 socket_path,
                 &Command::QueueJump { track_id },
                 DEFAULT_TIMEOUT,
             ) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx),
                 Err(err) => report_err(err),
             }
         }
@@ -437,8 +620,8 @@ fn execute_effect(
                 query: track_id.to_string(),
                 search: false,
             };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchQueue, action_tx),
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchQueue, action_tx),
                 Err(err) => report_err(err),
             }
         }
@@ -448,18 +631,18 @@ fn execute_effect(
                 play: true,
                 replace: true,
             };
-            if let Err(err) = send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            if let Err(err) = send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 report_err(err);
             }
         }
         Effect::SendShutdownDaemon => {
-            let _ = send_command(socket_path, &Command::Shutdown, DEFAULT_TIMEOUT);
+            let _ = send_persistent(conn, socket_path, &Command::Shutdown, DEFAULT_TIMEOUT);
         }
         Effect::FetchQueue => {
             let cmd = Command::QueueList {
                 order: "playback".to_string(),
             };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     if let Reply::QueueTracks(tracks) = payload.reply {
                         let _ = action_tx.send(Action::QueueLoaded {
@@ -472,7 +655,7 @@ fn execute_effect(
             }
         }
         Effect::FetchQueues => {
-            match send_command(socket_path, &Command::QueueQueues, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &Command::QueueQueues, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     if let Reply::Queues(queues) = payload.reply {
                         let _ = action_tx.send(Action::QueuesLoaded(queues));
@@ -497,7 +680,7 @@ fn execute_effect(
             } else {
                 Command::LibrarySearch { query, limit: 250 }
             };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     let tracks = match payload.reply {
                         Reply::Tracks(t) | Reply::SearchResults { tracks: t, .. } => t,
@@ -509,7 +692,7 @@ fn execute_effect(
             }
         }
         Effect::FetchPlaylists => {
-            match send_command(socket_path, &Command::PlaylistList, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &Command::PlaylistList, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     if let Reply::Playlists(pls) = payload.reply {
                         let _ = action_tx.send(Action::PlaylistsLoaded(pls));
@@ -523,7 +706,7 @@ fn execute_effect(
             playlist_id,
         } => {
             let cmd = Command::PlaylistTracks { pid: playlist_id };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
                     if let Reply::PlaylistData { tracks, .. } = payload.reply {
                         let _ = action_tx.send(Action::PlaylistTracksLoaded { req_id, tracks });
@@ -533,7 +716,8 @@ fn execute_effect(
             }
         }
         Effect::FetchStatsAndHistory => {
-            let stats_res = send_command(
+            let stats_res = send_persistent(
+                conn,
                 socket_path,
                 &Command::LibraryStats {
                     top_tracks: Some(10),
@@ -543,7 +727,8 @@ fn execute_effect(
                 },
                 DEFAULT_TIMEOUT,
             );
-            let hist_res = send_command(
+            let hist_res = send_persistent(
+                conn,
                 socket_path,
                 &Command::HistoryList { limit: Some(100) },
                 DEFAULT_TIMEOUT,
@@ -563,8 +748,8 @@ fn execute_effect(
             }
         }
         Effect::FetchSettings => {
-            let dev_res = send_command(socket_path, &Command::DeviceList, DEFAULT_TIMEOUT);
-            let cfg_res = send_command(socket_path, &Command::ConfigList, DEFAULT_TIMEOUT);
+            let dev_res = send_persistent(conn, socket_path, &Command::DeviceList, DEFAULT_TIMEOUT);
+            let cfg_res = send_persistent(conn, socket_path, &Command::ConfigList, DEFAULT_TIMEOUT);
             let devices = match dev_res {
                 Ok(p) => match p.reply {
                     Reply::Devices(d) => d,
@@ -588,62 +773,25 @@ fn execute_effect(
             let _ = action_tx.send(Action::SettingsLoaded { devices, config });
         }
         Effect::SendSetDevice(id) => {
-            match send_command(socket_path, &Command::DeviceSet { id }, DEFAULT_TIMEOUT) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchSettings, action_tx),
+            match send_persistent(conn, socket_path, &Command::DeviceSet { id }, DEFAULT_TIMEOUT) {
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchSettings, action_tx),
                 Err(err) => report_err(err),
             }
         }
         Effect::SendSetConfig { key, value } => {
-            match send_command(
+            match send_persistent(
+                conn,
                 socket_path,
                 &Command::ConfigSet { key, value },
                 DEFAULT_TIMEOUT,
             ) {
-                Ok(_) => execute_effect(socket_path, config_path, Effect::FetchSettings, action_tx),
+                Ok(_) => execute_effect(conn, socket_path, config_path, Effect::FetchSettings, action_tx),
                 Err(err) => report_err(err),
             }
         }
-        Effect::FetchCover { req_id, track_id } => {
-            let cmd = Command::TagGet {
-                id: Some(track_id),
-                path: None,
-                cover: true,
-            };
-            match send_command(socket_path, &cmd, DEFAULT_TIMEOUT) {
-                Ok(payload) => {
-                    let cover = match payload.reply {
-                        Reply::SingleTrack { cover_data, .. } => cover_data.and_then(|b64| {
-                            let bytes = base64::engine::general_purpose::STANDARD
-                                .decode(b64.trim())
-                                .ok()?;
-                            let img = image::load_from_memory(&bytes).ok()?;
-                            let img = if img.width() > 512 || img.height() > 512 {
-                                img.resize(512, 512, FilterType::Triangle)
-                            } else {
-                                img
-                            };
-                            Some(CoverPayload {
-                                track_id,
-                                image: Arc::new(img),
-                            })
-                        }),
-                        _ => None,
-                    };
-                    let _ = action_tx.send(Action::CoverLoaded {
-                        req_id,
-                        payload: cover,
-                    });
-                }
-                Err(_) => {
-                    let _ = action_tx.send(Action::CoverLoaded {
-                        req_id,
-                        payload: None,
-                    });
-                }
-            }
-        }
         Effect::SaveTuiConfig(cfg) => cfg.save_near(config_path),
-        Effect::DecodeCover(_)
+        Effect::FetchCover { .. }
+        | Effect::DecodeCover(_)
         | Effect::ClearCover
         | Effect::SetMouseCapture(_)
         | Effect::RebuildCoverProtocol => {}
