@@ -52,6 +52,40 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
 }
 
 std::string serializeReply(const IpcReply& rep) {
+    if (rep.result.has_value()) {
+        if (const auto* tr = std::get_if<Tracks>(&*rep.result)) {
+            std::string out;
+            out.reserve(96 + tr->tracks.size() * 448);
+            out.append("{\"id\":");
+            out.append(std::to_string(rep.id));
+            out.append(",\"ok\":true,\"result\":{\"type\":\"Tracks\",\"tracks\":");
+            kanariv::utils::appendTracksJsonArray(out, tr->tracks);
+            out.append("}}");
+            return out;
+        }
+        if (const auto* qt = std::get_if<QueueTracks>(&*rep.result)) {
+            std::string out;
+            out.reserve(96 + qt->tracks.size() * 448);
+            out.append("{\"id\":");
+            out.append(std::to_string(rep.id));
+            out.append(",\"ok\":true,\"result\":{\"type\":\"QueueTracks\",\"tracks\":");
+            kanariv::utils::appendTracksJsonArray(out, qt->tracks);
+            out.append("}}");
+            return out;
+        }
+        if (const auto* sr = std::get_if<SearchResults>(&*rep.result)) {
+            std::string out;
+            out.reserve(128 + sr->query.size() + sr->tracks.size() * 448);
+            out.append("{\"id\":");
+            out.append(std::to_string(rep.id));
+            out.append(",\"ok\":true,\"result\":{\"type\":\"SearchResults\",\"query\":");
+            kanariv::utils::appendJsonString(out, sr->query);
+            out.append(",\"tracks\":");
+            kanariv::utils::appendTracksJsonArray(out, sr->tracks);
+            out.append("}}");
+            return out;
+        }
+    }
     Json j;
     j["id"] = rep.id;
     if (rep.result.has_value()) {

@@ -18,6 +18,9 @@
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace kanariv::utils {
 
@@ -45,5 +48,18 @@ KANARIV_API Json trackToJson(const kanariv::types::TrackRow& t);
  * @see trackToJson
  */
 KANARIV_API kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j);
+
+/**
+ * @brief Appends a JSON-escaped string literal (`"..."`) to @p out without DOM allocation.
+ * @ingroup kanariv_utils
+ */
+KANARIV_API void appendJsonString(std::string& out, std::string_view text);
+
+/**
+ * @brief Appends a JSON array of TrackRow objects (`[...]`) to @p out without DOM allocation.
+ * @ingroup kanariv_utils
+ */
+KANARIV_API void appendTracksJsonArray(std::string& out,
+                                       std::span<const kanariv::types::TrackRow> tracks);
 
 } // namespace kanariv::utils

@@ -97,8 +97,15 @@ fn render_track_list(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme:
         return;
     }
 
-    let items: Vec<ListItem<'_>> = state
-        .library_tracks
+    let total = state.library_tracks.len();
+    let visible = usize::from(inner.height.max(1));
+    let selected = state.library_selected.min(total.saturating_sub(1));
+    let start = selected
+        .saturating_sub(visible / 2)
+        .min(total.saturating_sub(visible));
+    let end = (start + visible).min(total);
+
+    let items: Vec<ListItem<'_>> = state.library_tracks[start..end]
         .iter()
         .map(|track| {
             let title = if track.title.is_empty() {
@@ -110,7 +117,7 @@ fn render_track_list(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme:
         })
         .collect();
 
-    let mut list_state = ListState::default().with_selected(Some(state.library_selected));
+    let mut list_state = ListState::default().with_selected(Some(selected - start));
     let list = List::new(items).highlight_style(theme.selection());
     frame.render_stateful_widget(list, inner, &mut list_state);
 }

@@ -2,15 +2,22 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
+#if defined(__OPTIMIZE_SIZE__)
+#define GLZ_DEFAULT_OPTIMIZATION_SIZE
+#define GLZ_DISABLE_ALWAYS_INLINE
+#endif
+#include <glaze/json.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/record_json.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace kanariv::utils {
 
@@ -30,7 +37,57 @@ std::array<uint8_t, 32> fallbackFingerprint(std::string_view path) noexcept {
     return out;
 }
 
+void writeHex64(const std::array<uint8_t, 32>& bytes, std::array<char, 64>& out) noexcept {
+    static constexpr char kHex[] = "0123456789abcdef";
+    for (std::size_t i = 0; i < 32; ++i) {
+        out[i * 2] = kHex[(bytes[i] >> 4) & 0xF];
+        out[i * 2 + 1] = kHex[bytes[i] & 0xF];
+    }
+}
+
 } // namespace
+
+namespace detail {
+
+struct SourceWire {
+    std::string_view kind;
+    std::string_view key;
+    std::string_view display_name;
+    bool available{};
+};
+
+struct TrackRowWire {
+    int64_t id{};
+    int64_t size{};
+    int64_t mtime{};
+    double duration{};
+    double replay_gain_track{};
+    double replay_gain_album{};
+    uint32_t sample_rate{};
+    uint32_t channels{};
+    int32_t bitrate{};
+    int32_t year{};
+    int32_t track_num{};
+    int32_t disc_num{};
+    int32_t rating{};
+    int64_t play_count{};
+    int64_t last_played{};
+    int64_t date_added{};
+    int64_t last_scanned{};
+    bool dirty{};
+    int64_t library_id{};
+    std::string_view fingerprint;
+    std::string_view path;
+    SourceWire source{};
+    std::string_view title;
+    std::string_view artist;
+    std::string_view album;
+    std::string_view album_artist;
+    std::string_view genre;
+    std::string_view cover_art_path;
+};
+
+} // namespace detail
 
 Json trackToJson(const kanariv::types::TrackRow& t) {
     Json j;
@@ -197,6 +254,70 @@ kanariv::utils::Expected<kanariv::types::TrackRow> trackFromJson(const Json& j) 
     } catch (const std::exception& e) {
         return std::unexpected{makeError(StatusCode::Corrupt, e.what())};
     }
+}
+
+void appendJsonString(std::string& out, std::string_view text) {
+    std::string tmp;
+    (void)glz::write_json(text, tmp);
+    out.append(tmp);
+}
+
+void appendTracksJsonArray(std::string& out, std::span<const kanariv::types::TrackRow> tracks) {
+    if (tracks.empty()) {
+        out.append("[]");
+        return;
+    }
+    std::vector<std::array<char, 64>> fps(tracks.size());
+    std::vector<detail::TrackRowWire> wire;
+    wire.reserve(tracks.size());
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const auto& t = tracks[i];
+        writeHex64(t.fingerprint, fps[i]);
+        const std::string_view srcKey =
+            (t.source.kind == kanariv::types::SourceKind::Path && t.source.key.empty())
+                ? std::string_view{t.path}
+                : std::string_view{t.source.key};
+        wire.push_back(detail::TrackRowWire{
+            .id = t.id,
+            .size = t.size,
+            .mtime = t.mtime,
+            .duration = t.duration,
+            .replay_gain_track = t.replayGainTrack,
+            .replay_gain_album = t.replayGainAlbum,
+            .sample_rate = t.sample_rate,
+            .channels = t.channels,
+            .bitrate = t.bitrate,
+            .year = t.year,
+            .track_num = t.track_num,
+            .disc_num = t.disc_num,
+            .rating = t.rating,
+            .play_count = t.play_count,
+            .last_played = t.last_played,
+            .date_added = t.date_added,
+            .last_scanned = t.last_scanned,
+            .dirty = t.dirty,
+            .library_id = t.library_id,
+            .fingerprint = std::string_view{fps[i].data(), fps[i].size()},
+            .path = t.path,
+            .source =
+                detail::SourceWire{
+                    .kind = kanariv::types::sourceKindName(t.source.kind),
+                    .key = srcKey,
+                    .display_name = t.source.display_name,
+                    .available = t.source.available,
+                },
+            .title = t.title,
+            .artist = t.artist,
+            .album = t.album,
+            .album_artist = t.album_artist,
+            .genre = t.genre,
+            .cover_art_path = t.cover_art_path,
+        });
+    }
+    std::string encoded;
+    encoded.reserve(tracks.size() * 448);
+    (void)glz::write_json(wire, encoded);
+    out.append(encoded);
 }
 
 } // namespace kanariv::utils

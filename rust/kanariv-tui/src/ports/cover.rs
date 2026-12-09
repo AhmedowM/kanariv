@@ -43,7 +43,12 @@ impl EncodeWorker {
         let handle = std::thread::Builder::new()
             .name("kanariv-tui-cover".to_string())
             .spawn(move || {
-                while let Ok((gen, mut proto, resize, area)) = job_rx.recv() {
+                while let Ok(mut job) = job_rx.recv() {
+                    // Coalesce queued resize/track-switch jobs so stale encodes are skipped.
+                    while let Ok(newer) = job_rx.try_recv() {
+                        job = newer;
+                    }
+                    let (gen, mut proto, resize, area) = job;
                     proto.resize_encode(&resize, Rgba([0, 0, 0, 0]), area);
                     if done_tx.send((gen, proto)).is_err() {
                         break;
