@@ -100,6 +100,7 @@ fn lock_path_for_socket(socket_path: &str) -> PathBuf {
     state_dir().join(format!("kanariv-{id}.lock"))
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn run_daemon() -> i32 {
     let mut config_arg: Option<PathBuf> = None;
     let mut db_override: Option<PathBuf> = None;
@@ -171,8 +172,8 @@ pub fn run_daemon() -> i32 {
                 };
             }
             if let Some(Value::Number(n)) = map.get("logLevel") {
-                if let Some(i) = n.as_i64() {
-                    log_level = i as i32;
+                if let Some(i) = n.as_i64().and_then(|v| i32::try_from(v).ok()) {
+                    log_level = i;
                 }
             }
         }

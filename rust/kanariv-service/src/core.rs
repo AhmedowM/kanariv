@@ -338,6 +338,7 @@ impl Core {
 
     /// Decodes one file and measures its `ReplayGain` 2.0 loudness without holding `self.inner`
     /// or `CoreHost::mutex_` across the decode.
+    #[allow(clippy::unnecessary_wraps)]
     pub(crate) fn analyze_loudness(
         &self,
         path: &str,
@@ -403,6 +404,7 @@ impl Core {
 
     /// Runs a facade call that returns a value. `None` means no bridge host exists;
     /// `Some(Err)` is the host's own refusal, including a failed attach.
+    #[allow(clippy::unnecessary_wraps)]
     fn device_call<F, R>(&self, call: F) -> Option<Result<R, WireError>>
     where
         F: FnOnce(
@@ -420,6 +422,7 @@ impl Core {
     /// Runs one transport call. `None` means there is no core, which is the
     /// `Unsupported` answer the unported commands give; `Some(Err)` is the engine's own
     /// refusal.
+    #[allow(clippy::unnecessary_wraps)]
     fn transport<F>(&self, call: F) -> Option<Call>
     where
         F: FnOnce(&mut kanariv_core_bridge::CoreHost) -> kanariv_core_bridge::Verdict,

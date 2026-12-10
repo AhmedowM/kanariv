@@ -157,7 +157,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for library in FFMPEG_LIBRARIES {
         println!("cargo:rustc-link-lib={ffmpeg_kind}={library}");
     }
-    match target_os.as_str() {
+    emit_system_libs(&target_os);
+    Ok(())
+}
+
+fn emit_system_libs(target_os: &str) {
+    match target_os {
         "windows" => {
             for library in ["kernel32", "user32", "advapi32", "ole32", "winmm"] {
                 println!("cargo:rustc-link-lib=dylib={library}");
@@ -182,7 +187,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    Ok(())
 }
 
 fn archive_name(target_os: &str, stem: &str) -> String {

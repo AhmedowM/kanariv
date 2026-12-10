@@ -63,7 +63,7 @@ support matrix (Linux, Windows, macOS, FreeBSD, Android, and WebAssembly).
 
 ## Library components
 
-kanariv provides thirteen installable library targets plus an optional CLI:
+kanariv provides twelve installable component library targets (plus `kanariv::combined`) and an optional CLI:
 
 | Target | Responsibility |
 |---|---|
@@ -76,8 +76,7 @@ kanariv provides thirteen installable library targets plus an optional CLI:
 | `kanariv::storage` | SQLite storage and FTS5 search |
 | `kanariv::library` | DB-coupled library scan and ReplayGain analysis (`Scanner`, `Analyzer`) |
 | `kanariv::engine` | Queue, shuffle, repeat, history, and playback state |
-| `kanariv::ipc` | Daemon protocol, framing, and configuration |
-| `kanariv::client` | Daemon client and output formatting |
+| `kanariv::ipc` | Daemon protocol, framing, and client (`Client`, `Session`) |
 | `kanariv::service` | Daemon service and in-process service host |
 | `kanariv::config` | Configuration management |
 
@@ -85,8 +84,8 @@ kanariv provides thirteen installable library targets plus an optional CLI:
 
 Modules are opt-in and mirror the public library targets. Available named
 modules include `kanariv`, `kanariv.utils`, `kanariv.dsp`, `kanariv.media`,
-`kanariv.player`, `kanariv.storage`, `kanariv.engine`, `kanariv.ipc`,
-`kanariv.service`, and `kanariv.client`.
+`kanariv.player`, `kanariv.storage`, `kanariv.engine`, `kanariv.ipc`, and
+`kanariv.service`.
 
 Configure with:
 

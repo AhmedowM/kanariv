@@ -38,10 +38,7 @@ pub fn start(config: &Config, foreground: bool) -> Result<Outcome> {
 
     let binary = daemon_binary()?;
     let mut owned_args: Vec<String> = vec!["--foreground".to_string()];
-    if !config.config_path.as_os_str().is_empty() {
-        owned_args.push("--config".to_string());
-        owned_args.push(config.config_path.to_string_lossy().into_owned());
-    } else {
+    if config.config_path.as_os_str().is_empty() {
         if !config.db_path.as_os_str().is_empty() {
             owned_args.push("--db".to_string());
             owned_args.push(config.db_path.to_string_lossy().into_owned());
@@ -50,6 +47,9 @@ pub fn start(config: &Config, foreground: bool) -> Result<Outcome> {
             owned_args.push("--socket".to_string());
             owned_args.push(config.socket_path.clone());
         }
+    } else {
+        owned_args.push("--config".to_string());
+        owned_args.push(config.config_path.to_string_lossy().into_owned());
     }
     let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
     if let Err(err) = kanariv_platform::spawn_detached(&binary, &arg_refs) {
@@ -132,15 +132,15 @@ fn run_foreground(config: &Config) -> Result<Outcome> {
     let binary = daemon_binary()?;
     let mut cmd = Command::new(&binary);
     cmd.arg("--foreground");
-    if !config.config_path.as_os_str().is_empty() {
-        cmd.arg("--config").arg(&config.config_path);
-    } else {
+    if config.config_path.as_os_str().is_empty() {
         if !config.db_path.as_os_str().is_empty() {
             cmd.arg("--db").arg(&config.db_path);
         }
         if !config.socket_path.is_empty() {
             cmd.arg("--socket").arg(&config.socket_path);
         }
+    } else {
+        cmd.arg("--config").arg(&config.config_path);
     }
     let status = cmd
         .status()
