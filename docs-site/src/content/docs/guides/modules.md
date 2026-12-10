@@ -37,7 +37,6 @@ cmake --build build/modules --parallel 4
 | `kanariv.storage` | `<kanariv/storage.hpp>` |
 | `kanariv.engine` | `<kanariv/engine.hpp>` |
 | `kanariv.ipc` | `<kanariv/ipc.hpp>` |
-| `kanariv.client` | `<kanariv/client.hpp>` |
 | `kanariv.service` | `<kanariv/service.hpp>` |
 | `kanariv.config` | `<kanariv/config.hpp>` |
 

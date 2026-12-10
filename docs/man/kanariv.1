@@ -51,9 +51,8 @@ local IPC channel (Unix Domain Socket on POSIX, Named Pipe on Windows)
 using a JSON protocol with a 4\-byte big\-endian length prefix.
 Audio decoding uses FFmpeg (libavformat/avcodec/avutil/swresample).
 The library is split into components: \fBkanariv::utils\fR, \fBkanariv::player\fR,
-\fBkanariv::db\fR, \fBkanariv::engine\fR, \fBkanariv::ipc\fR, \fBkanariv::service\fR,
-\fBkanariv::client\fR, \fBkanariv::config\fR, \fBkanariv::app\fR (plus
-\fBkanariv::version\fR).
+\fBkanariv::storage\fR, \fBkanariv::library\fR, \fBkanariv::engine\fR, \fBkanariv::ipc\fR,
+\fBkanariv::service\fR, \fBkanariv::config\fR (plus \fBkanariv::version\fR).
 .PP
 Status is delivered over the IPC channel: \fBStatusReq\fR reads the current
 snapshot and \fBStatusWait\fR blocks until the next real state change.

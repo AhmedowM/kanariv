@@ -288,11 +288,10 @@ Install exports provide these targets:
 | `kanariv::dsp` | Signal processing over sample blocks (`FftPlan`, real/complex transforms, windowing, EBU R128 loudness/true peak) |
 | `kanariv::media` | Reading, decoding, metadata, library discovery and ReplayGain 2.0 analysis (`Source`, `PathSource`, `DescriptorSource`, `Reader`, `analyzeLoudness`) |
 | `kanariv::player` | Audio output and playback primitives |
-| `kanariv::db` | SQLite storage and FTS5 search |
+| `kanariv::storage` | SQLite storage and FTS5 search |
 | `kanariv::library` | DB-coupled library scan and the explicit ReplayGain analysis pass (`Scanner`, `Analyzer`, `analyzeLibrary`) |
 | `kanariv::engine` | Queue, shuffle, repeat, history, and playback state |
-| `kanariv::ipc` | Daemon protocol, framing, and configuration |
-| `kanariv::client` | Daemon client and output formatting |
+| `kanariv::ipc` | Daemon protocol, framing, client (`Client`, `Session`), and configuration |
 | `kanariv::service` | Daemon service (`Service`) and in-process service host (`Host`) |
 | `kanariv::config` | Configuration management (`Config`, `RuntimePaths`, canonical path helpers) |
 
@@ -300,7 +299,7 @@ Install exports provide these targets:
 find_package(kanariv CONFIG REQUIRED)
 
 add_executable(my_player main.cpp)
-target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
+target_link_libraries(my_player PRIVATE kanariv::engine kanariv::storage)
 ```
 
 ```cpp
@@ -309,7 +308,7 @@ target_link_libraries(my_player PRIVATE kanariv::engine kanariv::db)
 #include <print>
 
 int main() {
-    auto database = kanariv::db::Database::open(":memory:");
+    auto database = kanariv::storage::Storage::open(":memory:");
     if (!database) {
         std::println(stderr, "database open failed: {}", database.error().message);
         return 1;
@@ -322,7 +321,7 @@ int main() {
     }
 
     if (auto result = engine.value()->attachStorage(
-            kanariv::db::makeStorage(std::shared_ptr<kanariv::db::Database>(
+            kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(
                 std::move(database.value()))));
         !result) {
         std::println(stderr, "database attach failed: {}", result.error().message);
