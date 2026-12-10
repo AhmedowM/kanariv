@@ -529,21 +529,24 @@ jobs:
             [ -f "$extra" ] && cp -n "$extra" "$dest/" || true
           done
           # Trimmed mingw-built FFmpeg DLLs may reference libz-1 / libwinpthread-1
-          # outside the archive; stage them from MSYS2/Strawberry if present,
-          # or fetch mingw-w64-ucrt-x86_64-zlib via MSYS2 pacman if missing.
-          for dep in libz-1.dll libwinpthread-1.dll; do
-            if [ ! -f "$dest/$dep" ]; then
-              for bindir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin /c/Strawberry/c/bin; do
-                if [ -f "$bindir/$dep" ]; then
-                  cp "$bindir/$dep" "$dest/"
-                  break
-                fi
-              done
+          # outside the archive; prefer MSYS2 UCRT64 (installing via pacman if
+          # missing) so we never mix in an incompatible Strawberry Perl DLL.
+          if [ ! -f "$dest/libz-1.dll" ] || [ ! -f "$dest/libwinpthread-1.dll" ]; then
+            if [ ! -f /c/msys64/ucrt64/bin/libz-1.dll ] || [ ! -f /c/msys64/ucrt64/bin/libwinpthread-1.dll ]; then
+              if [ -x /c/msys64/usr/bin/bash.exe ]; then
+                MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread"
+              fi
             fi
-          done
-          if [ ! -f "$dest/libz-1.dll" ] && [ -x /c/msys64/usr/bin/bash.exe ]; then
-            MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-zlib"
-            [ -f /c/msys64/ucrt64/bin/libz-1.dll ] && cp /c/msys64/ucrt64/bin/libz-1.dll "$dest/"
+            for dep in libz-1.dll libwinpthread-1.dll; do
+              if [ ! -f "$dest/$dep" ]; then
+                for bindir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin; do
+                  if [ -f "$bindir/$dep" ]; then
+                    cp "$bindir/$dep" "$dest/"
+                    break
+                  fi
+                done
+              fi
+            done
           fi
           ls "$dest/"*.dll
         shell: bash
