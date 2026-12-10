@@ -656,7 +656,7 @@ endif()
 # Unified Rust backend or embedded Rust TUI. Isolated under rust/ so the C++
 # component graph is unaffected when disabled. Placed after Tests.cmake so
 # `enable_testing()` is active for Rust CTest entries.
-if(KANARIV_USE_RUST_BACKEND OR (KANARIV_ENABLE_TUI AND NOT EMSCRIPTEN AND NOT ANDROID))
+if(KANARIV_USE_RUST_BACKEND OR ((KANARIV_ENABLE_TUI OR KANARIV_BUILD_CLI) AND NOT EMSCRIPTEN AND NOT ANDROID))
   add_subdirectory(rust)
 endif()
 
