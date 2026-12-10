@@ -189,15 +189,5 @@ jobs:
           echo "$INFO"
           python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["backend"] == "rust", d; assert d["linkage"] == "static", d' "$INFO"
           if [ "${{ matrix.linkage }}" = "shared" ]; then
-            python3 - "$BUILD_DIR" <<'PY'
-import ctypes, json, os, sys
-bdir = sys.argv[1]
-lib_name = {"linux": "libkanariv.so", "darwin": "libkanariv.dylib", "win32": "kanariv.dll"}[sys.platform]
-lib = ctypes.CDLL(os.path.join(bdir, lib_name))
-lib.kanariv_build_info_json.restype = ctypes.c_char_p
-info = json.loads(lib.kanariv_build_info_json().decode("utf-8"))
-print("shared lib info:", info)
-assert info["backend"] == "rust", info
-assert info["linkage"] == "dynamic", info
-PY
+            python3 -c 'import ctypes, json, os, sys; bdir = sys.argv[1]; lib_name = {"linux": "libkanariv.so", "darwin": "libkanariv.dylib", "win32": "kanariv.dll"}[sys.platform]; lib = ctypes.CDLL(os.path.join(bdir, lib_name)); lib.kanariv_build_info_json.restype = ctypes.c_char_p; info = json.loads(lib.kanariv_build_info_json().decode("utf-8")); print("shared lib info:", info); assert info["backend"] == "rust", info; assert info["linkage"] == "dynamic", info' "$BUILD_DIR"
           fi
