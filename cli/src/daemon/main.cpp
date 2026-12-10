@@ -37,7 +37,7 @@
 #endif
 #endif
 
-#include "shell/signals.hpp"
+#include "signals.hpp"
 
 namespace {
 
