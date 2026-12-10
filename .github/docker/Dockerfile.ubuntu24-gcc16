@@ -44,7 +44,8 @@ RUN set -eux; \
     update-alternatives --set gcc /usr/bin/gcc-16; \
     rm -rf /var/lib/apt/lists/*
 
-RUN ln -sf /usr/bin/python3 /usr/local/bin/python
+RUN ln -sf /usr/bin/python3 /usr/local/bin/python \
+ && ln -sf /usr/bin/gcc /usr/local/bin/cc
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \

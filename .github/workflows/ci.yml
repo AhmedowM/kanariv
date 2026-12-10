@@ -526,6 +526,21 @@ jobs:
             test -f "$d" || (echo "missing $d" && exit 1)
             cp "$d" "$dest/"
           done
+          for extra in "$src"/*.dll; do
+            [ -f "$extra" ] && cp -n "$extra" "$dest/" || true
+          done
+          # Trimmed mingw-built FFmpeg DLLs may reference libz-1 / libwinpthread-1
+          # outside the archive; stage them from MSYS2/Strawberry if present.
+          for dep in libz-1.dll libwinpthread-1.dll; do
+            if [ ! -f "$dest/$dep" ]; then
+              for bindir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin /c/Strawberry/c/bin; do
+                if [ -f "$bindir/$dep" ]; then
+                  cp "$bindir/$dep" "$dest/"
+                  break
+                fi
+              done
+            fi
+          done
           ls "$dest/"*.dll
         shell: bash
 

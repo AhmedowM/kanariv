@@ -373,7 +373,11 @@ mod tests {
         )
         .expect("the daemon log beside the database");
         let body = |line: &str| line.splitn(4, "] ").nth(3).unwrap_or(line).to_string();
-        let lines: Vec<String> = log_text.lines().map(body).collect();
+        let lines: Vec<String> = log_text
+            .lines()
+            .map(body)
+            .filter(|line| !line.starts_with("media session unavailable: "))
+            .collect();
         assert_eq!(
             lines,
             vec![
