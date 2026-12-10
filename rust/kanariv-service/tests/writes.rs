@@ -951,8 +951,6 @@ fn an_unknown_playlist_answers_the_databases_own_not_found() {
     assert_eq!(message, "no lyrics for track");
 }
 
-
-
 /// The maintenance pass through the daemon: the report counts, a dry run changes nothing, and a
 /// real prune deletes rows and only rows.
 #[test]

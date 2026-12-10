@@ -215,5 +215,3 @@ fn pid_file_alive(path: &Path) -> bool {
     }
     kanariv_platform::pid_alive(pid)
 }
-
-

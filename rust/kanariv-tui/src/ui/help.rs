@@ -83,7 +83,10 @@ fn render_scan_library(frame: &mut Frame<'_>, area: Rect, state: &AppState, them
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(theme.border(true))
-        .title(Span::styled(" Scan Directory into Library ", theme.accent()));
+        .title(Span::styled(
+            " Scan Directory into Library ",
+            theme.accent(),
+        ));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
 
@@ -112,10 +115,7 @@ fn render_scan_library(frame: &mut Frame<'_>, area: Rect, state: &AppState, them
             Span::raw(" Cancel"),
         ]),
     ];
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
-        inner,
-    );
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_confirm_quit(frame: &mut Frame<'_>, area: Rect, theme: Theme) {

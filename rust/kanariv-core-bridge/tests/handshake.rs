@@ -51,9 +51,7 @@ fn a_control_string_survives_the_crossing() {
     let mut host = CoreHost::create();
     // attach is the entry that takes text over the boundary; an empty path is
     // the argument check, and its code proves the channel carries the wire one.
-    let error = host
-        .attach("")
-        .expect_err("there is no database to open");
+    let error = host.attach("").expect_err("there is no database to open");
     assert_eq!(error.code, Code::InvalidArg);
     assert_eq!(error.message, "attach: a database path is required");
 }
@@ -95,8 +93,7 @@ fn the_core_reads_the_queue_the_rust_store_wrote() {
     let mut host = CoreHost::create();
     host.attach(path.to_str().expect("utf-8 temp path"))
         .expect("the core opens the seeded database");
-    host.play(1)
-        .expect("a seeded queue plays");
+    host.play(1).expect("a seeded queue plays");
 
     let status = host.status().expect("the attached core always answers");
     assert_eq!(status.state, PlaybackState::Playing);

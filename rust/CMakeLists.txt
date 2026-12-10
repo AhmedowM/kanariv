@@ -384,7 +384,7 @@ if(KANARIV_ENABLE_TAG_WRITER AND NOT KANARIV_USE_RUST_BACKEND AND NOT EMSCRIPTEN
   add_dependencies(kanariv_tag_ffi kanariv_tag_ffi_build)
   if(WIN32)
     set_property(TARGET kanariv_tag_ffi PROPERTY
-      INTERFACE_LINK_LIBRARIES ws2_32 userenv bcrypt ntdll advapi32)
+      INTERFACE_LINK_LIBRARIES ws2_32 userenv bcrypt ntdll advapi32 synchronization)
   elseif(APPLE)
     set_property(TARGET kanariv_tag_ffi PROPERTY
       INTERFACE_LINK_LIBRARIES "-framework Security" "-framework Foundation" pthread dl)

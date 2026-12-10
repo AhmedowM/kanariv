@@ -329,7 +329,11 @@ impl CoreHost {
     ///
     /// # Panics
     /// Panics if the internal C++ host pointer is null.
-    pub fn spectrum_bands(&self, bands: u16, backend: &str) -> Result<(bool, Vec<u8>), BridgeError> {
+    pub fn spectrum_bands(
+        &self,
+        bands: u16,
+        backend: &str,
+    ) -> Result<(bool, Vec<u8>), BridgeError> {
         let host = self
             .inner
             .as_ref()

@@ -689,13 +689,17 @@ pub fn parse_frame_with_cover(frame: crate::frame::Frame) -> Result<(Payload, Op
                     if meta_end > bytes.len() {
                         return Err(WireError::corrupt("binary cover meta truncated"));
                     }
-                    let meta_val: Value = serde_json::from_slice(&bytes[9..meta_end])
-                        .map_err(|err| WireError::corrupt(format!("malformed cover meta: {err}")))?;
+                    let meta_val: Value =
+                        serde_json::from_slice(&bytes[9..meta_end]).map_err(|err| {
+                            WireError::corrupt(format!("malformed cover meta: {err}"))
+                        })?;
                     let payload = Payload::from_json(&meta_val)?;
                     let cover = bytes[meta_end..].to_vec();
                     Ok((payload, Some(cover)))
                 }
-                other => Err(WireError::corrupt(format!("unknown binary frame kind: {other}"))),
+                other => Err(WireError::corrupt(format!(
+                    "unknown binary frame kind: {other}"
+                ))),
             }
         }
     }

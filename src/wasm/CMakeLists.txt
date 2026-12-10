@@ -5,14 +5,17 @@ set_target_properties(kanariv_wasm PROPERTIES
 )
 target_link_libraries(kanariv_wasm PRIVATE
   kanariv::service
-  kanariv::ipc
   kanariv::engine
-  kanariv::storage
   kanariv::player
   kanariv::media
-  kanariv::dsp
   kanariv::utils
 )
+foreach(_wasm_opt_dep IN ITEMS kanariv::ipc kanariv::storage kanariv::dsp)
+  if(TARGET ${_wasm_opt_dep})
+    target_link_libraries(kanariv_wasm PRIVATE ${_wasm_opt_dep})
+  endif()
+endforeach()
+unset(_wasm_opt_dep)
 target_compile_features(kanariv_wasm PRIVATE cxx_std_23)
 target_link_options(kanariv_wasm PRIVATE
   "-lidbfs.js"
