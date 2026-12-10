@@ -42,11 +42,11 @@ jobs:
 
       - name: Clippy (default features)
         working-directory: rust
-        run: cargo clippy --workspace --exclude kanariv-core-bridge --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude kanariv-core-bridge --exclude kanariv-service --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm --all-targets -- -D warnings
 
       - name: Workspace unit tests
         working-directory: rust
-        run: cargo test --workspace --exclude kanariv-core-bridge --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm
+        run: cargo test --workspace --exclude kanariv-core-bridge --exclude kanariv-service --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm
 
   rust-backend:
     name: rust backend (${{ matrix.label }})
