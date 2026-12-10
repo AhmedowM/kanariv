@@ -71,8 +71,7 @@ fn default_socket_path(db_path: &Path) -> String {
     {
         let dir = env::var_os("XDG_RUNTIME_DIR")
             .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(env::temp_dir);
+            .map_or_else(env::temp_dir, PathBuf::from);
         dir.join(format!("kanariv-{id}.sock"))
             .to_string_lossy()
             .into_owned()

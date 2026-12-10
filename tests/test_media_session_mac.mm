@@ -19,8 +19,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -117,12 +120,12 @@ TEST_CASE("macOS media session publishes now-playing info and modes",
         CHECK(commands.changeShuffleModeCommand.currentShuffleType ==
               MPShuffleTypeOff);
 
-        // Artwork: base64 PNG -> NSImage -> MPMediaItemArtwork.
+        // Artwork: raw PNG bytes -> NSImage -> MPMediaItemArtwork.
         NSData* png = makePng();
         REQUIRE(png != nil);
-        NSString* pngBase64 = [png base64EncodedStringWithOptions:0];
-        REQUIRE(pngBase64 != nil);
-        meta.artworkBase64 = std::string([pngBase64 UTF8String]);
+        const auto* raw = static_cast<const std::byte*>([png bytes]);
+        meta.artworkBytes =
+            std::make_shared<const std::vector<std::byte>>(raw, raw + [png length]);
         meta.artworkMime = "image/png";
         REQUIRE(session.setMetadata(meta).has_value());
         CHECK([center nowPlayingInfo][MPMediaItemPropertyArtwork] != nil);
