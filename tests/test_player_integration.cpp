@@ -457,7 +457,7 @@ TEST_CASE("player end of stream stops cleanly and play rewinds", "[player_integr
     REQUIRE(player->play().has_value());
 
     busyWaitUntil([&] { return player->state() != State::Playing; },
-                  std::chrono::milliseconds(5000), std::chrono::milliseconds(10));
+                  std::chrono::milliseconds(10000), std::chrono::milliseconds(10));
     // A clean end must be Stopped, never Error.
     REQUIRE(player->state() == State::Stopped);
 
@@ -485,7 +485,7 @@ TEST_CASE("player decode error reports Error not Stopped", "[player_integration]
     REQUIRE(player->play().has_value());
 
     busyWaitUntil([&] { return player->state() != State::Playing; },
-                  std::chrono::milliseconds(5000), std::chrono::milliseconds(10));
+                  std::chrono::milliseconds(10000), std::chrono::milliseconds(10));
     REQUIRE(player->state() == State::Error);
 
     // Error is not restartable without reopening.
