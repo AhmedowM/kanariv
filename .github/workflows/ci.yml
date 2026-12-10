@@ -243,13 +243,12 @@ jobs:
       - name: macOS media-session smoke test
         if: runner.os == 'macOS'
         run: |
-          # Linkage is necessary but not sufficient: libservice.dylib and the
-          # combined libkanariv.dylib both carry the backend (combined links
-          # the object files directly, so it needs its own frameworks).
+          # Linkage is necessary but not sufficient: the combined
+          # libkanariv.dylib carries the media-session backend (with its
+          # frameworks linked directly).
           # Behavioural coverage lives in test_media_session_mac (Test step),
           # which asserts against the real MediaPlayer objects.
-          for LIB in build/ci-${{ matrix.toolchain }}/libservice.1.dylib \
-                     build/ci-${{ matrix.toolchain }}/libkanariv.1.dylib; do
+          for LIB in build/ci-${{ matrix.toolchain }}/libkanariv.1.dylib; do
             [ -f "$LIB" ] || LIB="${LIB%.1.dylib}.dylib"
             test -f "$LIB" || { echo "missing $LIB" && exit 1; }
             otool -L "$LIB" | grep -q "MediaPlayer" \
@@ -303,7 +302,7 @@ jobs:
           list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::utils)
+          target_link_libraries(smoke PRIVATE kanariv::combined)
           EOF
           cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
           #include <kanariv/utils.hpp>
@@ -410,7 +409,7 @@ jobs:
           list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::utils)
+          target_link_libraries(smoke PRIVATE kanariv::combined)
           EOF
           cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
           #include <kanariv/utils.hpp>
@@ -530,7 +529,8 @@ jobs:
             [ -f "$extra" ] && cp -n "$extra" "$dest/" || true
           done
           # Trimmed mingw-built FFmpeg DLLs may reference libz-1 / libwinpthread-1
-          # outside the archive; stage them from MSYS2/Strawberry if present.
+          # outside the archive; stage them from MSYS2/Strawberry if present,
+          # or fetch mingw-w64-ucrt-x86_64-zlib via MSYS2 pacman if missing.
           for dep in libz-1.dll libwinpthread-1.dll; do
             if [ ! -f "$dest/$dep" ]; then
               for bindir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin /c/Strawberry/c/bin; do
@@ -541,6 +541,10 @@ jobs:
               done
             fi
           done
+          if [ ! -f "$dest/libz-1.dll" ] && [ -x /c/msys64/usr/bin/bash.exe ]; then
+            MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-zlib"
+            [ -f /c/msys64/ucrt64/bin/libz-1.dll ] && cp /c/msys64/ucrt64/bin/libz-1.dll "$dest/"
+          fi
           ls "$dest/"*.dll
         shell: bash
 

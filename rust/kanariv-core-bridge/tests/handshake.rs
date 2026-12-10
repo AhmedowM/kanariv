@@ -154,7 +154,7 @@ fn seed_one_track(path: &std::path::Path) {
     }
     let id = store
         .insert_track(&TrackRow {
-            path: file.to_string(),
+            path: file.clone(),
             title: "Bridge seed".to_string(),
             artist: "kanariv".to_string(),
             album: "spike".to_string(),
