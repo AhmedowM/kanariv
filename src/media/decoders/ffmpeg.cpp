@@ -223,7 +223,7 @@ kanariv::utils::Expected<kanariv::types::TrackMetadata> extractMetadata(std::str
         } catch (...) {
         }
     }
-    if (auto discStr = getTag(fmt->metadata, streamMeta, {"disc", "discnumber"});
+    if (auto discStr = getTag(fmt->metadata, streamMeta, {"disc", "discnumber", "disk"});
         !discStr.empty()) {
         try {
             meta.disc_num = std::stoi(discStr);
