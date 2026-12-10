@@ -207,6 +207,7 @@ jobs:
           export DBUS_SESSION_BUS_ADDRESS
           DAEMON_PID=""
           cleanup() {
+            build/ci-${{ matrix.toolchain }}/kanariv stop >/dev/null 2>&1 || true
             [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
             [ -n "${DBUS_SESSION_BUS_PID:-}" ] && kill "$DBUS_SESSION_BUS_PID" 2>/dev/null || true
           }
@@ -216,7 +217,7 @@ jobs:
           # confirm the org.mpris.MediaPlayer2.Player interface and
           # PlaybackStatus property are exported.
           export KANARIV_TEST_NOAUDIO=1
-          build/ci-${{ matrix.toolchain }}/kanariv start --foreground &
+          build/ci-${{ matrix.toolchain }}/kanarivd --foreground &
           DAEMON_PID=$!
           for _ in $(seq 1 20); do
             kill -0 "$DAEMON_PID" 2>/dev/null || { echo "daemon exited early"; exit 1; }
@@ -259,11 +260,17 @@ jobs:
           done
 
           BIN="build/ci-${{ matrix.toolchain }}/kanariv"
+          DAEMON="build/ci-${{ matrix.toolchain }}/kanarivd"
           DAEMON_PID=""
-          trap '[ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true' EXIT
+          cleanup() {
+            "$BIN" stop >/dev/null 2>&1 || true
+            [ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
+            wait "$DAEMON_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
 
           export KANARIV_TEST_NOAUDIO=1
-          "$BIN" start --foreground &
+          "$DAEMON" --foreground &
           DAEMON_PID=$!
           sleep 2
           kill -0 "$DAEMON_PID" 2>/dev/null \
