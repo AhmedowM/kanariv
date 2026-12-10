@@ -208,7 +208,12 @@ mod tests {
     fn write_rejects_null_and_unsupported() {
         let mut err = [0 as c_char; 128];
         let code = unsafe {
-            kanariv_tag_write(std::ptr::null(), std::ptr::null(), err.as_mut_ptr(), err.len())
+            kanariv_tag_write(
+                std::ptr::null(),
+                std::ptr::null(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
         };
         assert_eq!(code, ERR_INVALID_ARG);
 

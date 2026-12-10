@@ -114,15 +114,16 @@ fn render_bars(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Theme) {
             (bar_w, stride),
             style,
             |val| {
-            let scaled = val.clamp(0.0, 1.0) * h as f32;
-            let cell_fill = (scaled - row_from_bottom as f32).clamp(0.0, 1.0);
-            if cell_fill <= 0.02 {
-                ' '
-            } else {
-                let idx = ((cell_fill * 7.0).round() as usize).min(7);
-                BAR_GLYPHS[idx]
-            }
-        });
+                let scaled = val.clamp(0.0, 1.0) * h as f32;
+                let cell_fill = (scaled - row_from_bottom as f32).clamp(0.0, 1.0);
+                if cell_fill <= 0.02 {
+                    ' '
+                } else {
+                    let idx = ((cell_fill * 7.0).round() as usize).min(7);
+                    BAR_GLYPHS[idx]
+                }
+            },
+        );
     }
 }
 
@@ -150,17 +151,18 @@ fn render_mirrored(frame: &mut Frame<'_>, area: Rect, bands: &[f32], theme: Them
             (bar_w, stride),
             style,
             |val| {
-            let amp = val.clamp(0.0, 1.0);
-            if amp >= dist {
-                if amp - dist > 0.2 {
-                    '█'
+                let amp = val.clamp(0.0, 1.0);
+                if amp >= dist {
+                    if amp - dist > 0.2 {
+                        '█'
+                    } else {
+                        '▒'
+                    }
                 } else {
-                    '▒'
+                    ' '
                 }
-            } else {
-                ' '
-            }
-        });
+            },
+        );
     }
 }
 

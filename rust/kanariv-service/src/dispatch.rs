@@ -620,9 +620,7 @@ impl Daemon {
     fn handle(&self, command: &Command) -> Dispatch {
         match command {
             Command::StatusReq => self.status(""),
-            Command::SpectrumReq { bands, backend } => {
-                self.spectrum(*bands, backend.as_deref())
-            }
+            Command::SpectrumReq { bands, backend } => self.spectrum(*bands, backend.as_deref()),
             Command::Shutdown => {
                 // Teardown happens in the run loop, which observes this flag; notify its
                 // condvar so IPC shutdown wakes without waiting for the poll slice.

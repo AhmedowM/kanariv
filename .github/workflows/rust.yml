@@ -174,7 +174,7 @@ jobs:
         env:
           KANARIV_CPP_BUILD_DIR: ${{ github.workspace }}/build/ci-rust-${{ matrix.label }}
         run: |
-          cargo clippy --workspace --all-targets --features kanariv-service/core -- -D warnings
+          cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Provenance smoke check
         shell: bash

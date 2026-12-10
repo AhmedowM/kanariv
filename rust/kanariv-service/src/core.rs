@@ -52,7 +52,9 @@ pub(crate) struct Core {
 
 enum Holder {
     /// Configured to attach, deferred off the daemon listen path.
-    Pending { db_path: String },
+    Pending {
+        db_path: String,
+    },
     /// Currently attaching on the background warmup thread.
     Attaching,
     Live(kanariv_core_bridge::CoreHost),
@@ -211,7 +213,10 @@ impl Core {
         bands: u16,
         backend: &str,
     ) -> Option<Result<(bool, Vec<u8>), String>> {
-        self.synced(|host| host.spectrum_bands(bands, backend).map_err(|e| e.to_string()))
+        self.synced(|host| {
+            host.spectrum_bands(bands, backend)
+                .map_err(|e| e.to_string())
+        })
     }
 
     /// The unmute restore level, so the record the engine persists carries the daemon's.

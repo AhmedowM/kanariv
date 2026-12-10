@@ -28,7 +28,6 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_ALWAYS,
     OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SYNCHRONIZE,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe,
     SetNamedPipeHandleState, NAMED_PIPE_MODE, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
@@ -38,6 +37,7 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateProcessW, OpenProcess, ResetEvent, WaitForSingleObject, DETACHED_PROCESS,
     PROCESS_INFORMATION, STARTUPINFOW,
 };
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 /// `pipeSddl`: owner, built-in administrators and system get `GENERIC_ALL`; the
 /// implicit terminator denies everyone else.
@@ -494,7 +494,8 @@ impl Read for Stream {
 impl Write for Stream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.io_event != 0 {
-            let slice = unsafe { std::slice::from_raw_parts_mut(buf.as_ptr().cast_mut(), buf.len()) };
+            let slice =
+                unsafe { std::slice::from_raw_parts_mut(buf.as_ptr().cast_mut(), buf.len()) };
             return self.overlapped_io(false, slice);
         }
         self.file.write(buf).map_err(|err| {

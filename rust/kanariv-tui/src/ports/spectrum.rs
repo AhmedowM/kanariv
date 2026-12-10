@@ -139,8 +139,7 @@ impl SpectrumWorker {
                     .or_else(|_| {
                         if req_backend.is_some() {
                             let fallback = encode_spectrum_req(band_count, None)?;
-                            query_persistent(&mut conn, &socket_path, &fallback)
-                                .map(|p| (p, "fft"))
+                            query_persistent(&mut conn, &socket_path, &fallback).map(|p| (p, "fft"))
                         } else {
                             Err("spectrum request failed".to_string())
                         }
