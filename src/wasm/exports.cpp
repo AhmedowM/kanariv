@@ -175,7 +175,7 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_register_memory_track(const std::u
         row.source.key = trackKey;
         row.source.display_name = row.title;
         row.source.available = true;
-        auto ins = st.db->insertTrack(row);
+        auto ins = st.db->tracks().insertTrack(row);
         if (!ins) {
             std::lock_guard<std::mutex> lk(st.memMtx);
             st.memTracks.erase(trackKey);
@@ -183,7 +183,7 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_register_memory_track(const std::u
             return st.lastJson.c_str();
         }
         const int64_t trackId = *ins;
-        if (auto eq = st.db->queueEnqueue(1, trackId); !eq) {
+        if (auto eq = st.db->queues().queueEnqueue(1, trackId); !eq) {
             st.lastJson = jsonError(eq.error().message);
             return st.lastJson.c_str();
         }
