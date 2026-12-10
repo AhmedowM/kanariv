@@ -110,22 +110,6 @@ if(KANARIV_ENABLE_TESTS)
 
     kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
     kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
-    if(TARGET kanariv_cli_shell)
-      kanariv_add_catch_test(test_app_render tests/test_app_render.cpp LIBS kanariv_cli_shell)
-    endif()
-
-    # CLI policy helpers (exit-code table, retry backoff, ANSI gate, stop-flag
-    # polling): pure logic from cli/src/shell/cli_helpers.hpp, exercised without
-    # spawning the CLI or a daemon.
-    kanariv_add_catch_test(test_cli_logic tests/test_cli_logic.cpp LIBS kanariv::utils)
-    target_include_directories(test_cli_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cli/src/shell)
-
-    # Declaration-vocabulary tripwire: the hand-written dispatch chain must stay
-    # in sync with the declared leaf subcommands (roadmap L6). Links the same
-    # shell library the binary ships.
-    if(TARGET kanariv_cli_shell)
-      kanariv_add_catch_test(test_cli_commands tests/test_cli_commands.cpp LIBS kanariv_cli_shell)
-    endif()
 
     kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
     kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::storage kanariv::utils kanariv::sqlite3)

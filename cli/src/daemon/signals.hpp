@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 /**
  * @file signals.hpp
@@ -17,7 +17,6 @@
 #include <stop_token>
 #include <thread>
 
-#include "cli_helpers.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -123,8 +122,10 @@ class ProcessStop {
         while (!self.stop_requested() && !stopPoller_) {
             if (source_.stop_requested())
                 return;
-            if (requestStopIfFlagged(terminationFlag() != 0, source_))
+            if (terminationFlag() != 0) {
+                source_.request_stop();
                 return;
+            }
             stopCv_.wait_for(lk, std::chrono::milliseconds{25},
                              [&] { return stopPoller_ || self.stop_requested(); });
         }
