@@ -165,6 +165,13 @@ class KANARIV_API AudioOutput {
          * backend change) before falling back to the default device.
          */
         std::string deviceName{};
+        /**
+         * @brief Force miniaudio's silent null backend (`ma_backend_null`).
+         *
+         * Intended for headless/deterministic tests; bypasses `deviceId` /
+         * `deviceName` resolution and never touches OS audio hardware.
+         */
+        bool useNullBackend{false};
     };
 
     /** @brief Default-constructs an uninitialized output; use create(). */

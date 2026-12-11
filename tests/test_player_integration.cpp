@@ -111,7 +111,7 @@ class FailingReader final : public kanariv::media::Reader {
 };
 
 std::unique_ptr<Player> makePlayer() {
-    auto res = Player::create(PlayerOptions{.logger = nullptr});
+    auto res = Player::create(PlayerOptions{.logger = nullptr, .useNullBackend = true});
     REQUIRE(res.has_value());
     return std::move(*res);
 }
@@ -136,7 +136,6 @@ TEST_CASE("player open invalid path returns NotFound", "[player_integration]") {
 }
 
 TEST_CASE("player seek and volume", "[player_integration]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     auto r = FileReader::open(fixturePath("sample.wav"));
     REQUIRE(r.has_value());
     auto dec = Decoder::open(**r);
@@ -149,6 +148,7 @@ TEST_CASE("player seek and volume", "[player_integration]") {
     cfg.sampleRate = (*dec)->sampleRate();
     cfg.channels = (*dec)->channels();
     cfg.ring = &ring;
+    cfg.useNullBackend = true;
     auto outRes = AudioOutput::create(cfg);
     REQUIRE(outRes.has_value());
     (*outRes)->setVolume(0.5f);
@@ -160,7 +160,6 @@ TEST_CASE("player seek and volume", "[player_integration]") {
 }
 
 TEST_CASE("player position time-based via Engine steady_clock", "[player_integration]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("pl_pos").string();
     {
         auto dbRes = Storage::open(dbPath);
@@ -176,6 +175,7 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
         REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
         kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
+        cfg.useNullBackend = true;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
@@ -237,7 +237,6 @@ TEST_CASE("player decode ogg via ffmpeg", "[player_integration]") {
 }
 
 TEST_CASE("player seek-while-playing race via Engine", "[player_integration][seek]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("seek_race").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -253,6 +252,7 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -293,7 +293,6 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
 }
 
 TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("control_lock_wait").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -309,6 +308,7 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 1;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -390,7 +390,6 @@ TEST_CASE("race player open concurrent", "[player_integration][race]") {
 }
 
 TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gapless]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_player").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -410,6 +409,7 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
     cfg.pollMs = 10;
     cfg.gaplessMs = 300;
     cfg.historyThresholdPct = 100;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());

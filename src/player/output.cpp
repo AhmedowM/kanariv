@@ -443,7 +443,22 @@ AudioOutput::ExpectedVoid AudioOutput::init(const Config& cfg) {
     // owned context bound to its backend; a reference that no longer resolves
     // falls back to the default device with a warning instead of failing playback.
     ma_context* pContext = nullptr;
-    if (const auto resolved = resolveConfiguredDevice(cfg.deviceId, cfg.deviceName)) {
+    if (cfg.useNullBackend) {
+        const ma_backend backends[] = {ma_backend_null};
+        ma_context_config ctxConfig = ma_context_config_init();
+        const ma_result ctxRes = ma_context_init(backends, 1, &ctxConfig, &impl_->deviceContext);
+        if (ctxRes == MA_SUCCESS) {
+            impl_->ownsDeviceContext = true;
+            pContext = &impl_->deviceContext;
+        } else {
+            const std::string msg =
+                std::string("ma_context_init(null) failed: ") + ma_result_description(ctxRes);
+            if (cfg.logger)
+                cfg.logger->warn("audio output init failed: {}", msg);
+            return std::unexpected(
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Device, std::string_view(msg)));
+        }
+    } else if (const auto resolved = resolveConfiguredDevice(cfg.deviceId, cfg.deviceName)) {
         const ma_backend backends[] = {resolved->backend};
         ma_context_config ctxConfig = ma_context_config_init();
         const ma_result ctxRes = ma_context_init(backends, 1, &ctxConfig, &impl_->deviceContext);

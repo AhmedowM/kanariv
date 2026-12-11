@@ -192,6 +192,8 @@ class KANARIV_API Pipeline {
         std::string deviceId{};
         /// Display name paired with deviceId.
         std::string deviceName{};
+        /// Force miniaudio's silent null backend (headless/test use).
+        bool useNullBackend{false};
     };
 
     explicit Pipeline(Config cfg);

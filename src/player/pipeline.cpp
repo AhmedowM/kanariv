@@ -110,6 +110,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         outCfg.logger = cfg_.logger;
         outCfg.deviceId = cfg_.deviceId;
         outCfg.deviceName = cfg_.deviceName;
+        outCfg.useNullBackend = cfg_.useNullBackend;
         auto outResult = AudioOutput::create(outCfg);
         if (!outResult) {
             std::lock_guard<std::mutex> lk(mtx_);

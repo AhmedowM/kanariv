@@ -43,6 +43,7 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -80,6 +81,7 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -101,7 +103,6 @@ TEST_CASE("engine toggleShuffle flips the current mode", "[engine_queue][shuffle
 }
 
 TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_off").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -118,6 +119,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -161,7 +163,6 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
 }
 
 TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_queue").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -178,6 +179,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -218,7 +220,6 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
 }
 
 TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_one").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -243,6 +244,7 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     REQUIRE(db->queues().queueEnqueue(1, *r2, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -260,7 +262,6 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
 }
 
 TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_persist").string();
     {
         auto dbRes = Storage::open(dbPath);
@@ -278,6 +279,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
         }
         kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
+        cfg.useNullBackend = true;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
@@ -291,7 +293,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
     }
     // reopen and verify persisted
     auto e2Res =
-        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // after reopen shuffle should still be on and the cursor persisted
@@ -306,6 +308,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
 TEST_CASE("engine queue invalid repeat returns InvalidArg", "[engine_queue]") {
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -353,7 +356,6 @@ TEST_CASE("shufflePerm production overload non-deterministic but valid perm",
 }
 
 TEST_CASE("engine play resumes when paused", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_play_pause").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -370,6 +372,7 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -392,7 +395,6 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
 }
 
 TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_prev").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -409,6 +411,7 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -427,7 +430,6 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
 }
 
 TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_q_persist_cursor").string();
     int64_t id0 = 0;
     {
@@ -448,6 +450,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
         }
         kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
+        cfg.useNullBackend = true;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
@@ -485,7 +488,7 @@ TEST_CASE("engine queue persists via cursor non-shuffle", "[engine_queue]") {
     }
     auto e2Res = openEngineWithDatabase(
         dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false,
-                                              });
+                                              .useNullBackend = true});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // next should continue from cursor 2 -> third track
@@ -510,6 +513,7 @@ TEST_CASE("engine play missing file fails without simulation", "[engine_queue]")
     REQUIRE(db->queues().queueEnqueue(1, *r, -1).has_value());
     kanariv::engine::EngineConfig cfg; // allowSimulatedPlayback defaults to false
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -542,6 +546,7 @@ TEST_CASE("engine switchQueue adopts the queue's stored repeat mode", "[engine_q
 
         kanariv::engine::EngineConfig cfg;
         cfg.enableMonitorThread = false;
+        cfg.useNullBackend = true;
         auto eRes = Engine::create(cfg);
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
@@ -607,6 +612,7 @@ TEST_CASE("stop rewinds the cursor so play replays the stopped track", "[engine_
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -651,6 +657,7 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -866,6 +873,7 @@ TEST_CASE("queue move remaps the shuffle permutation", "[engine_queue][shuffle][
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());

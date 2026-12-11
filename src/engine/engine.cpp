@@ -255,6 +255,7 @@ Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_
     pcfg.deviceId = cfg_.device;
     pcfg.deviceName = cfg_.deviceName;
     pcfg.enableProducerThread = cfg_.enableProducerThread;
+    pcfg.useNullBackend = cfg_.useNullBackend;
     pipeline_ = std::make_unique<kanariv::player::detail::Pipeline>(std::move(pcfg));
 }
 

@@ -64,7 +64,6 @@ TEST_CASE("CAS exactly-once markedPlayed atomic", "[engine_history]") {
 }
 
 TEST_CASE("history insert increments play_count and last_played", "[engine_history]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_hist_inc").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -89,6 +88,7 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     cfg.historyThresholdPct = 10;
     cfg.historyThresholdSecs = 1;
     cfg.gaplessMs = 300;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -188,7 +188,6 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
 }
 
 TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_hist_next").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -215,6 +214,7 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
     cfg.historyThresholdPct = 60; // 60% of the 10 s track = 6 s
     cfg.historyThresholdSecs = 2; // ...or 2 s of listened playback
     cfg.gaplessMs = 300;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());

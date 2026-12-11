@@ -178,6 +178,7 @@ bool Player::Impl::init(const PlayerOptions& opts) {
     detail::Pipeline::Config cfg;
     cfg.ringFrames = kanariv::playback::policy::playerRingFrames;
     cfg.logger = opts.logger;
+    cfg.useNullBackend = opts.useNullBackend;
     pipeline_ = std::make_unique<detail::Pipeline>(std::move(cfg));
     return pipeline_ != nullptr;
 }

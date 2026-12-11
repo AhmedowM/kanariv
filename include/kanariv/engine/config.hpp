@@ -129,6 +129,8 @@ struct EngineConfig {
     /// Non-owning logger (may be null = silent). Must outlive the Engine;
     /// never emitted from destructors. Threaded through to decode paths.
     kanariv::utils::Logger* logger{nullptr};
+    /// Force miniaudio's silent null backend (`ma_backend_null`) for headless tests.
+    bool useNullBackend{false};
 };
 
 } // namespace kanariv::engine

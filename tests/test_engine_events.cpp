@@ -42,7 +42,6 @@ TEST_CASE("MpscQueue push drop when full 64", "[engine_events]") {
 }
 
 TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_ev").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -57,6 +56,7 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -90,7 +90,6 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
 }
 
 TEST_CASE("Engine drainEvents batch", "[engine_events]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_drain").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -107,6 +106,7 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     }
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -136,7 +136,6 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
 }
 
 TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_cb").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -158,6 +157,7 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
     cfg.callbacks = cbs;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
@@ -181,7 +181,6 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
 }
 
 TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("eng_ev_full").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -196,6 +195,7 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     REQUIRE(db->queues().queueEnqueue(1, *ins, -1).has_value());
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());

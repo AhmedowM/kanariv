@@ -82,6 +82,12 @@ struct PlayerOptions {
      * is never called from the destructor.
      */
     kanariv::utils::Logger* logger{nullptr};
+    /**
+     * @brief Force miniaudio's silent null backend (`ma_backend_null`).
+     *
+     * Intended for headless/deterministic tests; never touches OS audio hardware.
+     */
+    bool useNullBackend{false};
 };
 
 /**

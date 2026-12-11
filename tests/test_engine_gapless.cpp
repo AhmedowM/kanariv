@@ -40,7 +40,6 @@ int64_t steadyMsNow() {
 } // namespace
 
 TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_cas").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -58,6 +57,7 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.historyThresholdPct = 100;
     cfg.historyThresholdSecs = 100;
@@ -107,7 +107,6 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
 }
 
 TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -125,6 +124,7 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.historyThresholdPct = 100;
     cfg.historyThresholdSecs = 100;
@@ -167,7 +167,6 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
 }
 
 TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
-    KANARIV_SKIP_IF_NOAUDIO();
     std::string dbPath = tempDbPath("gapless_notrig").string();
     auto dbRes = Storage::open(dbPath);
     REQUIRE(dbRes.has_value());
@@ -185,6 +184,7 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
@@ -511,6 +511,7 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.crossfadeMs = 300; // crossfade window; its preload is what we test
     cfg.historyThresholdPct = 100;
@@ -600,6 +601,7 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.crossfadeMs = 100; // crossfade window
     cfg.historyThresholdPct = 100;
@@ -670,6 +672,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.crossfadeMs = 500;
     cfg.historyThresholdPct = 100;
@@ -760,6 +763,7 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.crossfadeMs = 300;
     cfg.historyThresholdPct = 100;
@@ -816,6 +820,7 @@ TEST_CASE("inter-track gap holds real silence before the next track", "[engine_g
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     cfg.crossfadeMs = 0;
     cfg.interTrackGapMs = 1200;
@@ -896,6 +901,7 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
     kanariv::engine::EngineConfig cfg;
     cfg.enableMonitorThread = true;
     cfg.pollMs = 10;
+    cfg.useNullBackend = true;
     cfg.gaplessMs = 300;
     // A 2 s overlap cannot finish quickly: the decode thread may only run
     // ~1 s (8192 frames at 8 kHz) ahead of the consuming output, so the

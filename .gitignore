@@ -55,6 +55,7 @@ Thumbs.db
 *.exe
 *.lock
 *.log
+*.pyc
 
 # Doxygen output
 docs/html/
