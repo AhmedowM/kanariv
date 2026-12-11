@@ -15,10 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Stats tab:** `2/3` Top Tracks/Artists/Albums/Genres + `1/3` History panes with hover/scroll focus.
   - **Settings tab (`[5]`):** Live-editable `Interface` (theme, visualizer enabled/style/backend/FPS, cover mode, mouse, splash, reduced motion), `Audio Devices` selection, `Engine Config`, `Shortcuts`, and `About / Build` provenance (`kanariv_build_info_json()`).
   - Hover/scroll pane focus (`PaneId` hitboxes), tab-local vs. global key separation, Help (`?`/`F1`), Error Log (`!`), and Quit confirmation (`Q` to stop daemon vs. `q` to detach).
-- Native `cavacore` DSP engine (`karlstav/cava`, compiled from source via CMake `FetchContent` with `cava_fftw_shim` over KissFFT) and `CavaAnalyzer` persisted across IPC connections, with cursor-based `copyPcmSince` for gapless 60 fps `cavacore` feeds, `CAVA_SCALING_LINEAR`, Monstercat smoothing, and live-swappable `Auto` / `Cava` / `FFT` backends (`599bca9`, `42819da`, `6b2ee64`, `00ca7a4`, `670fea3`, `e650c10`, `a660afb`, `55a6cdf`).
+- Native `cavacore` DSP engine (`karlstav/cava`, compiled from source via CMake `FetchContent` with `cava_fftw_shim` over KissFFT) and `CavaAnalyzer` persisted across IPC connections, with cursor-based `copyPcmSince` for gapless 60 fps `cavacore` feeds, `CAVA_SCALING_LINEAR`, Monstercat smoothing, and live-swappable `Auto` / `Cava` / `FFT` backends (`599bca9`, `42819da`, `6b2ee64`, `00ca7a4`, `670fea3`, `e650c10`, `a660afb`, `55a6cdf`, `ec30c4b`).
 - `SpectrumReq` IPC command/reply (with optional `backend` selector) and lock-free `copyRecentPcm` / `copyPcmSince` audio tap in `player` and `engine` (`599bca9`, `42819da`, `a660afb`).
 - `QueueJump` IPC command for jumping directly to a queued track by index (`6864a4e`).
 - `Json::getOrThrow` non-throwing/throwing accessor split in `utils` (`d89000d`).
+- Feature flags `KANARIV_ENABLE_IPC`, `KANARIV_ENABLE_DATABASE`, and `KANARIV_ENABLE_DSP` for minimal player-only builds without SQLite, IPC, or DSP (`56240a8`, `b473610`), plus DB-less `MemoryQueueStore` and in-process `ServiceHost` (`b473610`).
+- Local FFmpeg discovery pipeline (`system -> AhmedowM/kanariv-ffmpeg prebuilt -> fail`) with `KANARIV_FETCH_FFMPEG` and `KANARIV_REBUILD_FFMPEG` options (`bd95076`, `43125ed`).
 - Containerized `docs-site` build and GHCR `ubuntu-24.04` CI container leg (`ccae95c`, `c9d17be`, `278c630`, `a777b54`, `8543e09`).
 
 ### Changed
@@ -33,18 +35,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Visualizer smoothly decays bars and peaks to zero when paused or stopped instead of vanishing in one frame, while `fft` mode uses `0.12/0.76/0.12` spatial + `0.35` attack / `0.90` decay smoothing (`55a6cdf`).
 - **CMake & Rust backend linkage:**
   - Exposed `cavacore` outside `KANARIV_ENABLE_TAG_WRITER` and linked `cavacore` into `combined` (`kanariv.dll`), `rust/CMakeLists.txt`, and `kanariv-core-bridge` so `KANARIV_USE_RUST_BACKEND=ON` builds with native `cavacore` and `tui` support (`52e73f0`).
-- **Architecture & storage refactoring (`2a2f938`, `b09d511`):**
-  - Split `kanariv` (CLI) and `kanarivd` (daemon) into separate binaries backed by a single shared `kanariv` library (`kanariv.dll` / `libkanariv`) and decoupled the C SDK.
-  - Split monolithic `Database` into domain-specific stores (`TrackStore`, `QueueStore`, `PlaylistStore`, `HistoryStore`, `StateStore`, `BookmarkStore`) and reduced hot-path memory overhead.
+- **Architecture, contracts & storage refactoring (`2a2f938`, `b09d511`, `b473610`, `8deaeea`, `1ddb8f6`):**
+  - Split `kanariv` (Rust CLI/TUI client) and `kanarivd` (C++/Rust daemon) into separate binaries backed by a single shared `kanariv` library (`kanariv.dll` / `libkanariv.so` / `libkanariv.dylib`) and decoupled the C SDK.
+  - Split monolithic `Database` into domain-specific stores (`TrackStore`, `QueueStore`, `PlaylistStore`, `HistoryStore`, `StateStore`, `BookmarkStore`) under `kanariv::storage` and slimmed `kanariv::contracts` to `IQueueStore` and `IPlaybackStateStore`.
+  - Replaced TagLib file-tag writing with `kanariv-tag-ffi` (`lofty` 0.22.2) and switched JSON parsing/serialization to `Glaze` 9.1.0 with zero-DOM codecs (`43125ed`, `c828dae`, `56240a8`).
+  - Built `kanariv-cli` whenever `KANARIV_BUILD_CLI=ON` even when `KANARIV_ENABLE_TUI=OFF` (`4aef0e1`).
 - **Mandatory TUI, core bridge & visualizer pipeline:**
   - Enabled `KANARIV_ENABLE_TUI` by default and made `kanariv-core-bridge` (`core` feature) mandatory in `kanariv-service`, `kanariv-backend`, and `kanariv-wasm`, removing `CoreMode` branching and simulated/null playback fallbacks.
   - Wired `SpectrumReq` `backend` (`cava` / `auto` / `fft`) and stateful `CavaAnalyzer` through `kanariv-core-bridge` and `kanariv-service`, lowered `cavacore` `noise_reduction` from `0.77` to `0.55` (keeping Monstercat smoothing active), and increased the audio tap ring buffer (`kTapCapacity`) from `2048` to `8192` samples.
+  - Fixed concurrent multi-TUI Cava distortion by sharing a fixed 128-band `CavaAnalyzer` and downsampling per client (`ec30c4b`).
 
 ### Performance
 - Eliminated hot-path allocations and per-call thread spawns across `client`, `service`, `player`, `dsp`, and `db` (`f026dad`).
+- Switched `utils::Json` to `Glaze` 9.1.0 with zero-DOM track/IPC codecs, added Windows `OVERLAPPED` named-pipe IPC + worker pool + binary frames + high-resolution IPC sleep, and parallelized library scanning (`c828dae`, `56240a8`).
 - Moved preroll decoding onto the producer thread in `player` and `engine` (`8f23d7b`).
 - Flushed `FileLogSink` only on `Warn` and above (`8780e2a`).
-- Optimized TUI cover decoding (`1024 px` cap), Sixel resize debouncing, and release-profile `kanariv-tui-ffi` builds (`258970c`, `ecd5f98`).
+- Optimized TUI cover decoding (`512 px` cap), cached ASCII covers, offloaded image encoding, added Sixel resize debouncing, and used release-profile `kanariv-tui-ffi` builds (`258970c`, `ecd5f98`, `5e17749`, `c828dae`).
 
 ### Fixed
 - Fixed AVIO buffer leak, `scanTracks` lifetime, `SpscRing` RT wakeup, `Json` UB, and atomic config races (`7c83c94`, `76e6690`).
@@ -56,10 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `AudioOutput::dataCallback` to tap PCM before `vol * gain` scaling so muting (`volume 0`) or low volume does not starve FFT/Cava visualizers.
 - Fixed `SpectrumWorker` in `kanariv-tui` to emit `"fft"` instead of `"cava"` when a Cava request falls back to raw FFT, and disambiguated `queue remove` (`56b425a`).
 - Fixed `cavacore` static link DAG (`52e73f0`), clippy `assert_is_empty` lint (`399718f`), and transient queue busy retry in `core_bridge` tests (`de4fa0a`).
+- Fixed slow/dropped `next`/`prev` and `play` IPC commands, APEv2 `Disk` tag reading, WMA tag-write tests, WASM `Storage` exports, `kanariv.contracts.storage` C++20 module, macOS `artworkBytes` test, and Windows `libwinpthread-1`/`libz-1` trimmed-FFmpeg DLL staging (`b473610`, `1ae1f4c`, `de1d22f`, `a45bff4`, `59bd71f`, `b8a44ce`, `f4e37aa`).
 
 ### Removed
 - Dropped `PlaybackStats` table/struct in schema v11 (`d3a9a1a`).
-- Removed unused `SetupFFmpeg` CMake helper, dead engine state, and dead code in `db`, `utils`, and `cli` (`80401ab`, `ad93765`).
+- Removed dead C++ CLI (`cli/src/main.cpp`, `app/`, `shell/`), `CLI11` glue, `TagLib`, `nlohmann/json`, unused `SetupFFmpeg` CMake helper, and dead engine/db/utils code (`80401ab`, `ad93765`, `43125ed`, `c828dae`, `7a49a59`).
 
 ## [v3.0.0-rc1] - 2026-12-02
 
