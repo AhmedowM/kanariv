@@ -63,22 +63,27 @@ jobs:
             label: linux-shared
             toolchain: clang
             linkage: shared
+            trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
           - os: ubuntu-24.04
             label: linux-static
             toolchain: clang
             linkage: static
+            trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
           - os: macos-15
             label: macos-shared
             toolchain: apple
             linkage: shared
+            trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz
           - os: windows-latest
             label: windows-shared
             toolchain: clang
             linkage: shared
+            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
           - os: windows-latest
             label: windows-static
             toolchain: clang
             linkage: static
+            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,13 +120,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev pkg-config
+          sudo apt-get install -y ninja-build pkg-config
           cmake --version; ninja --version
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ninja ffmpeg || brew upgrade ninja ffmpeg || true
+          brew install ninja || brew upgrade ninja || true
           cmake --version; ninja --version
 
       - name: Install dependencies (Windows)
@@ -131,14 +136,12 @@ jobs:
           choco install ninja -y --no-progress || echo "ninja choco install failed"
           cmake --version; ninja --version
 
-      - name: Download FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ${{ matrix.trim_asset }}
+          required: "true"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -155,12 +158,16 @@ jobs:
         shell: bash
         run: |
           EXTRA=""
-          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
           if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="$EXTRA --allow-unsupported-compiler"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"
+          fi
           python scripts/configure.py ci \
             --backend rust \
             --linkage "${{ matrix.linkage }}" \
             --toolchain "${{ matrix.toolchain }}" \
+            --trimmed-ffmpeg \
+            --ffmpeg-root "$KANARIV_TRIMMED_ROOT" \
             --build-dir "build/ci-rust-${{ matrix.label }}" \
             $EXTRA \
             --jobs 2 \
@@ -181,9 +188,9 @@ jobs:
         run: |
           BUILD_DIR="build/ci-rust-${{ matrix.label }}"
           if [ "$RUNNER_OS" = "Linux" ]; then
-            export LD_LIBRARY_PATH="$PWD/$BUILD_DIR:${LD_LIBRARY_PATH:-}"
+            export LD_LIBRARY_PATH="$PWD/$BUILD_DIR:$KANARIV_TRIMMED_ROOT/lib:${LD_LIBRARY_PATH:-}"
           elif [ "$RUNNER_OS" = "macOS" ]; then
-            export DYLD_LIBRARY_PATH="$PWD/$BUILD_DIR:${DYLD_LIBRARY_PATH:-}"
+            export DYLD_LIBRARY_PATH="$PWD/$BUILD_DIR:$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"
           fi
           INFO="$("$BUILD_DIR/kanariv" version --json)"
           echo "$INFO"

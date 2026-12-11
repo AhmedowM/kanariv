@@ -46,14 +46,49 @@ runs:
         else
           TROOT="${{ github.workspace }}/ffmpeg-trimmed"
         fi
-        if gh release download "$DEPS_TAG" \
-          --repo "$DEPS_REPO" \
-          --pattern "$ASSET_PATTERN" \
-          --dir . \
-          --clobber; then
+        DOWNLOADED=false
+        ARCHIVE=""
+        if command -v gh >/dev/null 2>&1; then
+          if gh release download "$DEPS_TAG" \
+            --repo "$DEPS_REPO" \
+            --pattern "$ASSET_PATTERN" \
+            --dir . \
+            --clobber; then
+            DOWNLOADED=true
+          fi
+        else
+          AUTH_HEADER=()
+          if [ -n "${GH_TOKEN:-}" ]; then
+            AUTH_HEADER=(-H "Authorization: Bearer ${GH_TOKEN}")
+          fi
+          case "$ASSET_PATTERN" in
+            *\**|*\?*|*\[*)
+              ASSET_URL="$(curl -fsSL "${AUTH_HEADER[@]}" \
+                "https://api.github.com/repos/${DEPS_REPO}/releases/tags/${DEPS_TAG}" \
+                | python3 -c 'import fnmatch, json, sys; pat = sys.argv[1]; assets = json.load(sys.stdin).get("assets", []); print(next((a["browser_download_url"] for a in assets if fnmatch.fnmatch(a["name"], pat)), ""))' "$ASSET_PATTERN" || true)"
+              ;;
+            *)
+              ASSET_URL="https://github.com/${DEPS_REPO}/releases/download/${DEPS_TAG}/${ASSET_PATTERN}"
+              ;;
+          esac
+          if [ -n "$ASSET_URL" ]; then
+            ARCHIVE="$(basename "$ASSET_URL")"
+            if curl -fsSL "${AUTH_HEADER[@]}" -o "$ARCHIVE" "$ASSET_URL"; then
+              DOWNLOADED=true
+            fi
+          fi
+        fi
+        if [ "$DOWNLOADED" = "true" ]; then
           mkdir -p "$TROOT"
-          tar -xzf $ASSET_PATTERN -C "$TROOT"
-          rm -f $ASSET_PATTERN
+          if [ -n "$ARCHIVE" ]; then
+            tar -xzf "$ARCHIVE" -C "$TROOT"
+            rm -f "$ARCHIVE"
+          else
+            # shellcheck disable=SC2086
+            tar -xzf $ASSET_PATTERN -C "$TROOT"
+            # shellcheck disable=SC2086
+            rm -f $ASSET_PATTERN
+          fi
           if [ "${RUNNER_OS:-}" = "macOS" ]; then
             libdir="$TROOT/lib"
             for dylib in "$libdir"/libavcodec.*.dylib "$libdir"/libavformat.*.dylib \
@@ -84,6 +119,29 @@ runs:
               done
               codesign --force -s - "$dylib" || true
             done
+          elif [ "${RUNNER_OS:-}" = "Windows" ]; then
+            bindir="$(cygpath "$TROOT")/bin"
+            # Trimmed mingw-built FFmpeg DLLs on x86_64 may reference libz-1 /
+            # libwinpthread-1 outside the archive; stage them from MSYS2 UCRT64
+            # into $TROOT/bin so both PATH and BundleFFmpeg.cmake pick them up.
+            if [ "$(uname -m)" = "x86_64" ] && { [ ! -f "$bindir/libz-1.dll" ] || [ ! -f "$bindir/libwinpthread-1.dll" ]; }; then
+              if [ ! -f /c/msys64/ucrt64/bin/libz-1.dll ] || [ ! -f /c/msys64/ucrt64/bin/libwinpthread-1.dll ]; then
+                if [ -x /c/msys64/usr/bin/bash.exe ]; then
+                  MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread"
+                fi
+              fi
+              for dep in libz-1.dll libwinpthread-1.dll; do
+                if [ ! -f "$bindir/$dep" ]; then
+                  for msysdir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin; do
+                    if [ -f "$msysdir/$dep" ]; then
+                      cp "$msysdir/$dep" "$bindir/"
+                      break
+                    fi
+                  done
+                fi
+              done
+            fi
+            cygpath -w "$bindir" >> "$GITHUB_PATH"
           fi
           echo "KANARIV_TRIMMED_ROOT=$TROOT" >> "$GITHUB_ENV"
           echo "trim_root=$TROOT" >> "$GITHUB_OUTPUT"
