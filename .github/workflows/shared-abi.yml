@@ -74,13 +74,13 @@ jobs:
         # configure.py resolves; `bundled` carries per-leg configure extras.
         include:
           # Shipping Linux toolchain (release.yml), verified by the bake-off.
-          - { os: ubuntu-24.04, label: linux-clang21, toolchain: clang, setup: llvm-linux, bundled: "" }
+          - { os: ubuntu-24.04, label: linux-clang21, toolchain: clang, setup: llvm-linux, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz, bundled: "" }
           # CI/dev Linux toolchain (ci.yml).
-          - { os: ubuntu-24.04, label: linux-gcc16, toolchain: gcc, setup: gcc, bundled: "" }
+          - { os: ubuntu-24.04, label: linux-gcc16, toolchain: gcc, setup: gcc, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz, bundled: "" }
           # Shipping macOS toolchain: AppleClang via xcrun (release.yml).
-          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, bundled: "--allow-unsupported-compiler" }
+          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz, bundled: "--allow-unsupported-compiler" }
           # Dev macOS toolchain: brew LLVM Clang (ci.yml / --toolchain auto).
-          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, bundled: "" }
+          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz, bundled: "" }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,32 +124,39 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev binutils patchelf pkg-config libdbus-1-dev
-          ffmpeg -version | head -n 1 || true
+          sudo apt-get install -y ninja-build binutils patchelf pkg-config libdbus-1-dev
           cmake --version | head -n 1
           ninja --version
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ninja ffmpeg || brew upgrade ninja ffmpeg || true
-          ffmpeg -version | head -n 1 || true
+          brew install ninja || brew upgrade ninja || true
           cmake --version | head -n 1
           ninja --version
+
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ${{ matrix.trim_asset }}
+          required: "true"
 
       - name: Configure
         run: |
           set -o pipefail
-          python scripts/configure.py $CFG --print
-          python scripts/configure.py $CFG 2>&1 | tee configure.log
+          python scripts/configure.py $CFG --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --print
+          python scripts/configure.py $CFG --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" 2>&1 | tee configure.log
 
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py $CFG --build 2>&1 | tee build.log
+          python scripts/configure.py $CFG --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build 2>&1 | tee build.log
 
       - name: Test
-        run: python scripts/configure.py $CFG --test
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"; fi
+          python scripts/configure.py $CFG --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --test
 
       - name: Check exported ABI surface
         run: |
@@ -389,6 +396,7 @@ jobs:
           cmake -S "$CONSUMER" -B "$CONSUMER/build" -G Ninja \
             -DCMAKE_CXX_COMPILER="$CXX_BIN" \
             -DCMAKE_PREFIX_PATH="$STAGE" \
+            -DFFmpeg_ROOT="$KANARIV_TRIMMED_ROOT" \
             -DCMAKE_BUILD_RPATH="$STAGE/lib" \
             -DCMAKE_CXX_STANDARD=23
           cmake --build "$CONSUMER/build"

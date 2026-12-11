@@ -88,10 +88,12 @@ jobs:
           - os: macos-latest
             compiler: clang
             toolchain: clang
+            trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz
             pkg_ext: tar.gz
           - os: windows-latest
             compiler: msvc
             toolchain: msvc
+            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
             pkg_ext: zip
     steps:
       - name: Checkout
@@ -130,18 +132,16 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz patchelf libdbus-1-dev libglib2.0-bin pkg-config dbus-x11
-          ffmpeg -version || true
+          sudo apt-get install -y ninja-build graphviz patchelf libdbus-1-dev libglib2.0-bin pkg-config dbus-x11
           cmake --version
           ninja --version
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          # ninja + ffmpeg only: graphviz (Doxygen dot) is unused in CI and
+          # ninja only: graphviz (Doxygen dot) is unused in CI and
           # its bottle (svn dependency) is slow and flaky.
-          brew install ninja ffmpeg || brew upgrade ninja ffmpeg || true
-          ffmpeg -version || true
+          brew install ninja || brew upgrade ninja || true
           cmake --version
           ninja --version
 
@@ -149,54 +149,25 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          # FFmpeg via system or SetupFFmpeg fallback -- no hard fail if not found, but tests need it
-          # Try choco ffmpeg as best-effort; fallback downloads prebuilt if needed
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will download prebuilt"
           cmake --version
           ninja --version
-          ffmpeg -version || echo "ffmpeg not on PATH, will download prebuilt"
 
-      - name: Download FFmpeg (Windows MSVC fallback)
-        if: runner.os == 'Windows' && matrix.toolchain == 'msvc'
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ${{ matrix.trim_asset }}
+          required: "true"
 
       - name: Configure
         shell: bash
         run: |
-          EXTRA=""
-          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
-          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --build-dir "build/ci-${{ matrix.toolchain }}" $EXTRA --print
-          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --build-dir "build/ci-${{ matrix.toolchain }}" $EXTRA
-
-      - name: Expose DLLs (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # Test executables run at build time (Catch2 discovery) and test
-          # time. The loader needs FFmpeg DLLs AND, for MinGW, the toolchain
-          # runtime (libstdc++-6.dll etc.); neither is on PATH by default.
-          # 0xc0000135 == STATUS_DLL_NOT_FOUND. (MSVC links the system UCRT.)
-          # NOTE: the Windows loader needs ABSOLUTE Windows-style dirs.
-          # Relative entries resolve against each process CWD (useless) and
-          # Git-Bash POSIX paths (/d/...) are unreadable to it -- always
-          # convert with cygpath -w.
-          dll=$(find build/ci-${{ matrix.toolchain }}/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            # System FFmpeg (e.g. choco): DLLs sit next to ffmpeg.exe itself.
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
-          echo "PATH additions:"; tail -n 2 "$GITHUB_PATH"
-        shell: bash
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "build/ci-${{ matrix.toolchain }}" --print
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "build/ci-${{ matrix.toolchain }}"
 
       - name: Build
-        run: python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --build
+        shell: bash
+        run: python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "build/ci-${{ matrix.toolchain }}" --build
 
       - name: MPRIS smoke test (Linux)
         if: runner.os == 'Linux'
@@ -270,6 +241,7 @@ jobs:
           trap cleanup EXIT
 
           export KANARIV_TEST_NOAUDIO=1
+          export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"
           "$DAEMON" --foreground &
           DAEMON_PID=$!
           sleep 2
@@ -278,16 +250,19 @@ jobs:
         shell: bash
 
       - name: Test
+        shell: bash
         env:
           KANARIV_TEST_NOAUDIO: 1
-        run: python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --test
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"; fi
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "build/ci-${{ matrix.toolchain }}" --test
 
       - name: Package (TGZ/ZIP)
         run: |
           # `cmake --build --target package` runs CPack with CWD in the build
           # tree, so the archives land there. Keep package failures fatal so
           # the upload step cannot hide the original CPack diagnostic.
-          python scripts/configure.py ci --toolchain ${{ matrix.toolchain }} --build-dir build/ci-${{ matrix.toolchain }} --package
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir "build/ci-${{ matrix.toolchain }}" --package
         shell: bash
 
       - name: Install & downstream smoke (Linux)
@@ -351,13 +326,20 @@ jobs:
         with:
           key: ci-build-ubuntu-24.04-gcc-16
 
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
+
       - name: Configure
         run: |
-          python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --print
-          python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc
+          python3 scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --print
+          python3 scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc
 
       - name: Build
-        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --build
+        run: python3 scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --build
 
       - name: MPRIS smoke test (Linux)
         run: |
@@ -393,10 +375,10 @@ jobs:
       - name: Test
         env:
           KANARIV_TEST_NOAUDIO: 1
-        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --test
+        run: python3 scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --test
 
       - name: Package (TGZ)
-        run: python3 scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --package
+        run: python3 scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --package
 
       - name: Install & downstream smoke (Linux)
         run: |
@@ -427,7 +409,7 @@ jobs:
             return 0;
           }
           EOF
-          cmake -B /tmp/kanariv-smoke/build -G Ninja -DCMAKE_PREFIX_PATH=/tmp/kanariv-install -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-smoke
+          cmake -B /tmp/kanariv-smoke/build -G Ninja -DCMAKE_PREFIX_PATH=/tmp/kanariv-install -DFFmpeg_ROOT="$KANARIV_TRIMMED_ROOT" -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-smoke
           cmake --build /tmp/kanariv-smoke/build -v
           /tmp/kanariv-smoke/build/smoke
 
@@ -467,237 +449,6 @@ jobs:
             build/docs/docs/doxygen-warnings.log
           if-no-files-found: error
 
-  ffmpeg-trimmed-msvc:
-    name: ffmpeg-trimmed (windows-latest / MSVC, decode-only whitelist)
-    runs-on: windows-latest
-    timeout-minutes: 90
-    env:
-      KANARIV_TEST_NOAUDIO: 1
-      KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
-      FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Download trimmed archive from kanariv-ffmpeg
-        id: trimdl
-        uses: ./.github/actions/setup-ffmpeg-trimmed
-        with:
-          deps-tag: ${{ env.RELEASE_TAG }}
-          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-windows-x86_64.tar.gz
-
-      - name: Download FFmpeg (Windows MSVC fallback)
-        if: steps.trimdl.outputs.trim-root == ''
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
-
-      - name: Configure (trimmed, fallback to default provider)
-        id: pick
-        # MSVC links the prebuilt tree (COFF import libs); it never builds
-        # one (module FATALS without a complete FFmpeg_ROOT). Same fallback
-        # contract as the other trim jobs.
-        run: |
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-msvc; then
-            echo "build_dir=build/ci-trimmed-msvc" >> "$GITHUB_OUTPUT"
-            echo "trimmed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- falling back to default provider"
-            python scripts/configure.py ci --toolchain msvc --build-dir build/ci-msvc
-            echo "build_dir=build/ci-msvc" >> "$GITHUB_OUTPUT"
-            echo "trimmed=false" >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
-
-      - name: Stage DLLs beside test executables
-        run: |
-          # Same hermeticity rationale as the MinGW job; MSVC needs no
-          # extra runtime DLLs (UCRT/vcruntime are system components).
-          dest="${{ steps.pick.outputs.build_dir }}"
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then
-            src="$(cygpath "$KANARIV_TRIMMED_ROOT")/bin"
-          elif [ -n "${FFmpeg_ROOT:-}" ]; then
-            src="$(cygpath "$FFmpeg_ROOT")/bin"
-          else
-            src="$dest/_deps/ffmpeg_prebuilt-src/bin"
-          fi
-          for d in "$src"/avcodec-*.dll "$src"/avformat-*.dll "$src"/avutil-*.dll "$src"/swresample-*.dll; do
-            test -f "$d" || (echo "missing $d" && exit 1)
-            cp "$d" "$dest/"
-          done
-          for extra in "$src"/*.dll; do
-            [ -f "$extra" ] && cp -n "$extra" "$dest/" || true
-          done
-          # Trimmed mingw-built FFmpeg DLLs may reference libz-1 / libwinpthread-1
-          # outside the archive; prefer MSYS2 UCRT64 (installing via pacman if
-          # missing) so we never mix in an incompatible Strawberry Perl DLL.
-          if [ ! -f "$dest/libz-1.dll" ] || [ ! -f "$dest/libwinpthread-1.dll" ]; then
-            if [ ! -f /c/msys64/ucrt64/bin/libz-1.dll ] || [ ! -f /c/msys64/ucrt64/bin/libwinpthread-1.dll ]; then
-              if [ -x /c/msys64/usr/bin/bash.exe ]; then
-                MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libwinpthread"
-              fi
-            fi
-            for dep in libz-1.dll libwinpthread-1.dll; do
-              if [ ! -f "$dest/$dep" ]; then
-                for bindir in /c/msys64/ucrt64/bin /c/msys64/mingw64/bin; do
-                  if [ -f "$bindir/$dep" ]; then
-                    cp "$bindir/$dep" "$dest/"
-                    break
-                  fi
-                done
-              fi
-            done
-          fi
-          ls "$dest/"*.dll
-        shell: bash
-
-      - name: Build
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          python scripts/configure.py ci --toolchain msvc --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --build
-        shell: bash
-
-      - name: Test
-        env:
-          KANARIV_TEST_NOAUDIO: 1
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          python scripts/configure.py ci --toolchain msvc --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --test
-        shell: bash
-
-  ffmpeg-trimmed-linux:
-    name: ffmpeg-trimmed (ubuntu-24.04 / gcc-16, decode-only whitelist)
-    needs: linux-image
-    runs-on: ubuntu-24.04
-    container:
-      image: ${{ needs.linux-image.outputs.image }}
-    timeout-minutes: 90
-    env:
-      KANARIV_TEST_NOAUDIO: 1
-      KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
-      FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Download trimmed archive from kanariv-ffmpeg
-        id: trimdl
-        uses: ./.github/actions/setup-ffmpeg-trimmed
-        with:
-          deps-tag: ${{ env.RELEASE_TAG }}
-          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-linux-x86_64.tar.gz
-
-      - name: Configure (trimmed, fallback to default provider)
-        id: pick
-        run: |
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-gcc; then
-            echo "build_dir=build/ci-trimmed-gcc" >> "$GITHUB_OUTPUT"
-            echo "trimmed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- falling back to default provider"
-            python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc
-            echo "build_dir=build/ci-gcc" >> "$GITHUB_OUTPUT"
-            echo "trimmed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          python scripts/configure.py ci --toolchain gcc --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --build
-
-      - name: Test
-        env:
-          KANARIV_TEST_NOAUDIO: 1
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          python scripts/configure.py ci --toolchain gcc --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --test
-
-  ffmpeg-trimmed-macos:
-    name: ffmpeg-trimmed (macos-latest / LLVM Clang, decode-only whitelist)
-    runs-on: macos-latest
-    timeout-minutes: 90
-    env:
-      KANARIV_TEST_NOAUDIO: 1
-      KANARIV_TRIMMED_ROOT: ${{ github.workspace }}/ffmpeg-trimmed
-      DEPS_REPO: "AhmedowM/kanariv-ffmpeg"
-      FFMPEG_VERSION: "8.1.2"
-      RELEASE_TAG: "ffmpeg-trimmed-8.1.2"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Setup LLVM Clang
-        run: |
-          brew update || echo "brew update failed, continuing with snapshot"
-          brew install llvm || brew upgrade llvm
-          LLVM_PREFIX="$(brew --prefix llvm)"
-          echo "$LLVM_PREFIX/bin" >> $GITHUB_PATH
-          "$LLVM_PREFIX/bin/clang" --version
-          brew install ninja nasm pkg-config || brew upgrade ninja nasm pkg-config || true
-          cmake --version
-          ninja --version
-
-      - name: Download trimmed archive from kanariv-ffmpeg
-        id: trimdl
-        uses: ./.github/actions/setup-ffmpeg-trimmed
-        with:
-          deps-tag: ${{ env.RELEASE_TAG }}
-          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-macos-arm64.tar.gz
-
-      - name: Install fallback FFmpeg (macOS)
-        if: steps.trimdl.outputs.trim-root == ''
-        run: brew install ffmpeg || true
-
-      - name: Configure (trimmed, fallback to default provider)
-        id: pick
-        run: |
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ] && python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-trimmed-clang; then
-            echo "build_dir=build/ci-trimmed-clang" >> "$GITHUB_OUTPUT"
-            echo "trimmed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::trimmed FFmpeg unavailable -- falling back to default provider"
-            python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang
-            echo "build_dir=build/ci-clang" >> "$GITHUB_OUTPUT"
-            echo "trimmed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          python scripts/configure.py ci --toolchain clang --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --build
-
-      - name: Test
-        env:
-          KANARIV_TEST_NOAUDIO: 1
-        run: |
-          EXTRA=""
-          if [ "${{ steps.pick.outputs.trimmed }}" = "true" ]; then EXTRA="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"; fi
-          # On macOS, the trimmed FFmpeg dylibs live outside the build tree; make
-          # sure dyld can find them at test/run time via DYLD_LIBRARY_PATH (the
-          # dylibs' install_name was rewired to @rpath in a prior step, so
-          # @rpath search + DYLD_LIBRARY_PATH together cover both build-tree and
-          # rpath-lookup paths).
-          if [ "${{ runner.os }}" = "macOS" ]; then export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib"; fi
-          python scripts/configure.py ci --toolchain clang --build-dir "${{ steps.pick.outputs.build_dir }}" $EXTRA --test
-
   sanitizers:
     name: sanitizers (ubuntu-24.04 / gcc-16)
     needs: linux-image
@@ -719,17 +470,28 @@ jobs:
         with:
           key: ci-sanitizers
 
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
+
       - name: Configure (ASan+UBSan)
         env:
           CC: gcc-16
           CXX: g++-16
         run: >-
           python scripts/configure.py ci --toolchain gcc --sanitizers
+          --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT"
           --define CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           --build-dir build/ci-sanitizers
 
       - name: Build
-        run: python scripts/configure.py ci --toolchain gcc --sanitizers --build-dir build/ci-sanitizers --build
+        run: >-
+          python scripts/configure.py ci --toolchain gcc --sanitizers
+          --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT"
+          --build-dir build/ci-sanitizers --build
 
       - name: Test
         env:
@@ -737,6 +499,7 @@ jobs:
         run: >-
           LSAN_OPTIONS="suppressions=${PWD}/tests/sanitizers/lsan.supp:report_objects=1"
           python scripts/configure.py ci --toolchain gcc --sanitizers
+          --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT"
           --define CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
           --build-dir build/ci-sanitizers --jobs 4 --test
 
@@ -760,14 +523,21 @@ jobs:
         with:
           key: ci-modules-smoke
 
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
+
       - name: Configure (modules ON)
         env:
           CC: gcc-16
           CXX: g++-16
-        run: python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc
+        run: python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-gcc
 
       - name: Build
-        run: python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc --build
+        run: python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-gcc --build
 
       - name: Install to /tmp/kanariv-install-mod
         run: cmake --install build/modules-gcc --prefix /tmp/kanariv-install-mod
@@ -808,6 +578,6 @@ jobs:
             return 0;
           }
           EOF
-          cmake -B /tmp/kanariv-mod-smoke/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=/tmp/kanariv-install-mod -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-mod-smoke
+          cmake -B /tmp/kanariv-mod-smoke/build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=/tmp/kanariv-install-mod -DFFmpeg_ROOT="$KANARIV_TRIMMED_ROOT" -DCMAKE_CXX_STANDARD=23 /tmp/kanariv-mod-smoke
           cmake --build /tmp/kanariv-mod-smoke/build -v
           /tmp/kanariv-mod-smoke/build/smoke

@@ -3,8 +3,7 @@
 # Mirrors release-bakeoff.yml for --backend rust across macOS, Linux, and Windows
 # (compiler x intent-family x architecture) on size, provenance, and shippability.
 #
-# - FFmpeg: kanariv-ffmpeg trimmed asset via KANARIV_TRIMMED_ROOT,
-#   else system / downloaded prebuilt fallback.
+# - FFmpeg: kanariv-ffmpeg trimmed asset via KANARIV_TRIMMED_ROOT (required).
 # - Legs are informational (continue-on-error) unless `strict` is true.
 
 name: Rust Release bake-off (manual)
@@ -42,11 +41,6 @@ name: Rust Release bake-off (manual)
         required: false
         description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
         default: 'ffmpeg-trimmed-8.1.2'
-      force_system:
-        required: false
-        description: 'Skip trimmed download; exercise the system/fallback provider path'
-        type: boolean
-        default: false
       run_linux_arm:
         required: false
         description: 'Also run linux arm64 legs (ubuntu-24.04-arm)'
@@ -128,17 +122,13 @@ jobs:
         with:
           workspaces: rust
 
-      - name: "Download trimmed FFmpeg (fallback: system)"
+      - name: Download trimmed FFmpeg
         id: trimdl
-        if: ${{ !inputs.force_system }}
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-macos-${{ matrix.arch }}.tar.gz
-
-      - name: Install fallback FFmpeg (macOS)
-        if: steps.trimdl.outputs.trim-root == ''
-        run: brew install ffmpeg || true
+          required: "true"
 
       - name: Configure
         id: cfg
@@ -146,13 +136,8 @@ jobs:
           if [ "${{ matrix.compiler }}" = "apple" ]; then TOOLCHAIN=apple; EXTRA="--allow-unsupported-compiler"; else TOOLCHAIN=clang; EXTRA=""; fi
           BUILD_DIR="build/rust-${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
-          TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
-            echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
-          else
-            echo "provider=system" >> "$GITHUB_OUTPUT"
-          fi
+          echo "provider=trimmed" >> "$GITHUB_OUTPUT"
+          TRIMMED="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"
           python3 scripts/configure.py "${{ matrix.family }}" \
             --backend rust \
             --linkage "${{ inputs.linkage }}" \
@@ -254,7 +239,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev pkg-config
+          sudo apt-get install -y ninja-build pkg-config
           cmake --version
           ninja --version
 
@@ -268,13 +253,13 @@ jobs:
         with:
           workspaces: rust
 
-      - name: "Download trimmed FFmpeg (fallback: system)"
+      - name: Download trimmed FFmpeg
         id: trimdl
-        if: ${{ !inputs.force_system }}
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-linux-${{ matrix.arch }}.tar.gz
+          required: "true"
 
       - name: Configure
         id: cfg
@@ -282,13 +267,8 @@ jobs:
           if [ "${{ matrix.compiler }}" = "gcc" ]; then TOOLCHAIN=gcc; else TOOLCHAIN=clang; fi
           BUILD_DIR="build/rust-${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
-          TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
-            echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
-          else
-            echo "provider=system" >> "$GITHUB_OUTPUT"
-          fi
+          echo "provider=trimmed" >> "$GITHUB_OUTPUT"
+          TRIMMED="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"
           python3 scripts/configure.py "${{ matrix.family }}" \
             --backend rust \
             --linkage "${{ inputs.linkage }}" \
@@ -395,22 +375,13 @@ jobs:
         with:
           workspaces: rust
 
-      - name: "Download trimmed FFmpeg (fallback: system)"
+      - name: Download trimmed FFmpeg
         id: trimdl
-        if: ${{ !inputs.force_system }}
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
           deps-tag: ${{ env.DEPS_TAG }}
           asset-pattern: ffmpeg-trimmed-*-windows-${{ matrix.arch }}.tar.gz
-
-      - name: Download FFmpeg (Windows fallback)
-        if: steps.trimdl.outputs.trim-root == ''
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+          required: "true"
 
       - name: Configure
         id: cfg
@@ -419,16 +390,8 @@ jobs:
           if [ "${{ matrix.compiler }}" = "msvc" ]; then TOOLCHAIN=msvc; else TOOLCHAIN=clang; fi
           BUILD_DIR="build/rust-${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
-          TRIMMED=""
-          if [ -n "${{ steps.trimdl.outputs.trim-root }}" ]; then
-            echo "provider=trimmed (KANARIV_TRIMMED_ROOT cascade)" >> "$GITHUB_OUTPUT"
-            TRIMMED="--trimmed-ffmpeg --ffmpeg-root ${{ steps.trimdl.outputs.trim-root }}"
-          elif [ -n "${FFmpeg_ROOT:-}" ]; then
-            echo "provider=prebuilt-fallback" >> "$GITHUB_OUTPUT"
-            TRIMMED="--ffmpeg-root $FFmpeg_ROOT"
-          else
-            echo "provider=system" >> "$GITHUB_OUTPUT"
-          fi
+          echo "provider=trimmed" >> "$GITHUB_OUTPUT"
+          TRIMMED="--trimmed-ffmpeg --ffmpeg-root $KANARIV_TRIMMED_ROOT"
           python3 scripts/configure.py "${{ matrix.family }}" \
             --backend rust \
             --linkage "${{ inputs.linkage }}" \

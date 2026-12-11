@@ -74,28 +74,35 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz pkg-config libdbus-1-dev
+          sudo apt-get install -y ninja-build graphviz pkg-config libdbus-1-dev
           cmake --version
           ninja --version
+
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (modules, GCC)
         run: |
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc $TESTS
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-gcc $TESTS
 
       - name: Build
         run: |
           set -o pipefail
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc $TESTS --build 2>&1 | tee build-mgcc-${{ matrix.version }}.log
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-gcc $TESTS --build 2>&1 | tee build-mgcc-${{ matrix.version }}.log
 
       - name: Test
         if: inputs.run_tests
         run: |
           set -o pipefail
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-gcc --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mgcc-${{ matrix.version }}.log
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-gcc --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mgcc-${{ matrix.version }}.log
 
       - name: Upload logs
         if: always()
@@ -134,28 +141,35 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz pkg-config libdbus-1-dev
+          sudo apt-get install -y ninja-build graphviz pkg-config libdbus-1-dev
           cmake --version
           ninja --version
+
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (modules, Clang)
         run: |
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang $TESTS
 
       - name: Build
         run: |
           set -o pipefail
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-mclang-${{ matrix.version }}.log
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-mclang-${{ matrix.version }}.log
 
       - name: Test
         if: inputs.run_tests
         run: |
           set -o pipefail
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mclang-${{ matrix.version }}.log
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mclang-${{ matrix.version }}.log
 
       - name: Upload logs
         if: always()
@@ -195,37 +209,23 @@ jobs:
       - name: Install dependencies
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will use SetupFFmpeg fallback"
           cmake --version
           ninja --version
-          ffmpeg -version || echo "ffmpeg not on PATH, relying on SetupFFmpeg fallback"
         shell: bash
 
-      - name: Download FFmpeg (Windows MSVC fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (modules, MSVC)
         # Ninja + vcvars handles both images; no VS-generator fallback.
         run: |
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain msvc --build-dir build/modules-msvc $TESTS
-        shell: bash
-
-      - name: Expose DLLs
-        run: |
-          dll=$(find build/modules-msvc/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
+          python scripts/configure.py modules --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-msvc $TESTS
         shell: bash
 
       - name: Build
@@ -233,14 +233,14 @@ jobs:
           set -o pipefail
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain msvc --build-dir build/modules-msvc $TESTS --build 2>&1 | tee build-msvc-${{ matrix.os }}.log
+          python scripts/configure.py modules --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-msvc $TESTS --build 2>&1 | tee build-msvc-${{ matrix.os }}.log
         shell: bash
 
       - name: Test
         if: inputs.run_tests
         run: |
           set -o pipefail
-          python scripts/configure.py modules --toolchain msvc --build-dir build/modules-msvc --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-msvc-${{ matrix.os }}.log
+          python scripts/configure.py modules --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-msvc --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-msvc-${{ matrix.os }}.log
         shell: bash
 
       - name: Upload logs
@@ -274,35 +274,22 @@ jobs:
       - name: Install dependencies
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will use SetupFFmpeg fallback"
           cmake --version
           ninja --version
         shell: bash
 
-      - name: Download FFmpeg (Windows MSVC fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
-  
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
+
       - name: Configure (modules, Windows Clang)
         run: |
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS
-        shell: bash
-
-      - name: Expose DLLs
-        run: |
-          dll=$(find build/modules-clang/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang $TESTS
         shell: bash
 
       - name: Build
@@ -310,14 +297,14 @@ jobs:
           set -o pipefail
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-winclang-modules.log
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang $TESTS --build 2>&1 | tee build-winclang-modules.log
         shell: bash
 
       - name: Test
         if: inputs.run_tests
         run: |
           set -o pipefail
-          python scripts/configure.py modules --toolchain clang --build-dir build/modules-clang --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-winclang-modules.log
+          python scripts/configure.py modules --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-clang --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-winclang-modules.log
         shell: bash
 
       - name: Upload logs
@@ -370,36 +357,26 @@ jobs:
       - name: Install dependencies (Windows)
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will download prebuilt"
           cmake --version
           ninja --version
-          ffmpeg -version || echo "ffmpeg not on PATH, will download prebuilt"
         shell: bash
 
-      - name: Download FFmpeg (Windows MinGW fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (modules, MinGW)
         run: |
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw $TESTS
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-mingw $TESTS
         shell: bash
 
-      - name: Expose DLLs (Windows MinGW)
+      - name: Expose MinGW runtime DLLs (Windows MinGW)
         run: |
-          dll=$(find build/modules-mingw/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
           cygpath -w "$(dirname "$(command -v g++)")" >> $GITHUB_PATH
         shell: bash
 
@@ -408,7 +385,7 @@ jobs:
           set -o pipefail
           TESTS=""
           if [ "$RUN_TESTS" = "true" ]; then TESTS="--define KANARIV_ENABLE_TESTS=ON"; fi
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw $TESTS --build 2>&1 | tee build-mingw.log
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-mingw $TESTS --build 2>&1 | tee build-mingw.log
         shell: bash
 
       - name: Test
@@ -417,7 +394,7 @@ jobs:
           KANARIV_TEST_NOAUDIO: 1
         run: |
           set -o pipefail
-          python scripts/configure.py modules --toolchain gcc --build-dir build/modules-mingw --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mingw.log
+          python scripts/configure.py modules --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/modules-mingw --define KANARIV_ENABLE_TESTS=ON --test 2>&1 | tee test-mingw.log
         shell: bash
 
       - name: Upload logs

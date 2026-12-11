@@ -67,22 +67,29 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz pkg-config libdbus-1-dev
+          sudo apt-get install -y ninja-build graphviz pkg-config libdbus-1-dev
           cmake --version
           ninja --version
 
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
+
       - name: Configure (ci, GCC)
-        run: python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc
+        run: python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc
 
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --build 2>&1 | tee build-gcc-${{ matrix.version }}.log
+          python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --build 2>&1 | tee build-gcc-${{ matrix.version }}.log
 
       - name: Test
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain gcc --build-dir build/ci-gcc --test 2>&1 | tee test-gcc-${{ matrix.version }}.log
+          python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-gcc --test 2>&1 | tee test-gcc-${{ matrix.version }}.log
 
       - name: Upload logs
         if: always()
@@ -120,22 +127,29 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev graphviz pkg-config libdbus-1-dev
+          sudo apt-get install -y ninja-build graphviz pkg-config libdbus-1-dev
           cmake --version
           ninja --version
 
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          required: "true"
+
       - name: Configure (ci, Clang)
-        run: python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang
+        run: python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang
 
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang --build 2>&1 | tee build-clang-${{ matrix.version }}.log
+          python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang --build 2>&1 | tee build-clang-${{ matrix.version }}.log
 
       - name: Test
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang --test 2>&1 | tee test-clang-${{ matrix.version }}.log
+          python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang --test 2>&1 | tee test-clang-${{ matrix.version }}.log
 
       - name: Upload logs
         if: always()
@@ -176,49 +190,33 @@ jobs:
       - name: Install dependencies
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will use SetupFFmpeg fallback"
           cmake --version
           ninja --version
-          ffmpeg -version || echo "ffmpeg not on PATH, relying on SetupFFmpeg fallback"
         shell: bash
-      
-      - name: Download FFmpeg (Windows MSVC fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (ci, MSVC)
         # Ninja + vcvars handles both images; the VS generator workaround is
         # gone. The older windows-2022 toolset is what this leg probes.
-        run: python scripts/configure.py ci --toolchain msvc --build-dir build/ci-msvc
-        shell: bash
-
-      - name: Expose DLLs
-        run: |
-          # Same hermeticity rationale as ci.yml: loader needs the FFmpeg
-          # DLLs on PATH (absolute Windows dirs via cygpath -w).
-          dll=$(find build/ci-msvc/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
+        run: python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-msvc
         shell: bash
 
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain msvc --build-dir build/ci-msvc --build 2>&1 | tee build-msvc-${{ matrix.os }}.log
+          python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-msvc --build 2>&1 | tee build-msvc-${{ matrix.os }}.log
         shell: bash
 
       - name: Test
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain msvc --build-dir build/ci-msvc --test 2>&1 | tee test-msvc-${{ matrix.os }}.log
+          python scripts/configure.py ci --toolchain msvc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-msvc --test 2>&1 | tee test-msvc-${{ matrix.os }}.log
         shell: bash
 
       - name: Upload logs
@@ -251,45 +249,33 @@ jobs:
       - name: Install dependencies
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will use SetupFFmpeg fallback"
           cmake --version
           ninja --version
         shell: bash
 
-      - name: Download FFmpeg (Windows MSVC fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (ci, Windows Clang)
         # clang++ from PATH, MSVC ABI target; lld-link consumes the same
         # .dll.a FFmpeg import libs as the MinGW builds.
-        run: python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang
-
-      - name: Expose DLLs
-        run: |
-          dll=$(find build/ci-clang/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
+        run: python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang
         shell: bash
 
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang --build 2>&1 | tee build-winclang.log
+          python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang --build 2>&1 | tee build-winclang.log
         shell: bash
 
       - name: Test
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain clang --build-dir build/ci-clang --test 2>&1 | tee test-winclang.log
+          python scripts/configure.py ci --toolchain clang --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-clang --test 2>&1 | tee test-winclang.log
         shell: bash
 
       - name: Upload logs
@@ -341,37 +327,26 @@ jobs:
       - name: Install dependencies (Windows)
         run: |
           choco install ninja -y --no-progress || echo "ninja choco install failed"
-          choco install ffmpeg -y --no-progress || echo "ffmpeg choco install failed, will download prebuilt"
           cmake --version
           ninja --version
-          ffmpeg -version || echo "ffmpeg not on PATH, will download prebuilt"
         shell: bash
 
-      - name: Download FFmpeg (Windows MinGW fallback)
-        shell: pwsh
-        run: |
-          python scripts/download-ffmpeg.py
-          $root = python scripts/download-ffmpeg.py --print-root
-          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
-          echo "$root/bin" >> $env:GITHUB_PATH
+      - name: Download trimmed FFmpeg
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          required: "true"
 
       - name: Configure (ci, MinGW)
-        run: python scripts/configure.py ci --toolchain gcc --build-dir build/ci-mingw
+        run: python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-mingw
         shell: bash
 
-      - name: Expose DLLs (Windows MinGW)
+      - name: Expose MinGW runtime DLLs (Windows MinGW)
         run: |
           # Test executables run at build time (Catch2 discovery) and test
-          # time. The loader needs FFmpeg DLLs AND the MinGW runtime
-          # (libstdc++-6.dll etc.); neither is on PATH by default.
-          # 0xc0000135 == STATUS_DLL_NOT_FOUND.
-          dll=$(find build/ci-mingw/_deps -name 'avcodec-*.dll' | head -n 1)
-          if [ -z "$dll" ]; then
-            fdir="$(dirname "$(command -v ffmpeg)")"
-            dll=$(find "$fdir" -maxdepth 1 -name 'avcodec-*.dll' | head -n 1)
-          fi
-          test -n "$dll" || (echo "FFmpeg DLLs not found" && exit 1)
-          cygpath -w "$(cd "$(dirname "$dll")" && pwd)" >> $GITHUB_PATH
+          # time. FFmpeg DLLs are already on PATH via setup-ffmpeg-trimmed;
+          # add the MinGW runtime dir (libstdc++-6.dll etc.) as well.
           cygpath -w "$(dirname "$(command -v g++)")" >> $GITHUB_PATH
           echo "PATH additions:"; tail -n 2 "$GITHUB_PATH"
         shell: bash
@@ -379,7 +354,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain gcc --build-dir build/ci-mingw --build 2>&1 | tee build-mingw.log
+          python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-mingw --build 2>&1 | tee build-mingw.log
         shell: bash
 
       - name: Test
@@ -387,7 +362,7 @@ jobs:
           KANARIV_TEST_NOAUDIO: 1
         run: |
           set -o pipefail
-          python scripts/configure.py ci --toolchain gcc --build-dir build/ci-mingw --test 2>&1 | tee test-mingw.log
+          python scripts/configure.py ci --toolchain gcc --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --build-dir build/ci-mingw --test 2>&1 | tee test-mingw.log
         shell: bash
 
       - name: Upload logs

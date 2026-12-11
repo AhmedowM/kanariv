@@ -1,0 +1,133 @@
+# Full FFmpeg compatibility CI.
+#
+# Verifies that kanariv configures, links, builds, and passes tests against
+# full (untrimmed) FFmpeg across Linux (apt system FFmpeg), macOS (Homebrew
+# FFmpeg), and Windows (gyan.dev full-shared prebuilt via scripts/download-ffmpeg.py).
+# Passes --no-fetch-ffmpeg so CMake never silently falls back to fetching the
+# trimmed kanariv-ffmpeg archive.
+
+name: FFmpeg Full
+
+"on":
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: full-ffmpeg (${{ matrix.os }} / ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      KANARIV_TEST_NOAUDIO: 1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            compiler: gcc-16
+            toolchain: gcc
+          - os: macos-latest
+            compiler: clang
+            toolchain: clang
+          - os: windows-latest
+            compiler: msvc
+            toolchain: msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Configure apt timeouts and IPv4 (Ubuntu)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/configure-apt
+
+      - name: Setup GCC 16 (Ubuntu)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-linux-gcc
+
+      - name: Setup LLVM Clang (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew update || echo "brew update failed, continuing with snapshot"
+          brew install llvm || brew upgrade llvm
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          echo "$LLVM_PREFIX/bin" >> "$GITHUB_PATH"
+          "$LLVM_PREFIX/bin/clang" --version
+          "$LLVM_PREFIX/bin/clang++" --version
+          LLVM_MAJOR="$("$LLVM_PREFIX/bin/clang" -dumpversion | cut -d. -f1)"
+          test "$LLVM_MAJOR" -ge 20 || (echo "brew LLVM too old for our C++23 baseline (<expected>, <print>): $LLVM_MAJOR" && exit 1)
+
+      - name: Setup ccache (Linux/macOS)
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: ffmpeg-full-${{ matrix.os }}-${{ matrix.compiler }}
+
+      - name: Install system full FFmpeg & dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev patchelf libdbus-1-dev libglib2.0-bin pkg-config
+          ffmpeg -version | head -n 1
+          cmake --version
+          ninja --version
+
+      - name: Install Homebrew full FFmpeg & dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja ffmpeg || brew upgrade ninja ffmpeg || true
+          ffmpeg -version | head -n 1
+          cmake --version
+          ninja --version
+
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco install ninja -y --no-progress || echo "ninja choco install failed"
+          cmake --version
+          ninja --version
+
+      - name: Download full FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python scripts/download-ffmpeg.py
+          $root = python scripts/download-ffmpeg.py --print-root
+          echo "FFmpeg_ROOT=$root" >> $env:GITHUB_ENV
+          echo "$root\bin" >> $env:GITHUB_PATH
+
+      - name: Configure
+        shell: bash
+        run: |
+          EXTRA=""
+          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --no-fetch-ffmpeg $EXTRA --build-dir "build/full-${{ matrix.toolchain }}" --print
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --no-fetch-ffmpeg $EXTRA --build-dir "build/full-${{ matrix.toolchain }}"
+
+      - name: Build
+        shell: bash
+        run: |
+          EXTRA=""
+          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --no-fetch-ffmpeg $EXTRA --build-dir "build/full-${{ matrix.toolchain }}" --build
+
+      - name: Test
+        shell: bash
+        env:
+          KANARIV_TEST_NOAUDIO: 1
+        run: |
+          EXTRA=""
+          if [ -n "${FFmpeg_ROOT:-}" ]; then EXTRA="--ffmpeg-root $FFmpeg_ROOT"; fi
+          python scripts/configure.py ci --toolchain "${{ matrix.toolchain }}" --no-fetch-ffmpeg $EXTRA --build-dir "build/full-${{ matrix.toolchain }}" --test
