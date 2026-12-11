@@ -11,7 +11,7 @@ client-daemon architecture.
 ## Component graph
 
 <figure class="architecture-diagram" aria-label="kanariv client daemon architecture">
-  <div class="architecture-node"><strong>kanariv CLI</strong><small>CLI11, JSON IPC, output formatting</small></div>
+  <div class="architecture-node"><strong>kanariv CLI</strong><small>Rust clap, Ratatui TUI, framed JSON IPC</small></div>
   <div class="architecture-arrow" aria-hidden="true">â†“ JSON IPC Â· 4-byte big-endian framing</div>
   <div class="architecture-node">
     <strong>Daemon / Service</strong>
