@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kanariv-ipc", "kanariv-platform", "kanariv-db", "kanariv-media", "kanariv-media-session", "kanariv-service", "kanariv-cli", "kanariv-core-bridge", "kanariv-tag", "kanariv-backend", "kanariv-launcher", "kanariv-wasm", "kanariv-tui", "kanariv-tui-ffi", "kanariv-tag-ffi"]
+members = ["kanariv-ipc", "kanariv-platform", "kanariv-cli", "kanariv-tag", "kanariv-tui", "kanariv-tag-ffi"]
 
 [workspace.package]
 version = "3.0.0-rc1"
@@ -12,11 +12,8 @@ publish = false
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.5.3"
-cxx = "=1.0.205"
-cxx-build = "=1.0.205"
 libc = "0.2"
 lofty = "0.22.2"
-rusqlite = { version = "0.42", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 thiserror = "2"

@@ -7,8 +7,7 @@ description: kanariv release history and changelog
 
 ## v3.0.0-rc1 (latest)
 
-- **WebAssembly (`wasm32-unknown-emscripten`):** Single-threaded `.js`/`.wasm` builds for both C++ (`kanariv_cpp`) and Rust (`kanariv_rust`) with `IDBFS`/`WASMFS` persistence, `Engine::tick()` / `Daemon::tick()`, `MemorySource`, `navigator.mediaSession`, and the ESM/TS wrapper (`bindings/wasm/kanariv.mjs`).
-- **Rust backend parity:** `--backend rust` workspace (`kanariv-cli`, `kanariv-service`, `kanariv-db`, `kanariv-ipc`, `kanariv-platform`, `kanariv-tag`, `kanariv-media-session`, `kanariv-backend`, `kanariv-launcher`) bridged to the shared C++ audio/media core via `kanariv-core-bridge`.
+- **WebAssembly (`wasm32-unknown-emscripten`):** Single-threaded `.js`/`.wasm` C++ build (`kanariv_cpp`) with `IDBFS`/`WASMFS` persistence, `Engine::tick()`, `MemorySource`, `navigator.mediaSession`, and the ESM/TS wrapper (`bindings/wasm/kanariv.mjs`).
 - **Lyrics & batch tagging:** `lyrics set|get|remove` (including `--synced` and `lyrics get --live`) and `tag batch --file <path> [--dry-run] [--json]`.
 - **DSP & ReplayGain 2.0:** Dedicated per-track `AudioOutput` gain factor (`ReplayGain` survives user volume changes and crossfades), `kanariv::dsp`, and `kanariv::library`.
 - **Breaking / ABI cleanup:** `Engine` now drives shared `player::Pipeline`; removed `PlayerOptions::sampleRate`/`channels` and retired legacy `engine_state` table and shared-memory status channel in favor of `StatusReq`/`StatusWait`. `service::ServiceConfig` composes `kanariv::config::Config` via `.base`.

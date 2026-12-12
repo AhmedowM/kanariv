@@ -141,9 +141,6 @@ python scripts/configure.py modules --toolchain clang --build-dir build/modules-
 # Configure a release-oriented tree with a specific FFmpeg installation.
 python scripts/configure.py release --toolchain clang \
   --ffmpeg-root /opt/ffmpeg --build-dir build/release-clang
-
-# Configure and build with the Rust backend (requires Rust >= 1.89 / Cargo).
-python scripts/configure.py dev --backend rust --toolchain clang --build --test
 ```
 
 The wrapper accepts intents including `dev`, `ci`, `release`, `release-lto`,
@@ -204,12 +201,11 @@ list of project options, inspect the [configuration reference](#configuration).
   with Android shared libraries.
 - **WebAssembly (Emscripten):** build static trimmed FFmpeg with
   `python scripts/build-ffmpeg.py --emscripten --emsdk <path>`, then
-  configure either backend with
-  `python scripts/configure.py wasm --emsdk <path> --ffmpeg-root build/ffmpeg-wasm --build`
-  (add `--backend rust` for the Rust WASM build). Both produce single-threaded
-  `.js`/`.wasm` modules with `IDBFS` support, `MemorySource`, `Engine::tick()`,
-  `navigator.mediaSession` integration, and the ESM/TS wrapper in
-  [`bindings/wasm/kanariv.mjs`](bindings/wasm/kanariv.mjs).
+  configure with
+  `python scripts/configure.py wasm --emsdk <path> --ffmpeg-root build/ffmpeg-wasm --build`.
+  Produces single-threaded `.js`/`.wasm` modules with `IDBFS` support,
+  `MemorySource`, `Engine::tick()`, `navigator.mediaSession` integration, and
+  the ESM/TS wrapper in [`bindings/wasm/kanariv.mjs`](bindings/wasm/kanariv.mjs).
 
 Headless test runs can avoid opening an audio device:
 
@@ -269,7 +265,6 @@ Important cache options:
 | `KANARIV_BUILD_DOCS` | `OFF` | Build public API documentation (HTML and XML) with Doxygen |
 | `KANARIV_TEST_NOAUDIO` | `OFF` | Skip tests that require an audio device |
 | `KANARIV_ENABLE_CLANG_TIDY` | `OFF` | Run clang-tidy during the build |
-| `KANARIV_USE_RUST_BACKEND` | `OFF` | Build `kanarivd` and `libkanariv` with the Rust backend (`--backend rust`) |
 | `KANARIV_ENABLE_TUI` | `ON` | Embed the Rust TUI (`kanariv tui`) into the `kanariv` CLI binary |
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use a decode-only trimmed FFmpeg build |
 | `KANARIV_FETCH_FFMPEG` | `ON` | Fetch prebuilt trimmed FFmpeg from `AhmedowM/kanariv-ffmpeg` if system FFmpeg is unavailable |

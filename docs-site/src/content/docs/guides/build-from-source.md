@@ -104,9 +104,7 @@ For modules, add `-DKANARIV_ENABLE_MODULES=ON` and use Ninja.
 | `KANARIV_BUILD_DOCS` | `OFF` | Build API docs with Doxygen |
 | `KANARIV_TEST_NOAUDIO` | `OFF` | Skip audio-device tests |
 | `KANARIV_ENABLE_CLANG_TIDY` | `OFF` | Run clang-tidy during build |
-| `KANARIV_USE_RUST_BACKEND` | `OFF` | Build `kanariv` and `libkanariv` with the Rust backend (`--backend rust`) |
-| `KANARIV_ENABLE_TUI` | `OFF` | Embed the Rust TUI (`kanariv tui`) into the single `kanariv` binary |
-| `KANARIV_ENABLE_RUST_CLI` | `OFF` | Build the experimental Rust frontend (`kanariv-rs`) |
+| `KANARIV_ENABLE_TUI` | `ON` | Embed the Ratatui TUI (`kanariv tui`) into `kanariv-cli` |
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use decode-only trimmed FFmpeg |
 | `FFmpeg_ROOT` | unset | Override FFmpeg installation |
 

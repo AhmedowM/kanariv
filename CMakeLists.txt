@@ -28,7 +28,7 @@ if(EMSCRIPTEN)
   set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv executable (requires CLI11)" FORCE)
   set(KANARIV_ENABLE_TAG_WRITER OFF CACHE BOOL "enable TagLib file-tag writing" FORCE)
   set(KANARIV_ENABLE_IPC OFF CACHE BOOL "build socket/pipe IPC server, client, and JSON wire codecs" FORCE)
-  if(KANARIV_WASM_PTHREADS AND NOT KANARIV_USE_RUST_BACKEND)
+  if(KANARIV_WASM_PTHREADS)
     add_compile_options(-pthread)
     add_link_options(-pthread)
   endif()
@@ -79,12 +79,8 @@ option(KANARIV_BUILD_DOCS "Build Doxygen documentation" OFF)
 option(KANARIV_TEST_NOAUDIO "skip audio device tests (no beep) for headless CI" OFF)
 option(KANARIV_ENABLE_CLANG_TIDY "enable clang-tidy checks during build" OFF)
 option(KANARIV_ENABLE_CCACHE "use ccache/sccache compiler launcher if found (opt-in)" ON)
-# Unified Rust backend: produces `kanariv`, `kanarivd`, and `kanariv.dll`/`.so`/`.dylib`
-# via Cargo while linking only the C++ audio/media core (`utils..engine`).
-option(KANARIV_USE_RUST_BACKEND "build kanariv executable and shared library with the Rust backend" OFF)
-# Interactive TUI (rust/kanariv-tui): embedded into the single `kanariv` binary
-# via `kanariv-tui-ffi` staticlib when using the C++ backend, or via Cargo when
-# KANARIV_USE_RUST_BACKEND=ON.
+# Interactive TUI (rust/kanariv-tui): built into the standalone `kanariv` CLI
+# executable (`rust/kanariv-cli`) via Cargo when KANARIV_ENABLE_TUI=ON.
 option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" ON)
 # Shared mode builds the single `combined` (`kanariv.dll` / `libkanariv`) shared library.
 # KANARIV_BUILD_STATIC can be enabled to also export/install the static component archives.
@@ -96,20 +92,6 @@ else()
 endif()
 option(KANARIV_BUILD_STATIC "build static component libraries" ${_kanariv_build_static_default})
 unset(_kanariv_build_static_default)
-if(KANARIV_USE_RUST_BACKEND)
-  # The Rust backend links the C++ core components (`utils..engine`) statically
-  # into `kanariv.dll` (or directly into `kanariv` in static builds).
-  if(NOT KANARIV_BUILD_STATIC)
-    set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
-    message(STATUS "Rust backend enabled: KANARIV_BUILD_STATIC forced ON (core libs linked into Rust)")
-  endif()
-  if(WIN32)
-    # `rustc` links prebuilt libstd against the release MSVC CRT (/MD) in all
-    # profiles. Using MultiThreadedDLL here keeps full Debug flags (-O0 -g) on
-    # C++ core objects while avoiding LNK2038 (_ITERATOR_DEBUG_LEVEL) mismatches.
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-  endif()
-endif()
 # OFF skips the whole library/executable surface (components, vendor libraries,
 # CLI, install/packaging) and keeps only the documentation target. Doxygen
 # reads the sources directly, so a docs-only configure needs no FFmpeg (W12).
@@ -356,11 +338,7 @@ if(KANARIV_ENABLE_SANITIZERS)
   endif()
 endif()
 
-if(KANARIV_USE_RUST_BACKEND)
-  set(KANARIV_BUILD_BACKEND "rust")
-else()
-  set(KANARIV_BUILD_BACKEND "cpp")
-endif()
+set(KANARIV_BUILD_BACKEND "cpp")
 if(KANARIV_BUILD_SHARED)
   set(KANARIV_BUILD_LINKAGE "dynamic")
 else()
@@ -408,7 +386,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(KANARIV_BUILD_LIBRARIES)
 
-if(NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_DATABASE)
+if(KANARIV_ENABLE_DATABASE)
 # Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
 # in shared mode it is linked into the single `combined` (`kanariv.dll`)
 # umbrella so the process has exactly one SQLite copy.
@@ -444,7 +422,7 @@ target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_SHARED_CACHE=1
   SQLITE_OMIT_COMPILEOPTION_DIAGS=1
 )
-endif() # NOT KANARIV_USE_RUST_BACKEND AND KANARIV_ENABLE_DATABASE
+endif() # KANARIV_ENABLE_DATABASE
 
 # Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
 # linked into `combined` (`kanariv.dll`) in C++ shared mode and into Rust.
@@ -517,61 +495,44 @@ endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
 # its target via kanariv_add_component; including them here builds the surface.
-if(KANARIV_USE_RUST_BACKEND)
-  set(KANARIV_COMPONENTS
-    types
-    utils
-    contracts
-    config
-  )
-  if(KANARIV_ENABLE_DSP)
-    list(APPEND KANARIV_COMPONENTS dsp)
-  endif()
+set(KANARIV_COMPONENTS
+  types
+  utils
+  contracts
+  config
+)
+if(KANARIV_ENABLE_DSP)
+  list(APPEND KANARIV_COMPONENTS dsp)
+endif()
+list(APPEND KANARIV_COMPONENTS
+  media
+  player
+)
+if(KANARIV_ENABLE_DATABASE)
   list(APPEND KANARIV_COMPONENTS
-    media
-    player
-    engine
+    storage
+    library
   )
-else()
-  set(KANARIV_COMPONENTS
-    types
-    utils
-    contracts
-    config
-  )
-  if(KANARIV_ENABLE_DSP)
-    list(APPEND KANARIV_COMPONENTS dsp)
-  endif()
+endif()
+list(APPEND KANARIV_COMPONENTS
+  engine
+)
+if(KANARIV_ENABLE_IPC)
+  list(APPEND KANARIV_COMPONENTS ipc)
+endif()
+list(APPEND KANARIV_COMPONENTS service)
+if(NOT EMSCRIPTEN)
   list(APPEND KANARIV_COMPONENTS
-    media
-    player
+    combined
+    cli
   )
-  if(KANARIV_ENABLE_DATABASE)
-    list(APPEND KANARIV_COMPONENTS
-      storage
-      library
-    )
-  endif()
-  list(APPEND KANARIV_COMPONENTS
-    engine
-  )
-  if(KANARIV_ENABLE_IPC)
-    list(APPEND KANARIV_COMPONENTS ipc)
-  endif()
-  list(APPEND KANARIV_COMPONENTS service)
-  if(NOT EMSCRIPTEN)
-    list(APPEND KANARIV_COMPONENTS
-      combined
-      cli
-    )
-  endif()
 endif()
 foreach(_comp IN LISTS KANARIV_COMPONENTS)
   include(cmake/components/${_comp}.cmake)
 endforeach()
 unset(_comp)
 
-if(NOT KANARIV_USE_RUST_BACKEND AND NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN)
   # AR-01.3: fail the configure when a component names a header of a component it
   # does not declare. Runs after every component registered its file list.
   kanariv_check_component_includes()
@@ -586,12 +547,12 @@ endif()
 # standalone TU (compile-only, nothing is linked, no Catch2 involved). It is
 # gated on its own option and deliberately lives outside cmake/Tests.cmake so
 # it also runs with KANARIV_ENABLE_TESTS=OFF; the `ci` preset turns it on.
-if(KANARIV_ENABLE_HEADER_SELF_CONTAINMENT AND NOT KANARIV_USE_RUST_BACKEND)
+if(KANARIV_ENABLE_HEADER_SELF_CONTAINMENT)
   kanariv_add_header_self_containment()
 endif()
 
 # Umbrella module (optional, headers are canonical)
-if(KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
+if(KANARIV_ENABLE_MODULES)
   add_library(kanariv_umbrella STATIC)
   target_sources(kanariv_umbrella PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules FILES modules/kanariv.cppm)
   target_include_directories(kanariv_umbrella PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
@@ -630,7 +591,7 @@ install(FILES
 include(cmake/Install.cmake)
 
 # Examples (C parity: mini + player_db_demo + engine_demo)
-if(KANARIV_ENABLE_EXAMPLES AND NOT KANARIV_USE_RUST_BACKEND)
+if(KANARIV_ENABLE_EXAMPLES)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
   kanariv_add_example(kanariv_player_db_demo examples/player_db_demo.cpp LIBS kanariv::player kanariv::storage kanariv::utils)
   kanariv_add_example(kanariv_engine_demo examples/engine_demo.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils)
@@ -638,7 +599,7 @@ endif()
 
 # Modules-only consumer check: same program as mini_cpp, but importing
 # modules instead of including headers. Modules build only.
-if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES AND NOT KANARIV_USE_RUST_BACKEND)
+if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES)
   add_executable(kanariv_mini_mod examples/mini_mod.cpp)
   target_link_libraries(kanariv_mini_mod PRIVATE kanariv::player kanariv::utils)
   target_compile_features(kanariv_mini_mod PRIVATE cxx_std_23)
@@ -650,20 +611,17 @@ endif()
 
 include(cmake/Tests.cmake)
 
-if(EMSCRIPTEN AND NOT KANARIV_USE_RUST_BACKEND)
+if(EMSCRIPTEN)
   add_subdirectory(src/wasm)
 endif()
 
-# Unified Rust backend or embedded Rust TUI. Isolated under rust/ so the C++
-# component graph is unaffected when disabled. Placed after Tests.cmake so
-# `enable_testing()` is active for Rust CTest entries.
-if(KANARIV_USE_RUST_BACKEND OR ((KANARIV_ENABLE_TUI OR KANARIV_BUILD_CLI) AND NOT EMSCRIPTEN AND NOT ANDROID))
+# Rust CLI/TUI and embedded tag-writer staticlib. Isolated under rust/.
+if((KANARIV_ENABLE_TUI OR KANARIV_BUILD_CLI OR KANARIV_ENABLE_TAG_WRITER) AND NOT EMSCRIPTEN AND NOT ANDROID)
   add_subdirectory(rust)
 endif()
 
 # Bundle FFmpeg runtime DLLs/dylibs and run Apple fixups after all install
-# rules (including rust/ when KANARIV_USE_RUST_BACKEND=ON) so the executable
-# and shared library exist in the staged install tree.
+# rules so the executable and shared library exist in the staged install tree.
 include(cmake/BundleFFmpeg.cmake)
 
 # CPack packaging configuration.

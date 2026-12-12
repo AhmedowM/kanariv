@@ -238,7 +238,7 @@ kanariv/
   cmake/components/      # Per-component build files (utils/player/db/engine/cli/combined)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
   examples/              # mini_cpp, player_db_demo, engine_demo
-  rust/                  # Rust backend workspace (kanariv-cli, kanariv-service, kanariv-db, kanariv-ipc, ...)
+  rust/                  # Rust CLI, TUI, IPC client, and lofty tag-writer FFI (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform, kanariv-tag, kanariv-tag-ffi)
   vendor/                # sqlite3.c, blake3.c, miniaudio.h (sources; only static archives install, headers don't)
 ```
 

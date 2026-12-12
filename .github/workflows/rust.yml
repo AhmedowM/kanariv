@@ -1,10 +1,10 @@
-name: Rust Backend CI
+name: Rust Workspace CI
 
 "on":
   push:
-    branches: [master, refactor/rust-integration]
+    branches: [master]
   pull_request:
-    branches: [master, refactor/rust-integration]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -40,161 +40,10 @@ jobs:
         working-directory: rust
         run: cargo fmt --all -- --check
 
-      - name: Clippy (default features)
+      - name: Clippy
         working-directory: rust
-        run: cargo clippy --workspace --exclude kanariv-core-bridge --exclude kanariv-service --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Workspace unit tests
         working-directory: rust
-        run: cargo test --workspace --exclude kanariv-core-bridge --exclude kanariv-service --exclude kanariv-backend --exclude kanariv-launcher --exclude kanariv-wasm
-
-  rust-backend:
-    name: rust backend (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env:
-      KANARIV_TEST_NOAUDIO: 1
-      CARGO_BUILD_JOBS: 2
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            label: linux-shared
-            toolchain: clang
-            linkage: shared
-            trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
-          - os: ubuntu-24.04
-            label: linux-static
-            toolchain: clang
-            linkage: static
-            trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
-          - os: macos-15
-            label: macos-shared
-            toolchain: apple
-            linkage: shared
-            trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz
-          - os: windows-latest
-            label: windows-shared
-            toolchain: clang
-            linkage: shared
-            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
-          - os: windows-latest
-            label: windows-static
-            toolchain: clang
-            linkage: static
-            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Setup LLVM Clang 21 (Linux)
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/setup-linux-llvm
-
-      - name: Select Xcode 26 (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          XC="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n1 || true)"
-          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
-          xcode-select -p
-          xcrun clang --version
-
-      - name: Setup LLVM (Windows)
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-windows-llvm
-
-      - name: Setup ccache (Linux/macOS)
-        if: runner.os != 'Windows'
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
-        with:
-          key: rust-${{ matrix.label }}
-
-      - name: Configure apt timeouts and IPv4
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/configure-apt
-
-      - name: Install dependencies (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config
-          cmake --version; ninja --version
-
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install ninja || brew upgrade ninja || true
-          cmake --version; ninja --version
-
-      - name: Install dependencies (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          choco install ninja -y --no-progress || echo "ninja choco install failed"
-          cmake --version; ninja --version
-
-      - name: Download trimmed FFmpeg
-        uses: ./.github/actions/setup-ffmpeg-trimmed
-        with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ${{ matrix.trim_asset }}
-          required: "true"
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: stable
-          components: clippy
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: rust
-
-      - name: Configure, build & test (Rust backend)
-        shell: bash
-        run: |
-          EXTRA=""
-          if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="$EXTRA --allow-unsupported-compiler"; fi
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            export DYLD_LIBRARY_PATH="$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"
-          fi
-          python scripts/configure.py ci \
-            --backend rust \
-            --linkage "${{ matrix.linkage }}" \
-            --toolchain "${{ matrix.toolchain }}" \
-            --trimmed-ffmpeg \
-            --ffmpeg-root "$KANARIV_TRIMMED_ROOT" \
-            --build-dir "build/ci-rust-${{ matrix.label }}" \
-            $EXTRA \
-            --jobs 2 \
-            --build \
-            --test
-
-      - name: Clippy with core bridge enabled
-        if: matrix.linkage == 'shared'
-        shell: bash
-        working-directory: rust
-        env:
-          KANARIV_CPP_BUILD_DIR: ${{ github.workspace }}/build/ci-rust-${{ matrix.label }}
-        run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Provenance smoke check
-        shell: bash
-        run: |
-          BUILD_DIR="build/ci-rust-${{ matrix.label }}"
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            export LD_LIBRARY_PATH="$PWD/$BUILD_DIR:$KANARIV_TRIMMED_ROOT/lib:${LD_LIBRARY_PATH:-}"
-          elif [ "$RUNNER_OS" = "macOS" ]; then
-            export DYLD_LIBRARY_PATH="$PWD/$BUILD_DIR:$KANARIV_TRIMMED_ROOT/lib:${DYLD_LIBRARY_PATH:-}"
-          fi
-          INFO="$("$BUILD_DIR/kanariv" version --json)"
-          echo "$INFO"
-          python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["backend"] == "rust", d; assert d["linkage"] == "static", d' "$INFO"
-          if [ "${{ matrix.linkage }}" = "shared" ]; then
-            python3 -c 'import ctypes, json, os, sys; bdir = os.path.abspath(sys.argv[1]); (os.add_dll_directory(bdir) if hasattr(os, "add_dll_directory") else None); lib_name = {"linux": "libkanariv.so", "darwin": "libkanariv.dylib", "win32": "kanariv.dll"}[sys.platform]; kw = {"winmode": 0} if sys.platform == "win32" else {}; lib = ctypes.CDLL(os.path.join(bdir, lib_name), **kw); lib.kanariv_build_info_json.restype = ctypes.c_char_p; info = json.loads(lib.kanariv_build_info_json().decode("utf-8")); print("shared lib info:", info); assert info["backend"] == "rust", info; assert info["linkage"] == "dynamic", info' "$BUILD_DIR"
-          fi
+        run: cargo test --workspace

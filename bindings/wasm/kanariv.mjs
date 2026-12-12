@@ -1,22 +1,19 @@
 /**
- * Unified ESM wrapper over both the C++ (`createKanarivCppModule`) and Rust
- * (`createKanarivRustModule`) WebAssembly builds of kanariv.
+ * ESM wrapper over the C++ (`createKanarivCppModule`) WebAssembly build of kanariv.
  */
 export class KanarivClient {
-  /** @param {any} mod @param {'cpp'|'rust'} backend @param {string|null} idbfsMount */
-  constructor(mod, backend, idbfsMount = null) {
+  /** @param {any} mod @param {string|null} idbfsMount */
+  constructor(mod, idbfsMount = null) {
     this.mod = mod;
-    this.backend = backend;
     this.idbfsMount = idbfsMount;
   }
 
   /**
-   * Instantiate a kanariv WASM module and initialize its in-process engine/daemon.
+   * Instantiate a kanariv WASM module and initialize its in-process engine.
    * @param {(opts?: any) => Promise<any>} factory
-   * @param {{ backend?: 'cpp'|'rust', dbPath?: string, idbfsMount?: string|null, moduleOptions?: any }} [opts]
+   * @param {{ dbPath?: string, idbfsMount?: string|null, moduleOptions?: any }} [opts]
    */
   static async create(factory, opts = {}) {
-    const backend = opts.backend ?? 'cpp';
     const dbPath = opts.dbPath ?? ':memory:';
     const idbfsMount = opts.idbfsMount ?? null;
     const mod = await factory(opts.moduleOptions ?? {});
@@ -37,13 +34,12 @@ export class KanarivClient {
     if (rc !== 0) {
       throw new Error(`kanariv_wasm_init(${dbPath}) failed with code ${rc}`);
     }
-    return new KanarivClient(mod, backend, idbfsMount);
+    return new KanarivClient(mod, idbfsMount);
   }
 
   /** @returns {Record<string, any>} */
   buildInfo() {
-    const fn = this.backend === 'rust' ? 'kanariv_wasm_build_info_json' : 'kanariv_build_info_json';
-    return JSON.parse(this.mod.ccall(fn, 'string', [], []));
+    return JSON.parse(this.mod.ccall('kanariv_build_info_json', 'string', [], []));
   }
 
   /** @returns {Record<string, any>} */

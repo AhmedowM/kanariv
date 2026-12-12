@@ -54,7 +54,7 @@ service.
 - **JSON IPC** with 4-byte big-endian framing
 - **Status streaming over IPC** (`StatusWait`) without polling
 - **ReplayGain 2.0** loudness and true-peak analysis (`dsp`, `library`)
-- **Thirteen installable libraries**, an optional CLI, opt-in C++23 modules, and a parity Rust backend
+- **Twelve installable libraries**, a standalone Rust CLI/TUI, and opt-in C++23 modules
 
 ## Supported platforms
 

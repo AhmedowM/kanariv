@@ -89,40 +89,36 @@ if(KANARIV_ENABLE_TESTS)
   # M8/M10: scan-walker skip/issue reporting and the swr spill-loop helper.
   kanariv_add_catch_test(test_media_scan tests/test_media_scan.cpp LIBS kanariv::media kanariv::utils)
 
-  # Tests below require the C++ sqlite3/storage/library/ipc/service/cli layers,
-  # which are skipped when KANARIV_USE_RUST_BACKEND=ON (Rust replaces those layers).
-  if(NOT KANARIV_USE_RUST_BACKEND)
-    kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
 
-    kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_engine_events tests/test_engine_events.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_engine_state tests/test_engine_state.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_wasm_core tests/test_wasm_core.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::media kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_engine_events tests/test_engine_events.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_engine_state tests/test_engine_state.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_wasm_core tests/test_wasm_core.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::media kanariv::utils kanariv::sqlite3)
 
-    kanariv_add_catch_test(test_db_scan tests/test_db_scan.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-    kanariv_add_catch_test(test_db_search tests/test_db_search.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_db_json tests/test_db_json.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_db_scan tests/test_db_scan.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
+  kanariv_add_catch_test(test_db_search tests/test_db_search.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_db_json tests/test_db_json.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
 
-    kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
+  kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
 
-    kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
-    kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
+  kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
+  kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
 
-    kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-    kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::storage kanariv::utils kanariv::sqlite3)
 
-    # ReplayGain producer: real decode through the library pass, plus the
-    # playback-side mode selection (white-box header from src/engine).
-    kanariv_add_catch_test(test_library_analyze tests/test_library_analyze.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::dsp kanariv::utils kanariv::sqlite3)
+  # ReplayGain producer: real decode through the library pass, plus the
+  # playback-side mode selection (white-box header from src/engine).
+  kanariv_add_catch_test(test_library_analyze tests/test_library_analyze.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::dsp kanariv::utils kanariv::sqlite3)
 
-    if(APPLE)
-      kanariv_add_catch_test(test_media_session_mac tests/test_media_session_mac.mm
-        LIBS kanariv::service kanariv::utils
-             "-framework MediaPlayer" "-framework Foundation" "-framework AppKit")
-    endif()
+  if(APPLE)
+    kanariv_add_catch_test(test_media_session_mac tests/test_media_session_mac.mm
+      LIBS kanariv::service kanariv::utils
+           "-framework MediaPlayer" "-framework Foundation" "-framework AppKit")
   endif()
 
   # CLI golden tests: spawn the real executable with hermetic temp configs

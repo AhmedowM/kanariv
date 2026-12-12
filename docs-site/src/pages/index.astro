@@ -27,9 +27,9 @@ const capabilities = [
     detail: '4-byte big-endian framed protocol with request IDs and event-driven StatusWait snapshots without polling.',
   },
   {
-    name: 'C++23 Modules & Rust Backend',
-    tag: '13 targets · rust',
-    detail: 'Thirteen installable CMake library targets, opt-in C++23 named modules, and a parity Rust daemon/CLI backend.',
+    name: 'C++23 Named Modules',
+    tag: '12 targets · modules',
+    detail: 'Twelve installable CMake library targets, opt-in C++23 named modules, and a standalone Rust CLI/TUI client.',
   },
   {
     name: 'Desktop, Android & WASM',
@@ -52,7 +52,7 @@ const platforms = [
   currentSection=""
   currentPage="index"
   title="kanariv"
-  description="A local-first, headless music player, daemon, and reusable C++23 / Rust audio library."
+  description="A local-first, headless music player, daemon, and reusable C++23 audio library."
   fullBleed={true}
 >
   <div class="landing-shell" id="landing-shell">
@@ -66,7 +66,7 @@ const platforms = [
         <div class="hero-copy">
           <h1 class="hero-title">A local-first music engine for your terminal and C++23 stack.</h1>
           <p class="hero-subtitle">
-            <strong>kanariv</strong> is a headless audio player, daemon, and modular C++23 / Rust library.
+            <strong>kanariv</strong> is a headless audio player, daemon, and modular C++23 library.
             It decodes with FFmpeg, indexes your library in SQLite FTS5, and streams state over framed JSON IPC—with no GUI and no cloud account.
           </p>
 
@@ -144,7 +144,7 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
 ./build/dev/kanariv play</code></pre>
           <div class="matrix-links">
             <a href={`${BASE}/getting-started/installation`}>Full installation guide →</a>
-            <a href={`${BASE}/guides/build-from-source`}>Build options &amp; Rust / WASM →</a>
+            <a href={`${BASE}/guides/build-from-source`}>Build options &amp; WASM →</a>
           </div>
         </div>
       </div>

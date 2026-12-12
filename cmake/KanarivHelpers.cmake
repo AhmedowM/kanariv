@@ -96,7 +96,7 @@ function(kanariv_add_component NAME)
     if(ARG_INCLUDES)
       target_include_directories(${NAME}_objects SYSTEM PRIVATE ${ARG_INCLUDES})
     endif()
-    if(KANARIV_BUILD_SHARED AND NOT KANARIV_USE_RUST_BACKEND)
+    if(KANARIV_BUILD_SHARED)
       target_compile_definitions(${NAME}_objects PRIVATE KANARIV_BUILDING_DLL)
       # Same explicit ABI boundary the Windows build gets from
       # __declspec(dllexport): only KANARIV_API entities leave the shared object.

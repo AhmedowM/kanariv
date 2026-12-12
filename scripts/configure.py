@@ -31,7 +31,6 @@ from pathlib import Path
 
 TOOLCHAINS = ("auto", "gcc", "clang", "msvc", "apple", "android", "emscripten")
 GENERATORS = ("ninja", "vs")
-BACKENDS = ("cpp", "rust")
 LINKAGES = ("shared", "static")
 INTENTS = (
     "dev",
@@ -61,7 +60,6 @@ DEFAULT_CACHE = {
     "KANARIV_ALLOW_UNSUPPORTED_COMPILER": "OFF",
     "KANARIV_LINK_SECTION_GC": "OFF",
     "KANARIV_BUILD_SHARED": "ON",
-    "KANARIV_USE_RUST_BACKEND": "OFF",
     "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "OFF",
 }
 
@@ -398,8 +396,6 @@ def build_env(args: argparse.Namespace, vcvars: Path | None,
         env["CC"] = args.cc
     if args.cxx:
         env["CXX"] = args.cxx
-    if args.backend == "rust":
-        env.setdefault("CARGO_BUILD_JOBS", str(args.jobs))
     return env
 
 
@@ -444,7 +440,6 @@ def build_cache(args: argparse.Namespace, intent: str,
         cache["KANARIV_REBUILD_FFMPEG"] = "ON"
     if args.no_fetch_ffmpeg:
         cache["KANARIV_FETCH_FFMPEG"] = "OFF"
-    cache["KANARIV_USE_RUST_BACKEND"] = "ON" if args.backend == "rust" else "OFF"
     if args.intent == "wasm":
         cache["KANARIV_BUILD_SHARED"] = "OFF"
         cache["KANARIV_BUILD_STATIC"] = "ON"
@@ -656,8 +651,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="KANARIV_REBUILD_FFMPEG=ON (bypass system/repo and build from source)")
     parser.add_argument("--no-fetch-ffmpeg", action="store_true",
                         help="KANARIV_FETCH_FFMPEG=OFF (disable repo fallback if system FFmpeg is missing)")
-    parser.add_argument("--backend", choices=BACKENDS, default="cpp",
-                        help="execution backend: cpp (default) or rust (KANARIV_USE_RUST_BACKEND=ON)")
     parser.add_argument("--linkage", choices=LINKAGES, default="shared",
                         help="binary linkage: shared (default) or static (KANARIV_BUILD_SHARED=OFF)")
     parser.add_argument("--static", action="store_true",
@@ -749,8 +742,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             build_arch = arch
         suffix_parts = []
-        if args.backend == "rust":
-            suffix_parts.append("rust")
         if args.linkage == "static":
             suffix_parts.append("static")
         name_parts = [args.intent, *suffix_parts, toolchain, args.generator, build_arch]
