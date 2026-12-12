@@ -80,6 +80,21 @@ jobs:
           cmake --version
           ninja --version
 
+      - name: Setup Rust (Android target for kanariv-tag-ffi)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: >-
+            ${{ matrix.abi == 'arm64-v8a' && 'aarch64-linux-android' ||
+                matrix.abi == 'armeabi-v7a' && 'armv7-linux-androideabi' ||
+                matrix.abi == 'x86_64' && 'x86_64-linux-android' ||
+                'i686-linux-android' }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust
+
       - name: Download trimmed Android FFmpeg
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed

@@ -348,6 +348,7 @@ jobs:
           # time. FFmpeg DLLs are already on PATH via setup-ffmpeg-trimmed;
           # add the MinGW runtime dir (libstdc++-6.dll etc.) as well.
           cygpath -w "$(dirname "$(command -v g++)")" >> $GITHUB_PATH
+          rustup target add x86_64-pc-windows-gnu
           echo "PATH additions:"; tail -n 2 "$GITHUB_PATH"
         shell: bash
 

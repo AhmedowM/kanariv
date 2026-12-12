@@ -378,6 +378,7 @@ jobs:
       - name: Expose MinGW runtime DLLs (Windows MinGW)
         run: |
           cygpath -w "$(dirname "$(command -v g++)")" >> $GITHUB_PATH
+          rustup target add x86_64-pc-windows-gnu
         shell: bash
 
       - name: Build

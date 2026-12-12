@@ -118,7 +118,9 @@ std::expected<void, std::uint32_t> selfDaemonize(const char* argv0,
         ::_exit(1);
     if (grand > 0)
         ::_exit(0);
-    (void)::chdir("/");
+    if (::chdir("/") != 0) {
+        // Best-effort: daemon continues even if root chdir is restricted.
+    }
     const int devNull = ::open("/dev/null", O_RDWR);
     if (devNull >= 0) {
         ::dup2(devNull, STDIN_FILENO);
