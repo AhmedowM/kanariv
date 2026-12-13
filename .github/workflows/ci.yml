@@ -107,7 +107,7 @@ jobs:
 
       - name: Setup ccache (Linux/macOS)
         if: runner.os != 'Windows'
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2
         with:
           key: ci-build-${{ matrix.os }}-${{ matrix.compiler }}
 
@@ -321,7 +321,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2
         with:
           key: ci-build-ubuntu-24.04-gcc-16
 
@@ -465,7 +465,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2
         with:
           key: ci-sanitizers
 
@@ -518,7 +518,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2
         with:
           key: ci-modules-smoke
 
