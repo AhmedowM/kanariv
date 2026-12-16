@@ -1399,6 +1399,22 @@ impl App {
         )
     }
 
+    pub fn playlist_remove(&self, pid: i64, track_id: i64) -> Result<Outcome> {
+        self.confirm(
+            &Command::PlaylistRemove { pid, track_id },
+            Some(format!("Removed track {track_id} from playlist {pid}")),
+        )
+    }
+
+    pub fn playlist_reorder(&self, pid: i64, from: i64, to: i64) -> Result<Outcome> {
+        self.confirm(
+            &Command::PlaylistReorder { pid, from, to },
+            Some(format!(
+                "Reordered playlist {pid} track from {from} to {to}"
+            )),
+        )
+    }
+
     /// Port of `App::playlistExport`: the daemon returns the rows, the
     /// frontend writes the file (m3u/pls text or the kanariv JSON shape).
     #[must_use]

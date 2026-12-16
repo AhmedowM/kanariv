@@ -4,14 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <common.hpp>
 #include <cstdint>
-#include <storage/storage_access.hpp>
-#include <storage/migration.hpp>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/storage/json_state_store.hpp>
 #include <kanariv/storage/smart.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
@@ -19,6 +17,8 @@
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
 #include <set>
+#include <storage/migration.hpp>
+#include <storage/storage_access.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -674,7 +674,8 @@ TEST_CASE("queue repeat mode round-trips through the DB", "[db][queue][repeat]")
     }
 
     // An out-of-range legacy value must read back as Off, never as a bogus mode.
-    REQUIRE(db->queues().setQueueRepeat(*id, static_cast<kanariv::types::RepeatMode>(99)).has_value());
+    REQUIRE(
+        db->queues().setQueueRepeat(*id, static_cast<kanariv::types::RepeatMode>(99)).has_value());
     auto fallback = db->queues().getQueue(*id);
     REQUIRE(fallback.has_value());
     REQUIRE(fallback->repeat_mode == kanariv::types::RepeatMode::Off);
@@ -1270,4 +1271,51 @@ TEST_CASE("migration 9 drops the legacy engine_state table", "[db][state_store][
     CHECK(loaded->queue_name == "default");
     CHECK(loaded->cursor_pos == 0);
     CHECK(!std::filesystem::exists(dbPath + ".state.json"));
+}
+
+TEST_CASE("playlist mutations update modified timestamp and reject smart playlists", "[db]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto db = std::move(dbRes.value());
+
+    REQUIRE(db->tracks().insertTrack(makeTrack(1)).has_value());
+    REQUIRE(db->tracks().insertTrack(makeTrack(2)).has_value());
+
+    auto pid = db->playlists().createPlaylist("mix");
+    REQUIRE(pid.has_value());
+    auto initial = db->playlists().getPlaylist(*pid);
+    REQUIRE(initial.has_value());
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(db->playlists().playlistAddTrack(*pid, 1).has_value());
+    REQUIRE(db->playlists().playlistAddTrack(*pid, 2).has_value());
+    auto afterAdd = db->playlists().getPlaylist(*pid);
+    REQUIRE(afterAdd.has_value());
+    CHECK(afterAdd->modified >= initial->modified);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(db->playlists().playlistReorder(*pid, 0, 1).has_value());
+    auto afterReorder = db->playlists().getPlaylist(*pid);
+    REQUIRE(afterReorder.has_value());
+    CHECK(afterReorder->modified >= afterAdd->modified);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(db->playlists().playlistRemoveTrack(*pid, 1).has_value());
+    auto afterRemove = db->playlists().getPlaylist(*pid);
+    REQUIRE(afterRemove.has_value());
+    CHECK(afterRemove->modified >= afterReorder->modified);
+
+    auto spid = db->playlists().createPlaylist("smart", 1, "rating=5");
+    REQUIRE(spid.has_value());
+    auto addSmart = db->playlists().playlistAddTrack(*spid, 1);
+    REQUIRE_FALSE(addSmart.has_value());
+    CHECK(addSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
+
+    auto remSmart = db->playlists().playlistRemoveTrack(*spid, 1);
+    REQUIRE_FALSE(remSmart.has_value());
+    CHECK(remSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
+
+    auto reordSmart = db->playlists().playlistReorder(*spid, 0, 0);
+    REQUIRE_FALSE(reordSmart.has_value());
+    CHECK(reordSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
 }

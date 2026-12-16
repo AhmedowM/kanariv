@@ -22,10 +22,10 @@
 #endif
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
-#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/record.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -145,6 +145,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistDelete& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistCreate& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistAdd& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistRemove& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistReorder& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistExport& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistImport& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::PlaylistList&);
