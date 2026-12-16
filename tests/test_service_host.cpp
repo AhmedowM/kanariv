@@ -11,13 +11,13 @@
 #include <fstream>
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
@@ -782,9 +782,9 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
         return out;
     };
 
-    // One request for the whole batch: outcomes stay in request order, an
-    // already-queued id is reported, never duplicated, and an unknown id fails
-    // without aborting the rest.
+    // One request for the whole batch: outcomes stay in request order,
+    // duplicate tracks are allowed as distinct queue entries, and an unknown id
+    // fails without aborting the rest.
     auto add = svc->dispatchCommand(
         kanariv::ipc::QueueAddBatch{.queries = {std::to_string(ids[0]), std::to_string(ids[1]),
                                                 "999999", std::to_string(ids[0])},
@@ -800,18 +800,18 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
     REQUIRE(addReport->items[2].status == "failed");
     REQUIRE(addReport->items[2].track.id == 0);
     REQUIRE(addReport->items[2].detail == "not found");
-    REQUIRE(addReport->items[3].status == "duplicate");
-    REQUIRE(queueIds() == std::vector<int64_t>{ids[0], ids[1]});
+    REQUIRE(addReport->items[3].status == "added");
+    REQUIRE(queueIds() == std::vector<int64_t>{ids[0], ids[1], ids[0]});
 
-    // Re-adding the same queries is all duplicates and creates no rows.
+    // Re-adding the same track appends a second distinct queue entry.
     auto again = svc->dispatchCommand(
         kanariv::ipc::QueueAddBatch{.queries = {std::to_string(ids[1])}, .search = false});
     REQUIRE(again.has_value());
     auto* againReport = std::get_if<kanariv::ipc::QueueAddReport>(&*again);
     REQUIRE(againReport != nullptr);
     REQUIRE(againReport->items.size() == 1);
-    REQUIRE(againReport->items[0].status == "duplicate");
-    REQUIRE(queueIds() == std::vector<int64_t>{ids[0], ids[1]});
+    REQUIRE(againReport->items[0].status == "added");
+    REQUIRE(queueIds() == std::vector<int64_t>{ids[0], ids[1], ids[0], ids[1]});
 
     // Selectors apply in request order; a missing id and a malformed selector
     // are reported per item and leave the rest of the batch intact.
@@ -826,9 +826,9 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
     REQUIRE(remReport->items[1].status == "missing");
     REQUIRE(remReport->items[2].status == "failed");
     REQUIRE_FALSE(remReport->items[2].detail.empty());
-    REQUIRE(queueIds() == std::vector<int64_t>{ids[1]});
+    REQUIRE(queueIds() == std::vector<int64_t>{ids[1], ids[0], ids[1]});
 
-    // A single-query add reports the same shape: added, then duplicate.
+    // A single-query add reports the same shape, allowing duplicate tracks.
     auto single = svc->dispatchCommand(
         kanariv::ipc::QueueAdd{.query = std::to_string(ids[2]), .search = false});
     REQUIRE(single.has_value());
@@ -837,7 +837,7 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
     REQUIRE(singleReport->items.size() == 1);
     REQUIRE(singleReport->items[0].status == "added");
     REQUIRE(singleReport->items[0].track.id == ids[2]);
-    REQUIRE(queueIds() == std::vector<int64_t>{ids[1], ids[2]});
+    REQUIRE(queueIds() == std::vector<int64_t>{ids[1], ids[0], ids[1], ids[2]});
 
     auto singleAgain = svc->dispatchCommand(
         kanariv::ipc::QueueAdd{.query = std::to_string(ids[2]), .search = false});
@@ -845,8 +845,8 @@ TEST_CASE("queue batch commands report per-item outcomes", "[service][queue][a2b
     auto* singleAgainReport = std::get_if<kanariv::ipc::QueueAddReport>(&*singleAgain);
     REQUIRE(singleAgainReport != nullptr);
     REQUIRE(singleAgainReport->items.size() == 1);
-    REQUIRE(singleAgainReport->items[0].status == "duplicate");
-    REQUIRE(queueIds() == std::vector<int64_t>{ids[1], ids[2]});
+    REQUIRE(singleAgainReport->items[0].status == "added");
+    REQUIRE(queueIds() == std::vector<int64_t>{ids[1], ids[0], ids[1], ids[2], ids[2]});
 
     // An unresolvable single query stays a command-level error.
     auto missing = svc->dispatchCommand(kanariv::ipc::QueueAdd{.query = "999999", .search = false});

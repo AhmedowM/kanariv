@@ -69,35 +69,6 @@ struct EngineAccess {
      * @return Success or Error.
      */
     KANARIV_API static Engine::ExpectedVoid setPreMuteVolume(Engine& eng, float g);
-
-    /**
-     * @brief Returns the shuffle permutation (positions) for a queue.
-     * @ingroup kanariv_engine
-     * @param eng Engine instance.
-     * @param qid Queue id.
-     * @return Perm copy when shuffle applies to qid, else empty.
-     */
-    KANARIV_API static std::vector<int64_t> shufflePermFor(Engine& eng, int64_t qid);
-
-    /**
-     * @brief Extends the shuffle permutation after tracks were appended.
-     * @ingroup kanariv_engine
-     * @param eng Engine instance.
-     * @param qid Queue id the tracks were appended to.
-     * @param count Number of appended tracks (at the queue end).
-     */
-    KANARIV_API static void noteEnqueued(Engine& eng, int64_t qid, std::size_t count);
-
-    /**
-     * @brief Remaps the shuffle permutation after a queue item moved.
-     * @ingroup kanariv_engine
-     * @param eng Engine instance.
-     * @param qid Queue id the item moved in.
-     * @param from Old zero-based queue index.
-     * @param to New zero-based queue index.
-     */
-    KANARIV_API static void noteQueueMoved(Engine& eng, int64_t qid, std::size_t from,
-                                           std::size_t to);
 };
 
 } // namespace kanariv::engine::detail

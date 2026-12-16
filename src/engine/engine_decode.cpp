@@ -126,10 +126,9 @@ void Engine::Impl::engineTick() {
     if (!qlk)
         return;
     const TickSnapshot snap = snapshotLocked();
-    if (snap.playback == kanariv::types::PlaybackState::Playing) {
+    if (snap.playback == kanariv::types::PlaybackState::Playing && !queue_.playingEntryDetached) {
         const uint64_t lastSave = lastPosSaveMs_.load(std::memory_order_acquire);
         if (now - lastSave >= 5000) {
-            state_.cursorPos.store(static_cast<int64_t>(queue_.cursor), std::memory_order_relaxed);
             if (saveStateLocked())
                 lastPosSaveMs_.store(now, std::memory_order_release);
         }
@@ -256,7 +255,6 @@ bool Engine::Impl::tryPublishCrossfade() {
     transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);
     state_.currentTrackId.store(trackId, std::memory_order_release);
     state_.currentPath = std::move(trackPath);
-    state_.cursorPos.store(static_cast<int64_t>(queue_.cursor), std::memory_order_relaxed);
     resetPlaybackAccounting();
     if (hasDb())
         saveStateBestEffort();
@@ -343,18 +341,11 @@ void Engine::Impl::preloadCrossfade() {
         std::unique_lock<detail::QueueLock> qlk(queueMutex_);
         if (playbackState_.load(std::memory_order_acquire) ==
             kanariv::types::PlaybackState::Playing) {
-            if (queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::Off) {
-                if (queue_.shuffle.load(std::memory_order_relaxed)) {
-                    atEndOfOffQueue = queue_.cursor >= queue_.perm.size();
-                } else if (hasDb()) {
-                    const auto cnt = storage_.queues->queueCount(
-                        queue_.queue_id.load(std::memory_order_relaxed));
-                    atEndOfOffQueue = cnt && queue_.cursor >= *cnt;
-                }
-            }
-            if (!atEndOfOffQueue) {
-                fingerprint = queueFingerprintLocked();
-                if (auto r = peekNextLocked(); r) {
+            fingerprint = queueFingerprintLocked();
+            if (auto r = peekNextLocked(true); r) {
+                if (r->plan.atEnd) {
+                    atEndOfOffQueue = true;
+                } else {
                     next = std::move(*r);
                     peeked = true;
                 }

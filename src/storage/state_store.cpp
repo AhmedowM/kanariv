@@ -5,9 +5,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/storage/json_state_store.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/json_state_store.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/utils/log.hpp>
@@ -29,25 +29,13 @@ namespace {
 
 using kanariv::utils::Json;
 
-/// Bumped when a field changes meaning; files with another version are ignored.
-constexpr int stateVersion = 1;
+/// Bumped when a field changes meaning; files with an unknown version are ignored.
+constexpr int stateVersion = 2;
 
 std::filesystem::path withSuffix(const std::filesystem::path& base, std::string_view suffix) {
     std::filesystem::path out = base;
     out += suffix;
     return out;
-}
-
-std::string_view repeatName(kanariv::types::RepeatMode mode) noexcept {
-    switch (mode) {
-    case kanariv::types::RepeatMode::One:
-        return "one";
-    case kanariv::types::RepeatMode::All:
-        return "all";
-    case kanariv::types::RepeatMode::Off:
-        break;
-    }
-    return "off";
 }
 
 kanariv::types::RepeatMode repeatFromName(std::string_view name) noexcept {
@@ -62,32 +50,22 @@ Json toJson(const kanariv::types::EngineState& state) {
     Json doc = Json::object();
     doc["version"] = stateVersion;
     doc["queue_name"] = state.queue_name.empty() ? std::string{"default"} : state.queue_name;
-    doc["cursor"] = state.cursor_pos;
-    doc["current_path"] = state.current_path;
-    if (state.current_track_id)
-        doc["current_track_id"] = *state.current_track_id;
-    doc["shuffle"] = state.shuffle_enabled;
-    doc["repeat"] = repeatName(state.repeat_mode);
-    doc["shuffle_perm"] = Json::array();
-    for (const int64_t position : state.shuffle_perm) {
-        Json value;
-        value = position;
-        doc["shuffle_perm"].push_back(value);
-    }
     doc["volume"] = static_cast<double>(state.volume);
     doc["pre_mute_volume"] = static_cast<double>(state.pre_mute_volume);
-    doc["position_ms"] = state.position_ms;
     return doc;
 }
 
-/// Parses a sidecar document; nullopt means "not this format / unusable".
+/// Parses a sidecar document (v1 or v2); nullopt means "not this format / unusable".
 std::optional<kanariv::types::EngineState> parseState(std::string_view text) {
     auto parsed = Json::tryParse(text);
     if (!parsed || !parsed->isObject())
         return std::nullopt;
     const Json& doc = *parsed;
     try {
-        if (!doc.contains("version") || doc["version"].getOrThrow<int>() != stateVersion)
+        if (!doc.contains("version"))
+            return std::nullopt;
+        const int ver = doc["version"].getOrThrow<int>();
+        if (ver != 1 && ver != stateVersion)
             return std::nullopt;
         kanariv::types::EngineState state;
         if (doc.contains("queue_name") && doc["queue_name"].isString())

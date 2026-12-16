@@ -6,13 +6,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/engine/queue_controller.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/player/player.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/ring.hpp>
@@ -182,7 +183,7 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->play(1).has_value());
+        REQUIRE(eng->play().has_value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
         double pos0 = eng->position();
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
@@ -216,8 +217,8 @@ TEST_CASE("player state transitions invalid", "[player_integration]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     // without db, play should fail State
-    REQUIRE(!eng->play(1).has_value());
-    REQUIRE(eng->play(1).error().code == StatusCode::State);
+    REQUIRE(!eng->play().has_value());
+    REQUIRE(eng->play().error().code == StatusCode::State);
     // pause when stopped
     REQUIRE(!eng->pause().has_value());
     REQUIRE(eng->pause().error().code == StatusCode::State);
@@ -256,14 +257,15 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // Loop the single track: natural end stops on repeat Off, which would
     // end playback mid-test and fail the seeks below (this test races seeks,
     // not end behavior).
-    REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(
+        eng->queues().setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::All).has_value());
     // sequential seeks while playing (decode thread races with seek's ring reset)
     // we do small delays to let decode thread interleave but avoid true concurrent seeks which
     // cause data race
@@ -312,11 +314,12 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
-    REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(eng->play().has_value());
+    REQUIRE(
+        eng->queues().setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::All).has_value());
     // A seeker and the 1 ms monitor thread keep the queue lock hot; control
     // calls must wait for it instead of failing with Busy on a momentary hold.
     std::atomic<bool> run{true};
@@ -330,9 +333,9 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     for (int i = 0; i < 100; ++i) {
         const auto repeat =
             i % 2 ? kanariv::types::RepeatMode::All : kanariv::types::RepeatMode::One;
-        if (!eng->setRepeat(repeat))
+        if (!eng->queues().setRepeat(eng->activeQueueId(), repeat))
             ++failed;
-        if (!eng->setShuffle(i % 2 == 0))
+        if (!eng->queues().setShuffle(eng->activeQueueId(), i % 2 == 0))
             ++failed;
     }
     run.store(false, std::memory_order_relaxed);
@@ -413,10 +416,10 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     int64_t first = eng->currentTrackId();
     busyWaitUntil([&] { return eng->currentTrackId() != first; }, std::chrono::milliseconds(3000),
                   std::chrono::milliseconds(20));

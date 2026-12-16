@@ -64,13 +64,16 @@ inline constexpr std::chrono::milliseconds crossfadePublishWait{100};
  * invariant relies on reading them in a particular order.
  */
 struct QueueState {
-    std::atomic<bool> shuffle{false}; ///< Whether shuffle is enabled.
+    std::atomic<bool> shuffle{false}; ///< Lock-free mirror of playback.shuffle_enabled.
     std::atomic<kanariv::types::RepeatMode> repeat{
-        kanariv::types::RepeatMode::Off}; ///< Repeat mode.
-    std::vector<int64_t> perm{};          ///< Shuffle permutation (positions, not track_ids).
-    size_t cursor{0};                     ///< Next position index in perm or linear queue.
+        kanariv::types::RepeatMode::Off}; ///< Lock-free mirror of playback.repeat_mode.
     std::atomic<int64_t> queue_id{
         kanariv::types::defaultQueueId}; ///< Active queue id (never persisted as 0).
+    kanariv::types::QueuePlaybackState
+        playback{};                   ///< Active queue persisted state (queueMutex_ only).
+    bool playingEntryDetached{false}; ///< True when FinishCurrent removed the active entry.
+    kanariv::types::TrackPosition preparedPosition{
+        kanariv::types::TrackPosition::TrackStart}; ///< Prepared start for next play().
 };
 
 /**
@@ -108,11 +111,9 @@ struct EngineState {
  * `next()`/`play()`/queue edit cannot have its cursor overwritten.
  */
 struct QueueFingerprint {
-    int64_t queueId{0};                                                 ///< Active queue id.
-    bool shuffle{false};                                                ///< Shuffle flag.
-    kanariv::types::RepeatMode repeat{kanariv::types::RepeatMode::Off}; ///< Repeat mode.
-    size_t cursor{0};                                                   ///< Cursor at peek time.
-    std::vector<int64_t> perm{}; ///< Permutation at peek time.
+    int64_t queueId{0};
+    kanariv::types::QueuePlaybackState state{};
+    bool detached{false};
 
     bool operator==(const QueueFingerprint& other) const = default;
 };
@@ -224,7 +225,8 @@ struct Engine::Impl {
                                                      std::string_view msg) const;
 
     // transport
-    ExpectedVoid play(int64_t queueId);
+    ExpectedVoid play();
+    ExpectedVoid playEntry(int64_t entryId);
     ExpectedVoid playTrack(int64_t trackId);
     ExpectedVoid pause();
     /// @brief pause() body; @pre `queueMutex_` held (order queue -> decodeMtx_).
@@ -239,6 +241,9 @@ struct Engine::Impl {
     void transition(kanariv::types::PlaybackState to, std::string_view reason);
     ExpectedVoid resume();
     ExpectedVoid stop();
+    /// @brief Stops audio/decoder under `queueMutex_`, optionally clearing the active queue's
+    /// position_ms.
+    void stopPlaybackResourcesLocked(bool clearSavedPosition);
     ExpectedVoid seek(double seconds);
     ExpectedVoid suspendCurrentTrack();
     ExpectedVoid resumeAfterTagWrite(const kanariv::types::TrackRow& t, double pos, bool wasPaused);
@@ -256,7 +261,30 @@ struct Engine::Impl {
     ExpectedVoid prev();
     ExpectedVoid advanceLocked(bool stopAtEnd, int lockWaitMs = 0,
                                std::optional<uint64_t> expectedEpoch = std::nullopt);
-    ExpectedVoid switchQueue(int64_t qid);
+
+    // QueueController operations
+    kanariv::utils::Expected<std::vector<kanariv::types::QueueSummary>> listQueues() const;
+    kanariv::utils::Expected<kanariv::types::QueueSnapshot> inspectQueue(int64_t qid) const;
+    kanariv::utils::Expected<int64_t> createQueue(std::string_view name, bool temporary,
+                                                  kanariv::types::RepeatMode repeat,
+                                                  kanariv::types::ShuffleCyclePolicy cyclePolicy);
+    ExpectedVoid deleteQueue(int64_t qid);
+    ExpectedVoid activateQueue(int64_t qid, kanariv::types::TrackPosition position);
+    kanariv::utils::Expected<std::vector<int64_t>>
+    insertQueueEntries(int64_t qid, std::span<const int64_t> trackIds,
+                       kanariv::types::QueueInsertTarget target,
+                       std::optional<std::size_t> position);
+    ExpectedVoid moveQueueEntry(int64_t qid, int64_t entryId,
+                                kanariv::types::QueueInsertTarget target,
+                                std::optional<std::size_t> position);
+    ExpectedVoid removeQueueEntry(int64_t qid, int64_t entryId,
+                                  kanariv::types::PlayingEntryPolicy policy);
+    ExpectedVoid clearQueue(int64_t qid, kanariv::types::PlayingEntryPolicy policy);
+    ExpectedVoid replaceQueueEntries(int64_t qid, std::span<const int64_t> trackIds,
+                                     kanariv::types::PlayingEntryPolicy policy);
+    ExpectedVoid setQueueShuffle(int64_t qid, bool enabled, kanariv::types::ShuffleMode mode);
+    ExpectedVoid setQueueShuffleCyclePolicy(int64_t qid, kanariv::types::ShuffleCyclePolicy policy);
+    ExpectedVoid setQueueRepeat(int64_t qid, kanariv::types::RepeatMode mode);
 
     // volume / state accessors
     ExpectedVoid setVolume(float g);
@@ -284,13 +312,6 @@ struct Engine::Impl {
     bool shuffle() const noexcept;
     kanariv::types::RepeatMode repeat() const noexcept;
     int64_t activeQueueId() const noexcept;
-    // shuffle / repeat
-    std::vector<int64_t> shufflePermFor(int64_t qid);
-    void noteEnqueued(int64_t qid, std::size_t count);
-    void noteQueueMoved(int64_t qid, std::size_t from, std::size_t to);
-    ExpectedVoid setShuffle(std::optional<bool> on);
-    kanariv::utils::Expected<void> setShuffleLocked(bool on);
-    ExpectedVoid setRepeat(kanariv::types::RepeatMode m);
 
     // library / history
     kanariv::utils::Expected<kanariv::types::LibraryStats> stats();
@@ -306,15 +327,15 @@ struct Engine::Impl {
      * commitNextLocked() under the same lock.
      */
     struct PeekedNext {
-        kanariv::types::TrackRow track{}; ///< Entry at `plan.position`.
-        detail::NextPlan plan{};          ///< Cursor/permutation change to commit.
+        kanariv::types::TrackRow track{}; ///< Resolved track for `plan.entryId`.
+        detail::EntryNavPlan plan{};      ///< Entry/state change to commit.
         int64_t queueId{1};               ///< Effective queue id (0 normalized to 1).
     };
     /**
      * @brief Resolves the next queue entry without mutating cursor/perm.
      * @pre `queueMutex_` held by the caller.
      */
-    kanariv::utils::Expected<PeekedNext> peekNextLocked();
+    kanariv::utils::Expected<PeekedNext> peekNextLocked(bool stopAtEnd = false);
     /**
      * @brief Commits @p next when the queue still matches @p expected.
      * @pre `queueMutex_` held by the caller.

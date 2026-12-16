@@ -1,200 +1,387 @@
 #pragma once
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
+#include <kanariv/types/db.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <optional>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 /**
  * @file queue_next.hpp
- * @brief Read-only "what plays next/previous" resolution for the playback queue.
+ * @brief Pure entry-ID-based queue ordering, edit reconciliation, and navigation planner.
  * @ingroup kanariv_engine
- * @details Internal header (lives in `src/`, not installed). Extracted from
- * `Engine::Impl::queueNextLocked` so the cursor/permutation arithmetic can be
- * peeked without mutating the queue and unit-tested directly (linear walking,
- * shuffle, repeat-one and wrap) without a database or decode thread.
- *
- * `planNext`/`planPrev` map the pair (shuffle flag, cursor, permutation) to
- * the queue listing index of the target entry plus the cursor value a caller
- * commits once that entry is actually accepted. They perform no I/O: item
- * counts and a fresh permutation are requested through caller-supplied
- * callables that are only invoked when the plan genuinely needs them.
- *
- * Thread safety: stateless pure functions over caller-owned values. The engine
- * calls them under `queueMutex_`; committing a returned plan (writing
- * `QueueState::cursor`/`perm`) is a separate step and must happen under the
- * same lock.
  */
 
 namespace kanariv::engine::detail {
 
-/**
- * @brief Planned next queue entry and the cursor change that selects it.
- * @ingroup kanariv_engine
- */
-struct NextPlan {
-    /// Zero-based listing index (`queueTrackAt` argument) of the entry.
-    std::int64_t position{0};
-    /// Cursor value to commit once the entry is accepted.
-    std::size_t cursor{0};
-    /// Fresh permutation to install verbatim; set only for the first shuffle
-    /// use (empty `perm`), so `position` is that permutation's head.
-    std::optional<std::vector<std::int64_t>> newPerm{};
-};
-
-/**
- * @brief Resolves the next queue entry without mutating any queue state.
- * @ingroup kanariv_engine
- * @param shuffle Shuffle flag (`QueueState::shuffle`).
- * @param repeat Repeat mode (`QueueState::repeat`).
- * @param cursor Current cursor (`QueueState::cursor`).
- * @param perm Active shuffle permutation; empty when shuffle is off.
- * @param count Callable returning the queue's item count. Invoked only for a
- * linear queue or the first shuffle use.
- * @param makePerm Callable taking an item count and returning a permutation of
- * `[0, count)`. Invoked only for the first shuffle use.
- * @return The plan, or an error (NotFound for an empty queue, Internal when
- * `makePerm` yields nothing).
- * @details Rules, matching the historical `queueNextLocked` behaviour:
- * - linear: the entry at `cursor`, advancing to `cursor + 1`;
- * - linear wrap (cursor past the end, repeat Off/All): entry 0, cursor 1;
- * - linear repeat-one at the end: replay the last entry, cursor unchanged;
- * - shuffle: the entry at `perm[cursor]`, advancing to `cursor + 1`;
- * - shuffle wrap (repeat Off/All): replay `perm[0]` of the *existing* cycle,
- *   cursor 1 (no reshuffle);
- * - shuffle repeat-one at the end: replay the entry the cursor still trails,
- *   cursor unchanged;
- * - empty permutation with shuffle on: a fresh permutation is generated and
- *   its head is planned (`newPerm` set, cursor 1).
- * @par Thread safety
- * Pure; no shared state. Callers holding a queue lock may pass live values.
- * @see Engine::Impl::peekNextLocked
- */
-template <typename CountFn, typename PermFn>
-kanariv::utils::Expected<NextPlan> planNext(bool shuffle, kanariv::types::RepeatMode repeat,
-                                            std::size_t cursor, std::span<const std::int64_t> perm,
-                                            CountFn&& count, PermFn&& makePerm) {
-    NextPlan plan;
-    if (shuffle) {
-        if (perm.empty()) {
-            const std::size_t n = static_cast<std::size_t>(count());
-            if (n == 0)
-                return std::unexpected(
-                    kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "empty queue"));
-            plan.newPerm = makePerm(n);
-            if (!plan.newPerm || plan.newPerm->empty())
-                return std::unexpected(
-                    kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no perm"));
-            plan.position = (*plan.newPerm)[0];
-            plan.cursor = 1;
-            return plan;
-        }
-        if (cursor >= perm.size()) {
-            if (repeat == kanariv::types::RepeatMode::One) {
-                // Repeat-one replays the entry the cursor still trails; the
-                // cursor must not advance or the replayed entry is lost.
-                std::size_t idx = perm.size() - 1;
-                if (cursor > 0 && cursor <= perm.size())
-                    idx = cursor - 1;
-                plan.position = perm[idx];
-                plan.cursor = cursor;
-                return plan;
-            }
-            // Wrap to the head of the current permutation (no reshuffle until
-            // the shuffle flag is toggled), consuming perm[0].
-            plan.position = perm[0];
-            plan.cursor = 1;
-            return plan;
-        }
-        plan.position = perm[cursor];
-        plan.cursor = cursor + 1;
-        return plan;
+/** @brief Returns the zero-based index of @p entryId in @p order, or nullopt. */
+[[nodiscard]] inline std::optional<std::size_t> indexOfEntry(std::span<const std::int64_t> order,
+                                                             std::int64_t entryId) noexcept {
+    if (entryId == 0)
+        return std::nullopt;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        if (order[i] == entryId)
+            return i;
     }
-    const std::size_t n = static_cast<std::size_t>(count());
-    if (n == 0)
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "empty queue"));
-    if (cursor >= n) {
-        if (repeat == kanariv::types::RepeatMode::One) {
-            std::size_t idx = n - 1;
-            if (cursor > 0 && cursor <= n)
-                idx = cursor - 1;
-            plan.position = static_cast<std::int64_t>(idx);
-            plan.cursor = cursor;
-            return plan;
-        }
-        plan.position = 0;
-        plan.cursor = 1;
-        return plan;
-    }
-    plan.position = static_cast<std::int64_t>(cursor);
-    plan.cursor = cursor + 1;
-    return plan;
+    return std::nullopt;
 }
 
 /**
- * @brief Planned previous queue entry and the cursor change that selects it.
- * @ingroup kanariv_engine
+ * @brief Resolves the visible playback order of stable entry IDs.
+ * @details When shuffle is disabled or `shuffle_perm` is empty, returns
+ * `originalIds`. When shuffle is active with a permutation, keeps valid
+ * entries from `shuffle_perm` in their permuted order (deduplicated) and
+ * appends any entries from `originalIds` not yet in `shuffle_perm`.
  */
-struct PrevPlan {
-    /// Zero-based listing index (`queueTrackAt` argument) of the entry.
-    std::int64_t position{0};
-    /// Cursor value to commit once the entry is accepted.
-    std::size_t cursor{0};
-};
+[[nodiscard]] inline std::vector<std::int64_t>
+resolvePlaybackOrder(std::span<const std::int64_t> originalIds,
+                     const kanariv::types::QueuePlaybackState& state) {
+    if (!state.shuffle_enabled || state.shuffle_perm.empty()) {
+        return {originalIds.begin(), originalIds.end()};
+    }
+    std::unordered_set<std::int64_t> valid(originalIds.begin(), originalIds.end());
+    std::unordered_set<std::int64_t> seen;
+    seen.reserve(originalIds.size());
+    std::vector<std::int64_t> out;
+    out.reserve(originalIds.size());
+    for (std::int64_t eid : state.shuffle_perm) {
+        if (valid.contains(eid) && seen.insert(eid).second)
+            out.push_back(eid);
+    }
+    for (std::int64_t eid : originalIds) {
+        if (seen.insert(eid).second)
+            out.push_back(eid);
+    }
+    return out;
+}
 
 /**
- * @brief Resolves the previous queue entry without mutating any queue state.
- * @ingroup kanariv_engine
- * @param shuffle Shuffle flag (`QueueState::shuffle`).
- * @param cursor Current cursor (`QueueState::cursor`, i.e. the entry after the
- * one playing).
- * @param perm Active shuffle permutation; empty when shuffle is off.
- * @param count Callable returning the queue's item count. Invoked only when
- * shuffle is off.
- * @return The plan, or an error (`NotFound` for an empty queue, no active
- * permutation, or when nothing has played yet).
- * @details Rules, matching the historical `queuePrevLocked` behaviour:
- * - linear: the entry before the cursor, committing the cursor after it;
- * - cursor 1 (first entry playing): replay entry 0, cursor unchanged;
- * - cursor 0 (nothing played yet): NotFound;
- * - shuffle: the permuted entry before the cursor;
- * - shuffle with an empty permutation: NotFound;
- * - a cursor that ran past the listing clamps to the last entry.
- * Repeat modes do not affect backward navigation.
- * @par Thread safety
- * Pure; no shared state. Callers holding a queue lock may pass live values.
- * @see Engine::Impl::queuePrevLocked
+ * @brief Computes the new QueuePlaybackState when enabling shuffle with @p mode.
  */
-template <typename CountFn>
-kanariv::utils::Expected<PrevPlan> planPrev(bool shuffle, std::size_t cursor,
-                                            std::span<const std::int64_t> perm, CountFn&& count) {
-    std::size_t n = 0;
-    if (shuffle) {
-        if (perm.empty())
-            return std::unexpected(
-                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no perm"));
-        n = perm.size();
+template <typename ShuffleFn>
+[[nodiscard]] kanariv::types::QueuePlaybackState
+planShuffleEnable(std::span<const std::int64_t> originalIds,
+                  const kanariv::types::QueuePlaybackState& current,
+                  kanariv::types::ShuffleMode mode, ShuffleFn&& shuffleSpan) {
+    kanariv::types::QueuePlaybackState next = current;
+    next.shuffle_enabled = true;
+    if (mode == kanariv::types::ShuffleMode::NextCycle) {
+        next.shuffle_pending_next_cycle = true;
+        return next;
+    }
+    next.shuffle_pending_next_cycle = false;
+    if (originalIds.empty()) {
+        next.shuffle_perm.clear();
+        return next;
+    }
+    if (mode == kanariv::types::ShuffleMode::All) {
+        std::vector<std::int64_t> perm;
+        perm.reserve(originalIds.size());
+        const bool hasCur =
+            current.current_entry_id != 0 && indexOfEntry(originalIds, current.current_entry_id);
+        if (hasCur)
+            perm.push_back(current.current_entry_id);
+        for (std::int64_t eid : originalIds) {
+            if (!hasCur || eid != current.current_entry_id)
+                perm.push_back(eid);
+        }
+        const std::size_t shuffleStart = hasCur ? 1 : 0;
+        if (perm.size() > shuffleStart + 1)
+            shuffleSpan(
+                std::span<std::int64_t>(perm.data() + shuffleStart, perm.size() - shuffleStart));
+        next.shuffle_perm = std::move(perm);
+        return next;
+    }
+    // ShuffleMode::Upcoming: keep current entry and already-played prefix fixed.
+    std::vector<std::int64_t> order = resolvePlaybackOrder(originalIds, current);
+    const auto curIdx = indexOfEntry(order, current.current_entry_id);
+    const std::size_t shuffleStart = curIdx ? (*curIdx + 1) : 0;
+    if (order.size() > shuffleStart + 1)
+        shuffleSpan(
+            std::span<std::int64_t>(order.data() + shuffleStart, order.size() - shuffleStart));
+    next.shuffle_perm = std::move(order);
+    return next;
+}
+
+/** @brief Computes the new QueuePlaybackState when disabling shuffle. */
+[[nodiscard]] inline kanariv::types::QueuePlaybackState
+planShuffleDisable(const kanariv::types::QueuePlaybackState& current) {
+    kanariv::types::QueuePlaybackState next = current;
+    next.shuffle_enabled = false;
+    next.shuffle_pending_next_cycle = false;
+    next.shuffle_perm.clear();
+    return next;
+}
+
+struct InsertPlan {
+    std::int64_t originalInsertIndex{-1}; ///< -1 = append, else [0, originalCount].
+    bool updatePerm{false};
+    std::size_t permInsertIndex{0};
+};
+
+[[nodiscard]] inline kanariv::utils::Expected<InsertPlan>
+planInsertLocation(std::span<const std::int64_t> originalIds,
+                   const kanariv::types::QueuePlaybackState& state,
+                   kanariv::types::QueueInsertTarget target, std::optional<std::size_t> position) {
+    InsertPlan plan;
+    const bool shuffled = state.shuffle_enabled && !state.shuffle_perm.empty();
+    if (!shuffled) {
+        switch (target) {
+        case kanariv::types::QueueInsertTarget::Append:
+            plan.originalInsertIndex = -1;
+            return plan;
+        case kanariv::types::QueueInsertTarget::Next: {
+            const auto cur = indexOfEntry(originalIds, state.current_entry_id);
+            plan.originalInsertIndex = cur ? static_cast<std::int64_t>(*cur + 1) : 0;
+            return plan;
+        }
+        case kanariv::types::QueueInsertTarget::AtPosition:
+            if (!position || *position > originalIds.size())
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "queue insert position out of range")};
+            plan.originalInsertIndex = static_cast<std::int64_t>(*position);
+            return plan;
+        }
+    }
+    // Shuffled: original order appends; playback permutation receives the new IDs at target.
+    const auto order = resolvePlaybackOrder(originalIds, state);
+    plan.originalInsertIndex = -1;
+    plan.updatePerm = true;
+    switch (target) {
+    case kanariv::types::QueueInsertTarget::Append:
+        plan.permInsertIndex = order.size();
+        return plan;
+    case kanariv::types::QueueInsertTarget::Next: {
+        const auto cur = indexOfEntry(order, state.current_entry_id);
+        plan.permInsertIndex = cur ? (*cur + 1) : 0;
+        return plan;
+    }
+    case kanariv::types::QueueInsertTarget::AtPosition:
+        if (!position || *position > order.size())
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                             "queue insert position out of range")};
+        plan.permInsertIndex = *position;
+        return plan;
+    }
+    return plan;
+}
+
+[[nodiscard]] inline kanariv::types::QueuePlaybackState
+applyInsertToState(std::span<const std::int64_t> originalIdsBefore,
+                   const kanariv::types::QueuePlaybackState& state, const InsertPlan& plan,
+                   std::span<const std::int64_t> newEntryIds) {
+    kanariv::types::QueuePlaybackState next = state;
+    if (plan.updatePerm) {
+        auto perm = resolvePlaybackOrder(originalIdsBefore, state);
+        const std::size_t idx = std::min(plan.permInsertIndex, perm.size());
+        perm.insert(perm.begin() + static_cast<std::ptrdiff_t>(idx), newEntryIds.begin(),
+                    newEntryIds.end());
+        next.shuffle_perm = std::move(perm);
+    }
+    return next;
+}
+
+struct MovePlan {
+    bool moveInOriginalOrder{true};
+    std::size_t toOriginalIndex{0};
+    kanariv::types::QueuePlaybackState nextState{};
+};
+
+[[nodiscard]] inline kanariv::utils::Expected<MovePlan>
+planMove(std::span<const std::int64_t> originalIds, const kanariv::types::QueuePlaybackState& state,
+         std::int64_t entryId, kanariv::types::QueueInsertTarget target,
+         std::optional<std::size_t> position) {
+    const auto origIdx = indexOfEntry(originalIds, entryId);
+    if (!origIdx)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+    MovePlan plan;
+    plan.nextState = state;
+    const bool shuffled = state.shuffle_enabled && !state.shuffle_perm.empty();
+    if (shuffled) {
+        plan.moveInOriginalOrder = false;
+        auto perm = resolvePlaybackOrder(originalIds, state);
+        const auto fromPerm = indexOfEntry(perm, entryId);
+        if (!fromPerm)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                             "queue entry not found")};
+        perm.erase(perm.begin() + static_cast<std::ptrdiff_t>(*fromPerm));
+        std::size_t dest = perm.size();
+        switch (target) {
+        case kanariv::types::QueueInsertTarget::Append:
+            dest = perm.size();
+            break;
+        case kanariv::types::QueueInsertTarget::Next: {
+            if (entryId == state.current_entry_id) {
+                dest = *fromPerm;
+            } else {
+                const auto cur = indexOfEntry(perm, state.current_entry_id);
+                dest = cur ? (*cur + 1) : 0;
+            }
+            break;
+        }
+        case kanariv::types::QueueInsertTarget::AtPosition:
+            if (!position || *position > perm.size())
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "queue move index out of range")};
+            dest = *position;
+            break;
+        }
+        perm.insert(perm.begin() + static_cast<std::ptrdiff_t>(dest), entryId);
+        plan.nextState.shuffle_perm = std::move(perm);
+        return plan;
+    }
+
+    plan.moveInOriginalOrder = true;
+    const std::size_t n = originalIds.size();
+    switch (target) {
+    case kanariv::types::QueueInsertTarget::Append:
+        plan.toOriginalIndex = n - 1;
+        return plan;
+    case kanariv::types::QueueInsertTarget::Next: {
+        if (entryId == state.current_entry_id) {
+            plan.toOriginalIndex = *origIdx;
+            return plan;
+        }
+        const auto cur = indexOfEntry(originalIds, state.current_entry_id);
+        if (!cur) {
+            plan.toOriginalIndex = 0;
+            return plan;
+        }
+        std::size_t dest = *cur + 1;
+        if (*origIdx < dest)
+            --dest;
+        if (dest >= n)
+            dest = n - 1;
+        plan.toOriginalIndex = dest;
+        return plan;
+    }
+    case kanariv::types::QueueInsertTarget::AtPosition:
+        if (!position || *position >= n)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                             "queue move index out of range")};
+        plan.toOriginalIndex = *position;
+        return plan;
+    }
+    return plan;
+}
+
+struct EntryNavPlan {
+    bool atEnd{false};
+    std::int64_t entryId{0};
+    kanariv::types::QueuePlaybackState nextState{};
+};
+
+template <typename ShuffleFn>
+[[nodiscard]] kanariv::utils::Expected<EntryNavPlan>
+planNextEntry(std::span<const std::int64_t> originalIds,
+              const kanariv::types::QueuePlaybackState& current, bool stopAtEnd, bool detached,
+              ShuffleFn&& shuffleSpan) {
+    if (originalIds.empty())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "empty queue")};
+
+    EntryNavPlan out;
+    out.nextState = current;
+    auto order = resolvePlaybackOrder(originalIds, current);
+
+    if (detached) {
+        if (current.current_entry_id != 0 && indexOfEntry(order, current.current_entry_id)) {
+            out.entryId = current.current_entry_id;
+            out.nextState.position_ms = 0;
+            return out;
+        }
+    }
+
+    if (!detached && current.repeat_mode == kanariv::types::RepeatMode::One &&
+        current.current_entry_id != 0 && indexOfEntry(order, current.current_entry_id)) {
+        out.entryId = current.current_entry_id;
+        out.nextState.position_ms = 0;
+        return out;
+    }
+
+    const auto curIdx = indexOfEntry(order, current.current_entry_id);
+    if (!curIdx) {
+        if (current.shuffle_pending_next_cycle ||
+            (current.shuffle_enabled && current.shuffle_perm.empty())) {
+            std::vector<std::int64_t> perm(originalIds.begin(), originalIds.end());
+            if (perm.size() > 1)
+                shuffleSpan(std::span<std::int64_t>(perm));
+            out.nextState.shuffle_perm = perm;
+            out.nextState.shuffle_pending_next_cycle = false;
+            out.entryId = perm[0];
+        } else {
+            out.entryId = order[0];
+        }
+        out.nextState.current_entry_id = out.entryId;
+        out.nextState.position_ms = 0;
+        return out;
+    }
+
+    if (*curIdx + 1 < order.size()) {
+        out.entryId = order[*curIdx + 1];
+        out.nextState.current_entry_id = out.entryId;
+        out.nextState.position_ms = 0;
+        return out;
+    }
+
+    // End of cycle reached.
+    if (stopAtEnd && current.repeat_mode == kanariv::types::RepeatMode::Off) {
+        out.atEnd = true;
+        out.nextState.current_entry_id = 0;
+        out.nextState.position_ms = 0;
+        if (current.shuffle_pending_next_cycle) {
+            std::vector<std::int64_t> perm(originalIds.begin(), originalIds.end());
+            if (perm.size() > 1)
+                shuffleSpan(std::span<std::int64_t>(perm));
+            out.nextState.shuffle_perm = std::move(perm);
+            out.nextState.shuffle_pending_next_cycle = false;
+        }
+        return out;
+    }
+
+    // Wrap to start of next cycle (Repeat All, or manual next()).
+    if (current.shuffle_pending_next_cycle ||
+        (current.shuffle_enabled &&
+         current.shuffle_cycle_policy == kanariv::types::ShuffleCyclePolicy::Reshuffle)) {
+        std::vector<std::int64_t> perm(originalIds.begin(), originalIds.end());
+        if (perm.size() > 1)
+            shuffleSpan(std::span<std::int64_t>(perm));
+        out.nextState.shuffle_perm = perm;
+        out.nextState.shuffle_pending_next_cycle = false;
+        out.entryId = perm[0];
     } else {
-        n = static_cast<std::size_t>(count());
-        if (n == 0)
-            return std::unexpected(
-                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "empty queue"));
+        out.entryId = order[0];
     }
-    if (cursor <= 1) {
-        if (cursor == 0)
-            return std::unexpected(
-                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "at start"));
-        return PrevPlan{shuffle ? perm[0] : 0, 1};
-    }
-    std::size_t idx = cursor - 2;
-    if (idx >= n)
-        idx = n - 1;
-    return PrevPlan{shuffle ? perm[idx] : static_cast<std::int64_t>(idx), idx + 1};
+    out.nextState.current_entry_id = out.entryId;
+    out.nextState.position_ms = 0;
+    return out;
+}
+
+[[nodiscard]] inline kanariv::utils::Expected<EntryNavPlan>
+planPrevEntry(std::span<const std::int64_t> originalIds,
+              const kanariv::types::QueuePlaybackState& current) {
+    if (originalIds.empty())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "empty queue")};
+    const auto order = resolvePlaybackOrder(originalIds, current);
+    const auto curIdx = indexOfEntry(order, current.current_entry_id);
+    if (!curIdx)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "at start")};
+    EntryNavPlan out;
+    out.nextState = current;
+    out.entryId = (*curIdx == 0) ? order[0] : order[*curIdx - 1];
+    out.nextState.current_entry_id = out.entryId;
+    out.nextState.position_ms = 0;
+    return out;
 }
 
 } // namespace kanariv::engine::detail

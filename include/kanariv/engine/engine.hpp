@@ -67,6 +67,8 @@
 
 namespace kanariv::engine {
 
+class QueueController;
+
 namespace detail {
 /**
  * @brief Service-only access to `Engine`'s implementation.
@@ -194,18 +196,24 @@ class KANARIV_API Engine final {
      * @see stop
      */
     // Playback transport
-    ExpectedVoid play(int64_t queueId = 1);
+    /**
+     * @brief Starts or resumes playback on the active queue.
+     * @ingroup kanariv_engine
+     */
+    ExpectedVoid play();
 
     /**
-     * @brief Plays a specific track already present in the active queue.
+     * @brief Plays a specific queue occurrence by stable entry ID.
+     * @ingroup kanariv_engine
+     * @param entryId Stable QueueItem::id in the active queue.
+     */
+    ExpectedVoid playEntry(int64_t entryId);
+
+    /**
+     * @brief Plays the first occurrence of @p trackId in the active queue's playback order.
      * @ingroup kanariv_engine
      * @param trackId TrackRow id to select (must be in the active queue).
      * @return Success or Error NotFound/InvalidArg/Busy/Device.
-     * @details Repositions the queue cursor to the track (respecting an
-     * active shuffle permutation) and starts it from the head. Used by
-     * bookmark goto; does not modify the queue itself.
-     * @par Thread safety
-     * Thread-safe; waits boundedly on queueMutex_.
      */
     ExpectedVoid playTrack(int64_t trackId);
 
@@ -364,73 +372,19 @@ class KANARIV_API Engine final {
      */
     kanariv::utils::Expected<void> clearHistory();
 
-    // Queue selection and navigation
-    /**
-     * @brief Enables or disables shuffle.
-     * @ingroup kanariv_engine
-     * @param on True to enable, false to disable.
-     * @return Success or Error State/Busy/Internal.
-     * @retval StatusCode::State if no db.
-     * @retval StatusCode::Busy if queueMutex_ try_lock fails.
-     * @details Delegates to setShuffleLocked under queueMutex_, then
-     * pushes QueueChanged event.
-     * @par Thread safety
-     * Thread-safe; try_lock on queueMutex_.
-     * @see setShuffleLocked
+    // Queue controller & active queue accessors
+    /** @brief Returns the authoritative multi-queue controller. @ingroup kanariv_engine */
+    QueueController& queues() noexcept;
+    /** @brief Returns the authoritative multi-queue controller (read-only). @ingroup kanariv_engine
      */
-    ExpectedVoid setShuffle(bool on);
-
-    /**
-     * @brief Inverts the current shuffle mode.
-     * @ingroup kanariv_engine
-     * @return Success or Error State/Busy/Internal.
-     * @details Reads and rewrites the mode under one queueMutex_ acquisition,
-     * so a concurrent setShuffle cannot slip between the read and the write.
-     * @par Thread safety
-     * Thread-safe; try_lock on queueMutex_.
-     */
-    ExpectedVoid toggleShuffle();
-
-    /**
-     * @brief Sets repeat mode and persists it.
-     * @ingroup kanariv_engine
-     * @param m RepeatMode (Off/All/One).
-     * @return Success or Error InvalidArg/Busy/Internal.
-     * @retval StatusCode::InvalidArg if m is out of range.
-     * @details Under queueMutex_: updates queue_.repeat/state_.repeatMode
-     * and persists via saveState() (handles active_queue_id migration).
-     * @par Thread safety
-     * Thread-safe; try_lock on queueMutex_.
-     */
-    ExpectedVoid setRepeat(kanariv::types::RepeatMode m);
+    const QueueController& queues() const noexcept;
 
     /**
      * @brief Returns the active queue id.
      * @ingroup kanariv_engine
-     * @return queue_.queue_id if set, else 1 (atomic load; no lock).
-     * @par Thread safety
-     * Thread-safe; lock-free. `queue_.queue_id` is atomic and written only
-     * under `queueMutex_`.
-     * @see switchQueue
+     * @return Active queue id (atomic load; never 0).
      */
     int64_t activeQueueId() const noexcept;
-
-    /**
-     * @brief Switches the active queue.
-     * @ingroup kanariv_engine
-     * @param qid Queue id to switch to (0 defaults to 1).
-     * @return Success or Error State/Busy/NotFound.
-     * @retval StatusCode::State if no db.
-     * @retval StatusCode::Busy if queueMutex_ try_lock fails.
-     * @details Validates via `storage_.queues->getQueue(qid)` while holding
-     * queueMutex_ (then the store lock). On switch: resets cursor to 0,
-     * clears perm (shuffle flag kept but perm regenerated on next shuffle),
-     * updates state_.activeQueueId/cursorPos and persists via saveState().
-     * Pushes QueueChanged event.
-     * @par Thread safety
-     * Thread-safe; try_lock on queueMutex_.
-     */
-    ExpectedVoid switchQueue(int64_t qid);
 
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.
@@ -536,6 +490,7 @@ class KANARIV_API Engine final {
     // playback API. `detail::EngineAccess` (src/engine/engine_access.hpp) is
     // the single friend that lets `src/service` reach them.
     friend struct engine::detail::EngineAccess;
+    friend class QueueController;
 
     /**
      * @brief Constructs Engine with config defaults applied.
@@ -549,6 +504,7 @@ class KANARIV_API Engine final {
 
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    std::unique_ptr<QueueController> queues_;
 };
 
 } // namespace kanariv::engine

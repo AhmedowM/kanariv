@@ -15,6 +15,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <kanariv/engine/queue_controller.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
@@ -75,34 +76,41 @@ Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
                   .getPlaylist(cmd.pid);
     if (!pl)
         return std::unexpected{pl.error()};
-    int64_t qid;
-    if (cmd.replace) {
-        // Replace the active queue (legacy behavior targeted queue 1).
-        qid = engine_->activeQueueId();
-        auto clr = storage_.queues->queueClear(qid);
-        if (!clr)
-            return std::unexpected{clr.error()};
-    } else {
-        auto created = storage_.queues->createQueue("playlist: " + pl->name);
-        if (!created)
-            return std::unexpected{created.error()};
-        qid = *created;
-    }
     std::vector<int64_t> ids;
     ids.reserve(tracks->size());
     for (auto& t : std::span<const kanariv::types::TrackRow>(*tracks))
         ids.push_back(t.id);
-    if (!ids.empty()) {
-        auto er = detail::enqueueInChunks(*storage_.queues, qid, ids);
-        if (!er)
-            return std::unexpected{er.error()};
+
+    int64_t qid = 0;
+    if (cmd.replace) {
+        qid = engine_->activeQueueId();
+        auto rep =
+            engine_->queues().replaceEntries(qid, ids, kanariv::types::PlayingEntryPolicy::Stop);
+        if (!rep)
+            return std::unexpected{rep.error()};
+    } else {
+        auto created = engine_->queues().createQueue("playlist: " + pl->name);
+        if (!created)
+            return std::unexpected{created.error()};
+        qid = *created;
+        if (!ids.empty()) {
+            for (std::size_t off = 0; off < ids.size();
+                 off += kanariv::contracts::queueBatchChunk) {
+                const std::size_t n =
+                    std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
+                auto ins = engine_->queues().insertBatch(
+                    qid, std::span<const int64_t>(ids).subspan(off, n),
+                    kanariv::types::QueueInsertTarget::Append);
+                if (!ins)
+                    return std::unexpected{ins.error()};
+            }
+        }
     }
-    EngineAccess::noteEnqueued(*engine_, qid, ids.size());
     if (cmd.play) {
-        auto sw = engine_->switchQueue(qid);
-        if (!sw)
-            return std::unexpected{sw.error()};
-        auto pr = engine_->play(qid);
+        auto act = engine_->queues().activateQueue(qid, kanariv::types::TrackPosition::TrackStart);
+        if (!act)
+            return std::unexpected{act.error()};
+        auto pr = engine_->play();
         if (!pr)
             return std::unexpected{pr.error()};
     }

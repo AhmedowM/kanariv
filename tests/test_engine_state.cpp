@@ -4,9 +4,10 @@
 #include <common.hpp>
 #include <cstdint>
 #include <engine/engine_access.hpp>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -47,28 +48,37 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->setShuffle(true).has_value());
-        REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::All).has_value());
+        REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), true).has_value());
+        REQUIRE(eng->queues()
+                    .setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::All)
+                    .has_value());
         REQUIRE(eng->setVolume(0.42f).has_value());
-        REQUIRE(eng->play(1).has_value());
+        REQUIRE(eng->play().has_value());
         // state should be persisted on shutdown
         eng->shutdown();
     }
-    // verify the JSON sidecar record
+    // verify the JSON sidecar record (v2 global state)
     const auto doc = readStateSidecar(dbPath);
     REQUIRE(doc.has_value());
-    REQUIRE((*doc)["shuffle"].getOrThrow<bool>());
-    REQUIRE((*doc)["repeat"].getOrThrow<std::string>() == "all");
-    REQUIRE((*doc)["cursor"].getOrThrow<int64_t>() >= 1);
+    REQUIRE((*doc)["version"].getOrThrow<int>() == 2);
     const double vol = (*doc)["volume"].getOrThrow<double>();
     REQUIRE(vol > 0.41);
     REQUIRE(vol < 0.43);
-    const kanariv::utils::Json perm = (*doc)["shuffle_perm"];
-    REQUIRE(perm.isArray());
-    REQUIRE(perm.size() == 2);
+    // verify per-queue state in SQLite
+    {
+        auto dbCheck = Storage::open(dbPath);
+        REQUIRE(dbCheck.has_value());
+        auto qState = (*dbCheck)->queues().getQueueState(1);
+        REQUIRE(qState.has_value());
+        REQUIRE(qState->shuffle_enabled);
+        REQUIRE(qState->repeat_mode == kanariv::types::RepeatMode::All);
+        REQUIRE(qState->current_entry_id > 0);
+        REQUIRE(qState->shuffle_perm.size() == 2);
+    }
     // reopen via Engine::open and verify loaded
     auto e2Res =
-        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false,
+                                                                     .useNullBackend = true});
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     REQUIRE(eng2->volume() > 0.41f);
@@ -81,12 +91,14 @@ TEST_CASE("engine state save and load roundtrip", "[engine_state]") {
 TEST_CASE("engine state open without file creates default", "[engine_state]") {
     std::string dbPath = tempDbPath("eng_state_default").string();
     auto eRes =
-        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
+        openEngineWithDatabase(dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false,
+                                                                     .useNullBackend = true});
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->volume() == 1.0f);
     // default repeat Off
-    REQUIRE(eng->setRepeat(kanariv::types::RepeatMode::Off).has_value());
+    REQUIRE(
+        eng->queues().setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::Off).has_value());
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -141,21 +153,19 @@ TEST_CASE("engine state shuffle toggle clears perm", "[engine_state]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->setShuffle(true).has_value());
-    // the sidecar records the permutation for the two queued tracks
-    const auto doc = readStateSidecar(dbPath);
-    REQUIRE(doc.has_value());
-    const kanariv::utils::Json perm = (*doc)["shuffle_perm"];
-    REQUIRE(perm.isArray());
-    REQUIRE(perm.size() == 2);
-    REQUIRE(eng->setShuffle(false).has_value());
-    const auto cleared = readStateSidecar(dbPath);
+    REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), true).has_value());
+    // the queue snapshot records the permutation for the two queued tracks
+    const auto snap = eng->queues().inspectQueue(eng->activeQueueId());
+    REQUIRE(snap.has_value());
+    REQUIRE(snap->state.shuffle_perm.size() == 2);
+    REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), false).has_value());
+    const auto cleared = eng->queues().inspectQueue(eng->activeQueueId());
     REQUIRE(cleared.has_value());
-    REQUIRE((*cleared)["shuffle"].getOrThrow<bool>() == false);
-    REQUIRE((*cleared)["shuffle_perm"].size() == 0);
+    REQUIRE(cleared->state.shuffle_enabled == false);
+    REQUIRE(cleared->state.shuffle_perm.empty());
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -186,22 +196,27 @@ TEST_CASE("engine persists resume position across restart", "[engine_state]") {
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->play(1).has_value());
+        REQUIRE(eng->play().has_value());
         REQUIRE(eng->seek(4.0).has_value());
         REQUIRE(eng->position() > 3.9);
         eng->shutdown();
     }
     {
-        const auto doc = readStateSidecar(dbPath);
-        REQUIRE(doc.has_value());
-        const int64_t posMs = (*doc)["position_ms"].getOrThrow<int64_t>();
-        REQUIRE(posMs >= 3900);
-        REQUIRE(posMs <= 4500);
-        REQUIRE((*doc)["current_track_id"].getOrThrow<int64_t>() == trackId);
+        auto dbCheck = Storage::open(dbPath);
+        REQUIRE(dbCheck.has_value());
+        auto qState = (*dbCheck)->queues().getQueueState(1);
+        REQUIRE(qState.has_value());
+        REQUIRE(qState->position_ms >= 3900);
+        REQUIRE(qState->position_ms <= 4500);
+        REQUIRE(qState->current_entry_id > 0);
+        auto entry = (*dbCheck)->queues().getQueueEntry(1, qState->current_entry_id);
+        REQUIRE(entry.has_value());
+        REQUIRE(entry->track_id == trackId);
     }
     {
         auto eRes = openEngineWithDatabase(
-            dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
+            dbPath,
+            kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
@@ -257,7 +272,7 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
             for (int i = 0; i < iterations; ++i) {
                 switch ((i + t * 3) % 11) {
                 case 0:
-                    (void)eng->play(1);
+                    (void)eng->play();
                     break;
                 case 1:
                     (void)eng->next();
@@ -278,12 +293,13 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
                     (void)eng->setVolume((i % 10) / 10.0f);
                     break;
                 case 7:
-                    (void)eng->setShuffle((i % 2) == 0);
+                    (void)eng->queues().setShuffle(eng->activeQueueId(), (i % 2) == 0);
                     break;
                 case 8:
-                    (void)eng->setRepeat(i % 3 == 0   ? kanariv::types::RepeatMode::Off
-                                         : i % 3 == 1 ? kanariv::types::RepeatMode::All
-                                                      : kanariv::types::RepeatMode::One);
+                    (void)eng->queues().setRepeat(eng->activeQueueId(),
+                                                  i % 3 == 0   ? kanariv::types::RepeatMode::Off
+                                                  : i % 3 == 1 ? kanariv::types::RepeatMode::All
+                                                               : kanariv::types::RepeatMode::One);
                     break;
                 case 9:
                     (void)eng->position();
@@ -308,7 +324,7 @@ TEST_CASE("concurrent transport commands keep the engine usable", "[engine_state
     // Still usable after the storm: stop, start again, stop again.
     REQUIRE(eng->stop().has_value());
     REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
     REQUIRE(eng->stop().has_value());
     eng.reset();
@@ -339,7 +355,7 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->play(1).has_value());
+        REQUIRE(eng->play().has_value());
         REQUIRE(eng->seek(4.0).has_value());
         REQUIRE(eng->stop().has_value());
         REQUIRE(eng->position() == 0.0);
@@ -347,7 +363,8 @@ TEST_CASE("explicit stop clears the resume position", "[engine_state]") {
     }
     {
         auto eRes = openEngineWithDatabase(
-            dbPath, kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
+            dbPath,
+            kanariv::engine::EngineConfig{.enableMonitorThread = false, .useNullBackend = true});
         REQUIRE(eRes.has_value());
         auto eng = std::move(eRes.value());
         REQUIRE(eng->position() == 0.0);
@@ -380,7 +397,7 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->play(1).has_value());
+        REQUIRE(eng->play().has_value());
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
         busyWaitUntil([&] { return eng->position() > 0.05; }, std::chrono::milliseconds(1500),
                       std::chrono::milliseconds(20));
@@ -399,7 +416,7 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         auto resumed = eng->resume();
         REQUIRE(!resumed.has_value());
         REQUIRE(resumed.error().code == StatusCode::State);
-        auto played = eng->play(1);
+        auto played = eng->play();
         REQUIRE(!played.has_value());
         REQUIRE(played.error().code == StatusCode::State);
         auto sought = eng->seek(1.0);

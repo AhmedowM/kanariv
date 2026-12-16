@@ -10,9 +10,9 @@
 #include <kanariv/dsp/fft.hpp>
 #endif
 #include <kanariv/fwd.hpp>
+#include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
-#include <kanariv/service/service.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
@@ -46,7 +46,8 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     const int64_t beforeTrack = engine_->currentTrackId();
     const double beforePos = engine_->position();
     int64_t aq = engine_->activeQueueId();
-    auto r = engine_->play(aq);
+    (void)aq;
+    auto r = engine_->play();
     if (!r)
         return std::unexpected{r.error()};
     requestMediaSessionRefresh();
@@ -86,7 +87,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
         return statusAfterChange("already_playing");
     }
     const bool wasPaused = before == kanariv::types::PlaybackState::Paused;
-    auto r = wasPaused ? engine_->resume() : engine_->play(engine_->activeQueueId());
+    auto r = wasPaused ? engine_->resume() : engine_->play();
     if (!r)
         return std::unexpected{r.error()};
     requestMediaSessionRefresh();
@@ -102,7 +103,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     // of seeking. Every other seek or resume failure is reported: treating it
     // as "no track" used to replay the queue and hide the real error.
     if (engine_->state() == kanariv::types::PlaybackState::Stopped) {
-        auto r = engine_->play(engine_->activeQueueId());
+        auto r = engine_->play();
         if (!r)
             return std::unexpected{r.error()};
         requestMediaSessionRefresh();
