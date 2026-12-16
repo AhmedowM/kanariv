@@ -1162,24 +1162,16 @@ TEST_CASE("JsonPlaybackStateStore round-trips the engine snapshot", "[db][state_
     auto loaded = reopened.load();
     REQUIRE(loaded.has_value());
     CHECK(loaded->queue_name == "chill");
-    CHECK(loaded->cursor_pos == 3);
-    CHECK(loaded->current_path == "music/current.flac");
-    REQUIRE(loaded->current_track_id.has_value());
-    CHECK(*loaded->current_track_id == 42);
-    CHECK(loaded->shuffle_perm == std::vector<int64_t>{2, 0, 1});
-    CHECK(loaded->shuffle_enabled);
-    CHECK(loaded->repeat_mode == kanariv::types::RepeatMode::All);
     CHECK(loaded->volume > 0.24f);
     CHECK(loaded->volume < 0.26f);
     CHECK(loaded->pre_mute_volume > 0.74f);
     CHECK(loaded->pre_mute_volume < 0.76f);
-    CHECK(loaded->position_ms == 12345);
 
-    // The document on disk is the versioned JSON format, not a default blob.
+    // The document on disk is the versioned JSON format v2 (global engine state only).
     const auto doc = readStateSidecar(dbPath);
     REQUIRE(doc.has_value());
-    CHECK((*doc)["version"].getOrThrow<int>() == 1);
-    CHECK((*doc)["repeat"].getOrThrow<std::string>() == "all");
+    CHECK((*doc)["version"].getOrThrow<int>() == 2);
+    CHECK((*doc)["queue_name"].getOrThrow<std::string>() == "chill");
 }
 
 TEST_CASE("JsonPlaybackStateStore keeps state in memory without a path", "[db][state_store]") {
@@ -1192,7 +1184,7 @@ TEST_CASE("JsonPlaybackStateStore keeps state in memory without a path", "[db][s
     auto loaded = store.load();
     REQUIRE(loaded.has_value());
     CHECK(loaded->queue_name == "chill");
-    CHECK(loaded->position_ms == 12345);
+    CHECK(loaded->volume > 0.24f);
 }
 
 TEST_CASE("JsonPlaybackStateStore ignores unknown document versions", "[db][state_store]") {

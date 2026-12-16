@@ -4,6 +4,7 @@
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
+#include <kanariv/engine/queue_controller.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
@@ -24,7 +25,9 @@
 
 namespace kanariv::engine {
 
-Engine::Engine(const kanariv::engine::EngineConfig& cfg) : impl_(std::make_unique<Impl>(cfg)) {}
+Engine::Engine(const kanariv::engine::EngineConfig& cfg)
+    : impl_(std::make_unique<Impl>(cfg)),
+      queues_(std::unique_ptr<QueueController>(new QueueController(*this))) {}
 
 Engine::ExpectedVoid Engine::attachStorage(kanariv::contracts::Storage storage) {
     return impl_->attachStorage(std::move(storage));
@@ -34,8 +37,12 @@ void Engine::shutdown() {
     impl_->shutdown();
 }
 
-Engine::ExpectedVoid Engine::play(int64_t queueId) {
-    return impl_->play(queueId);
+Engine::ExpectedVoid Engine::play() {
+    return impl_->play();
+}
+
+Engine::ExpectedVoid Engine::playEntry(int64_t entryId) {
+    return impl_->playEntry(entryId);
 }
 
 Engine::ExpectedVoid Engine::playTrack(int64_t trackId) {
@@ -111,24 +118,16 @@ kanariv::utils::Expected<void> Engine::clearHistory() {
     return impl_->clearHistory();
 }
 
-Engine::ExpectedVoid Engine::setShuffle(bool on) {
-    return impl_->setShuffle(on);
+QueueController& Engine::queues() noexcept {
+    return *queues_;
 }
 
-Engine::ExpectedVoid Engine::toggleShuffle() {
-    return impl_->setShuffle(std::nullopt);
-}
-
-Engine::ExpectedVoid Engine::setRepeat(kanariv::types::RepeatMode m) {
-    return impl_->setRepeat(m);
+const QueueController& Engine::queues() const noexcept {
+    return *queues_;
 }
 
 int64_t Engine::activeQueueId() const noexcept {
     return impl_->activeQueueId();
-}
-
-Engine::ExpectedVoid Engine::switchQueue(int64_t qid) {
-    return impl_->switchQueue(qid);
 }
 
 Engine::ExpectedVoid Engine::next() {
@@ -201,7 +200,6 @@ void Engine::Impl::shutdown() {
         std::lock_guard<detail::QueueLock> qlk(queueMutex_);
         transition(kanariv::types::PlaybackState::Stopped, "shutdown");
         if (hasDb()) {
-            state_.cursorPos = static_cast<int64_t>(queue_.cursor);
             saveStateBestEffort(liveMs);
         }
     }
@@ -319,19 +317,6 @@ float detail::EngineAccess::preMuteVolume(const Engine& eng) noexcept {
 
 Engine::ExpectedVoid detail::EngineAccess::setPreMuteVolume(Engine& eng, float g) {
     return eng.impl_->setPreMuteVolume(g);
-}
-
-std::vector<int64_t> detail::EngineAccess::shufflePermFor(Engine& eng, int64_t qid) {
-    return eng.impl_->shufflePermFor(qid);
-}
-
-void detail::EngineAccess::noteEnqueued(Engine& eng, int64_t qid, std::size_t count) {
-    eng.impl_->noteEnqueued(qid, count);
-}
-
-void detail::EngineAccess::noteQueueMoved(Engine& eng, int64_t qid, std::size_t from,
-                                          std::size_t to) {
-    eng.impl_->noteQueueMoved(qid, from, to);
 }
 
 } // namespace kanariv::engine

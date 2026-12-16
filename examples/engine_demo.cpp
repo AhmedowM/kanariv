@@ -4,9 +4,9 @@
 #include <expected>
 #include <filesystem>
 #include <iostream>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
@@ -184,12 +184,13 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    auto pr = engine->play(1);
+    auto pr = engine->play();
     if (!pr) {
         std::cerr << "[engine_demo] play failed: " << pr.error().message << " ("
                   << static_cast<int>(pr.error().code) << ")\n";
     } else {
-        std::cout << "[engine_demo] playing queue 1, track " << engine->currentTrackId() << "\n";
+        std::cout << "[engine_demo] playing queue " << engine->activeQueueId() << ", track "
+                  << engine->currentTrackId() << "\n";
     }
 
     for (int i = 0; i < 20; ++i) {

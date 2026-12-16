@@ -1,18 +1,19 @@
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <common.hpp>
-#include <support/engine_test_helpers.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
 #include <string>
+#include <support/engine_test_helpers.hpp>
 #include <system_error>
 #include <utility>
 
@@ -60,10 +61,10 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     auto ev = eng->pollEvent();
     REQUIRE(ev.has_value());
     REQUIRE(ev->type == kanariv::engine::EngineEventType::TrackStarted);
@@ -110,10 +111,10 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->next().has_value());
     // now we have 2 TrackStarted events
     kanariv::engine::EngineEvent buf[64];
@@ -161,12 +162,12 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     // need to set callbacks via engine (attach copied empty, need setCallbacks)
     REQUIRE(eng->setCallbacks(cbs).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(startedCount.load() == 1);
     // pollEvent should still have event even though callback was dispatched outside lock
     auto ev = eng->pollEvent();
@@ -199,20 +200,20 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // Saturate the 64-slot diagnostic queue the way the daemon does: nothing
     // drains it, so Progress samples fill it during playback.
     for (int i = 0; i < 100; ++i)
-        REQUIRE(eng->setShuffle(true).has_value());
+        REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), true).has_value());
     // The next push must fail, but the callback still has to be dispatched.
     std::atomic<int> changes{0};
     REQUIRE(eng->setCallbacks(kanariv::engine::EngineCallbacks{
                                   .on_queue_changed = [&](int64_t) { changes.fetch_add(1); }})
                 .has_value());
-    REQUIRE(eng->setShuffle(true).has_value());
+    REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), false).has_value());
     REQUIRE(changes.load() == 1);
     eng.reset();
     {

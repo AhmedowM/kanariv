@@ -6,14 +6,13 @@
 #include <chrono>
 #include <cmath>
 #include <common.hpp>
-#include <support/engine_test_helpers.hpp>
 #include <cstdint>
 #include <engine/fade.hpp>
 #include <filesystem>
 #include <fstream>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -21,6 +20,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <support/engine_test_helpers.hpp>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -75,10 +75,10 @@ TEST_CASE("gapless CAS arms once via Engine", "[engine_gapless]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // gapless should arm once when remaining <=0.3 (pos>=0.5) and trigger next via engineTick
     busyWaitUntil([&] { return starts.load(std::memory_order_relaxed) >= 2; },
                   std::chrono::milliseconds(3000), std::chrono::milliseconds(10));
@@ -139,10 +139,10 @@ TEST_CASE("gapless 300ms lookahead triggers next once", "[engine_gapless]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // duration 0.8, gap 0.3 -> when remaining <=0.3 (pos>=0.5) should arm and trigger next
     busyWaitUntil([&] { return starts.load(std::memory_order_relaxed) >= 2; },
                   std::chrono::milliseconds(3000), std::chrono::milliseconds(10));
@@ -189,10 +189,10 @@ TEST_CASE("gapless not triggered when remaining > gap", "[engine_gapless]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     int64_t first = eng->currentTrackId();
     // duration 5s, gap 0.3 -> remaining 4.8 > gap, should not trigger within 200ms
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -521,7 +521,7 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
     REQUIRE(dur > 1.0);
@@ -534,12 +534,14 @@ TEST_CASE("failed crossfade preload keeps the cursor on the unreadable track",
     REQUIRE(!sawLog("crossfade armed"));
 
     // The preload failed, so nothing was committed: still on the outgoing
-    // track and the persisted cursor still points at the unreadable entry.
+    // track and the persisted current_entry_id still points at the first entry.
     REQUIRE(eng->currentTrackId() == ids[0]);
-    const auto persisted = readStateSidecar(dbPath);
+    const auto persisted = sharedDb->queues().getQueueState(1);
     REQUIRE(persisted.has_value());
-    REQUIRE((*persisted)["cursor"].getOrThrow<int64_t>() == 1);
-    REQUIRE((*persisted)["current_track_id"].getOrThrow<int64_t>() == ids[0]);
+    REQUIRE(persisted->current_entry_id > 0);
+    const auto persistedEntry = sharedDb->queues().getQueueEntry(1, persisted->current_entry_id);
+    REQUIRE(persistedEntry.has_value());
+    REQUIRE(persistedEntry->track_id == ids[0]);
 
     // The next explicit advance targets the unreadable entry and fails with
     // NotFound instead of skipping to the third one.
@@ -614,7 +616,7 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
     REQUIRE(dur == Catch::Approx(1.0).margin(0.01));
@@ -639,21 +641,23 @@ TEST_CASE("crossfade completion publishes the incoming track", "[engine_gapless]
         std::lock_guard<std::mutex> lk(startedMutex);
         REQUIRE(std::find(started.begin(), started.end(), ids[1]) != started.end());
     }
-    // The same publication persists the new current track and cursor.
+    // The same publication persists the new current_entry_id in queue state.
     const auto persistedIncoming = [&]() {
-        const auto st = readStateSidecar(dbPath);
-        return st && st->contains("current_track_id") &&
-               (*st)["current_track_id"].getOrThrow<int64_t>() == ids[1];
+        const auto st = tracks.db->queues().getQueueState(1);
+        if (!st || st->current_entry_id == 0)
+            return false;
+        const auto e = tracks.db->queues().getQueueEntry(1, st->current_entry_id);
+        return e && e->track_id == ids[1];
     };
     busyWaitUntil(persistedIncoming, std::chrono::milliseconds(3000),
                   std::chrono::milliseconds(20));
-    const auto persisted = readStateSidecar(dbPath);
+    const auto persisted = tracks.db->queues().getQueueState(1);
     REQUIRE(persisted.has_value());
-    REQUIRE(persisted->contains("current_track_id"));
-    REQUIRE((*persisted)["current_track_id"].getOrThrow<int64_t>() == ids[1]);
-    // The preload transaction already committed the cursor past the incoming
-    // entry (cursor addresses the NEXT entry), and publication persists it.
-    REQUIRE((*persisted)["cursor"].getOrThrow<int64_t>() == 2);
+    REQUIRE(persisted->current_entry_id > 0);
+    const auto persistedEntry = tracks.db->queues().getQueueEntry(1, persisted->current_entry_id);
+    REQUIRE(persistedEntry.has_value());
+    REQUIRE(persistedEntry->track_id == ids[1]);
+    REQUIRE(persistedEntry->position == 1000000000);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -681,7 +685,7 @@ TEST_CASE("crossfade publishes when the incoming track ends before the overlap",
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
     REQUIRE(dur == Catch::Approx(2.5).margin(0.01));
@@ -779,7 +783,7 @@ TEST_CASE("crossfade refuses a seam whose incoming layout differs", "[engine_gap
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     const double dur = eng->duration();
     REQUIRE(dur == Catch::Approx(1.0).margin(0.01));
@@ -835,7 +839,7 @@ TEST_CASE("inter-track gap holds real silence before the next track", "[engine_g
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(tracks.db)).has_value());
     const auto t0 = std::chrono::steady_clock::now();
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     // currentTrackId is published a few instructions before on_track_started
     // fires, so polling the atomic alone can return early under load; wait on
@@ -914,7 +918,7 @@ TEST_CASE("a track change cancels an armed crossfade", "[engine_gapless][crossfa
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     REQUIRE(eng->currentTrackId() == ids[0]);
     // Remaining 2.5 s: an engine tick arms the overlap ~0.5 s from now.
     REQUIRE(eng->seek(eng->duration() - 2.5).has_value());

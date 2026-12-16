@@ -8,6 +8,7 @@
 #include <engine/shuffle.hpp>
 #include <expected>
 #include <kanariv/engine/config.hpp>
+#include <kanariv/engine/queue_controller.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -18,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -37,181 +39,846 @@ void shufflePerm(std::vector<int64_t>& perm) {
     shufflePerm(perm, gen);
 }
 
+static void shuffleSpanRandom(std::span<int64_t> span) {
+    if (span.size() <= 1)
+        return;
+    std::random_device rd;
+    std::mt19937 gen(rd());
+    std::ranges::shuffle(span, gen);
+}
+
 } // namespace detail
 
-std::vector<int64_t> Engine::Impl::shufflePermFor(int64_t qid) {
-    auto qlk = tryLockQueue();
+namespace {
+
+constexpr int64_t normalizeQid(int64_t qid) noexcept {
+    return qid == 0 ? kanariv::types::defaultQueueId : qid;
+}
+
+kanariv::utils::Expected<std::vector<int64_t>>
+loadOriginalEntryIds(kanariv::contracts::IQueueStore& queues, int64_t qid) {
+    auto items = queues.listQueueItems(qid);
+    if (!items)
+        return std::unexpected{items.error()};
+    std::vector<int64_t> ids;
+    ids.reserve(items->size());
+    for (const auto& it : *items)
+        ids.push_back(it.id);
+    return ids;
+}
+
+std::optional<int64_t> nextRemainingEntryId(std::span<const int64_t> playbackOrder,
+                                            int64_t removedEntryId) {
+    for (std::size_t i = 0; i < playbackOrder.size(); ++i) {
+        if (playbackOrder[i] != removedEntryId)
+            continue;
+        if (i + 1 < playbackOrder.size())
+            return playbackOrder[i + 1];
+        if (i > 0)
+            return playbackOrder[0];
+        return std::nullopt;
+    }
+    return playbackOrder.empty() ? std::nullopt : std::optional<int64_t>{playbackOrder[0]};
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// QueueController forwarding surface
+// ---------------------------------------------------------------------------
+
+kanariv::utils::Expected<std::vector<kanariv::types::QueueSummary>>
+QueueController::listQueues() const {
+    return engine_.impl_->listQueues();
+}
+
+kanariv::utils::Expected<kanariv::types::QueueSnapshot>
+QueueController::inspectQueue(int64_t qid) const {
+    return engine_.impl_->inspectQueue(qid);
+}
+
+int64_t QueueController::activeQueueId() const noexcept {
+    return engine_.impl_->activeQueueId();
+}
+
+kanariv::utils::Expected<int64_t>
+QueueController::createQueue(std::string_view name, bool temporary,
+                             kanariv::types::RepeatMode repeat,
+                             kanariv::types::ShuffleCyclePolicy cyclePolicy) {
+    return engine_.impl_->createQueue(name, temporary, repeat, cyclePolicy);
+}
+
+QueueController::ExpectedVoid QueueController::deleteQueue(int64_t qid) {
+    return engine_.impl_->deleteQueue(qid);
+}
+
+QueueController::ExpectedVoid
+QueueController::activateQueue(int64_t qid, kanariv::types::TrackPosition position) {
+    return engine_.impl_->activateQueue(qid, position);
+}
+
+kanariv::utils::Expected<int64_t> QueueController::insert(int64_t qid, int64_t trackId,
+                                                          kanariv::types::QueueInsertTarget target,
+                                                          std::optional<std::size_t> position) {
+    const int64_t tids[1] = {trackId};
+    auto res = engine_.impl_->insertQueueEntries(qid, tids, target, position);
+    if (!res)
+        return std::unexpected{res.error()};
+    if (res->empty())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         "insert produced no entry id")};
+    return (*res)[0];
+}
+
+kanariv::utils::Expected<std::vector<int64_t>>
+QueueController::insertBatch(int64_t qid, std::span<const int64_t> trackIds,
+                             kanariv::types::QueueInsertTarget target,
+                             std::optional<std::size_t> position) {
+    return engine_.impl_->insertQueueEntries(qid, trackIds, target, position);
+}
+
+QueueController::ExpectedVoid QueueController::move(int64_t qid, int64_t entryId,
+                                                    kanariv::types::QueueInsertTarget target,
+                                                    std::optional<std::size_t> position) {
+    return engine_.impl_->moveQueueEntry(qid, entryId, target, position);
+}
+
+QueueController::ExpectedVoid QueueController::remove(int64_t qid, int64_t entryId,
+                                                      kanariv::types::PlayingEntryPolicy policy) {
+    return engine_.impl_->removeQueueEntry(qid, entryId, policy);
+}
+
+QueueController::ExpectedVoid QueueController::clear(int64_t qid,
+                                                     kanariv::types::PlayingEntryPolicy policy) {
+    return engine_.impl_->clearQueue(qid, policy);
+}
+
+QueueController::ExpectedVoid
+QueueController::replaceEntries(int64_t qid, std::span<const int64_t> trackIds,
+                                kanariv::types::PlayingEntryPolicy policy) {
+    return engine_.impl_->replaceQueueEntries(qid, trackIds, policy);
+}
+
+QueueController::ExpectedVoid QueueController::setShuffle(int64_t qid, bool enabled,
+                                                          kanariv::types::ShuffleMode mode) {
+    return engine_.impl_->setQueueShuffle(qid, enabled, mode);
+}
+
+QueueController::ExpectedVoid
+QueueController::setShuffleCyclePolicy(int64_t qid, kanariv::types::ShuffleCyclePolicy policy) {
+    return engine_.impl_->setQueueShuffleCyclePolicy(qid, policy);
+}
+
+QueueController::ExpectedVoid QueueController::setRepeat(int64_t qid,
+                                                         kanariv::types::RepeatMode mode) {
+    return engine_.impl_->setQueueRepeat(qid, mode);
+}
+
+// ---------------------------------------------------------------------------
+// Engine::Impl QueueController backend
+// ---------------------------------------------------------------------------
+
+int64_t Engine::Impl::activeQueueId() const noexcept {
+    const int64_t qid = queue_.queue_id.load(std::memory_order_acquire);
+    return qid ? qid : kanariv::types::defaultQueueId;
+}
+
+kanariv::utils::Expected<std::vector<kanariv::types::QueueSummary>>
+Engine::Impl::listQueues() const {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    auto qlk = const_cast<Engine::Impl*>(this)->tryLockQueueFor(queueLockWait);
     if (!qlk)
-        return {};
-    std::vector<int64_t> out;
-    if (queue_.queue_id == qid && queue_.shuffle && !queue_.perm.empty())
-        out = queue_.perm;
+        return queueBusy("listQueues", "busy");
+    auto qs = storage_.queues->listQueues();
+    if (!qs)
+        return std::unexpected{qs.error()};
+    const int64_t active = activeQueueId();
+    std::vector<kanariv::types::QueueSummary> out;
+    out.reserve(qs->size());
+    for (const auto& q : *qs) {
+        auto cnt = storage_.queues->queueCount(q.id);
+        if (!cnt)
+            return std::unexpected{cnt.error()};
+        kanariv::types::QueuePlaybackState st;
+        if (q.id == active) {
+            st = queue_.playback;
+        } else {
+            auto qst = storage_.queues->getQueueState(q.id);
+            if (!qst)
+                return std::unexpected{qst.error()};
+            st = std::move(*qst);
+        }
+        kanariv::types::QueueSummary summary;
+        summary.queue = q;
+        summary.entry_count = *cnt;
+        summary.is_active = (q.id == active);
+        summary.state = std::move(st);
+        out.push_back(std::move(summary));
+    }
     return out;
 }
 
-void Engine::Impl::noteEnqueued(int64_t qid, std::size_t count) {
-    if (count == 0 || !hasDb())
-        return;
-    auto qlk = tryLockQueue();
-    if (!qlk)
-        return;
-    if (queue_.queue_id == qid && queue_.shuffle && !queue_.perm.empty()) {
-        auto n = storage_.queues->queueCount(qid);
-        if (!n)
-            return;
-        std::size_t start = (*n >= count) ? *n - count : 0;
-        for (std::size_t i = start; i < *n; ++i)
-            queue_.perm.push_back(static_cast<int64_t>(i));
-        saveStateBestEffort();
-    }
-}
-
-void Engine::Impl::noteQueueMoved(int64_t qid, std::size_t from, std::size_t to) {
-    if (from == to || !hasDb())
-        return;
-    auto qlk = tryLockQueue();
-    if (!qlk)
-        return;
-    if (queue_.queue_id == qid && queue_.shuffle && !queue_.perm.empty()) {
-        // The permutation lists positions, so translate old indexes to the new
-        // numbering: the moved entry maps to `to`, entries it jumped over shift
-        // by one in the opposite direction. The relative play order is kept.
-        const auto f = static_cast<int64_t>(from);
-        const auto t = static_cast<int64_t>(to);
-        for (auto& p : queue_.perm) {
-            if (p == f)
-                p = t;
-            else if (f < t && p > f && p <= t)
-                --p;
-            else if (t < f && p >= t && p < f)
-                ++p;
-        }
-        saveStateBestEffort();
-    }
-}
-
-Engine::ExpectedVoid Engine::Impl::setShuffle(std::optional<bool> on) {
+kanariv::utils::Expected<kanariv::types::QueueSnapshot>
+Engine::Impl::inspectQueue(int64_t qid) const {
     if (!hasDb())
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = const_cast<Engine::Impl*>(this)->tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("inspectQueue", "busy");
+    auto q = storage_.queues->getQueue(qid);
+    if (!q)
+        return std::unexpected{q.error()};
+    auto items = storage_.queues->listQueueItems(qid);
+    if (!items)
+        return std::unexpected{items.error()};
+    auto tracks = storage_.queues->tracksForQueue(qid);
+    if (!tracks)
+        return std::unexpected{tracks.error()};
+    const int64_t active = activeQueueId();
+    kanariv::types::QueuePlaybackState st;
+    if (qid == active) {
+        st = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        st = std::move(*qst);
+    }
+    std::vector<int64_t> originalIds;
+    originalIds.reserve(items->size());
+    for (const auto& it : *items)
+        originalIds.push_back(it.id);
+
+    kanariv::types::QueueSnapshot snap;
+    snap.queue = std::move(*q);
+    snap.is_active = (qid == active);
+    snap.playback_order = detail::resolvePlaybackOrder(originalIds, st);
+    snap.state = std::move(st);
+    snap.entries = std::move(*items);
+    snap.tracks = std::move(*tracks);
+    return snap;
+}
+
+kanariv::utils::Expected<int64_t>
+Engine::Impl::createQueue(std::string_view name, bool temporary, kanariv::types::RepeatMode repeat,
+                          kanariv::types::ShuffleCyclePolicy cyclePolicy) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
     auto qlk = tryLockQueueFor(queueLockWait);
     if (!qlk)
-        return queueBusy("setShuffle", "busy");
-    // Resolve a toggle while holding the lock: reading the mode before the
-    // acquisition let two toggles observe the same value and both write it.
-    const bool want = on.value_or(!queue_.shuffle.load(std::memory_order_relaxed));
-    auto r = setShuffleLocked(want);
-    qlk.release();
+        return queueBusy("createQueue", "busy");
+    auto id = storage_.queues->createQueue(name);
+    if (!id)
+        return std::unexpected{id.error()};
+    if (temporary) {
+        if (auto tr = storage_.queues->setQueueTemp(*id, true); !tr)
+            return std::unexpected{tr.error()};
+    }
+    if (repeat != kanariv::types::RepeatMode::Off ||
+        cyclePolicy != kanariv::types::ShuffleCyclePolicy::Reshuffle) {
+        kanariv::types::QueuePlaybackState st;
+        st.repeat_mode = repeat;
+        st.shuffle_cycle_policy = cyclePolicy;
+        if (auto sr = storage_.queues->saveQueueState(*id, st); !sr)
+            return std::unexpected{sr.error()};
+    }
+    return *id;
+}
+
+Engine::ExpectedVoid Engine::Impl::deleteQueue(int64_t qid) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("deleteQueue", "busy");
+    if (qid == activeQueueId())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "cannot delete the active queue")};
+    auto r = storage_.queues->deleteQueue(qid);
     if (!r)
-        return std::unexpected(r.error());
-    // push queue changed event
-    kanariv::engine::EngineEvent ev;
-    ev.type = kanariv::engine::EngineEventType::QueueChanged;
-    ev.queue_id = queue_.queue_id;
-    pushEvent(ev);
+        return std::unexpected{r.error()};
     return {};
 }
 
-Engine::ExpectedVoid Engine::Impl::setRepeat(kanariv::types::RepeatMode m) {
-    if (m != kanariv::types::RepeatMode::Off && m != kanariv::types::RepeatMode::All &&
-        m != kanariv::types::RepeatMode::One)
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "bad repeat"));
-    auto qlk = tryLockQueueFor(queueLockWait);
-    if (!qlk)
-        return queueBusy("setRepeat", "busy");
-    const auto prevRepeat = queue_.repeat.load(std::memory_order_relaxed);
-    const auto prevStateRepeat = state_.repeatMode.load(std::memory_order_relaxed);
-    const int64_t prevCursorPos = state_.cursorPos.load(std::memory_order_relaxed);
-    queue_.repeat = m;
-    state_.repeatMode = m;
-    state_.cursorPos = static_cast<int64_t>(queue_.cursor);
-    std::optional<kanariv::utils::Error> err;
-    if (auto e = saveStateLocked(); !e) {
-        err = e.error();
-        // The save that reports the failure must not leave memory ahead of the
-        // store: the next checkpoint would silently persist a mode this call
-        // rejected.
-        queue_.repeat.store(prevRepeat, std::memory_order_relaxed);
-        state_.repeatMode.store(prevStateRepeat, std::memory_order_relaxed);
-        state_.cursorPos.store(prevCursorPos, std::memory_order_relaxed);
-    }
-    if (err)
-        return std::unexpected(*err);
-    return {};
-}
-
-int64_t Engine::Impl::activeQueueId() const noexcept {
-    // queue_.queue_id is atomic and never published as 0 (loadState resolves
-    // it to an existing queue and play/switchQueue normalize the argument).
-    const int64_t qid = queue_.queue_id.load(std::memory_order_acquire);
-    return qid ? qid : 1;
-}
-
-Engine::ExpectedVoid Engine::Impl::switchQueue(int64_t qid) {
-    if (qid == 0)
-        qid = 1;
+Engine::ExpectedVoid Engine::Impl::activateQueue(int64_t qid,
+                                                 kanariv::types::TrackPosition position) {
     if (!hasDb())
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
     auto qlk = tryLockQueueFor(queueLockWait);
     if (!qlk)
-        return queueBusy("switchQueue", "busy");
-    // Validate the queue while holding queueMutex_.
+        return queueBusy("activateQueue", "busy");
+
     auto exists = storage_.queues->queueExists(qid);
-    if (!exists || !*exists) {
-        if (!exists)
-            return std::unexpected(exists.error());
-        return std::unexpected(
-            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found"));
-    }
-    if (queue_.queue_id == qid) {
-        // already active, ensure cursor consistent with DB state but not error
+    if (!exists)
+        return std::unexpected{exists.error()};
+    if (!*exists)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+
+    const int64_t prevQid = activeQueueId();
+    if (prevQid == qid) {
+        if (playbackState_.load(std::memory_order_acquire) !=
+            kanariv::types::PlaybackState::Stopped) {
+            // Save live position if active, then stop so next play() respects `position`.
+            if (!queue_.playingEntryDetached) {
+                std::lock_guard<std::mutex> lk(decodeMtx_);
+                if (hasCurrent_.load(std::memory_order_acquire))
+                    queue_.playback.position_ms = std::max<int64_t>(
+                        0, static_cast<int64_t>(currentPositionLocked() * 1000.0));
+            }
+            stopPlaybackResourcesLocked(false);
+            if (auto sr = storage_.queues->saveQueueState(qid, queue_.playback); !sr)
+                return sr;
+        }
+        queue_.preparedPosition = position;
+        if (position == kanariv::types::TrackPosition::TrackStart) {
+            state_.positionMs.store(0, std::memory_order_relaxed);
+        } else {
+            state_.positionMs.store(queue_.playback.position_ms, std::memory_order_relaxed);
+        }
         return {};
     }
-    // switch active queue: reset cursor, clear shuffle perm, adopt the queue's
-    // stored repeat mode, update state. Snapshot everything a failed save has
-    // to put back, so memory never runs ahead of the persisted record.
-    const int64_t prevQid = queue_.queue_id.load(std::memory_order_relaxed);
-    const size_t prevCursor = queue_.cursor;
-    auto prevPerm = std::move(queue_.perm);
-    const int64_t prevActiveQueue = state_.activeQueueId.load(std::memory_order_relaxed);
-    const int64_t prevCursorPos = state_.cursorPos.load(std::memory_order_relaxed);
-    const auto prevRepeat = queue_.repeat.load(std::memory_order_relaxed);
-    const auto prevStateRepeat = state_.repeatMode.load(std::memory_order_relaxed);
-    queue_.queue_id = qid;
-    queue_.cursor = 0;
-    state_.activeQueueId = qid;
-    state_.cursorPos = 0;
-    // The queue row's repeat_mode is the per-queue setting (written when a queue
-    // is created from the configured default), so it wins on switch. A lookup
-    // failure keeps the current mode: switching must not fail because of it.
-    if (auto target = storage_.queues->getQueue(qid); target) {
-        queue_.repeat = target->repeat_mode;
-        state_.repeatMode = target->repeat_mode;
+
+    auto incomingState = storage_.queues->getQueueState(qid);
+    if (!incomingState)
+        return std::unexpected{incomingState.error()};
+
+    // Persist outgoing queue's live position before stopping playback.
+    if (!queue_.playingEntryDetached) {
+        int64_t posMs = queue_.playback.position_ms;
+        if (playbackState_.load(std::memory_order_acquire) !=
+            kanariv::types::PlaybackState::Stopped) {
+            std::lock_guard<std::mutex> lk(decodeMtx_);
+            if (hasCurrent_.load(std::memory_order_acquire))
+                posMs =
+                    std::max<int64_t>(0, static_cast<int64_t>(currentPositionLocked() * 1000.0));
+        }
+        queue_.playback.position_ms = posMs;
     }
-    // keep shuffle flag as-is but perm cleared; next shuffle will regenerate for new queue
-    std::optional<kanariv::utils::Error> err;
-    if (auto e = saveStateLocked(); !e) {
-        err = e.error();
-        queue_.queue_id.store(prevQid, std::memory_order_relaxed);
-        queue_.cursor = prevCursor;
-        queue_.perm = std::move(prevPerm);
-        state_.activeQueueId.store(prevActiveQueue, std::memory_order_relaxed);
-        state_.cursorPos.store(prevCursorPos, std::memory_order_relaxed);
-        queue_.repeat.store(prevRepeat, std::memory_order_relaxed);
-        state_.repeatMode.store(prevStateRepeat, std::memory_order_relaxed);
+    if (auto sr = storage_.queues->saveQueueState(prevQid, queue_.playback); !sr)
+        return sr;
+
+    stopPlaybackResourcesLocked(false);
+
+    queue_.queue_id.store(qid, std::memory_order_relaxed);
+    queue_.playback = std::move(*incomingState);
+    queue_.playingEntryDetached = false;
+    queue_.preparedPosition = position;
+    queue_.shuffle.store(queue_.playback.shuffle_enabled, std::memory_order_relaxed);
+    queue_.repeat.store(queue_.playback.repeat_mode, std::memory_order_relaxed);
+
+    state_.activeQueueId.store(qid, std::memory_order_relaxed);
+    state_.shuffleEnabled.store(queue_.playback.shuffle_enabled ? 1 : 0, std::memory_order_relaxed);
+    state_.repeatMode.store(queue_.playback.repeat_mode, std::memory_order_relaxed);
+    state_.positionMs.store(
+        position == kanariv::types::TrackPosition::SavedPosition ? queue_.playback.position_ms : 0,
+        std::memory_order_relaxed);
+
+    int64_t trackId = 0;
+    std::string trackPath;
+    if (queue_.playback.current_entry_id > 0) {
+        if (auto tr = storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+            tr) {
+            trackId = tr->id;
+            trackPath = tr->path;
+        }
     }
-    // also persist via saveState includes active_queue_id, cursor_pos, shuffle_perm cleared
+    state_.currentTrackId.store(trackId, std::memory_order_release);
+    state_.currentPath = std::move(trackPath);
+
+    if (storage_.state) {
+        kanariv::types::EngineState persisted;
+        persisted.queue_name = "default";
+        if (auto q = storage_.queues->getQueue(qid); q && !q->name.empty())
+            persisted.queue_name = q->name;
+        persisted.volume = volume_.load(std::memory_order_relaxed);
+        persisted.pre_mute_volume = preMute_.load(std::memory_order_relaxed);
+        if (auto sr = storage_.state->save(persisted); !sr)
+            return sr;
+    }
+
     qlk.release();
-    if (err)
-        return std::unexpected(*err);
     kanariv::engine::EngineEvent ev;
     ev.type = kanariv::engine::EngineEventType::QueueChanged;
     ev.queue_id = qid;
     pushEvent(ev);
     return {};
 }
+
+kanariv::utils::Expected<std::vector<int64_t>>
+Engine::Impl::insertQueueEntries(int64_t qid, std::span<const int64_t> trackIds,
+                                 kanariv::types::QueueInsertTarget target,
+                                 std::optional<std::size_t> position) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("insertQueueEntries", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState baseState;
+    if (isActive) {
+        baseState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        baseState = std::move(*qst);
+    }
+
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds)
+        return std::unexpected{origIds.error()};
+
+    auto loc = detail::planInsertLocation(*origIds, baseState, target, position);
+    if (!loc)
+        return std::unexpected{loc.error()};
+
+    kanariv::types::QueuePlaybackState committedState = baseState;
+    auto newIds = storage_.queues->commitQueueInsert(
+        qid, trackIds, loc->originalInsertIndex,
+        [&](std::span<const int64_t> insertedIds)
+            -> kanariv::utils::Expected<kanariv::types::QueuePlaybackState> {
+            committedState = detail::applyInsertToState(*origIds, baseState, *loc, insertedIds);
+            return committedState;
+        });
+    if (!newIds)
+        return std::unexpected{newIds.error()};
+
+    if (isActive)
+        queue_.playback = std::move(committedState);
+
+    qlk.release();
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return newIds;
+}
+
+Engine::ExpectedVoid Engine::Impl::moveQueueEntry(int64_t qid, int64_t entryId,
+                                                  kanariv::types::QueueInsertTarget target,
+                                                  std::optional<std::size_t> position) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("moveQueueEntry", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState baseState;
+    if (isActive) {
+        baseState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        baseState = std::move(*qst);
+    }
+
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds)
+        return std::unexpected{origIds.error()};
+
+    auto mp = detail::planMove(*origIds, baseState, entryId, target, position);
+    if (!mp)
+        return std::unexpected{mp.error()};
+
+    if (auto mr = storage_.queues->moveQueueEntry(qid, entryId, mp->toOriginalIndex,
+                                                  mp->moveInOriginalOrder, mp->nextState);
+        !mr) {
+        return mr;
+    }
+
+    if (isActive)
+        queue_.playback = std::move(mp->nextState);
+
+    qlk.release();
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::removeQueueEntry(int64_t qid, int64_t entryId,
+                                                    kanariv::types::PlayingEntryPolicy policy) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("removeQueueEntry", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState baseState;
+    if (isActive) {
+        baseState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        baseState = std::move(*qst);
+    }
+
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds)
+        return std::unexpected{origIds.error()};
+    if (!detail::indexOfEntry(*origIds, entryId))
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+
+    const bool isPlayingOrPaused =
+        isActive &&
+        playbackState_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Stopped &&
+        !queue_.playingEntryDetached && baseState.current_entry_id == entryId;
+
+    if (isPlayingOrPaused && policy == kanariv::types::PlayingEntryPolicy::Reject) {
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                         "cannot remove currently playing entry")};
+    }
+
+    const auto order = detail::resolvePlaybackOrder(*origIds, baseState);
+    const auto nextEid = nextRemainingEntryId(order, entryId);
+
+    kanariv::types::QueuePlaybackState nextState = baseState;
+    std::erase(nextState.shuffle_perm, entryId);
+    if (baseState.current_entry_id == entryId) {
+        nextState.current_entry_id = nextEid.value_or(0);
+        nextState.position_ms = 0;
+    }
+
+    if (auto rr = storage_.queues->removeQueueEntry(qid, entryId, nextState); !rr)
+        return rr;
+
+    if (!isActive)
+        return {};
+
+    queue_.playback = std::move(nextState);
+
+    std::optional<kanariv::engine::EngineEvent> startEv;
+    if (isPlayingOrPaused) {
+        switch (policy) {
+        case kanariv::types::PlayingEntryPolicy::FinishCurrent:
+            queue_.playingEntryDetached = true;
+            break;
+        case kanariv::types::PlayingEntryPolicy::Stop:
+            stopPlaybackResourcesLocked(true);
+            state_.currentTrackId.store(0, std::memory_order_release);
+            state_.currentPath.clear();
+            break;
+        case kanariv::types::PlayingEntryPolicy::StopAndAdvance:
+            stopPlaybackResourcesLocked(true);
+            if (queue_.playback.current_entry_id > 0) {
+                auto tr = storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+                if (!tr)
+                    return std::unexpected{tr.error()};
+                auto pr = doPlayTrack(*tr);
+                if (!pr)
+                    return std::unexpected{pr.error()};
+                startEv = std::move(*pr);
+            } else {
+                state_.currentTrackId.store(0, std::memory_order_release);
+                state_.currentPath.clear();
+            }
+            break;
+        case kanariv::types::PlayingEntryPolicy::Reject:
+            break;
+        }
+    }
+
+    qlk.release();
+    if (startEv)
+        pushEvent(*startEv);
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::clearQueue(int64_t qid,
+                                              kanariv::types::PlayingEntryPolicy policy) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("clearQueue", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    const bool isPlayingOrPaused =
+        isActive &&
+        playbackState_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Stopped &&
+        !queue_.playingEntryDetached && queue_.playback.current_entry_id != 0;
+
+    if (isPlayingOrPaused && policy == kanariv::types::PlayingEntryPolicy::Reject) {
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                         "cannot clear queue while playing")};
+    }
+
+    kanariv::types::QueuePlaybackState nextState;
+    if (isActive) {
+        nextState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        nextState = std::move(*qst);
+    }
+    nextState.current_entry_id = 0;
+    nextState.position_ms = 0;
+    nextState.shuffle_perm.clear();
+
+    if (auto cr = storage_.queues->clearQueueEntries(qid, nextState); !cr)
+        return cr;
+
+    if (!isActive)
+        return {};
+
+    queue_.playback = std::move(nextState);
+    if (isPlayingOrPaused) {
+        if (policy == kanariv::types::PlayingEntryPolicy::FinishCurrent) {
+            queue_.playingEntryDetached = true;
+        } else {
+            stopPlaybackResourcesLocked(true);
+            state_.currentTrackId.store(0, std::memory_order_release);
+            state_.currentPath.clear();
+        }
+    } else {
+        state_.positionMs.store(0, std::memory_order_relaxed);
+        state_.currentTrackId.store(0, std::memory_order_release);
+        state_.currentPath.clear();
+    }
+
+    qlk.release();
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::replaceQueueEntries(int64_t qid,
+                                                       std::span<const int64_t> trackIds,
+                                                       kanariv::types::PlayingEntryPolicy policy) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("replaceQueueEntries", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    const bool isPlayingOrPaused =
+        isActive &&
+        playbackState_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Stopped &&
+        !queue_.playingEntryDetached && queue_.playback.current_entry_id != 0;
+
+    if (isPlayingOrPaused && policy == kanariv::types::PlayingEntryPolicy::Reject) {
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                                         "cannot replace queue while playing")};
+    }
+
+    kanariv::types::QueuePlaybackState nextState;
+    if (isActive) {
+        nextState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        nextState = std::move(*qst);
+    }
+    nextState.current_entry_id = 0;
+    nextState.position_ms = 0;
+    nextState.shuffle_perm.clear();
+    nextState.shuffle_pending_next_cycle = false;
+
+    auto newIds = storage_.queues->replaceQueueEntries(qid, trackIds, nextState);
+    if (!newIds)
+        return std::unexpected{newIds.error()};
+
+    if (nextState.shuffle_enabled && newIds->size() > 1) {
+        nextState.shuffle_perm = *newIds;
+        detail::shuffleSpanRandom(nextState.shuffle_perm);
+        if (auto sr = storage_.queues->saveQueueState(qid, nextState); !sr)
+            return sr;
+    }
+
+    if (!isActive)
+        return {};
+
+    queue_.playback = std::move(nextState);
+    std::optional<kanariv::engine::EngineEvent> startEv;
+    if (isPlayingOrPaused) {
+        if (policy == kanariv::types::PlayingEntryPolicy::FinishCurrent) {
+            queue_.playingEntryDetached = true;
+        } else if (policy == kanariv::types::PlayingEntryPolicy::StopAndAdvance &&
+                   !newIds->empty()) {
+            stopPlaybackResourcesLocked(true);
+            kanariv::types::TrackRow first;
+            auto r = queueNextLocked(first);
+            if (!r)
+                return std::unexpected{r.error()};
+            auto pr = doPlayTrack(first);
+            if (!pr)
+                return std::unexpected{pr.error()};
+            startEv = std::move(*pr);
+        } else {
+            stopPlaybackResourcesLocked(true);
+            state_.currentTrackId.store(0, std::memory_order_release);
+            state_.currentPath.clear();
+        }
+    } else {
+        state_.positionMs.store(0, std::memory_order_relaxed);
+        state_.currentTrackId.store(0, std::memory_order_release);
+        state_.currentPath.clear();
+    }
+
+    qlk.release();
+    if (startEv)
+        pushEvent(*startEv);
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::setQueueShuffle(int64_t qid, bool enabled,
+                                                   kanariv::types::ShuffleMode mode) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("setShuffle", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState baseState;
+    if (isActive) {
+        baseState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        baseState = std::move(*qst);
+    }
+
+    kanariv::types::QueuePlaybackState nextState;
+    if (enabled) {
+        auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+        if (!origIds)
+            return std::unexpected{origIds.error()};
+        nextState =
+            detail::planShuffleEnable(*origIds, baseState, mode, [](std::span<int64_t> span) {
+                detail::shuffleSpanRandom(span);
+            });
+    } else {
+        nextState = detail::planShuffleDisable(baseState);
+    }
+
+    if (auto sr = storage_.queues->saveQueueState(qid, nextState); !sr)
+        return sr;
+
+    if (isActive) {
+        queue_.playback = std::move(nextState);
+        queue_.shuffle.store(queue_.playback.shuffle_enabled, std::memory_order_relaxed);
+        state_.shuffleEnabled.store(queue_.playback.shuffle_enabled ? 1 : 0,
+                                    std::memory_order_relaxed);
+    }
+
+    qlk.release();
+    kanariv::engine::EngineEvent ev;
+    ev.type = kanariv::engine::EngineEventType::QueueChanged;
+    ev.queue_id = qid;
+    pushEvent(ev);
+    return {};
+}
+
+Engine::ExpectedVoid
+Engine::Impl::setQueueShuffleCyclePolicy(int64_t qid, kanariv::types::ShuffleCyclePolicy policy) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("setShuffleCyclePolicy", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState nextState;
+    if (isActive) {
+        nextState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        nextState = std::move(*qst);
+    }
+    nextState.shuffle_cycle_policy = policy;
+    if (auto sr = storage_.queues->saveQueueState(qid, nextState); !sr)
+        return sr;
+    if (isActive)
+        queue_.playback.shuffle_cycle_policy = policy;
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::setQueueRepeat(int64_t qid, kanariv::types::RepeatMode mode) {
+    if (!hasDb())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db")};
+    if (mode != kanariv::types::RepeatMode::Off && mode != kanariv::types::RepeatMode::All &&
+        mode != kanariv::types::RepeatMode::One) {
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "bad repeat")};
+    }
+    qid = normalizeQid(qid);
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("setRepeat", "busy");
+
+    const bool isActive = (qid == activeQueueId());
+    kanariv::types::QueuePlaybackState nextState;
+    if (isActive) {
+        nextState = queue_.playback;
+    } else {
+        auto qst = storage_.queues->getQueueState(qid);
+        if (!qst)
+            return std::unexpected{qst.error()};
+        nextState = std::move(*qst);
+    }
+    nextState.repeat_mode = mode;
+    if (auto sr = storage_.queues->saveQueueState(qid, nextState); !sr)
+        return sr;
+    if (isActive) {
+        queue_.playback.repeat_mode = mode;
+        queue_.repeat.store(mode, std::memory_order_relaxed);
+        state_.repeatMode.store(mode, std::memory_order_relaxed);
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// Navigation: next(), prev(), peekNextLocked(), commitNextLocked()
+// ---------------------------------------------------------------------------
 
 Engine::ExpectedVoid Engine::Impl::next() {
     return advanceLocked(false, static_cast<int>(queueLockWait.count()));
@@ -226,8 +893,6 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
     if (!hasDb())
         return std::unexpected(
             kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    // Monitor autoNext passes 0 (fail-fast; the next tick retries), user
-    // next() passes the wait budget so colliding skips execute.
     auto qlk =
         lockWaitMs > 0 ? tryLockQueueFor(std::chrono::milliseconds(lockWaitMs)) : tryLockQueue();
     if (!qlk) {
@@ -236,11 +901,9 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Busy, "busy"));
     }
     if (expectedEpoch && transitionEpoch_.load(std::memory_order_acquire) != *expectedEpoch) {
-        // Another driver already transitioned the track this decision was
-        // taken for; advancing again would skip an entry.
         return {};
     }
-    if (!queue_.shuffle.load(std::memory_order_relaxed) &&
+    if (!queue_.playingEntryDetached && !queue_.shuffle.load(std::memory_order_relaxed) &&
         queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::One &&
         hasCurrent_.load(std::memory_order_acquire) &&
         !suspended_.load(std::memory_order_acquire)) {
@@ -271,44 +934,23 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
         pushEvent(ev);
         return {};
     }
-    if (stopAtEnd &&
-        queue_.repeat.load(std::memory_order_relaxed) == kanariv::types::RepeatMode::Off) {
-        // Natural track end: halt instead of wrapping. The cursor stays parked
-        // past the end, so a later play wraps to the head. Manual next() still
-        // wraps (same repeat mode).
-        bool atEnd = false;
-        if (queue_.shuffle.load(std::memory_order_relaxed)) {
-            atEnd = queue_.cursor >= queue_.perm.size();
-        } else {
-            auto cnt = storage_.queues->queueCount(queue_.queue_id.load(std::memory_order_relaxed));
-            if (!cnt)
-                return std::unexpected(cnt.error());
-            atEnd = queue_.cursor >= *cnt;
-        }
-        if (atEnd) {
-            // Natural end with repeat off: clear resume position so play()
-            // doesn't seek to end-of-track and loop forever.
+
+    auto peeked = peekNextLocked(stopAtEnd);
+    if (!peeked) {
+        if (stopAtEnd && queue_.playingEntryDetached &&
+            peeked.error().code == kanariv::utils::StatusCode::NotFound) {
             const int64_t endedId = state_.currentTrackId.load(std::memory_order_relaxed);
-            state_.positionMs.store(0, std::memory_order_relaxed);
-            state_.currentTrackId.store(0, std::memory_order_release);
-            state_.currentPath.clear();
-            hasCurrent_.store(false, std::memory_order_release);
-            saveStateBestEffort();
-            const int64_t qid = queue_.queue_id.load(std::memory_order_relaxed);
+            const int64_t qid = activeQueueId();
             double endedDuration = 0.0;
             {
                 std::lock_guard<std::mutex> lk(decodeMtx_);
                 endedDuration = duration_;
             }
-            transition(kanariv::types::PlaybackState::Stopped, "end of queue");
-            // Release the sink and the buffered tail; the decoder stays (play()
-            // rewinds it through the pipeline). The graph's clock stops, so the
-            // published position is 0 after this.
-            if (auto r = pipeline_->stop(); !r && cfg_.logger)
-                cfg_.logger->warn("audio stop failed: {}", r.error());
+            stopPlaybackResourcesLocked(true);
+            state_.currentTrackId.store(0, std::memory_order_release);
+            state_.currentPath.clear();
+            saveStateBestEffort(0);
             qlk.release();
-            // Notify listeners (e.g. the OS media-session bridge) that the
-            // track ended naturally so now-playing UI can switch to Stopped.
             kanariv::engine::EngineEvent ev;
             ev.type = kanariv::engine::EngineEventType::TrackEnded;
             ev.track_id = endedId;
@@ -318,11 +960,41 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
             pushEvent(ev);
             return {};
         }
+        return std::unexpected(peeked.error());
     }
-    kanariv::types::TrackRow t;
-    auto r = queueNextLocked(t);
-    if (!r)
-        return std::unexpected(r.error());
+
+    if (peeked->plan.atEnd) {
+        const int64_t endedId = state_.currentTrackId.load(std::memory_order_relaxed);
+        const int64_t qid = activeQueueId();
+        queue_.playback = std::move(peeked->plan.nextState);
+        queue_.playingEntryDetached = false;
+        state_.positionMs.store(0, std::memory_order_relaxed);
+        state_.currentTrackId.store(0, std::memory_order_release);
+        state_.currentPath.clear();
+        hasCurrent_.store(false, std::memory_order_release);
+        saveStateBestEffort(0);
+        double endedDuration = 0.0;
+        {
+            std::lock_guard<std::mutex> lk(decodeMtx_);
+            endedDuration = duration_;
+        }
+        transition(kanariv::types::PlaybackState::Stopped, "end of queue");
+        if (auto r = pipeline_->stop(); !r && cfg_.logger)
+            cfg_.logger->warn("audio stop failed: {}", r.error());
+        qlk.release();
+        kanariv::engine::EngineEvent ev;
+        ev.type = kanariv::engine::EngineEventType::TrackEnded;
+        ev.track_id = endedId;
+        ev.queue_id = qid;
+        ev.position = endedDuration;
+        ev.duration = endedDuration;
+        pushEvent(ev);
+        return {};
+    }
+
+    const QueueFingerprint current = queueFingerprintLocked();
+    kanariv::types::TrackRow t = std::move(peeked->track);
+    (void)commitNextLocked(current, std::move(*peeked));
     auto pr = doPlayTrack(t);
     qlk.release();
     if (!pr)
@@ -373,14 +1045,8 @@ std::unexpected<kanariv::utils::Error> Engine::Impl::queueBusy(std::string_view 
 double Engine::Impl::currentPositionLocked() const noexcept {
     if (!hasCurrent_.load(std::memory_order_acquire))
         return static_cast<double>(state_.positionMs.load(std::memory_order_relaxed)) / 1000.0;
-    // The graph is closed while the decoder is released for a tag write; the
-    // frozen offset is what the reopen resumes from.
     if (suspended_.load(std::memory_order_acquire))
         return suspendPos_;
-    // One clock for device and simulated playback: the shared pipeline reports
-    // the base position plus the elapsed time while playing, and a stopped or
-    // closed graph reports 0 (stop() and the end-of-queue path clear
-    // hasCurrent_ first, so no published track ever reads that 0).
     double pos = pipeline_ ? pipeline_->position().count() : 0.0;
     if (pos > duration_)
         pos = duration_;
@@ -397,112 +1063,35 @@ Engine::Impl::fetchTrackByPosLocked(int64_t qid, int64_t pos) {
     return storage_.queues->queueTrackAt(qid, pos);
 }
 
-kanariv::utils::Expected<void> Engine::Impl::setShuffleLocked(bool on) {
-    // assert: queueMutex_ locked by caller
-    bool want = on;
-    if (queue_.shuffle.load(std::memory_order_relaxed) == want && !queue_.perm.empty())
-        return {};
-    // Snapshot the fields each branch rewrites; a failed persist puts them
-    // back so the in-memory order never diverges from the stored one.
-    const bool prevShuffle = queue_.shuffle.load(std::memory_order_relaxed);
-    const size_t prevCursor = queue_.cursor;
-    auto prevPerm = std::move(queue_.perm);
-    const int prevShuffleEnabled = state_.shuffleEnabled.load(std::memory_order_relaxed);
-    auto rollback = [&] {
-        queue_.perm = std::move(prevPerm);
-        queue_.cursor = prevCursor;
-        queue_.shuffle.store(prevShuffle, std::memory_order_relaxed);
-        state_.shuffleEnabled.store(prevShuffleEnabled, std::memory_order_relaxed);
-    };
-    if (want) {
-        queue_.cursor = 0;
-        auto cnt = storage_.queues->queueCount(queue_.queue_id.load(std::memory_order_relaxed));
-        if (!cnt) {
-            rollback();
-            return std::unexpected(cnt.error());
-        }
-        if (*cnt == 0) {
-            queue_.shuffle.store(true, std::memory_order_relaxed);
-            queue_.cursor = 0;
-            auto r = saveStateLocked();
-            if (!r) {
-                rollback();
-                return r;
-            }
-            state_.shuffleEnabled.store(1, std::memory_order_relaxed);
-            return {};
-        }
-        queue_.perm.resize(*cnt);
-        for (size_t i = 0; i < *cnt; ++i)
-            queue_.perm[i] = static_cast<int64_t>(i);
-        {
-            std::mt19937 rng{std::random_device{}()};
-            detail::shufflePerm(queue_.perm, rng);
-        }
-        queue_.shuffle.store(true, std::memory_order_relaxed);
-        queue_.cursor = 0;
-        auto r = saveStateLocked();
-        if (!r) {
-            rollback();
-            return r;
-        }
-        state_.shuffleEnabled.store(1, std::memory_order_relaxed);
-        return {};
-    } else {
-        queue_.cursor = 0;
-        queue_.shuffle.store(false, std::memory_order_relaxed);
-        auto r = saveStateLocked();
-        if (!r) {
-            rollback();
-            return r;
-        }
-        state_.shuffleEnabled.store(0, std::memory_order_relaxed);
-        return {};
-    }
-}
-
 QueueFingerprint Engine::Impl::queueFingerprintLocked() const {
     QueueFingerprint fp;
-    fp.queueId = queue_.queue_id.load(std::memory_order_relaxed);
-    fp.shuffle = queue_.shuffle.load(std::memory_order_relaxed);
-    fp.repeat = queue_.repeat.load(std::memory_order_relaxed);
-    fp.cursor = queue_.cursor;
-    fp.perm = queue_.perm;
+    fp.queueId = activeQueueId();
+    fp.state = queue_.playback;
+    fp.detached = queue_.playingEntryDetached;
     return fp;
 }
 
-kanariv::utils::Expected<Engine::Impl::PeekedNext> Engine::Impl::peekNextLocked() {
-    const int64_t rawQid = queue_.queue_id.load(std::memory_order_relaxed);
-    const int64_t qid = rawQid != 0 ? rawQid : 1;
-    const bool shuffle = queue_.shuffle.load(std::memory_order_relaxed);
-    // planNext performs no I/O; resolve the one item count it may need here so
-    // a backend failure surfaces as its own error instead of a wrong plan.
-    std::size_t count = 0;
-    if (!shuffle || queue_.perm.empty()) {
-        auto counted = storage_.queues->queueCount(qid);
-        if (!counted)
-            return std::unexpected(counted.error());
-        count = *counted;
-    }
-    auto plan = detail::planNext(
-        shuffle, queue_.repeat.load(std::memory_order_relaxed), queue_.cursor,
-        std::span<const int64_t>(queue_.perm.data(), queue_.perm.size()), [count] { return count; },
-        [](std::size_t n) {
-            std::vector<int64_t> perm(n);
-            for (std::size_t i = 0; i < n; ++i)
-                perm[i] = static_cast<int64_t>(i);
-            detail::shufflePerm(perm);
-            return perm;
-        });
+kanariv::utils::Expected<Engine::Impl::PeekedNext> Engine::Impl::peekNextLocked(bool stopAtEnd) {
+    const int64_t qid = activeQueueId();
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds)
+        return std::unexpected{origIds.error()};
+
+    auto plan =
+        detail::planNextEntry(*origIds, queue_.playback, stopAtEnd, queue_.playingEntryDetached,
+                              [](std::span<int64_t> span) { detail::shuffleSpanRandom(span); });
     if (!plan)
-        return std::unexpected(plan.error());
-    auto tr = fetchTrackByPosLocked(qid, plan->position);
-    if (!tr)
-        return std::unexpected(tr.error());
+        return std::unexpected{plan.error()};
+
     PeekedNext out;
-    out.track = std::move(tr.value());
     out.plan = std::move(*plan);
     out.queueId = qid;
+    if (!out.plan.atEnd && out.plan.entryId > 0) {
+        auto tr = storage_.queues->getTrackForEntry(qid, out.plan.entryId);
+        if (!tr)
+            return std::unexpected{tr.error()};
+        out.track = std::move(*tr);
+    }
     return out;
 }
 
@@ -511,28 +1100,18 @@ bool Engine::Impl::commitNextLocked(const QueueFingerprint& expected, PeekedNext
     if (!(queueFingerprintLocked() == expected))
         return false;
     queue_.queue_id.store(next.queueId, std::memory_order_relaxed);
-    if (next.plan.newPerm) {
-        // First shuffle use: install the permutation the peek generated and
-        // its head as consumed. The blob write persists perm+cursor at once.
-        queue_.perm = std::move(*next.plan.newPerm);
-        queue_.shuffle.store(true, std::memory_order_relaxed);
-        queue_.cursor = next.plan.cursor;
-        saveStateBestEffort(livePositionMs);
-        return true;
-    }
-    if (queue_.cursor == next.plan.cursor)
-        return true; // RepeatMode::One replay: the cursor must not move.
-    queue_.cursor = next.plan.cursor;
+    queue_.playback = std::move(next.plan.nextState);
+    queue_.playingEntryDetached = false;
+    queue_.shuffle.store(queue_.playback.shuffle_enabled, std::memory_order_relaxed);
+    queue_.repeat.store(queue_.playback.repeat_mode, std::memory_order_relaxed);
     saveStateBestEffort(livePositionMs);
     return true;
 }
 
 kanariv::utils::Expected<void> Engine::Impl::queueNextLocked(kanariv::types::TrackRow& out) {
-    auto peeked = peekNextLocked();
+    auto peeked = peekNextLocked(false);
     if (!peeked)
         return std::unexpected(peeked.error());
-    // No other writer can run while queueMutex_ is held, so the fingerprint
-    // captured here can never be stale and the commit cannot be rejected.
     const QueueFingerprint current = queueFingerprintLocked();
     out = std::move(peeked->track);
     (void)commitNextLocked(current, std::move(*peeked));
@@ -540,26 +1119,21 @@ kanariv::utils::Expected<void> Engine::Impl::queueNextLocked(kanariv::types::Tra
 }
 
 kanariv::utils::Expected<void> Engine::Impl::queuePrevLocked(kanariv::types::TrackRow& out) {
-    const int64_t qid = queue_.queue_id.load(std::memory_order_relaxed);
-    const bool shuffle = queue_.shuffle.load(std::memory_order_relaxed);
-    // planPrev performs no I/O; resolve the one item count it may need here.
-    std::size_t count = 0;
-    if (!shuffle) {
-        auto counted = storage_.queues->queueCount(qid);
-        if (!counted)
-            return std::unexpected(counted.error());
-        count = *counted;
-    }
-    auto plan = detail::planPrev(shuffle, queue_.cursor,
-                                 std::span<const int64_t>(queue_.perm.data(), queue_.perm.size()),
-                                 [count] { return count; });
+    const int64_t qid = activeQueueId();
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds)
+        return std::unexpected{origIds.error()};
+
+    auto plan = detail::planPrevEntry(*origIds, queue_.playback);
     if (!plan)
-        return std::unexpected(plan.error());
-    auto tr = fetchTrackByPosLocked(qid, plan->position);
+        return std::unexpected{plan.error()};
+
+    auto tr = storage_.queues->getTrackForEntry(qid, plan->entryId);
     if (!tr)
-        return std::unexpected(tr.error());
-    out = tr.value();
-    queue_.cursor = plan->cursor;
+        return std::unexpected{tr.error()};
+    out = std::move(*tr);
+    queue_.playback = std::move(plan->nextState);
+    queue_.playingEntryDetached = false;
     saveStateBestEffort();
     return {};
 }

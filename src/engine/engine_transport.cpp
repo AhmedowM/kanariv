@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <engine/history.hpp>
+#include <engine/queue_next.hpp>
 #include <expected>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
@@ -34,12 +35,10 @@ void Engine::Impl::transition(kanariv::types::PlaybackState to, std::string_view
                            kanariv::types::toString(to), reason);
 }
 
-Engine::ExpectedVoid Engine::Impl::play(int64_t queueId) {
+Engine::ExpectedVoid Engine::Impl::play() {
     if (!hasDb())
         return std::unexpected(
             kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-    if (queueId == 0)
-        queueId = 1;
     auto s = playbackState_.load(std::memory_order_acquire);
     if (s == kanariv::types::PlaybackState::Paused) {
         auto qlk = tryLockQueueFor(queueLockWait);
@@ -50,7 +49,6 @@ Engine::ExpectedVoid Engine::Impl::play(int64_t queueId) {
             if (suspended_.load(std::memory_order_acquire))
                 return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State,
                                                                  "track suspended for tag write"));
-            // resume, don't dequeue
             if (auto r = pipeline_->resume(); !r) {
                 if (cfg_.logger)
                     cfg_.logger->warn("audio start failed: {}", r.error());
@@ -63,63 +61,73 @@ Engine::ExpectedVoid Engine::Impl::play(int64_t queueId) {
         }
     }
     if (s == kanariv::types::PlaybackState::Playing) {
-        // already playing, restart current track (seek 0), don't dequeue.
         if (auto r = pipeline_->seek(0.0); !r)
             return std::unexpected(r.error());
         fadeSample_.store(0, std::memory_order_release);
         resetPlaybackAccounting();
         monCv_.notify_all();
         return {};
-    } // end if Playing
+    }
 
-    // Stopped -> resume persisted track if config enabled, else start new via cursor
     auto qlk = tryLockQueueFor(queueLockWait);
     if (!qlk)
         return queueBusy("play", "queue busy");
-    queue_.queue_id = queueId;
+    const int64_t qid = activeQueueId();
     kanariv::types::TrackRow t;
-    // Resume persisted track if config enabled and track available
-    if (cfg_.autoResumeOnPlay && state_.currentTrackId != 0 && state_.positionMs > 0) {
-        auto idx = storage_.queues->queueIndexOf(queue_.queue_id, state_.currentTrackId);
-        if (idx && *idx) {
-            size_t target = **idx;
-            bool resolved = true;
-            if (queue_.shuffle) {
-                resolved = false;
-                for (size_t i = 0; i < queue_.perm.size(); ++i) {
-                    if (queue_.perm[i] == static_cast<int64_t>(**idx)) {
-                        target = i;
-                        resolved = true;
-                        break;
-                    }
-                }
+    double fromSec = 0.0;
+    bool haveTrack = false;
+
+    if (queue_.playback.current_entry_id > 0) {
+        if (auto tr = storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+            tr) {
+            t = std::move(*tr);
+            haveTrack = true;
+            if (queue_.preparedPosition == kanariv::types::TrackPosition::SavedPosition &&
+                queue_.playback.position_ms > 0) {
+                fromSec = static_cast<double>(queue_.playback.position_ms) / 1000.0;
             }
-            if (resolved) {
-                queue_.cursor = target;
-                auto r = queueNextLocked(t);
-                if (r) {
-                    auto pr = doPlayTrack(t, static_cast<double>(state_.positionMs) / 1000.0);
-                    if (pr) {
-                        qlk.release();
-                        pushEvent(*pr);
-                        return {};
-                    }
-                }
-            }
+        } else if (tr.error().code != kanariv::utils::StatusCode::NotFound) {
+            return std::unexpected(tr.error());
+        } else {
+            queue_.playback.current_entry_id = 0;
+            queue_.playback.position_ms = 0;
         }
     }
-    // Fall back to next track from cursor
-    auto r = queueNextLocked(t);
-    if (!r)
-        return std::unexpected(r.error());
-    // A restart can land on the persisted track again (single-track queue, or
-    // a cursor parked on it). Start at the persisted offset instead of letting
-    // the device play the head until a client-side seek arrives; an explicit
-    // stop zeroes positionMs, so this never resurrects a stopped position.
-    double from = 0.0;
-    if (t.id == state_.currentTrackId && state_.positionMs > 0)
-        from = static_cast<double>(state_.positionMs) / 1000.0;
-    auto pr = doPlayTrack(t, from);
+
+    if (!haveTrack) {
+        auto r = queueNextLocked(t);
+        if (!r)
+            return std::unexpected(r.error());
+    }
+    queue_.playingEntryDetached = false;
+    queue_.preparedPosition = kanariv::types::TrackPosition::TrackStart;
+    auto pr = doPlayTrack(t, fromSec);
+    qlk.release();
+    if (!pr)
+        return std::unexpected(pr.error());
+    pushEvent(*pr);
+    return {};
+}
+
+Engine::ExpectedVoid Engine::Impl::playEntry(int64_t entryId) {
+    if (!hasDb())
+        return std::unexpected(
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
+    if (entryId <= 0)
+        return std::unexpected(
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "bad entry id"));
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("playEntry", "queue busy");
+    const int64_t qid = activeQueueId();
+    auto tr = storage_.queues->getTrackForEntry(qid, entryId);
+    if (!tr)
+        return std::unexpected(tr.error());
+    queue_.playback.current_entry_id = entryId;
+    queue_.playback.position_ms = 0;
+    queue_.playingEntryDetached = false;
+    queue_.preparedPosition = kanariv::types::TrackPosition::TrackStart;
+    auto pr = doPlayTrack(*tr);
     qlk.release();
     if (!pr)
         return std::unexpected(pr.error());
@@ -137,37 +145,37 @@ Engine::ExpectedVoid Engine::Impl::playTrack(int64_t trackId) {
     auto qlk = tryLockQueueFor(queueLockWait);
     if (!qlk)
         return queueBusy("playTrack", "queue busy");
-    auto idx = storage_.queues->queueIndexOf(queue_.queue_id, trackId);
-    if (!idx)
-        return std::unexpected{idx.error()};
-    if (!*idx)
-        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                         "track not in active queue")};
-    size_t cursor = **idx;
-    if (queue_.shuffle) {
-        if (queue_.perm.empty()) {
-            auto sr = setShuffleLocked(true);
-            if (!sr)
-                return std::unexpected(sr.error());
-        }
-        bool found = false;
-        for (size_t i = 0; i < queue_.perm.size(); ++i) {
-            if (queue_.perm[i] == static_cast<int64_t>(**idx)) {
-                cursor = i;
-                found = true;
+    const int64_t qid = activeQueueId();
+    auto items = storage_.queues->listQueueItems(qid);
+    if (!items)
+        return std::unexpected(items.error());
+    std::vector<int64_t> originalIds;
+    originalIds.reserve(items->size());
+    for (const auto& item : *items)
+        originalIds.push_back(item.id);
+    const auto order = detail::resolvePlaybackOrder(originalIds, queue_.playback);
+    int64_t targetEntryId = 0;
+    for (int64_t eid : order) {
+        for (const auto& item : *items) {
+            if (item.id == eid && item.track_id == trackId) {
+                targetEntryId = eid;
                 break;
             }
         }
-        if (!found)
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "track not in shuffle order")};
+        if (targetEntryId != 0)
+            break;
     }
-    queue_.cursor = cursor;
-    kanariv::types::TrackRow t;
-    auto r = queueNextLocked(t);
-    if (!r)
-        return std::unexpected(r.error());
-    auto pr = doPlayTrack(t);
+    if (targetEntryId == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "track not in active queue")};
+    auto tr = storage_.queues->getTrackForEntry(qid, targetEntryId);
+    if (!tr)
+        return std::unexpected(tr.error());
+    queue_.playback.current_entry_id = targetEntryId;
+    queue_.playback.position_ms = 0;
+    queue_.playingEntryDetached = false;
+    queue_.preparedPosition = kanariv::types::TrackPosition::TrackStart;
+    auto pr = doPlayTrack(*tr);
     qlk.release();
     if (!pr)
         return std::unexpected(pr.error());
@@ -228,61 +236,15 @@ Engine::ExpectedVoid Engine::Impl::resume() {
     return {};
 }
 
-Engine::ExpectedVoid Engine::Impl::stop() {
-    auto s = playbackState_.load(std::memory_order_acquire);
-    if (s == kanariv::types::PlaybackState::Stopped)
-        return {};
-    // The cursor rewind is part of the stop transition, not a post-hoc
-    // best-effort fix-up: a stop that cannot take the queue lock fails Busy
-    // (like playTrack/suspendCurrentTrack) and leaves playback untouched, so
-    // the next play cannot silently skip the stopped track.
-    auto qlk = tryLockQueueFor(queueLockWait);
-    if (!qlk)
-        return queueBusy("stop", "queue busy");
+void Engine::Impl::stopPlaybackResourcesLocked(bool clearSavedPosition) {
+    const auto s = playbackState_.load(std::memory_order_acquire);
     if (s == kanariv::types::PlaybackState::Playing)
         accountPlaybackTime();
     lastPlaybackSampleMs_.store(0, std::memory_order_release);
     transition(kanariv::types::PlaybackState::Stopped, "stop");
-    // hasCurrent_ drops after this: the rewind below resolves the queue
-    // position by identity, not by arithmetic.
-    const int64_t stoppedId = currentTrackId();
-    // Rewind the cursor onto the stopped track: cursor addresses the NEXT
-    // entry, so a later play would otherwise skip the stopped one. Subtracting
-    // one is wrong -- in shuffle mode the cursor indexes `perm`, at the end of
-    // RepeatMode::One the cursor never advanced, and queue edits can leave the
-    // cursor trailing some other entry -- so map the track's listing index
-    // through the active permutation instead. A track no longer in the queue
-    // (queue switched or edited) leaves the cursor unchanged. The rewind is
-    // persisted by the single saveStateLocked() at the end of this transition.
-    if (hasDb() && stoppedId != 0) {
-        const int64_t rawQid = queue_.queue_id.load(std::memory_order_relaxed);
-        const int64_t qid = rawQid != 0 ? rawQid : 1;
-        if (auto idx = storage_.queues->queueIndexOf(qid, stoppedId); idx && *idx) {
-            size_t target = **idx;
-            bool resolved = true;
-            if (queue_.shuffle) {
-                resolved = false;
-                for (size_t i = 0; i < queue_.perm.size(); ++i) {
-                    if (queue_.perm[i] == static_cast<int64_t>(**idx)) {
-                        target = i;
-                        resolved = true;
-                        break;
-                    }
-                }
-            }
-            if (resolved) {
-                queue_.cursor = target;
-                state_.cursorPos = static_cast<int64_t>(queue_.cursor);
-            }
-        }
-    }
     hasCurrent_.store(false, std::memory_order_release);
     suspended_.store(false, std::memory_order_release);
-    // Release playback resources (the ring and sink hold tens of MB for large
-    // files; measured +47 MB private retained after stop). close() stops the
-    // device, drops the ring and parks the producer; the decoder goes under
-    // decodeMtx_, which serializes with an in-flight decode chunk. Replay
-    // re-opens via doPlayTrack.
+    queue_.playingEntryDetached = false;
     pipeline_->close();
     {
         std::unique_lock<std::mutex> lk(decodeMtx_);
@@ -293,9 +255,20 @@ Engine::ExpectedVoid Engine::Impl::stop() {
         suspendPos_ = 0;
     }
     resetPlaybackAccounting();
-    // An explicit stop starts the track from its head next time (including
-    // after a restart), so clear the resume position.
-    state_.positionMs = 0;
+    if (clearSavedPosition) {
+        queue_.playback.position_ms = 0;
+        state_.positionMs.store(0, std::memory_order_relaxed);
+    }
+}
+
+Engine::ExpectedVoid Engine::Impl::stop() {
+    auto s = playbackState_.load(std::memory_order_acquire);
+    if (s == kanariv::types::PlaybackState::Stopped)
+        return {};
+    auto qlk = tryLockQueueFor(queueLockWait);
+    if (!qlk)
+        return queueBusy("stop", "queue busy");
+    stopPlaybackResourcesLocked(true);
     if (hasDb())
         saveStateBestEffort();
     return {};
@@ -445,7 +418,6 @@ Engine::ExpectedVoid Engine::Impl::setVolume(float g) {
         if (now - last >= 1000 &&
             lastVolSaveMs_.compare_exchange_strong(last, now, std::memory_order_acq_rel,
                                                    std::memory_order_acquire)) {
-            state_.cursorPos = static_cast<int64_t>(queue_.cursor);
             saveStateBestEffort();
         }
     }
@@ -648,8 +620,7 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         }
     }
     if (!opened) {
-        const std::string msg =
-            lastErr_.empty() ? "track file not playable: " + path : lastErr_;
+        const std::string msg = lastErr_.empty() ? "track file not playable: " + path : lastErr_;
         if (cfg_.logger)
             cfg_.logger->warn("track not playable file={} err={}", path, msg);
         return std::unexpected{
@@ -667,8 +638,7 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         const std::string msg = lastErr_.empty() ? "audio device unavailable" : lastErr_;
         if (cfg_.logger)
             cfg_.logger->warn("audio device unavailable file={} err={}", path, msg);
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
     }
     pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
     pipeline_->requestPreroll();
@@ -683,8 +653,7 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         const std::string msg = pr.error().message;
         if (cfg_.logger)
             cfg_.logger->warn("audio start failed file={} err={}", path, msg);
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
     }
     // Position tracking starts at the resumed offset (0 for next/prev); the
     // decoder was seeked above, so the clock only has to start there.
@@ -706,7 +675,6 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     startedMs_.store(static_cast<int64_t>(detail::wallMs()), std::memory_order_relaxed);
     state_.currentTrackId.store(t.id, std::memory_order_release);
     state_.currentPath = t.path;
-    state_.cursorPos.store(static_cast<int64_t>(queue_.cursor), std::memory_order_relaxed);
     // A reopened decoder ends any tag-write suspension (resumeAfterTagWrite).
     suspended_.store(false, std::memory_order_release);
     transition(kanariv::types::PlaybackState::Playing, "track started");

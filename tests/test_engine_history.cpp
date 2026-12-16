@@ -4,17 +4,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <common.hpp>
-#include <support/engine_test_helpers.hpp>
 #include <cstdint>
 #include <engine/history.hpp>
 #include <filesystem>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <string>
+#include <support/engine_test_helpers.hpp>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -92,13 +92,13 @@ TEST_CASE("history insert increments play_count and last_played", "[engine_histo
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     const int64_t wallLo = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // wait deterministically for history to be marked (threshold 1s or 10% of 10s=1s, so ~1s)
     // poll every 50ms with overall timeout 2000ms, breaking early when condition met
     auto checkMarked = [&]() -> bool {
@@ -218,8 +218,8 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
     auto eRes = Engine::create(cfg);
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
-    REQUIRE(eng->attachStorage(
-                   kanariv::storage::makeStorage(std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
+                                   std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
 
     auto playCount = [&](int64_t id) -> int64_t {
@@ -239,7 +239,7 @@ TEST_CASE("next() starts with fresh playback accounting", "[engine_history]") {
         return pc;
     };
 
-    REQUIRE(eng->play(1).has_value());
+    REQUIRE(eng->play().has_value());
     // TrackRow A counts once 2 s of playback have accumulated.
     busyWaitUntil([&] { return playCount(a) >= 1; }, std::chrono::milliseconds(4000),
                   std::chrono::milliseconds(50));
