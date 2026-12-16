@@ -1319,3 +1319,96 @@ TEST_CASE("playlist mutations update modified timestamp and reject smart playlis
     REQUIRE_FALSE(reordSmart.has_value());
     CHECK(reordSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
 }
+
+TEST_CASE("queue store v12 per-queue state, stable entry IDs, and atomic transactions", "[db]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto db = std::move(dbRes.value());
+
+    REQUIRE(db->tracks().insertTrack(makeTrack(1)).has_value());
+    REQUIRE(db->tracks().insertTrack(makeTrack(2)).has_value());
+    REQUIRE(db->tracks().insertTrack(makeTrack(3)).has_value());
+
+    // Default queue starts with default QueuePlaybackState.
+    auto st0 = db->queues().getQueueState(1);
+    REQUIRE(st0.has_value());
+    CHECK(st0->current_entry_id == 0);
+    CHECK(st0->position_ms == 0);
+    CHECK_FALSE(st0->shuffle_enabled);
+    CHECK_FALSE(st0->shuffle_pending_next_cycle);
+    CHECK(st0->shuffle_cycle_policy == kanariv::types::ShuffleCyclePolicy::Reshuffle);
+    CHECK(st0->repeat_mode == kanariv::types::RepeatMode::Off);
+    CHECK(st0->shuffle_perm.empty());
+
+    // Atomic insert with duplicate track IDs returns distinct stable entry IDs and commits state.
+    const std::vector<int64_t> tids = {1, 2, 1};
+    auto idsRes = db->queues().commitQueueInsert(
+        1, tids, -1,
+        [&](std::span<const int64_t> newIds)
+            -> kanariv::utils::Expected<kanariv::types::QueuePlaybackState> {
+            kanariv::types::QueuePlaybackState next;
+            next.current_entry_id = newIds[0];
+            next.position_ms = 4200;
+            next.shuffle_enabled = true;
+            next.shuffle_cycle_policy = kanariv::types::ShuffleCyclePolicy::Reuse;
+            next.repeat_mode = kanariv::types::RepeatMode::All;
+            next.shuffle_perm = {newIds[2], newIds[0], newIds[1]};
+            return next;
+        });
+    REQUIRE(idsRes.has_value());
+    REQUIRE(idsRes->size() == 3);
+    CHECK((*idsRes)[0] != (*idsRes)[2]);
+
+    auto st1 = db->queues().getQueueState(1);
+    REQUIRE(st1.has_value());
+    CHECK(st1->current_entry_id == (*idsRes)[0]);
+    CHECK(st1->position_ms == 4200);
+    CHECK(st1->shuffle_enabled);
+    CHECK(st1->shuffle_cycle_policy == kanariv::types::ShuffleCyclePolicy::Reuse);
+    CHECK(st1->repeat_mode == kanariv::types::RepeatMode::All);
+    CHECK(st1->shuffle_perm == std::vector<int64_t>{(*idsRes)[2], (*idsRes)[0], (*idsRes)[1]});
+
+    // Lookup by stable entry ID.
+    auto entry = db->queues().getQueueEntry(1, (*idsRes)[2]);
+    REQUIRE(entry.has_value());
+    CHECK(entry->track_id == 1);
+    auto tr = db->queues().getTrackForEntry(1, (*idsRes)[1]);
+    REQUIRE(tr.has_value());
+    CHECK(tr->id == 2);
+
+    // Failed buildState rolls back the insert atomically.
+    const std::vector<int64_t> extra = {3};
+    auto failInsert = db->queues().commitQueueInsert(
+        1, extra, -1,
+        [](std::span<const int64_t>)
+            -> kanariv::utils::Expected<kanariv::types::QueuePlaybackState> {
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::State, "simulated abort")};
+        });
+    REQUIRE_FALSE(failInsert.has_value());
+    CHECK(failInsert.error().code == kanariv::utils::StatusCode::State);
+    auto cntAfterAbort = db->queues().queueCount(1);
+    REQUIRE(cntAfterAbort.has_value());
+    CHECK(*cntAfterAbort == 3);
+
+    // Shuffled move (moveInOriginalOrder=false) updates state without touching original order.
+    auto stMoved = *st1;
+    stMoved.shuffle_perm = {(*idsRes)[1], (*idsRes)[2], (*idsRes)[0]};
+    REQUIRE(db->queues().moveQueueEntry(1, (*idsRes)[1], 0, false, stMoved).has_value());
+    auto items = db->queues().listQueueItems(1);
+    REQUIRE(items.has_value());
+    REQUIRE(items->size() == 3);
+    CHECK((*items)[0].id == (*idsRes)[0]);
+    CHECK((*items)[1].id == (*idsRes)[1]);
+    CHECK((*items)[2].id == (*idsRes)[2]);
+
+    // Remove by entry ID removes only that occurrence and updates state.
+    auto stRemoved = stMoved;
+    stRemoved.shuffle_perm = {(*idsRes)[1], (*idsRes)[2]};
+    REQUIRE(db->queues().removeQueueEntry(1, (*idsRes)[0], stRemoved).has_value());
+    auto itemsAfterRem = db->queues().listQueueItems(1);
+    REQUIRE(itemsAfterRem.has_value());
+    REQUIRE(itemsAfterRem->size() == 2);
+    CHECK((*itemsAfterRem)[0].id == (*idsRes)[1]);
+    CHECK((*itemsAfterRem)[1].id == (*idsRes)[2]);
+}

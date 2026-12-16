@@ -89,4 +89,67 @@ enum class ReplayGainMode : std::uint8_t {
 // analysis pass). Album mode falls back to the track gain when the album column
 // is still 0 (unanalyzed); 0 in both columns means the mode is a no-op.
 
+/**
+ * @brief Starting position policy when activating a queue or track.
+ * @ingroup kanariv_types
+ */
+enum class TrackPosition : std::uint8_t {
+    SavedPosition = 0, ///< Resume at the queue's saved entry and timestamp.
+    TrackStart = 1,    ///< Start the selected entry from the beginning (default).
+};
+static_assert(static_cast<int>(TrackPosition::SavedPosition) == 0);
+static_assert(static_cast<int>(TrackPosition::TrackStart) == 1);
+
+/**
+ * @brief Insertion or move target relative to the active playback order.
+ * @ingroup kanariv_types
+ */
+enum class QueueInsertTarget : std::uint8_t {
+    Append = 0,     ///< Add after all entries already scheduled in the current cycle.
+    Next = 1,       ///< Add immediately after the currently playing entry.
+    AtPosition = 2, ///< Add at the requested zero-based position in visible playback order.
+};
+static_assert(static_cast<int>(QueueInsertTarget::Append) == 0);
+static_assert(static_cast<int>(QueueInsertTarget::Next) == 1);
+static_assert(static_cast<int>(QueueInsertTarget::AtPosition) == 2);
+
+/**
+ * @brief Policy for applying shuffle to a queue mid-playback.
+ * @ingroup kanariv_types
+ */
+enum class ShuffleMode : std::uint8_t {
+    Upcoming = 0,  ///< Keep current entry and already-played prefix fixed; shuffle upcoming.
+    All = 1,       ///< Keep current entry first, shuffle all other entries.
+    NextCycle = 2, ///< Leave current cycle unchanged; apply new order at next cycle/start.
+};
+static_assert(static_cast<int>(ShuffleMode::Upcoming) == 0);
+static_assert(static_cast<int>(ShuffleMode::All) == 1);
+static_assert(static_cast<int>(ShuffleMode::NextCycle) == 2);
+
+/**
+ * @brief Repeat-cycle shuffle policy persisted per queue.
+ * @ingroup kanariv_types
+ */
+enum class ShuffleCyclePolicy : std::uint8_t {
+    Reshuffle = 0, ///< Generate a new shuffle order at each repeated cycle (default).
+    Reuse = 1,     ///< Repeat the same saved shuffle order.
+};
+static_assert(static_cast<int>(ShuffleCyclePolicy::Reshuffle) == 0);
+static_assert(static_cast<int>(ShuffleCyclePolicy::Reuse) == 1);
+
+/**
+ * @brief Policy when removing or clearing the currently playing queue entry.
+ * @ingroup kanariv_types
+ */
+enum class PlayingEntryPolicy : std::uint8_t {
+    FinishCurrent = 0,  ///< Remove entry, let audio finish, then continue with next (default).
+    StopAndAdvance = 1, ///< Stop audio immediately and play next remaining entry (or stop).
+    Stop = 2,           ///< Remove entry and stop playback without advancing.
+    Reject = 3,         ///< Fail with StatusCode::State if the playing entry is targeted.
+};
+static_assert(static_cast<int>(PlayingEntryPolicy::FinishCurrent) == 0);
+static_assert(static_cast<int>(PlayingEntryPolicy::StopAndAdvance) == 1);
+static_assert(static_cast<int>(PlayingEntryPolicy::Stop) == 2);
+static_assert(static_cast<int>(PlayingEntryPolicy::Reject) == 3);
+
 } // namespace kanariv::types

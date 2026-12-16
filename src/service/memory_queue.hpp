@@ -84,8 +84,8 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         return it->second.meta;
     }
 
@@ -102,18 +102,8 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
             (void)id;
             out.push_back(q.meta);
         }
-        std::sort(out.begin(), out.end(),
-                  [](const auto& a, const auto& b) { return a.id < b.id; });
+        std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
         return out;
-    }
-
-    kanariv::utils::Expected<std::size_t> queueCount(int64_t qid) override {
-        std::lock_guard<std::mutex> lk(mtx_);
-        const auto it = queues_.find(norm(qid));
-        if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        return it->second.trackIds.size();
     }
 
     kanariv::utils::Expected<std::optional<std::size_t>> queueIndexOf(int64_t qid,
@@ -121,14 +111,23 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        const auto& ids = it->second.trackIds;
-        for (std::size_t i = 0; i < ids.size(); ++i) {
-            if (ids[i] == trackId)
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        const auto& entries = it->second.entries;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].track_id == trackId)
                 return i;
         }
         return std::optional<std::size_t>{std::nullopt};
+    }
+
+    kanariv::utils::Expected<std::size_t> queueCount(int64_t qid) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        return it->second.entries.size();
     }
 
     kanariv::utils::Expected<kanariv::types::TrackRow> queueTrackAt(int64_t qid,
@@ -139,17 +138,17 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
                                                              "negative queue index")};
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         const auto uidx = static_cast<std::size_t>(index);
-        if (uidx >= it->second.trackIds.size())
+        if (uidx >= it->second.entries.size())
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                              "queue index out of range")};
-        const int64_t tid = it->second.trackIds[uidx];
+        const int64_t tid = it->second.entries[uidx].track_id;
         const auto trIt = tracksById_.find(tid);
         if (trIt == tracksById_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "track not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "track not found")};
         return trIt->second;
     }
 
@@ -159,19 +158,9 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         const int64_t nqid = norm(qid);
         const auto it = queues_.find(nqid);
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        std::vector<kanariv::types::QueueItem> out;
-        out.reserve(it->second.trackIds.size());
-        for (std::size_t i = 0; i < it->second.trackIds.size(); ++i) {
-            kanariv::types::QueueItem qi{};
-            qi.id = static_cast<int64_t>(i + 1);
-            qi.queue_id = nqid;
-            qi.track_id = it->second.trackIds[i];
-            qi.position = static_cast<int64_t>(i + 1);
-            out.push_back(qi);
-        }
-        return out;
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        return it->second.entries;
     }
 
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
@@ -179,12 +168,12 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         std::vector<kanariv::types::TrackRow> out;
-        out.reserve(it->second.trackIds.size());
-        for (int64_t tid : it->second.trackIds) {
-            if (auto tr = tracksById_.find(tid); tr != tracksById_.end())
+        out.reserve(it->second.entries.size());
+        for (const auto& entry : it->second.entries) {
+            if (auto tr = tracksById_.find(entry.track_id); tr != tracksById_.end())
                 out.push_back(tr->second);
         }
         return out;
@@ -209,8 +198,8 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const int64_t nqid = norm(qid);
         if (!queues_.erase(nqid))
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         return {};
     }
 
@@ -218,8 +207,8 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         it->second.meta.temp = temp;
         return {};
     }
@@ -229,39 +218,57 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
         it->second.meta.repeat_mode = mode;
+        it->second.state.repeat_mode = mode;
         return {};
     }
 
     kanariv::utils::Expected<void> queueEnqueueBatch(int64_t qid,
                                                      std::span<const int64_t> tids) override {
         std::lock_guard<std::mutex> lk(mtx_);
-        const auto it = queues_.find(norm(qid));
+        const int64_t nqid = norm(qid);
+        const auto it = queues_.find(nqid);
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        it->second.trackIds.insert(it->second.trackIds.end(), tids.begin(), tids.end());
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        const auto now = kanariv::utils::unixMillis();
+        for (int64_t tid : tids) {
+            kanariv::types::QueueItem qi{};
+            qi.id = nextEntryId_++;
+            qi.queue_id = nqid;
+            qi.track_id = tid;
+            qi.position = qi.id;
+            qi.added = now;
+            it->second.entries.push_back(qi);
+        }
         return {};
     }
 
     kanariv::utils::Expected<void> queueEnqueue(int64_t qid, int64_t tid,
                                                 int64_t index = -1) override {
         std::lock_guard<std::mutex> lk(mtx_);
-        const auto it = queues_.find(norm(qid));
+        const int64_t nqid = norm(qid);
+        const auto it = queues_.find(nqid);
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        auto& ids = it->second.trackIds;
-        if (index < 0 || static_cast<std::size_t>(index) == ids.size()) {
-            ids.push_back(tid);
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        auto& entries = it->second.entries;
+        kanariv::types::QueueItem qi{};
+        qi.id = nextEntryId_++;
+        qi.queue_id = nqid;
+        qi.track_id = tid;
+        qi.position = qi.id;
+        qi.added = kanariv::utils::unixMillis();
+        if (index < 0 || static_cast<std::size_t>(index) == entries.size()) {
+            entries.push_back(qi);
             return {};
         }
-        if (static_cast<std::size_t>(index) > ids.size())
+        if (static_cast<std::size_t>(index) > entries.size())
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "queue index out of range")};
-        ids.insert(ids.begin() + static_cast<std::ptrdiff_t>(index), tid);
+        entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(index), qi);
         return {};
     }
 
@@ -272,14 +279,14 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
                                                              "negative queue index")};
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        auto& ids = it->second.trackIds;
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        auto& entries = it->second.entries;
         const auto uidx = static_cast<std::size_t>(index);
-        if (uidx >= ids.size())
+        if (uidx >= entries.size())
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                              "queue index out of range")};
-        ids.erase(ids.begin() + static_cast<std::ptrdiff_t>(uidx));
+        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(uidx));
         return {};
     }
 
@@ -288,17 +295,17 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        auto& ids = it->second.trackIds;
-        if (from >= ids.size() || to >= ids.size())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        auto& entries = it->second.entries;
+        if (from >= entries.size() || to >= entries.size())
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "queue move index out of range")};
         if (from == to)
             return {};
-        const int64_t tid = ids[from];
-        ids.erase(ids.begin() + static_cast<std::ptrdiff_t>(from));
-        ids.insert(ids.begin() + static_cast<std::ptrdiff_t>(to), tid);
+        const auto item = entries[from];
+        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(from));
+        entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(to), item);
         return {};
     }
 
@@ -306,16 +313,225 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
         std::lock_guard<std::mutex> lk(mtx_);
         const auto it = queues_.find(norm(qid));
         if (it == queues_.end())
-            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
-                                                             "queue not found")};
-        it->second.trackIds.clear();
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        it->second.entries.clear();
         return {};
+    }
+
+    kanariv::utils::Expected<kanariv::types::QueuePlaybackState>
+    getQueueState(int64_t qid) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        return it->second.state;
+    }
+
+    kanariv::utils::Expected<void>
+    saveQueueState(int64_t qid, const kanariv::types::QueuePlaybackState& state) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        it->second.state = state;
+        it->second.meta.repeat_mode = state.repeat_mode;
+        return {};
+    }
+
+    kanariv::utils::Expected<kanariv::types::QueueItem> getQueueEntry(int64_t qid,
+                                                                      int64_t entryId) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        for (const auto& e : it->second.entries) {
+            if (e.id == entryId)
+                return e;
+        }
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+    }
+
+    kanariv::utils::Expected<kanariv::types::TrackRow> getTrackForEntry(int64_t qid,
+                                                                        int64_t entryId) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        for (const auto& e : it->second.entries) {
+            if (e.id == entryId) {
+                const auto tr = tracksById_.find(e.track_id);
+                if (tr == tracksById_.end())
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::NotFound, "track not found")};
+                return tr->second;
+            }
+        }
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+    }
+
+    kanariv::utils::Expected<std::vector<int64_t>>
+    commitQueueInsert(int64_t qid, std::span<const int64_t> tids, int64_t originalIndex,
+                      const InsertStateBuilder& buildState = {}) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const int64_t nqid = norm(qid);
+        const auto it = queues_.find(nqid);
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        auto entriesCopy = it->second.entries;
+        std::size_t insIdx = entriesCopy.size();
+        if (originalIndex >= 0) {
+            if (static_cast<std::size_t>(originalIndex) > entriesCopy.size())
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "queue insertion index past end")};
+            insIdx = static_cast<std::size_t>(originalIndex);
+        } else if (originalIndex < -1) {
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                             "queue insertion index below -1")};
+        }
+        std::vector<int64_t> newIds;
+        newIds.reserve(tids.size());
+        const auto now = kanariv::utils::unixMillis();
+        for (int64_t tid : tids) {
+            if (tid == 0)
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "invalid track id")};
+            kanariv::types::QueueItem qi{};
+            qi.id = nextEntryId_++;
+            qi.queue_id = nqid;
+            qi.track_id = tid;
+            qi.position = qi.id;
+            qi.added = now;
+            newIds.push_back(qi.id);
+            entriesCopy.insert(entriesCopy.begin() + static_cast<std::ptrdiff_t>(insIdx++), qi);
+        }
+        auto nextState = it->second.state;
+        if (buildState) {
+            auto stRes = buildState(newIds);
+            if (!stRes)
+                return std::unexpected{stRes.error()};
+            nextState = *stRes;
+        }
+        it->second.entries = std::move(entriesCopy);
+        it->second.state = std::move(nextState);
+        it->second.meta.repeat_mode = it->second.state.repeat_mode;
+        return newIds;
+    }
+
+    kanariv::utils::Expected<void>
+    moveQueueEntry(int64_t qid, int64_t entryId, std::size_t toOriginalIndex,
+                   bool moveInOriginalOrder,
+                   const kanariv::types::QueuePlaybackState& state) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        if (moveInOriginalOrder) {
+            auto& entries = it->second.entries;
+            std::optional<std::size_t> from;
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (entries[i].id == entryId) {
+                    from = i;
+                    break;
+                }
+            }
+            if (!from)
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::NotFound, "queue entry not found")};
+            if (toOriginalIndex >= entries.size())
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "queue move index out of range")};
+            if (*from != toOriginalIndex) {
+                auto moved = entries[*from];
+                entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(*from));
+                entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(toOriginalIndex),
+                               moved);
+            }
+        }
+        it->second.state = state;
+        it->second.meta.repeat_mode = state.repeat_mode;
+        return {};
+    }
+
+    kanariv::utils::Expected<void>
+    removeQueueEntry(int64_t qid, int64_t entryId,
+                     const kanariv::types::QueuePlaybackState& state) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        auto& entries = it->second.entries;
+        const auto found = std::find_if(entries.begin(), entries.end(),
+                                        [entryId](const auto& e) { return e.id == entryId; });
+        if (found == entries.end())
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                             "queue entry not found")};
+        entries.erase(found);
+        it->second.state = state;
+        it->second.meta.repeat_mode = state.repeat_mode;
+        return {};
+    }
+
+    kanariv::utils::Expected<void>
+    clearQueueEntries(int64_t qid, const kanariv::types::QueuePlaybackState& state) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const auto it = queues_.find(norm(qid));
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        it->second.entries.clear();
+        it->second.state = state;
+        it->second.meta.repeat_mode = state.repeat_mode;
+        return {};
+    }
+
+    kanariv::utils::Expected<std::vector<int64_t>>
+    replaceQueueEntries(int64_t qid, std::span<const int64_t> tids,
+                        const kanariv::types::QueuePlaybackState& state) override {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const int64_t nqid = norm(qid);
+        const auto it = queues_.find(nqid);
+        if (it == queues_.end())
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+        std::vector<kanariv::types::QueueItem> entries;
+        std::vector<int64_t> newIds;
+        entries.reserve(tids.size());
+        newIds.reserve(tids.size());
+        const auto now = kanariv::utils::unixMillis();
+        for (int64_t tid : tids) {
+            if (tid == 0)
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "invalid track id")};
+            kanariv::types::QueueItem qi{};
+            qi.id = nextEntryId_++;
+            qi.queue_id = nqid;
+            qi.track_id = tid;
+            qi.position = qi.id;
+            qi.added = now;
+            newIds.push_back(qi.id);
+            entries.push_back(qi);
+        }
+        it->second.entries = std::move(entries);
+        it->second.state = state;
+        it->second.meta.repeat_mode = state.repeat_mode;
+        return newIds;
     }
 
   private:
     struct QueueData {
         kanariv::types::Queue meta;
-        std::vector<int64_t> trackIds;
+        kanariv::types::QueuePlaybackState state;
+        std::vector<kanariv::types::QueueItem> entries;
     };
 
     static constexpr int64_t norm(int64_t qid) noexcept {
@@ -328,6 +544,7 @@ class MemoryQueueStore final : public kanariv::contracts::IQueueStore {
     std::unordered_map<int64_t, QueueData> queues_;
     int64_t nextTrackId_{-1};
     int64_t nextQueueId_{2};
+    int64_t nextEntryId_{1};
 };
 
 } // namespace kanariv::service::detail

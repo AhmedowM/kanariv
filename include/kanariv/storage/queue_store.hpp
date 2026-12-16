@@ -63,6 +63,30 @@ class KANARIV_API QueueStore final : public kanariv::contracts::IQueueStore {
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
     tracksForQueue(int64_t qid) override;
 
+    kanariv::utils::Expected<kanariv::types::QueuePlaybackState>
+    getQueueState(int64_t qid) override;
+    kanariv::utils::Expected<void>
+    saveQueueState(int64_t qid, const kanariv::types::QueuePlaybackState& state) override;
+    kanariv::utils::Expected<kanariv::types::QueueItem> getQueueEntry(int64_t qid,
+                                                                      int64_t entryId) override;
+    kanariv::utils::Expected<kanariv::types::TrackRow> getTrackForEntry(int64_t qid,
+                                                                        int64_t entryId) override;
+    kanariv::utils::Expected<std::vector<int64_t>>
+    commitQueueInsert(int64_t qid, std::span<const int64_t> tids, int64_t originalIndex,
+                      const InsertStateBuilder& buildState = {}) override;
+    kanariv::utils::Expected<void>
+    moveQueueEntry(int64_t qid, int64_t entryId, std::size_t toOriginalIndex,
+                   bool moveInOriginalOrder,
+                   const kanariv::types::QueuePlaybackState& state) override;
+    kanariv::utils::Expected<void>
+    removeQueueEntry(int64_t qid, int64_t entryId,
+                     const kanariv::types::QueuePlaybackState& state) override;
+    kanariv::utils::Expected<void>
+    clearQueueEntries(int64_t qid, const kanariv::types::QueuePlaybackState& state) override;
+    kanariv::utils::Expected<std::vector<int64_t>>
+    replaceQueueEntries(int64_t qid, std::span<const int64_t> tids,
+                        const kanariv::types::QueuePlaybackState& state) override;
+
   private:
     std::shared_ptr<SqliteConnection> conn_;
 };

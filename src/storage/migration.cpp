@@ -1,14 +1,14 @@
 #include <sqlite3.h>
 
 #include <array>
-#include <storage/migration.hpp>
-#include <storage/stmt_helpers.hpp>
-#include <storage/transaction.hpp>
 #include <expected>
 #include <format>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <storage/migration.hpp>
+#include <storage/stmt_helpers.hpp>
+#include <storage/transaction.hpp>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -350,6 +350,40 @@ kanariv::utils::Expected<void> migrateTimestampsToMillis(sqlite3* db) {
     return {};
 }
 
+kanariv::utils::Expected<void> migrateQueuePlaybackState(sqlite3* db) {
+    if (auto r = ensureColumn(
+            db, "queues", "current_entry_id",
+            "ALTER TABLE queues ADD COLUMN current_entry_id INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r =
+            ensureColumn(db, "queues", "position_ms",
+                         "ALTER TABLE queues ADD COLUMN position_ms INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_enabled",
+            "ALTER TABLE queues ADD COLUMN shuffle_enabled INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_pending_next_cycle",
+            "ALTER TABLE queues ADD COLUMN shuffle_pending_next_cycle INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_cycle_policy",
+            "ALTER TABLE queues ADD COLUMN shuffle_cycle_policy INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_perm_json",
+            "ALTER TABLE queues ADD COLUMN shuffle_perm_json TEXT NOT NULL DEFAULT '[]'");
+        !r)
+        return r;
+    return {};
+}
+
 } // namespace
 
 kanariv::utils::Expected<void> configureConnection(sqlite3* db) {
@@ -359,7 +393,7 @@ kanariv::utils::Expected<void> configureConnection(sqlite3* db) {
 }
 
 std::span<const MigrationStep> schemaMigrations() noexcept {
-    static constexpr std::array<MigrationStep, 11> steps{{
+    static constexpr std::array<MigrationStep, 12> steps{{
         MigrationStep{1, "base schema", baseSchema, nullptr},
         MigrationStep{2, "queue position uniqueness", queuePositionUniqueness, nullptr},
         MigrationStep{3, "track source identity", {}, &migrateSourceIdentity},
@@ -391,6 +425,7 @@ std::span<const MigrationStep> schemaMigrations() noexcept {
             "CREATE INDEX IF NOT EXISTS idx_playlist_items_track ON playlist_items(track_id);"
             "CREATE INDEX IF NOT EXISTS idx_tracks_play_count ON tracks(play_count);",
             nullptr},
+        MigrationStep{12, "per-queue playback state", {}, &migrateQueuePlaybackState},
     }};
     return steps;
 }
@@ -446,6 +481,40 @@ kanariv::utils::Expected<void> applyMigrations(sqlite3* db, std::span<const Migr
         }
         current = step.version;
     }
+    return {};
+}
+
+kanariv::utils::Expected<void> migrateQueuePlaybackState(sqlite3* db) {
+    if (auto r = ensureColumn(
+            db, "queues", "current_entry_id",
+            "ALTER TABLE queues ADD COLUMN current_entry_id INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r =
+            ensureColumn(db, "queues", "position_ms",
+                         "ALTER TABLE queues ADD COLUMN position_ms INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_enabled",
+            "ALTER TABLE queues ADD COLUMN shuffle_enabled INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_pending_next_cycle",
+            "ALTER TABLE queues ADD COLUMN shuffle_pending_next_cycle INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_cycle_policy",
+            "ALTER TABLE queues ADD COLUMN shuffle_cycle_policy INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "queues", "shuffle_perm_json",
+            "ALTER TABLE queues ADD COLUMN shuffle_perm_json TEXT NOT NULL DEFAULT '[]'");
+        !r)
+        return r;
     return {};
 }
 

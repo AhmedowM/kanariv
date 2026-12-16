@@ -14,19 +14,19 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <storage/queue.hpp>
-#include <storage/sqlite_connection.hpp>
-#include <storage/statement.hpp>
 #include <expected>
 #include <filesystem>
-#include <kanariv/storage/storage.hpp>
-#include <optional>
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <storage/queue.hpp>
+#include <storage/sqlite_connection.hpp>
+#include <storage/statement.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -93,7 +93,7 @@ struct SqliteConnection : SqliteConnectionBase {
                                                           int64_t pos = -1);
     kanariv::utils::Expected<void> queueEnqueueLocked(int64_t qid, int64_t tid,
                                                       int64_t index = appendIndex);
-    std::size_t queueCountLocked(int64_t qid);
+    kanariv::utils::Expected<std::size_t> queueCountLocked(int64_t qid);
 };
 
 /**
