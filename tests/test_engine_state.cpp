@@ -1,3 +1,5 @@
+#include <sqlite3.h>
+
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -438,5 +440,98 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
         REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
         eng->shutdown();
     }
+    safeRemoveDb(dbPath);
+}
+
+TEST_CASE("QueueController rolls back in-memory state when storage update fails",
+          "[engine_state][rollback]") {
+    const std::string dbPath = tempDbPath("eng_q_rollback").string();
+    auto dbRes = Storage::open(dbPath);
+    REQUIRE(dbRes.has_value());
+    auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
+
+    kanariv::types::TrackRow t;
+    t.path = ensureSilentWav("rb.wav");
+    t.duration = 2.0;
+    for (int b = 0; b < 32; ++b)
+        t.fingerprint[b] = static_cast<uint8_t>(0x51 + b);
+    auto tid = sharedDb->tracks().insertTrack(t);
+    REQUIRE(tid.has_value());
+    REQUIRE(sharedDb->queues().queueEnqueue(1, *tid, -1).has_value());
+
+    kanariv::engine::EngineConfig cfg;
+    cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
+    auto eRes = Engine::create(cfg);
+    REQUIRE(eRes.has_value());
+    auto eng = std::move(eRes.value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
+
+    REQUIRE_FALSE(eng->shuffle());
+    REQUIRE(eng->repeat() == kanariv::types::RepeatMode::Off);
+
+    // Inject a SQLite trigger that aborts any UPDATE on queues.
+    {
+        sqlite3* raw = nullptr;
+        REQUIRE(sqlite3_open(dbPath.c_str(), &raw) == SQLITE_OK);
+        char* err = nullptr;
+        const int rc = sqlite3_exec(raw,
+                                    "CREATE TRIGGER fail_queues_update BEFORE UPDATE ON queues "
+                                    "BEGIN SELECT RAISE(ABORT, 'injected storage error'); END;",
+                                    nullptr, nullptr, &err);
+        if (err)
+            sqlite3_free(err);
+        REQUIRE(rc == SQLITE_OK);
+        sqlite3_close(raw);
+    }
+
+    auto shufRes = eng->queues().setShuffle(1, true);
+    REQUIRE_FALSE(shufRes.has_value());
+    CHECK_FALSE(eng->shuffle());
+
+    auto repRes = eng->queues().setRepeat(1, kanariv::types::RepeatMode::All);
+    REQUIRE_FALSE(repRes.has_value());
+    CHECK(eng->repeat() == kanariv::types::RepeatMode::Off);
+
+    eng.reset();
+    safeRemoveDb(dbPath);
+}
+
+TEST_CASE("engine 5s playback checkpoint persists position_ms via tick",
+          "[engine_state][checkpoint]") {
+    const std::string dbPath = tempDbPath("eng_q_checkpoint").string();
+    auto dbRes = Storage::open(dbPath);
+    REQUIRE(dbRes.has_value());
+    auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(dbRes.value()));
+
+    kanariv::types::TrackRow t;
+    t.path = ensureSilentWav("chk.wav");
+    t.duration = 10.0;
+    for (int b = 0; b < 32; ++b)
+        t.fingerprint[b] = static_cast<uint8_t>(0x61 + b);
+    auto tid = sharedDb->tracks().insertTrack(t);
+    REQUIRE(tid.has_value());
+    REQUIRE(sharedDb->queues().queueEnqueue(1, *tid, -1).has_value());
+
+    kanariv::engine::EngineConfig cfg;
+    cfg.enableMonitorThread = false;
+    cfg.useNullBackend = true;
+    auto eRes = Engine::create(cfg);
+    REQUIRE(eRes.has_value());
+    auto eng = std::move(eRes.value());
+    REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
+
+    REQUIRE(eng->play().has_value());
+    REQUIRE(eng->seek(3.0).has_value());
+
+    // Wait just over the 5-second checkpoint interval and tick.
+    std::this_thread::sleep_for(std::chrono::milliseconds(5100));
+    REQUIRE(eng->tick().has_value());
+
+    auto qState = sharedDb->queues().getQueueState(1);
+    REQUIRE(qState.has_value());
+    CHECK(qState->position_ms >= 3000);
+
+    eng.reset();
     safeRemoveDb(dbPath);
 }

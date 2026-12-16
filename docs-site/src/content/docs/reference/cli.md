@@ -79,6 +79,8 @@ kanariv [options] <command> [command options]
 |---|---|
 | `playlist create <name>` | Create playlist |
 | `playlist add --playlist-id <id> --track-id <id>` | Add track |
+| `playlist remove <pid> <track_id>` | Remove track from playlist |
+| `playlist reorder <pid> <from> <to>` | Reorder track within playlist |
 | `playlist list [--playlist-id <id>]` | List playlists or tracks |
 
 ### Bookmarks
