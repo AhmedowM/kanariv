@@ -3,16 +3,17 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <storage/queue.hpp>
-#include <storage/statement.hpp>
-#include <storage/stmt_helpers.hpp>
 #include <expected>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/utils/time.hpp>
 #include <optional>
+#include <storage/queue.hpp>
+#include <storage/statement.hpp>
+#include <storage/stmt_helpers.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -169,7 +170,10 @@ kanariv::utils::Expected<void> queueEnqueueLocked(sqlite3* db, int64_t qid, int6
                                                          "queue insertion index below -1")};
     } else {
         // Insert at index `index`: find neighbours at indices index-1 and index.
-        if (index > static_cast<int64_t>(queueCountLocked(db, qid)))
+        auto cnt = queueCountLocked(db, qid);
+        if (!cnt)
+            return std::unexpected{cnt.error()};
+        if (index > static_cast<int64_t>(*cnt))
             return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                              "queue insertion index past end")};
         auto prev = positionAtIndex(db, qid, index - 1);
@@ -272,38 +276,6 @@ kanariv::utils::Expected<void> queueEnqueueBatchLocked(sqlite3* db, int64_t qid,
     return {};
 }
 
-kanariv::utils::Expected<kanariv::types::QueueItem> queueDequeueLocked(sqlite3* db, int64_t qid) {
-    qid = normalizeQueueId(qid);
-    if (!db)
-        return std::unexpected{
-            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
-    SqliteStatement st;
-    auto e = st.prepare(db, "SELECT id, queue_id, track_id, position, added FROM queue "
-                            "WHERE queue_id=? ORDER BY position LIMIT 1");
-    if (!e)
-        return std::unexpected{e.error()};
-    st.bindInt(1, qid);
-    bool hasRow = st.step();
-    if (!hasRow) {
-        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
-    }
-    kanariv::types::QueueItem it;
-    it.id = st.columnInt(0);
-    it.queue_id = st.columnInt(1);
-    it.track_id = st.columnInt(2);
-    it.position = st.columnInt(3);
-    it.added = st.columnInt(4);
-    {
-        SqliteStatement del;
-        if (auto de = del.prepare(db, "DELETE FROM queue WHERE id=?"); de) {
-            del.bindInt(1, it.id);
-            (void)del.stepDone();
-        }
-    }
-    // No position shift: gaps are intentional and ordering is by position value.
-    return it;
-}
-
 kanariv::utils::Expected<void> queueRemoveLocked(sqlite3* db, int64_t qid, int64_t index) {
     qid = normalizeQueueId(qid);
     if (!db)
@@ -375,49 +347,56 @@ kanariv::utils::Expected<std::vector<kanariv::types::QueueItem>> queueListLocked
     return out;
 }
 
-size_t queueCountLocked(sqlite3* db, int64_t qid) {
+kanariv::utils::Expected<size_t> queueCountLocked(sqlite3* db, int64_t qid) {
     qid = normalizeQueueId(qid);
     if (!db)
-        return 0;
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
     SqliteStatement st;
     auto e = st.prepare(db, "SELECT COUNT(*) FROM queue WHERE queue_id=?");
     if (!e)
-        return 0;
+        return std::unexpected{e.error()};
     st.bindInt(1, qid);
-    size_t cnt = 0;
-    if (st.step())
-        cnt = static_cast<size_t>(st.columnInt(0));
-    return cnt;
+    if (!st.step())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
+    return static_cast<size_t>(st.columnInt(0));
 }
 
-std::optional<size_t> queueIndexOfLocked(sqlite3* db, int64_t qid, int64_t trackId) {
+kanariv::utils::Expected<std::optional<size_t>> queueIndexOfLocked(sqlite3* db, int64_t qid,
+                                                                   int64_t trackId) {
     qid = normalizeQueueId(qid);
-    if (!db || trackId == 0)
-        return std::nullopt;
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (trackId == 0)
+        return std::optional<size_t>{std::nullopt};
     int64_t pos = -1;
     {
         SqliteStatement st;
         auto e = st.prepare(db, "SELECT MIN(position) FROM queue WHERE queue_id=? AND track_id=?");
         if (!e)
-            return std::nullopt;
+            return std::unexpected{e.error()};
         st.bindInt(1, qid);
         st.bindInt(2, trackId);
         if (!st.step())
-            return std::nullopt;
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db))};
         if (sqlite3_column_type(st.get(), 0) == SQLITE_NULL)
-            return std::nullopt;
+            return std::optional<size_t>{std::nullopt};
         pos = st.columnInt(0);
     }
     {
         SqliteStatement st;
         auto e = st.prepare(db, "SELECT COUNT(*) FROM queue WHERE queue_id=? AND position<?");
         if (!e)
-            return std::nullopt;
+            return std::unexpected{e.error()};
         st.bindInt(1, qid);
         st.bindInt(2, pos);
         if (!st.step())
-            return std::nullopt;
-        return static_cast<size_t>(st.columnInt(0));
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db))};
+        return std::optional<size_t>{static_cast<size_t>(st.columnInt(0))};
     }
 }
 
@@ -551,12 +530,13 @@ kanariv::utils::Expected<void> deleteQueueLocked(sqlite3* db, int64_t qid) {
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
     {
         SqliteStatement st;
-        if (auto e = st.prepare(db, "DELETE FROM queue WHERE queue_id=?"); e) {
-            st.bindInt(1, qid);
-            (void)st.stepDone();
-        } else {
+        auto e = st.prepare(db, "DELETE FROM queue WHERE queue_id=?");
+        if (!e)
             return std::unexpected{e.error()};
-        }
+        st.bindInt(1, qid);
+        if (st.stepDone() != SQLITE_DONE)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db))};
     }
     SqliteStatement st;
     auto e = st.prepare(db, "DELETE FROM queues WHERE id=?");
@@ -609,6 +589,280 @@ kanariv::utils::Expected<void> setQueueTempLocked(sqlite3* db, int64_t qid, bool
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
     if (sqlite3_changes(db) == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    return {};
+}
+
+kanariv::utils::Expected<kanariv::types::QueuePlaybackState> getQueueStateLocked(sqlite3* db,
+                                                                                 int64_t qid) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    SqliteStatement st;
+    if (auto e = st.prepare(
+            db, "SELECT current_entry_id, position_ms, shuffle_enabled, "
+                "shuffle_pending_next_cycle, shuffle_cycle_policy, repeat_mode, shuffle_perm_json "
+                "FROM queues WHERE id=?");
+        !e) {
+        return std::unexpected{e.error()};
+    }
+    st.bindInt(1, qid);
+    if (!st.step())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+    kanariv::types::QueuePlaybackState state;
+    state.current_entry_id = st.columnInt(0);
+    state.position_ms = std::max<int64_t>(0, st.columnInt(1));
+    state.shuffle_enabled = st.columnInt(2) != 0;
+    state.shuffle_pending_next_cycle = st.columnInt(3) != 0;
+    state.shuffle_cycle_policy =
+        st.columnInt(4) == static_cast<int>(kanariv::types::ShuffleCyclePolicy::Reuse)
+            ? kanariv::types::ShuffleCyclePolicy::Reuse
+            : kanariv::types::ShuffleCyclePolicy::Reshuffle;
+    state.repeat_mode = repeatModeFromStored(static_cast<int>(st.columnInt(5)));
+    const std::string permText = st.columnText(6);
+    if (!permText.empty()) {
+        auto parsed = kanariv::utils::Json::tryParse(permText);
+        if (!parsed || !parsed->isArray())
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
+                                                             "corrupt queue shuffle_perm_json")};
+        state.shuffle_perm.reserve(parsed->size());
+        for (std::size_t i = 0; i < parsed->size(); ++i) {
+            auto elem = parsed->at(i);
+            if (!elem || !elem->isInteger())
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::Corrupt, "corrupt entry id in shuffle_perm_json")};
+            state.shuffle_perm.push_back(elem->getOrThrow<int64_t>());
+        }
+    }
+    return state;
+}
+
+kanariv::utils::Expected<void>
+saveQueueStateLocked(sqlite3* db, int64_t qid, const kanariv::types::QueuePlaybackState& state) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    kanariv::utils::Json doc = kanariv::utils::Json::object();
+    doc["p"] = kanariv::utils::Json::array();
+    for (int64_t eid : state.shuffle_perm) {
+        kanariv::utils::Json v;
+        v = eid;
+        doc["p"].push_back(v);
+    }
+    const std::string permJson = doc["p"].snapshot().dump();
+    SqliteStatement st;
+    if (auto e = st.prepare(
+            db, "UPDATE queues SET current_entry_id=?, position_ms=?, shuffle_enabled=?, "
+                "shuffle_pending_next_cycle=?, shuffle_cycle_policy=?, repeat_mode=?, "
+                "shuffle_perm_json=? WHERE id=?");
+        !e) {
+        return std::unexpected{e.error()};
+    }
+    st.bindInt(1, state.current_entry_id);
+    st.bindInt(2, std::max<int64_t>(0, state.position_ms));
+    st.bindInt(3, state.shuffle_enabled ? 1 : 0);
+    st.bindInt(4, state.shuffle_pending_next_cycle ? 1 : 0);
+    st.bindInt(5, static_cast<int>(state.shuffle_cycle_policy));
+    st.bindInt(6, static_cast<int>(state.repeat_mode));
+    st.bindText(7, permJson);
+    st.bindInt(8, qid);
+    if (st.stepDone() != SQLITE_DONE)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
+    if (sqlite3_changes(db) == 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "queue not found")};
+    return {};
+}
+
+kanariv::utils::Expected<kanariv::types::QueueItem> getQueueEntryLocked(sqlite3* db, int64_t qid,
+                                                                        int64_t entryId) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (entryId <= 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "invalid entry id")};
+    SqliteStatement st;
+    if (auto e = st.prepare(db, "SELECT id, queue_id, track_id, position, added FROM queue "
+                                "WHERE queue_id=? AND id=?");
+        !e) {
+        return std::unexpected{e.error()};
+    }
+    st.bindInt(1, qid);
+    st.bindInt(2, entryId);
+    if (!st.step())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+    kanariv::types::QueueItem it;
+    it.id = st.columnInt(0);
+    it.queue_id = st.columnInt(1);
+    it.track_id = st.columnInt(2);
+    it.position = st.columnInt(3);
+    it.added = st.columnInt(4);
+    return it;
+}
+
+kanariv::utils::Expected<kanariv::types::TrackRow> getTrackForEntryLocked(sqlite3* db, int64_t qid,
+                                                                          int64_t entryId) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (entryId <= 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "invalid entry id")};
+    const std::string sql =
+        std::string("WITH target AS (SELECT track_id FROM queue WHERE queue_id=? AND id=?) ") +
+        std::string(internal::selectTracksCols) + " JOIN target ON tracks.id = target.track_id";
+    SqliteStatement st;
+    if (auto e = st.prepare(db, sql); !e)
+        return std::unexpected{e.error()};
+    st.bindInt(1, qid);
+    st.bindInt(2, entryId);
+    if (!st.step())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry or track not found")};
+    kanariv::types::TrackRow t;
+    internal::fillTrackFromStmt(st.get(), t);
+    return t;
+}
+
+kanariv::utils::Expected<std::vector<int64_t>>
+queueInsertReturningIdsLocked(sqlite3* db, int64_t qid, std::span<const int64_t> tids,
+                              int64_t index) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    std::vector<int64_t> newIds;
+    if (tids.empty())
+        return newIds;
+    for (int64_t tid : tids) {
+        if (tid == 0)
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                             "invalid track id")};
+    }
+
+    auto cntRes = queueCountLocked(db, qid);
+    if (!cntRes)
+        return std::unexpected{cntRes.error()};
+    const std::size_t count = *cntRes;
+
+    if (isAppendIndex(index) || static_cast<std::size_t>(index) == count) {
+        SqliteStatement ms;
+        if (auto e =
+                ms.prepare(db, "SELECT COALESCE(MAX(position), -1) FROM queue WHERE queue_id=?");
+            !e)
+            return std::unexpected{e.error()};
+        ms.bindInt(1, qid);
+        if (!ms.step())
+            return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                             sqlite3_errmsg(db))};
+        const int64_t maxPos = ms.columnInt(0);
+        int64_t nextPos = (maxPos < 0) ? 0 : maxPos + positionGap;
+
+        SqliteStatement st;
+        if (auto e = st.prepare(db, "INSERT INTO queue (queue_id, track_id, position, added) "
+                                    "VALUES (?,?,?,?)");
+            !e)
+            return std::unexpected{e.error()};
+        const int64_t now = kanariv::utils::unixMillis();
+        newIds.reserve(tids.size());
+        for (int64_t tid : tids) {
+            st.reset();
+            st.bindInt(1, qid);
+            st.bindInt(2, tid);
+            st.bindInt(3, nextPos);
+            st.bindInt(4, now);
+            if (st.stepDone() != SQLITE_DONE)
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
+            newIds.push_back(sqlite3_last_insert_rowid(db));
+            nextPos += positionGap;
+        }
+        return newIds;
+    }
+
+    if (index < 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "queue insertion index below -1")};
+    if (static_cast<std::size_t>(index) > count)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "queue insertion index past end")};
+
+    newIds.reserve(tids.size());
+    int64_t curIndex = index;
+    for (int64_t tid : tids) {
+        if (auto e = queueEnqueueLocked(db, qid, tid, curIndex); !e)
+            return std::unexpected{e.error()};
+        newIds.push_back(sqlite3_last_insert_rowid(db));
+        ++curIndex;
+    }
+    return newIds;
+}
+
+kanariv::utils::Expected<void> queueMoveByEntryIdLocked(sqlite3* db, int64_t qid, int64_t entryId,
+                                                        std::size_t to) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    SqliteStatement sel;
+    if (auto e = sel.prepare(db, "SELECT id FROM queue WHERE queue_id=? ORDER BY position"); !e)
+        return std::unexpected{e.error()};
+    sel.bindInt(1, qid);
+    std::vector<int64_t> ids;
+    std::optional<std::size_t> from;
+    while (sel.step()) {
+        const int64_t id = sel.columnInt(0);
+        if (id == entryId)
+            from = ids.size();
+        ids.push_back(id);
+    }
+    if (!from)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
+    if (to >= ids.size())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "queue move: index out of range")};
+    if (*from == to)
+        return {};
+    ids.erase(ids.begin() + static_cast<std::ptrdiff_t>(*from));
+    ids.insert(ids.begin() + static_cast<std::ptrdiff_t>(to), entryId);
+    auto maxPos = maxQueuePositionLocked(db, qid);
+    if (!maxPos)
+        return std::unexpected{maxPos.error()};
+    const int64_t tempBase =
+        std::max<int64_t>(*maxPos, 0) + (static_cast<int64_t>(ids.size()) + 1) * positionGap;
+    if (auto parked = assignQueuePositions(db, ids, tempBase); !parked)
+        return parked;
+    return assignQueuePositions(db, ids, 0);
+}
+
+kanariv::utils::Expected<void> queueRemoveByEntryIdLocked(sqlite3* db, int64_t qid,
+                                                          int64_t entryId) {
+    qid = normalizeQueueId(qid);
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (entryId <= 0)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "invalid entry id")};
+    SqliteStatement st;
+    if (auto e = st.prepare(db, "DELETE FROM queue WHERE queue_id=? AND id=?"); !e)
+        return std::unexpected{e.error()};
+    st.bindInt(1, qid);
+    st.bindInt(2, entryId);
+    if (st.stepDone() != SQLITE_DONE)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
+    if (sqlite3_changes(db) == 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "queue entry not found")};
     return {};
 }
 

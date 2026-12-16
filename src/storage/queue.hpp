@@ -1,13 +1,13 @@
 #pragma once
 
 #include <cstdint>
-#include <storage/statement.hpp>
 #include <expected>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils.hpp>
 #include <memory>
 #include <optional>
+#include <storage/statement.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -93,19 +93,6 @@ kanariv::utils::Expected<void> queueEnqueueBatchLocked(sqlite3* db, int64_t qid,
                                                        std::span<const int64_t> tids);
 
 /**
- * @brief Dequeues the head item (caller holds DB mutex).
- * @ingroup kanariv_storage
- * @param db SQLite handle.
- * @param qid kanariv::types::Queue id (0 -> 1).
- * @return QueueItem or Error NotFound/Internal.
- * @details Selects ORDER BY position LIMIT 1, deletes it. Remaining
- * positions are left as-is (gaps are intentional; ordering is by value).
- * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
- */
-kanariv::utils::Expected<kanariv::types::QueueItem> queueDequeueLocked(sqlite3* db, int64_t qid);
-
-/**
  * @brief Removes the item at a zero-based index (caller holds DB mutex).
  * @ingroup kanariv_storage
  * @param db SQLite handle.
@@ -186,7 +173,7 @@ kanariv::utils::Expected<void> queueMoveLocked(sqlite3* db, int64_t qid, std::si
  * @par Thread safety
  * Caller must hold Database::mutex() (shared or exclusive).
  */
-size_t queueCountLocked(sqlite3* db, int64_t qid);
+kanariv::utils::Expected<size_t> queueCountLocked(sqlite3* db, int64_t qid);
 
 /**
  * @brief Finds the 0-based index of a track in a queue (caller holds DB mutex).
@@ -194,15 +181,11 @@ size_t queueCountLocked(sqlite3* db, int64_t qid);
  * @param db SQLite handle.
  * @param qid kanariv::types::Queue id (0 -> 1).
  * @param trackId TrackRow id to locate (first occurrence by position).
- * @return 0-based index into the ORDER BY position listing, or std::nullopt
- * if the track is not in the queue (or on prepare failure / null handle).
- * @details O(log n) via the queue position index: resolves the track's
- * minimum position, then counts predecessors. Matches the vector-index
- * semantics of queueListLocked even if positions ever have gaps.
- * @par Thread safety
- * Caller must hold Database::mutex() (shared or exclusive).
+ * @return 0-based index into the ORDER BY position listing, `std::nullopt`
+ * if absent, or an Error on SQLite failure.
  */
-std::optional<size_t> queueIndexOfLocked(sqlite3* db, int64_t qid, int64_t trackId);
+kanariv::utils::Expected<std::optional<size_t>> queueIndexOfLocked(sqlite3* db, int64_t qid,
+                                                                   int64_t trackId);
 
 /**
  * @brief Gets a queue container row (caller holds DB mutex).
@@ -273,5 +256,27 @@ kanariv::utils::Expected<void> setQueueRepeatLocked(sqlite3* db, int64_t qid, in
  * Caller must hold Database::mutex() exclusively.
  */
 kanariv::utils::Expected<void> setQueueTempLocked(sqlite3* db, int64_t qid, bool temp);
+
+kanariv::utils::Expected<kanariv::types::QueuePlaybackState> getQueueStateLocked(sqlite3* db,
+                                                                                 int64_t qid);
+
+kanariv::utils::Expected<void>
+saveQueueStateLocked(sqlite3* db, int64_t qid, const kanariv::types::QueuePlaybackState& state);
+
+kanariv::utils::Expected<kanariv::types::QueueItem> getQueueEntryLocked(sqlite3* db, int64_t qid,
+                                                                        int64_t entryId);
+
+kanariv::utils::Expected<kanariv::types::TrackRow> getTrackForEntryLocked(sqlite3* db, int64_t qid,
+                                                                          int64_t entryId);
+
+kanariv::utils::Expected<std::vector<int64_t>>
+queueInsertReturningIdsLocked(sqlite3* db, int64_t qid, std::span<const int64_t> tids,
+                              int64_t index = appendIndex);
+
+kanariv::utils::Expected<void> queueMoveByEntryIdLocked(sqlite3* db, int64_t qid, int64_t entryId,
+                                                        std::size_t to);
+
+kanariv::utils::Expected<void> queueRemoveByEntryIdLocked(sqlite3* db, int64_t qid,
+                                                          int64_t entryId);
 
 } // namespace kanariv::storage

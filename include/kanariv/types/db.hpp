@@ -37,6 +37,49 @@ struct Queue {
 };
 
 /**
+ * @brief Per-queue persisted playback state.
+ * @ingroup kanariv_types
+ * @details Stored independently for each queue so switching or restarting
+ * preserves every queue's cursor, track offset, shuffle permutation, repeat
+ * mode, and shuffle-cycle policy.
+ */
+struct QueuePlaybackState {
+    int64_t current_entry_id{0}; ///< Stable QueueItem::id of selected/current entry (0 = unset).
+    int64_t position_ms{0};      ///< Saved playback offset in the current entry (ms).
+    bool shuffle_enabled{false}; ///< Whether shuffle is active for this queue.
+    bool shuffle_pending_next_cycle{false}; ///< NextCycle shuffle deferred until wrap/start.
+    ShuffleCyclePolicy shuffle_cycle_policy{ShuffleCyclePolicy::Reshuffle}; ///< Cycle wrap policy.
+    RepeatMode repeat_mode{RepeatMode::Off}; ///< Per-queue repeat mode.
+    std::vector<int64_t> shuffle_perm{};     ///< Persisted playback order of stable entry IDs.
+
+    bool operator==(const QueuePlaybackState&) const = default;
+};
+
+/**
+ * @brief Read-only summary of a queue for listing operations.
+ * @ingroup kanariv_types
+ */
+struct QueueSummary {
+    Queue queue{};              ///< Queue metadata.
+    std::size_t entry_count{0}; ///< Number of entries in the queue.
+    bool is_active{false};      ///< True if this is the active queue.
+    QueuePlaybackState state{}; ///< Persisted per-queue playback state.
+};
+
+/**
+ * @brief Read-only full inspection snapshot of a queue.
+ * @ingroup kanariv_types
+ */
+struct QueueSnapshot {
+    Queue queue{};                         ///< Queue metadata.
+    bool is_active{false};                 ///< True if this is the active queue.
+    QueuePlaybackState state{};            ///< Persisted per-queue playback state.
+    std::vector<QueueItem> entries{};      ///< Entries in original insertion order.
+    std::vector<TrackRow> tracks{};        ///< Track metadata aligned 1:1 with `entries`.
+    std::vector<int64_t> playback_order{}; ///< Stable entry IDs in active playback order.
+};
+
+/**
  * @brief Library (scan root) row.
  * @ingroup kanariv_types
  * @details Maps to `libraries`. Id 1 is the default library with empty path.

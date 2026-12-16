@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <kanariv/contracts/store.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
@@ -211,6 +212,99 @@ class IQueueStore : public IStore {
      * @return Success, or a backend error.
      */
     virtual kanariv::utils::Expected<void> queueClear(int64_t qid) = 0;
+
+    /**
+     * @brief Loads the persisted playback state for a queue.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @return QueuePlaybackState or `NotFound`/backend error.
+     */
+    virtual kanariv::utils::Expected<kanariv::types::QueuePlaybackState>
+    getQueueState(int64_t qid) = 0;
+
+    /**
+     * @brief Persists the playback state for a queue.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @param state State to store.
+     * @return Success or `NotFound`/backend error.
+     */
+    virtual kanariv::utils::Expected<void>
+    saveQueueState(int64_t qid, const kanariv::types::QueuePlaybackState& state) = 0;
+
+    /**
+     * @brief Loads a single queue entry by its stable entry ID.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @param entryId Stable QueueItem::id.
+     * @return QueueItem or `NotFound`/backend error.
+     */
+    virtual kanariv::utils::Expected<kanariv::types::QueueItem> getQueueEntry(int64_t qid,
+                                                                              int64_t entryId) = 0;
+
+    /**
+     * @brief Loads the TrackRow referenced by a queue entry ID.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @param entryId Stable QueueItem::id.
+     * @return TrackRow or `NotFound`/backend error.
+     */
+    virtual kanariv::utils::Expected<kanariv::types::TrackRow>
+    getTrackForEntry(int64_t qid, int64_t entryId) = 0;
+
+    /**
+     * @brief Callback building updated QueuePlaybackState from newly assigned entry IDs.
+     */
+    using InsertStateBuilder =
+        std::function<kanariv::utils::Expected<kanariv::types::QueuePlaybackState>(
+            std::span<const int64_t> newEntryIds)>;
+
+    /**
+     * @brief Atomically inserts tracks at @p originalIndex and updates per-queue state in one
+     * transaction.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @param tids Ordered track identifiers to insert.
+     * @param originalIndex Zero-based original-order insertion index in `[0, count]`, or `-1` to
+     * append.
+     * @param buildState Optional callback invoked inside the transaction with the newly allocated
+     * entry IDs.
+     * @return Newly assigned stable entry IDs in insertion order, or error (rolled back).
+     */
+    virtual kanariv::utils::Expected<std::vector<int64_t>>
+    commitQueueInsert(int64_t qid, std::span<const int64_t> tids, int64_t originalIndex,
+                      const InsertStateBuilder& buildState = {}) = 0;
+
+    /**
+     * @brief Atomically moves an entry by stable entry ID and persists @p state in one transaction.
+     * @param qid Queue identifier; zero selects the default queue.
+     * @param entryId Stable QueueItem::id to move (must belong to @p qid).
+     * @param toOriginalIndex Target zero-based index in original order (when `moveInOriginalOrder`
+     * is true).
+     * @param moveInOriginalOrder If true, reorders original order; if false, only persists @p state
+     * (shuffled move).
+     * @param state Updated per-queue playback state.
+     * @return Success or error (rolled back).
+     */
+    virtual kanariv::utils::Expected<void>
+    moveQueueEntry(int64_t qid, int64_t entryId, std::size_t toOriginalIndex,
+                   bool moveInOriginalOrder, const kanariv::types::QueuePlaybackState& state) = 0;
+
+    /**
+     * @brief Atomically removes an entry by stable entry ID and persists @p state in one
+     * transaction.
+     */
+    virtual kanariv::utils::Expected<void>
+    removeQueueEntry(int64_t qid, int64_t entryId,
+                     const kanariv::types::QueuePlaybackState& state) = 0;
+
+    /**
+     * @brief Atomically clears all entries in a queue and persists @p state in one transaction.
+     */
+    virtual kanariv::utils::Expected<void>
+    clearQueueEntries(int64_t qid, const kanariv::types::QueuePlaybackState& state) = 0;
+
+    /**
+     * @brief Atomically replaces all entries in a queue and persists @p state in one transaction.
+     */
+    virtual kanariv::utils::Expected<std::vector<int64_t>>
+    replaceQueueEntries(int64_t qid, std::span<const int64_t> tids,
+                        const kanariv::types::QueuePlaybackState& state) = 0;
 };
 
 } // namespace kanariv::contracts
