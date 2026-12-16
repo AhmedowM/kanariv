@@ -343,6 +343,8 @@ fn is_mutating(command: &Command) -> bool {
             Some(
                 PlaylistCommand::Create { .. }
                     | PlaylistCommand::Add { .. }
+                    | PlaylistCommand::Remove { .. }
+                    | PlaylistCommand::Reorder { .. }
                     | PlaylistCommand::Load { .. }
                     | PlaylistCommand::Delete { .. }
                     | PlaylistCommand::Rename { .. }
@@ -475,6 +477,17 @@ fn dispatch_playlist(app: &App, command: PlaylistCommand) -> i32 {
             recursive,
             json,
         } => render_batch(&app.playlist_add(pid, &ids, &paths, recursive), json),
+        PlaylistCommand::Remove {
+            pid,
+            track_id,
+            json,
+        } => render(app.playlist_remove(pid, track_id), json),
+        PlaylistCommand::Reorder {
+            pid,
+            from,
+            to,
+            json,
+        } => render(app.playlist_reorder(pid, from, to), json),
         PlaylistCommand::Load {
             pid,
             play,

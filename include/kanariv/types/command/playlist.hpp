@@ -90,6 +90,55 @@ struct PlaylistAdd final {
 };
 
 /**
+ * @struct PlaylistRemove
+ * @brief Remove a track from a manual playlist.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistRemove", "pid": 1, "track_id": 7}
+ *
+ * @param pid Playlist ID.
+ * @param track_id Library track ID to remove.
+ * @return Empty (success with no data).
+ */
+struct PlaylistRemove final {
+    /**
+     * @brief Playlist ID.
+     */
+    int64_t pid{0};
+    /**
+     * @brief Library track ID.
+     */
+    int64_t track_id{0};
+};
+
+/**
+ * @struct PlaylistReorder
+ * @brief Move a track within a manual playlist from one zero-based index to another.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistReorder", "pid": 1, "from": 0, "to": 2}
+ *
+ * @param pid Playlist ID.
+ * @param from Zero-based source index.
+ * @param to Zero-based destination index.
+ * @return Empty (success with no data).
+ */
+struct PlaylistReorder final {
+    /**
+     * @brief Playlist ID.
+     */
+    int64_t pid{0};
+    /**
+     * @brief Zero-based source index.
+     */
+    int64_t from{0};
+    /**
+     * @brief Zero-based destination index.
+     */
+    int64_t to{0};
+};
+
+/**
  * @struct PlaylistLoad
  * @brief Load a playlist into the active queue and optionally start playback.
  * @ingroup kanariv_ipc

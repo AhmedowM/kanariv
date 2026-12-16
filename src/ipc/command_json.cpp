@@ -103,6 +103,8 @@ constexpr std::array commandSchemas{
     commandSchema<PlaylistList>("PlaylistList"),
     commandSchema<PlaylistCreate>("PlaylistCreate"),
     commandSchema<PlaylistAdd>("PlaylistAdd"),
+    commandSchema<PlaylistRemove>("PlaylistRemove"),
+    commandSchema<PlaylistReorder>("PlaylistReorder"),
     commandSchema<PlaylistTracks>("PlaylistTracks"),
     commandSchema<PlaylistLoad>("PlaylistLoad"),
     commandSchema<PlaylistSave>("PlaylistSave"),
@@ -275,6 +277,13 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, PlaylistAdd>) {
                 j["pid"] = v.pid;
                 j["track_id"] = v.track_id;
+            } else if constexpr (std::is_same_v<T, PlaylistRemove>) {
+                j["pid"] = v.pid;
+                j["track_id"] = v.track_id;
+            } else if constexpr (std::is_same_v<T, PlaylistReorder>) {
+                j["pid"] = v.pid;
+                j["from"] = v.from;
+                j["to"] = v.to;
             } else if constexpr (std::is_same_v<T, PlaylistLoad>) {
                 j["pid"] = v.pid;
                 j["play"] = v.play;
@@ -624,6 +633,22 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::requiredNumber(j, "pid", v.pid); !r)
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredNumber(j, "track_id", v.track_id); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, PlaylistRemove>) {
+            PlaylistRemove v{};
+            if (auto r = detail::requiredNumber(j, "pid", v.pid); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredNumber(j, "track_id", v.track_id); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, PlaylistReorder>) {
+            PlaylistReorder v{};
+            if (auto r = detail::requiredNumber(j, "pid", v.pid); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredNumber(j, "from", v.from); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredNumber(j, "to", v.to); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, PlaylistLoad>) {

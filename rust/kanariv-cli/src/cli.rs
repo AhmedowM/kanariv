@@ -422,6 +422,26 @@ pub enum PlaylistCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Remove a track from a playlist
+    Remove {
+        /// Playlist id
+        pid: i64,
+        /// Library track id
+        track_id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reorder a track within a playlist
+    Reorder {
+        /// Playlist id
+        pid: i64,
+        /// Zero-based source index
+        from: i64,
+        /// Zero-based destination index
+        to: i64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Load playlist into queue
     Load {
         /// Playlist id

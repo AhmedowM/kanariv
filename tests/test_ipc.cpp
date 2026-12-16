@@ -5,11 +5,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
@@ -941,7 +941,8 @@ TEST_CASE("daemon library list rating filter and maintenance", "[ipc][cli]") {
     cfg.base.dbPath = dbPath;
     cfg.base.configPath = dir / "config.json";
 
-    auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(std::move(db)));
+    auto svcRes =
+        kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(std::move(db)));
     REQUIRE(svcRes.has_value());
     auto svc = std::move(svcRes.value());
 
@@ -1041,4 +1042,124 @@ TEST_CASE("SpectrumReq and Spectrum JSON round-trip", "[ipc]") {
     REQUIRE(sp != nullptr);
     CHECK(sp->active);
     CHECK(sp->bands == std::vector<std::uint8_t>{0, 128, 255});
+}
+
+TEST_CASE("PlaylistRemove and PlaylistReorder JSON round-trip", "[ipc]") {
+    {
+        const Command cmd = PlaylistRemove{.pid = 3, .track_id = 42};
+        const auto j = toJson(cmd);
+        CHECK(j["type"].getOrThrow<std::string>() == "PlaylistRemove");
+        const auto parsed = commandFromJson(j);
+        REQUIRE(parsed.has_value());
+        const auto* pr = std::get_if<PlaylistRemove>(&*parsed);
+        REQUIRE(pr != nullptr);
+        CHECK(pr->pid == 3);
+        CHECK(pr->track_id == 42);
+    }
+    {
+        const Command cmd = PlaylistReorder{.pid = 4, .from = 1, .to = 0};
+        const auto j = toJson(cmd);
+        CHECK(j["type"].getOrThrow<std::string>() == "PlaylistReorder");
+        const auto parsed = commandFromJson(j);
+        REQUIRE(parsed.has_value());
+        const auto* pr = std::get_if<PlaylistReorder>(&*parsed);
+        REQUIRE(pr != nullptr);
+        CHECK(pr->pid == 4);
+        CHECK(pr->from == 1);
+        CHECK(pr->to == 0);
+    }
+}
+
+TEST_CASE("daemon playlist save active queue, smart rejection, remove and reorder", "[ipc][cli]") {
+    std::filesystem::path dir = tempDirPath("ipc_pl_fix");
+    std::filesystem::path dbPath = dir / "library.db";
+    std::error_code ec;
+
+    ServiceConfig cfg;
+    cfg.base.dbPath = dbPath;
+    cfg.base.configPath = dir / "config.json";
+
+    auto dbRes = kanariv::storage::Storage::open(dbPath.generic_string());
+    REQUIRE(dbRes.has_value());
+    auto db = std::move(dbRes.value());
+    for (int64_t i = 1; i <= 3; ++i) {
+        kanariv::types::TrackRow tr{};
+        tr.path = "/tmp/pl_track_" + std::to_string(i) + ".flac";
+        tr.title = "Track " + std::to_string(i);
+        tr.fingerprint.fill(static_cast<uint8_t>(i));
+        REQUIRE(db->tracks().insertTrack(tr).has_value());
+    }
+
+    std::shared_ptr<kanariv::storage::Storage> sharedDb(std::move(db));
+    auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(sharedDb));
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(svcRes.value());
+
+    std::jthread svcThread([&](std::stop_token st) { (void)svc->run(st); });
+    for (int i = 0; i < 100; ++i) {
+        auto probe = IpcClient::connect(cfg.base.dbPath);
+        if (probe.has_value())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    auto sendCmd = [&](const Command& cmd) {
+        auto clientRes = IpcClient::connect(cfg.base.dbPath);
+        REQUIRE(clientRes.has_value());
+        return clientRes->send(cmd);
+    };
+
+    // Create queue 2 and switch to it; enqueue tracks 1 and 2.
+    auto qc = sendCmd(QueueCreate{.name = "second"});
+    REQUIRE(qc.has_value());
+    const int64_t q2 = std::get<QueueCreated>(*qc).id;
+    REQUIRE(q2 != 1);
+    REQUIRE(sendCmd(QueueSwitch{.qid = q2}).has_value());
+    REQUIRE(sendCmd(QueueAdd{.query = "1"}).has_value());
+    REQUIRE(sendCmd(QueueAdd{.query = "2"}).has_value());
+
+    // PlaylistSave with omitted queue_id must save the active queue (q2), not queue 1.
+    REQUIRE(sendCmd(PlaylistSave{.name = "from_q2"}).has_value());
+    auto plist = sendCmd(PlaylistList{});
+    REQUIRE(plist.has_value());
+    const auto& playlists = std::get<Playlists>(*plist).playlists;
+    REQUIRE(playlists.size() == 1);
+    const int64_t pid = playlists[0].id;
+    auto ptracks = sendCmd(PlaylistTracks{.pid = pid});
+    REQUIRE(ptracks.has_value());
+    REQUIRE(std::get<PlaylistData>(*ptracks).tracks.size() == 2);
+    CHECK(std::get<PlaylistData>(*ptracks).tracks[0].id == 1);
+    CHECK(std::get<PlaylistData>(*ptracks).tracks[1].id == 2);
+
+    // Add track 3, reorder 2 -> 0, remove track 1.
+    REQUIRE(sendCmd(PlaylistAdd{.pid = pid, .track_id = 3}).has_value());
+    REQUIRE(sendCmd(PlaylistReorder{.pid = pid, .from = 2, .to = 0}).has_value());
+    REQUIRE(sendCmd(PlaylistRemove{.pid = pid, .track_id = 1}).has_value());
+
+    auto ptracksAfter = sendCmd(PlaylistTracks{.pid = pid});
+    REQUIRE(ptracksAfter.has_value());
+    const auto& finalTracks = std::get<PlaylistData>(*ptracksAfter).tracks;
+    REQUIRE(finalTracks.size() == 2);
+    CHECK(finalTracks[0].id == 3);
+    CHECK(finalTracks[1].id == 2);
+
+    // Smart playlist mutations must be rejected.
+    auto spc = sendCmd(PlaylistCreate{.name = "smart", .smart_query = "rating=5"});
+    REQUIRE(spc.has_value());
+    const int64_t spid = std::get<PlaylistCreated>(*spc).id;
+    auto sadd = sendCmd(PlaylistAdd{.pid = spid, .track_id = 1});
+    REQUIRE_FALSE(sadd.has_value());
+    CHECK(sadd.error().code == StatusCode::InvalidArg);
+    auto srem = sendCmd(PlaylistRemove{.pid = spid, .track_id = 1});
+    REQUIRE_FALSE(srem.has_value());
+    CHECK(srem.error().code == StatusCode::InvalidArg);
+    auto sreord = sendCmd(PlaylistReorder{.pid = spid, .from = 0, .to = 0});
+    REQUIRE_FALSE(sreord.has_value());
+    CHECK(sreord.error().code == StatusCode::InvalidArg);
+
+    (void)sendCmd(Shutdown{});
+    svcThread.request_stop();
+    svcThread.join();
+    svc.reset();
+    std::filesystem::remove_all(dir, ec);
 }

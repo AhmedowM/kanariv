@@ -9,19 +9,19 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <storage/statement.hpp>
-#include <storage/stmt_helpers.hpp>
-#include <storage/transaction.hpp>
 #include <expected>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/storage/smart.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/smart.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/utils/time.hpp>
 #include <optional>
 #include <span>
+#include <storage/statement.hpp>
+#include <storage/stmt_helpers.hpp>
+#include <storage/transaction.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,7 +39,7 @@ bool PlaylistStore::isOpen() const noexcept {
 }
 
 kanariv::utils::Expected<int64_t> PlaylistStore::createPlaylist(std::string_view name, int type,
-                                                           std::string_view smart_query) {
+                                                                std::string_view smart_query) {
     if (name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -184,7 +184,7 @@ PlaylistStore::createPlaylistFromTracks(std::string_view name, std::span<const i
 
 kanariv::utils::Expected<int64_t>
 SqliteConnection::createPlaylistLocked(std::string_view name, int type,
-                                     std::string_view smart_query) {
+                                       std::string_view smart_query) {
     if (name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     if (!db_)
@@ -212,13 +212,45 @@ SqliteConnection::createPlaylistLocked(std::string_view name, int type,
     return sqlite3_last_insert_rowid(db_.get());
 }
 
+namespace {
+
+kanariv::utils::Expected<void> touchPlaylistModifiedLocked(sqlite3* db, int64_t pid) {
+    SqliteStatement st;
+    if (auto e = st.prepare(db, "UPDATE playlists SET modified=? WHERE id=?"); !e)
+        return std::unexpected{e.error()};
+    st.bindInt(1, kanariv::utils::unixMillis());
+    st.bindInt(2, pid);
+    if (st.stepDone() != SQLITE_DONE)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, sqlite3_errmsg(db))};
+    return {};
+}
+
+kanariv::utils::Expected<void> requireManualPlaylistLocked(sqlite3* db, int64_t pid) {
+    SqliteStatement st;
+    if (auto e = st.prepare(db, "SELECT type FROM playlists WHERE id=?"); !e)
+        return std::unexpected{e.error()};
+    st.bindInt(1, pid);
+    if (!st.step())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "playlist not found")};
+    if (st.columnInt(0) != 0)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "cannot modify a smart playlist")};
+    return {};
+}
+
+} // namespace
+
 kanariv::utils::Expected<void> SqliteConnection::playlistAddTrackLocked(int64_t pid, int64_t tid,
-                                                                      int64_t pos) {
+                                                                        int64_t pos) {
     if (pid == 0 || tid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     if (!db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (auto manual = requireManualPlaylistLocked(db_.get(), pid); !manual)
+        return manual;
     if (pos < 0) {
         SqliteStatement ms;
         auto e =
@@ -257,7 +289,7 @@ kanariv::utils::Expected<void> SqliteConnection::playlistAddTrackLocked(int64_t 
     if (rc != SQLITE_DONE)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
                                                          sqlite3_errmsg(db_.get()))};
-    return {};
+    return touchPlaylistModifiedLocked(db_.get(), pid);
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> PlaylistStore::listPlaylists() {
@@ -286,7 +318,8 @@ kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> PlaylistStore::l
     return out;
 }
 
-kanariv::utils::Expected<void> PlaylistStore::playlistAddTrack(int64_t pid, int64_t tid, int64_t pos) {
+kanariv::utils::Expected<void> PlaylistStore::playlistAddTrack(int64_t pid, int64_t tid,
+                                                               int64_t pos) {
     std::unique_lock lk{conn_->dbMutex_};
     if (!conn_->db_)
         return std::unexpected{
@@ -310,6 +343,8 @@ kanariv::utils::Expected<void> PlaylistStore::playlistRemoveTrack(int64_t pid, i
     auto tx = DbTransaction::begin(conn_->db_.get());
     if (!tx)
         return std::unexpected{tx.error()};
+    if (auto manual = requireManualPlaylistLocked(conn_->db_.get(), pid); !manual)
+        return manual;
     SqliteStatement sel;
     if (auto e =
             sel.prepare(conn_->db_.get(),
@@ -348,27 +383,35 @@ kanariv::utils::Expected<void> PlaylistStore::playlistRemoveTrack(int64_t pid, i
     if (shift.stepDone() != SQLITE_DONE)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
                                                          sqlite3_errmsg(conn_->db_.get()))};
+    if (auto touched = touchPlaylistModifiedLocked(conn_->db_.get(), pid); !touched)
+        return touched;
     return tx->commit();
 }
 
-kanariv::utils::Expected<void> PlaylistStore::playlistReorder(int64_t pid, int64_t from, int64_t to) {
+kanariv::utils::Expected<void> PlaylistStore::playlistReorder(int64_t pid, int64_t from,
+                                                              int64_t to) {
     if (pid == 0 || from < 0 || to < 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
-    if (from == to)
-        return {};
     std::unique_lock lk{conn_->dbMutex_};
     if (!conn_->db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    if (auto manual = requireManualPlaylistLocked(conn_->db_.get(), pid); !manual)
+        return manual;
     SqliteStatement cnt;
     if (auto e = cnt.prepare(conn_->db_.get(),
                              "SELECT COUNT(*) FROM playlist_items WHERE playlist_id=?");
         !e)
         return std::unexpected{e.error()};
     cnt.bindInt(1, pid);
-    const int64_t total = cnt.step() ? cnt.columnInt(0) : 0;
+    if (!cnt.step())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
+                                                         sqlite3_errmsg(conn_->db_.get()))};
+    const int64_t total = cnt.columnInt(0);
     if (from >= total || to >= total)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound)};
+    if (from == to)
+        return {};
     auto tx = DbTransaction::begin(conn_->db_.get());
     if (!tx)
         return std::unexpected{tx.error()};
@@ -410,6 +453,8 @@ kanariv::utils::Expected<void> PlaylistStore::playlistReorder(int64_t pid, int64
     if (int rc = us.stepDone(); rc != SQLITE_DONE)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Internal,
                                                          sqlite3_errmsg(conn_->db_.get()))};
+    if (auto touched = touchPlaylistModifiedLocked(conn_->db_.get(), pid); !touched)
+        return touched;
     auto committed = tx->commit();
     if (!committed)
         return std::unexpected{committed.error()};

@@ -168,6 +168,22 @@ pub enum Command {
         /// Track identifier.
         track_id: i64,
     },
+    /// Remove a track from a manual playlist.
+    PlaylistRemove {
+        /// Playlist identifier.
+        pid: i64,
+        /// Track identifier.
+        track_id: i64,
+    },
+    /// Reorder a track within a manual playlist.
+    PlaylistReorder {
+        /// Playlist identifier.
+        pid: i64,
+        /// Zero-based source index.
+        from: i64,
+        /// Zero-based destination index.
+        to: i64,
+    },
     /// Load a playlist into a queue.
     PlaylistLoad {
         /// Playlist identifier.
