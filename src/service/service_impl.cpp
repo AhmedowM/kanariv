@@ -20,14 +20,15 @@
 #include <kanariv/storage/storage.hpp>
 #endif
 #include <kanariv/engine/config.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/command.hpp>
 #ifdef KANARIV_ENABLE_IPC
 #include <kanariv/ipc/protocol.hpp>
 #endif
-#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/db.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -235,8 +236,8 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
         }
 #else
         detail::releaseLock(lockFd);
-        return std::unexpected{kanariv::utils::makeError(
-            kanariv::utils::StatusCode::Unsupported, "IPC server is disabled in this build")};
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                         "IPC server is disabled in this build")};
 #endif
 
         // Create PID file with current PID
@@ -294,7 +295,7 @@ Service::Impl::Impl(const ServiceConfig& cfg, kanariv::contracts::Storage storag
     // Engine track events (natural end / auto-advance) must refresh the
     // OS now-playing UI and bump the status sequence for StatusWait waiters,
     // even when the OS media session is unavailable (headless Linux/Docker).
-    (void)engine_->setCallbacks({
+    (void)engine_->events().setCallbacks({
         .on_track_started = [this](int64_t) -> void {
             noteStateChanged();
             requestMediaSessionRefresh();
@@ -435,7 +436,7 @@ void Service::Impl::shutdown() {
         status_cv_.notify_all();
     }
     if (engine_)
-        (void)engine_->setCallbacks({});
+        (void)engine_->events().setCallbacks({});
     {
         std::lock_guard<std::mutex> lk{mediaReqMtx_};
         mediaStop_ = true;
@@ -664,7 +665,7 @@ void Service::Impl::publishMediaSession() {
         return;
 
     try {
-        const int64_t track_id = engine_->currentTrackId();
+        const int64_t track_id = engine_->currentTrack().id();
         double duration = lastMediaDuration_;
 
         if (track_id != 0) {
@@ -711,12 +712,13 @@ void Service::Impl::publishMediaSession() {
             }
         }
 
-        if (auto e =
-                mediaSession_->setPlaybackState(engine_->state(), engine_->position(), duration);
+        if (auto e = mediaSession_->setPlaybackState(
+                engine_->playbackState(), engine_->currentTrack().positionSeconds(), duration);
             !e && logger_)
             logger_->warn("media session setPlaybackState failed: {}", e.error().message);
 
-        if (auto e = mediaSession_->setPlaybackMode(engine_->shuffle(), engine_->repeat());
+        if (auto e = mediaSession_->setPlaybackMode(engine_->queueManager().activeShuffle(),
+                                                    engine_->queueManager().activeRepeat());
             !e && logger_)
             logger_->warn("media session setPlaybackMode failed: {}", e.error().message);
 

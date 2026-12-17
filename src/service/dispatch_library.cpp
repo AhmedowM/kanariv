@@ -205,7 +205,7 @@ Service::Impl::handle(const kanariv::ipc::LibraryList& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Info&) {
     // Get current track from engine status
-    int64_t track_id = engine_->currentTrackId();
+    int64_t track_id = engine_->currentTrack().id();
     if (track_id == 0) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                          "no track currently playing")};

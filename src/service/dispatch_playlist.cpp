@@ -15,7 +15,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
@@ -83,13 +83,13 @@ Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
 
     int64_t qid = 0;
     if (cmd.replace) {
-        qid = engine_->activeQueueId();
-        auto rep =
-            engine_->queues().replaceEntries(qid, ids, kanariv::types::PlayingEntryPolicy::Stop);
+        qid = engine_->queueManager().activeQueueId();
+        auto rep = engine_->queueManager().replaceEntries(qid, ids,
+                                                          kanariv::types::PlayingEntryPolicy::Stop);
         if (!rep)
             return std::unexpected{rep.error()};
     } else {
-        auto created = engine_->queues().createQueue("playlist: " + pl->name);
+        auto created = engine_->queueManager().createQueue("playlist: " + pl->name);
         if (!created)
             return std::unexpected{created.error()};
         qid = *created;
@@ -98,7 +98,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
                  off += kanariv::contracts::queueBatchChunk) {
                 const std::size_t n =
                     std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
-                auto ins = engine_->queues().insertBatch(
+                auto ins = engine_->queueManager().insertTracks(
                     qid, std::span<const int64_t>(ids).subspan(off, n),
                     kanariv::types::QueueInsertTarget::Append);
                 if (!ins)
@@ -107,7 +107,8 @@ Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
         }
     }
     if (cmd.play) {
-        auto act = engine_->queues().activateQueue(qid, kanariv::types::TrackPosition::TrackStart);
+        auto act =
+            engine_->queueManager().activateQueue(qid, kanariv::types::TrackPosition::TrackStart);
         if (!act)
             return std::unexpected{act.error()};
         auto pr = engine_->play();
@@ -126,7 +127,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistSave& cmd) {
     if (cmd.name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "empty playlist name")};
-    const int64_t qid = cmd.queue_id.value_or(engine_->activeQueueId());
+    const int64_t qid = cmd.queue_id.value_or(engine_->queueManager().activeQueueId());
     auto items = storage_.queues->listQueueItems(qid);
     if (!items)
         return std::unexpected{items.error()};

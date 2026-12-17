@@ -1,9 +1,6 @@
 #include <algorithm>
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
-#ifdef KANARIV_ENABLE_DATABASE
-#include <kanariv/storage/storage.hpp>
-#endif
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/engine.hpp>
@@ -29,33 +26,6 @@ Engine::ExpectedVoid Engine::Impl::attachStorage(kanariv::contracts::Storage sto
     if (auto ec = loadState())
         return std::unexpected(*ec);
     return {};
-}
-
-kanariv::utils::Expected<kanariv::types::LibraryStats> Engine::Impl::stats() {
-#ifdef KANARIV_ENABLE_DATABASE
-    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
-        return db->library().libraryStats();
-#endif
-    return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-}
-
-kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>>
-Engine::Impl::listHistory(int limit) {
-#ifdef KANARIV_ENABLE_DATABASE
-    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
-        return db->history().listHistory(limit);
-#else
-    (void)limit;
-#endif
-    return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
-}
-
-kanariv::utils::Expected<void> Engine::Impl::clearHistory() {
-#ifdef KANARIV_ENABLE_DATABASE
-    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get()))
-        return db->history().clearHistory();
-#endif
-    return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no db"));
 }
 
 std::optional<kanariv::utils::Error> Engine::Impl::loadState() {

@@ -6,6 +6,7 @@
 #include <iostream>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -189,14 +190,14 @@ int main(int argc, char** argv) {
         std::cerr << "[engine_demo] play failed: " << pr.error().message << " ("
                   << static_cast<int>(pr.error().code) << ")\n";
     } else {
-        std::cout << "[engine_demo] playing queue " << engine->activeQueueId() << ", track "
-                  << engine->currentTrackId() << "\n";
+        std::cout << "[engine_demo] playing queue " << engine->queueManager().activeQueueId()
+                  << ", track " << engine->currentTrack().id() << "\n";
     }
 
     for (int i = 0; i < 20; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         while (true) {
-            auto ev = engine->pollEvent();
+            auto ev = engine->events().poll();
             if (!ev)
                 break;
             std::cout << "[engine_demo] event type=" << static_cast<int>(ev->type) << " track "
@@ -206,7 +207,7 @@ int main(int argc, char** argv) {
         if (i == 10) {
             kanariv::engine::EngineEvent buf[64];
             size_t n = 0;
-            (void)engine->drainEvents(buf, 64, &n);
+            (void)engine->events().drain(buf, 64, &n);
             if (n > 0) {
                 std::cout << "[engine_demo] drain got " << n << " events at tick " << i << "\n";
                 for (size_t k = 0; k < n; ++k) {
@@ -218,14 +219,15 @@ int main(int argc, char** argv) {
     }
     kanariv::engine::EngineEvent buf[64];
     size_t n = 0;
-    (void)engine->drainEvents(buf, 64, &n);
+    (void)engine->events().drain(buf, 64, &n);
     std::cout << "[engine_demo] final drain " << n << " events\n";
     for (size_t k = 0; k < n; ++k) {
         std::cout << "  final[" << k << "] type=" << static_cast<int>(buf[k].type) << " track "
                   << buf[k].track_id << " queue " << buf[k].queue_id << "\n";
     }
-    std::cout << "[engine_demo] current track " << engine->currentTrackId() << " state "
-              << static_cast<int>(engine->state()) << " pos " << engine->position() << "\n";
+    std::cout << "[engine_demo] current track " << engine->currentTrack().id() << " state "
+              << static_cast<int>(engine->playbackState()) << " pos "
+              << engine->currentTrack().positionSeconds() << "\n";
     engine->shutdown();
     std::cout << "[engine_demo] done\n";
     return 0;

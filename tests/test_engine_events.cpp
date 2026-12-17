@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -65,11 +65,11 @@ TEST_CASE("Engine pollEvent and drainEvents", "[engine_events]") {
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play().has_value());
-    auto ev = eng->pollEvent();
+    auto ev = eng->events().poll();
     REQUIRE(ev.has_value());
     REQUIRE(ev->type == kanariv::engine::EngineEventType::TrackStarted);
     // after poll, queue empty -> poll returns NotFound
-    auto ev2 = eng->pollEvent();
+    auto ev2 = eng->events().poll();
     REQUIRE(!ev2.has_value());
     REQUIRE(ev2.error().code == StatusCode::NotFound);
     // trigger another event via setShuffle -> QueueChanged
@@ -119,13 +119,13 @@ TEST_CASE("Engine drainEvents batch", "[engine_events]") {
     // now we have 2 TrackStarted events
     kanariv::engine::EngineEvent buf[64];
     size_t n = 0;
-    REQUIRE(eng->drainEvents(buf, 64, &n).has_value());
+    REQUIRE(eng->events().drain(buf, 64, &n).has_value());
     REQUIRE(n == 2);
     REQUIRE(buf[0].type == kanariv::engine::EngineEventType::TrackStarted);
     REQUIRE(buf[1].type == kanariv::engine::EngineEventType::TrackStarted);
     // drain again should be 0
     size_t n2 = 99;
-    REQUIRE(eng->drainEvents(buf, 64, &n2).has_value());
+    REQUIRE(eng->events().drain(buf, 64, &n2).has_value());
     REQUIRE(n2 == 0);
     eng.reset();
     {
@@ -166,11 +166,11 @@ TEST_CASE("Engine callbacks dispatched outside lock", "[engine_events]") {
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     // need to set callbacks via engine (attach copied empty, need setCallbacks)
-    REQUIRE(eng->setCallbacks(cbs).has_value());
+    REQUIRE(eng->events().setCallbacks(cbs).has_value());
     REQUIRE(eng->play().has_value());
     REQUIRE(startedCount.load() == 1);
     // pollEvent should still have event even though callback was dispatched outside lock
-    auto ev = eng->pollEvent();
+    auto ev = eng->events().poll();
     REQUIRE(ev.has_value());
     eng.reset();
     {
@@ -207,13 +207,15 @@ TEST_CASE("Engine callbacks dispatch when event queue is full", "[engine_events]
     // Saturate the 64-slot diagnostic queue the way the daemon does: nothing
     // drains it, so Progress samples fill it during playback.
     for (int i = 0; i < 100; ++i)
-        REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), true).has_value());
+        REQUIRE(
+            eng->queueManager().setShuffle(eng->queueManager().activeQueueId(), true).has_value());
     // The next push must fail, but the callback still has to be dispatched.
     std::atomic<int> changes{0};
-    REQUIRE(eng->setCallbacks(kanariv::engine::EngineCallbacks{
-                                  .on_queue_changed = [&](int64_t) { changes.fetch_add(1); }})
+    REQUIRE(eng->events()
+                .setCallbacks(kanariv::engine::EngineCallbacks{
+                    .on_queue_changed = [&](int64_t) { changes.fetch_add(1); }})
                 .has_value());
-    REQUIRE(eng->queues().setShuffle(eng->activeQueueId(), false).has_value());
+    REQUIRE(eng->queueManager().setShuffle(eng->queueManager().activeQueueId(), false).has_value());
     REQUIRE(changes.load() == 1);
     eng.reset();
     {
@@ -232,10 +234,10 @@ TEST_CASE("Engine drainEvents null checks", "[engine_events]") {
     auto eng = std::move(eRes.value());
     size_t n = 0;
     // null n
-    REQUIRE(!eng->drainEvents(nullptr, 0, nullptr).has_value());
+    REQUIRE(!eng->events().drain(nullptr, 0, nullptr).has_value());
     // null buf with cap>0
-    REQUIRE(!eng->drainEvents(nullptr, 10, &n).has_value());
+    REQUIRE(!eng->events().drain(nullptr, 10, &n).has_value());
     // empty cap with null buf should succeed (0 events)
-    REQUIRE(eng->drainEvents(nullptr, 0, &n).has_value());
+    REQUIRE(eng->events().drain(nullptr, 0, &n).has_value());
     REQUIRE(n == 0);
 }

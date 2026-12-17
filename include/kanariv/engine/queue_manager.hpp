@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file queue_controller.hpp
+ * @file queue_manager.hpp
  * @brief Authoritative library queue management API owned by Engine.
  * @ingroup kanariv_engine
  */
@@ -22,21 +22,21 @@ namespace kanariv::engine {
 class Engine;
 
 /**
- * @brief Authoritative, serialized controller for persistent multi-queue playback.
+ * @brief Authoritative, serialized manager for persistent multi-queue playback.
  * @ingroup kanariv_engine
- * @details Accessed via `Engine::queues()`. Every mutation synchronizes storage
- * and engine playback state under `queueMutex_` and returns errors on lock
- * contention (`StatusCode::Busy`) or backend failures without leaving stale
- * in-memory state.
+ * @details Accessed via `Engine::queueManager()`. Every mutation synchronizes
+ * storage and engine playback state under `queueMutex_` and returns errors on
+ * lock contention (`StatusCode::Busy`) or backend failures without leaving
+ * stale in-memory state.
  */
-class KANARIV_API QueueController final {
+class KANARIV_API QueueManager final {
   public:
     using ExpectedVoid = kanariv::utils::Expected<void>;
 
-    QueueController(const QueueController&) = delete;
-    QueueController& operator=(const QueueController&) = delete;
-    QueueController(QueueController&&) = delete;
-    QueueController& operator=(QueueController&&) = delete;
+    QueueManager(const QueueManager&) = delete;
+    QueueManager& operator=(const QueueManager&) = delete;
+    QueueManager(QueueManager&&) = delete;
+    QueueManager& operator=(QueueManager&&) = delete;
 
     // -----------------------------------------------------------------------
     // Read-only inspection (never changes active queue or playback)
@@ -50,6 +50,12 @@ class KANARIV_API QueueController final {
 
     /** @brief Returns the currently active queue identifier (never 0). */
     int64_t activeQueueId() const noexcept;
+
+    /** @brief Returns whether shuffle is enabled on the active queue. */
+    bool activeShuffle() const noexcept;
+
+    /** @brief Returns the repeat mode of the active queue. */
+    kanariv::types::RepeatMode activeRepeat() const noexcept;
 
     // -----------------------------------------------------------------------
     // Lifecycle & activation
@@ -93,15 +99,15 @@ class KANARIV_API QueueController final {
     /**
      * @brief Inserts a single track into @p qid and returns its stable entry ID.
      */
-    kanariv::utils::Expected<int64_t>
-    insert(int64_t qid, int64_t trackId,
-           kanariv::types::QueueInsertTarget target = kanariv::types::QueueInsertTarget::Append,
-           std::optional<std::size_t> position = std::nullopt);
+    kanariv::utils::Expected<int64_t> insertTrack(
+        int64_t qid, int64_t trackId,
+        kanariv::types::QueueInsertTarget target = kanariv::types::QueueInsertTarget::Append,
+        std::optional<std::size_t> position = std::nullopt);
 
     /**
      * @brief Inserts multiple tracks into @p qid and returns their stable entry IDs.
      */
-    kanariv::utils::Expected<std::vector<int64_t>> insertBatch(
+    kanariv::utils::Expected<std::vector<int64_t>> insertTracks(
         int64_t qid, std::span<const int64_t> trackIds,
         kanariv::types::QueueInsertTarget target = kanariv::types::QueueInsertTarget::Append,
         std::optional<std::size_t> position = std::nullopt);
@@ -111,21 +117,21 @@ class KANARIV_API QueueController final {
      * @details When shuffle is active, reorders the playback permutation only and
      * leaves original order unchanged.
      */
-    ExpectedVoid move(int64_t qid, int64_t entryId, kanariv::types::QueueInsertTarget target,
-                      std::optional<std::size_t> position = std::nullopt);
+    ExpectedVoid moveEntry(int64_t qid, int64_t entryId, kanariv::types::QueueInsertTarget target,
+                           std::optional<std::size_t> position = std::nullopt);
 
     /**
      * @brief Removes an entry by stable @p entryId using @p policy if currently playing.
      */
-    ExpectedVoid remove(int64_t qid, int64_t entryId,
-                        kanariv::types::PlayingEntryPolicy policy =
-                            kanariv::types::PlayingEntryPolicy::FinishCurrent);
+    ExpectedVoid removeEntry(int64_t qid, int64_t entryId,
+                             kanariv::types::PlayingEntryPolicy policy =
+                                 kanariv::types::PlayingEntryPolicy::FinishCurrent);
 
     /**
      * @brief Clears all entries in @p qid using @p policy if a track is playing.
      */
-    ExpectedVoid clear(int64_t qid, kanariv::types::PlayingEntryPolicy policy =
-                                        kanariv::types::PlayingEntryPolicy::FinishCurrent);
+    ExpectedVoid clearEntries(int64_t qid, kanariv::types::PlayingEntryPolicy policy =
+                                               kanariv::types::PlayingEntryPolicy::FinishCurrent);
 
     /**
      * @brief Atomically replaces all entries in @p qid with @p trackIds.
@@ -154,7 +160,7 @@ class KANARIV_API QueueController final {
 
   private:
     friend class Engine;
-    explicit QueueController(Engine& engine) noexcept : engine_(engine) {}
+    explicit QueueManager(Engine& engine) noexcept : engine_(engine) {}
     Engine& engine_;
 };
 

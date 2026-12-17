@@ -5,8 +5,9 @@
 #include <cstdint>
 #include <exception>
 #include <format>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
+#include <kanariv/engine/queue_manager.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/command.hpp>
 #ifdef KANARIV_ENABLE_IPC
 #include <kanariv/ipc/protocol.hpp>
@@ -76,7 +77,8 @@ EMSCRIPTEN_KEEPALIVE int kanariv_wasm_init(const char* db_path) {
         kanariv::service::ServiceConfig cfg;
         cfg.inProcess = true;
         cfg.runtime.database = resolvedPath;
-        auto svcRes = kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(dbShared));
+        auto svcRes =
+            kanariv::service::Service::create(cfg, kanariv::storage::makeStorage(dbShared));
         if (!svcRes) {
             return 2;
         }
@@ -87,7 +89,8 @@ EMSCRIPTEN_KEEPALIVE int kanariv_wasm_init(const char* db_path) {
                 std::shared_ptr<std::vector<std::byte>> buf;
                 {
                     std::lock_guard<std::mutex> lk(s.memMtx);
-                    auto it = s.memTracks.find(track.source.key.empty() ? track.path : track.source.key);
+                    auto it =
+                        s.memTracks.find(track.source.key.empty() ? track.path : track.source.key);
                     if (it != s.memTracks.end()) {
                         buf = it->second;
                     }
@@ -154,10 +157,10 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_register_memory_track(const std::u
             return st.lastJson.c_str();
         }
         const auto& dec = decRes.value();
-        const double dur = finiteOrZero(
-            dec->sampleRate() > 0
-                ? static_cast<double>(dec->totalFrames()) / static_cast<double>(dec->sampleRate())
-                : 0.0);
+        const double dur =
+            finiteOrZero(dec->sampleRate() > 0 ? static_cast<double>(dec->totalFrames()) /
+                                                     static_cast<double>(dec->sampleRate())
+                                               : 0.0);
         const auto fp = kanariv::media::internal::computeFingerprint(*buf);
         {
             std::lock_guard<std::mutex> lk(st.memMtx);
@@ -245,8 +248,7 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_dispatch_json(const char* cmd_json
 }
 #endif
 
-EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_probe_memory(const std::uint8_t* ptr,
-                                                           std::size_t len,
+EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_probe_memory(const std::uint8_t* ptr, std::size_t len,
                                                            const char* name) {
     auto& st = wasmState();
     std::lock_guard<std::mutex> stateLk(st.stateMtx);
@@ -307,13 +309,13 @@ EMSCRIPTEN_KEEPALIVE const char* kanariv_wasm_status_json() {
         }
         auto& eng = st.service->engine();
         const double vol = finiteOrZero(eng.volume());
-        const double pos = finiteOrZero(eng.position());
-        const double dur = finiteOrZero(eng.duration());
+        const double pos = finiteOrZero(eng.currentTrack().positionSeconds());
+        const double dur = finiteOrZero(eng.currentTrack().durationSeconds());
         st.lastJson = std::format(
             R"({{"initialized":true,"state":{},"volume":{:.3f},"position":{:.3f},"duration":{:.3f},"current_track_id":{},"shuffle":{},"repeat":{}}})",
-            static_cast<int>(eng.state()), vol, pos, dur,
-            eng.currentTrackId(), eng.shuffle() ? "true" : "false",
-            static_cast<int>(eng.repeat()));
+            static_cast<int>(eng.playbackState()), vol, pos, dur, eng.currentTrack().id(),
+            eng.queueManager().activeShuffle() ? "true" : "false",
+            static_cast<int>(eng.queueManager().activeRepeat()));
         return st.lastJson.c_str();
     } catch (const std::exception& e) {
         st.lastJson = jsonError(e.what());
@@ -442,13 +444,13 @@ EMSCRIPTEN_KEEPALIVE int kanariv_wasm_status_struct(KanarivWasmStatus* out) {
     }
     auto& eng = st.service->engine();
     out->initialized = 1;
-    out->state = static_cast<std::int32_t>(eng.state());
+    out->state = static_cast<std::int32_t>(eng.playbackState());
     out->volume = finiteOrZero(eng.volume());
-    out->position = finiteOrZero(eng.position());
-    out->duration = finiteOrZero(eng.duration());
-    out->current_track_id = eng.currentTrackId();
-    out->shuffle = eng.shuffle() ? 1 : 0;
-    out->repeat = static_cast<std::int32_t>(eng.repeat());
+    out->position = finiteOrZero(eng.currentTrack().positionSeconds());
+    out->duration = finiteOrZero(eng.currentTrack().durationSeconds());
+    out->current_track_id = eng.currentTrack().id();
+    out->shuffle = eng.queueManager().activeShuffle() ? 1 : 0;
+    out->repeat = static_cast<std::int32_t>(eng.queueManager().activeRepeat());
     return 0;
 }
 

@@ -313,11 +313,6 @@ struct Engine::Impl {
     kanariv::types::RepeatMode repeat() const noexcept;
     int64_t activeQueueId() const noexcept;
 
-    // library / history
-    kanariv::utils::Expected<kanariv::types::LibraryStats> stats();
-    kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>> listHistory(int limit);
-    kanariv::utils::Expected<void> clearHistory();
-
     // queue traversal
     kanariv::utils::Expected<void> queueNextLocked(kanariv::types::TrackRow& out);
     kanariv::utils::Expected<void> queuePrevLocked(kanariv::types::TrackRow& out);

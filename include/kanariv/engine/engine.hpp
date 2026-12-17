@@ -67,7 +67,9 @@
 
 namespace kanariv::engine {
 
-class QueueController;
+class QueueManager;
+class CurrentTrackView;
+class EngineEventBus;
 
 namespace detail {
 /**
@@ -309,82 +311,20 @@ class KANARIV_API Engine final {
     float volume() const noexcept;
     /** @brief Returns current playback state. @ingroup kanariv_engine
      * @return PlaybackState (atomic load, acquire). */
-    kanariv::types::PlaybackState state() const noexcept;
-    /** @brief Returns current track duration in seconds. @ingroup kanariv_engine
-     * @return Duration (cached from decoder or metadata; decodeMtx_ state, so
-     * the call takes that mutex briefly). */
-    double duration() const noexcept;
-    /** @brief Returns current playback position in seconds. @ingroup kanariv_engine
-     * @return Position (persisted resume position if stopped with no loaded
-     * track; the frozen position while suspended; otherwise the pipeline's
-     * clock, clamped to the duration).
-     * Takes `decodeMtx_` briefly; queue-lock state is never read without it. */
-    double position() const noexcept;
-    /** @brief Copies recent mono PCM samples from the active audio tap. @ingroup kanariv_engine
-     * @param out Destination buffer (up to 2048 samples).
-     * @param sampleRateOut Output sample rate in Hz when active.
-     * @return True when playback is active and samples were copied; false otherwise. */
-    bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
-    /** @brief Copies only new mono PCM samples written since @p cursor. @ingroup kanariv_engine */
-    bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
-                      std::size_t& countOut) const noexcept;
-    /** @brief Returns current track id (or persisted one if no current). @ingroup kanariv_engine
-     * @return TrackRow id if hasCurrent_, else state_.currentTrackId (persisted).
-     * Lock-free: reads the atomic published by the queue-lock writer. */
-    int64_t currentTrackId() const noexcept;
+    kanariv::types::PlaybackState playbackState() const noexcept;
 
-    /** @brief Returns whether shuffle is enabled. @ingroup kanariv_engine
-     * @return True if shuffle mode active. */
-    bool shuffle() const noexcept;
+    // Sub-domain facets
+    /** @brief Returns the authoritative multi-queue manager. @ingroup kanariv_engine */
+    QueueManager& queueManager() noexcept;
+    /** @brief Returns the authoritative multi-queue manager (read-only). @ingroup kanariv_engine */
+    const QueueManager& queueManager() const noexcept;
 
-    /** @brief Returns current repeat mode. @ingroup kanariv_engine
-     * @return RepeatMode (Off/All/One). */
-    kanariv::types::RepeatMode repeat() const noexcept;
+    /** @brief Returns a read-only view of the currently loaded/active track.
+     * @ingroup kanariv_engine */
+    CurrentTrackView currentTrack() const noexcept;
 
-    // Database-backed history and statistics
-    /**
-     * @brief Returns library statistics.
-     * @ingroup kanariv_engine
-     * @return `kanariv::utils::Expected<types::LibraryStats>` -- totals on success, Error if no db.
-     * @par Thread safety
-     * Thread-safe; delegates to `ILibraryStore::libraryStats()`.
-     */
-    kanariv::utils::Expected<kanariv::types::LibraryStats> stats();
-
-    /**
-     * @brief Lists history entries.
-     * @ingroup kanariv_engine
-     * @param limit Max rows (0 = no limit, default 50).
-     * @return `kanariv::utils::Expected<std::vector<types::HistoryEntry>>` -- vector on success,
-     * State if no db. Entries carry track snapshots (title/artist/path/duration).
-     * @par Thread safety
-     * Thread-safe; takes the database mutex exclusively.
-     * @see kanariv::types::HistoryEntry
-     */
-    kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>> listHistory(int limit = 50);
-
-    /**
-     * @brief Clears all history entries.
-     * @ingroup kanariv_engine
-     * @return `kanariv::utils::Expected<void>` -- success or State/Internal.
-     * @par Thread safety
-     * Thread-safe; takes unique_lock on the database mutex.
-     */
-    kanariv::utils::Expected<void> clearHistory();
-
-    // Queue controller & active queue accessors
-    /** @brief Returns the authoritative multi-queue controller. @ingroup kanariv_engine */
-    QueueController& queues() noexcept;
-    /** @brief Returns the authoritative multi-queue controller (read-only). @ingroup kanariv_engine
-     */
-    const QueueController& queues() const noexcept;
-
-    /**
-     * @brief Returns the active queue id.
-     * @ingroup kanariv_engine
-     * @return Active queue id (atomic load; never 0).
-     */
-    int64_t activeQueueId() const noexcept;
+    /** @brief Returns the engine's event and callback bus. @ingroup kanariv_engine */
+    EngineEventBus events() noexcept;
 
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.
@@ -413,19 +353,6 @@ class KANARIV_API Engine final {
      */
     ExpectedVoid prev();
 
-    // Event delivery
-    /**
-     * @brief Sets runtime callbacks.
-     * @ingroup kanariv_engine
-     * @param cbs New kanariv::engine::EngineCallbacks struct (copied).
-     * @return Success (always).
-     * @par Thread safety
-     * Thread-safe; locks cbMutex_.
-     * @see kanariv::engine::EngineCallbacks
-     * @see pushEvent
-     */
-    ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);
-
     /**
      * @brief Registers a host-supplied reader resolver for opening tracks.
      * @ingroup kanariv_engine
@@ -444,53 +371,14 @@ class KANARIV_API Engine final {
      */
     ExpectedVoid tick();
 
-    /**
-     * @brief Pops one event from the MPSC queue (non-blocking).
-     * @ingroup kanariv_engine
-     * @return `kanariv::utils::Expected<kanariv::engine::EngineEvent>` -- event on success,
-     * NotFound if queue empty.
-     * @par Thread safety
-     * Thread-safe; the event queue is a bounded MPSC.
-     * @see drainEvents
-     * @see drainAll
-     * @see kanariv::engine::EngineEvent
-     */
-    kanariv::utils::Expected<kanariv::engine::EngineEvent> pollEvent();
-
-    /**
-     * @brief Drains up to cap events into a caller-provided buffer.
-     * @ingroup kanariv_engine
-     * @param buf Output buffer (may be null if cap==0).
-     * @param cap Capacity of buf.
-     * @param n Out: number of events written (must be non-null).
-     * @return `kanariv::utils::Expected<void>` -- success or InvalidArg if n is null or buf is null
-     * with cap>0.
-     * @par Thread safety
-     * Thread-safe; pops from the event queue (bounded MPSC).
-     * @see pollEvent
-     * @see drainAll
-     * @see kanariv::engine::EngineEvent
-     */
-    ExpectedVoid drainEvents(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n);
-
-    /**
-     * @brief Drains all queued events into a vector.
-     * @ingroup kanariv_engine
-     * @return Vector of events (may be empty).
-     * @par Thread safety
-     * Thread-safe; pops from the event queue (bounded MPSC).
-     * @see pollEvent
-     * @see drainEvents
-     * @see kanariv::engine::EngineEvent
-     */
-    std::vector<kanariv::engine::EngineEvent> drainAll();
-
   private:
     // The members below are service-only: they are not part of the public
     // playback API. `detail::EngineAccess` (src/engine/engine_access.hpp) is
     // the single friend that lets `src/service` reach them.
     friend struct engine::detail::EngineAccess;
-    friend class QueueController;
+    friend class QueueManager;
+    friend class CurrentTrackView;
+    friend class EngineEventBus;
 
     /**
      * @brief Constructs Engine with config defaults applied.
@@ -504,7 +392,52 @@ class KANARIV_API Engine final {
 
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    std::unique_ptr<QueueController> queues_;
+    std::unique_ptr<QueueManager> queueManager_;
+};
+
+/**
+ * @brief Read-only facet for inspecting the currently active/loaded track.
+ * @ingroup kanariv_engine
+ */
+class KANARIV_API CurrentTrackView final {
+  public:
+    /** @brief Returns current track id (or persisted id when stopped). */
+    int64_t id() const noexcept;
+    /** @brief Returns current track playback position in seconds. */
+    double positionSeconds() const noexcept;
+    /** @brief Returns current track duration in seconds. */
+    double durationSeconds() const noexcept;
+    /** @brief Copies recent mono PCM samples from the active audio tap. */
+    bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
+    /** @brief Copies only new mono PCM samples written since @p cursor. */
+    bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
+                      std::size_t& countOut) const noexcept;
+
+  private:
+    friend class Engine;
+    explicit CurrentTrackView(const Engine& engine) noexcept : engine_(engine) {}
+    const Engine& engine_;
+};
+
+/**
+ * @brief Event polling and callback configuration facet for Engine.
+ * @ingroup kanariv_engine
+ */
+class KANARIV_API EngineEventBus final {
+  public:
+    /** @brief Sets runtime callbacks. */
+    Engine::ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);
+    /** @brief Pops one event from the MPSC queue (non-blocking). */
+    kanariv::utils::Expected<kanariv::engine::EngineEvent> poll();
+    /** @brief Drains up to @p cap events into a caller-provided buffer. */
+    Engine::ExpectedVoid drain(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n);
+    /** @brief Drains all queued events into a vector. */
+    std::vector<kanariv::engine::EngineEvent> drainAll();
+
+  private:
+    friend class Engine;
+    explicit EngineEventBus(Engine& engine) noexcept : engine_(engine) {}
+    Engine& engine_;
 };
 
 } // namespace kanariv::engine

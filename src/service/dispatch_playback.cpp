@@ -9,6 +9,7 @@
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #endif
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
@@ -42,10 +43,10 @@ using kanariv::ipc::VolumeSet;
 
 // Play command: start/resume playback of active queue
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Play&) {
-    const auto before = engine_->state();
-    const int64_t beforeTrack = engine_->currentTrackId();
-    const double beforePos = engine_->position();
-    int64_t aq = engine_->activeQueueId();
+    const auto before = engine_->playbackState();
+    const int64_t beforeTrack = engine_->currentTrack().id();
+    const double beforePos = engine_->currentTrack().positionSeconds();
+    int64_t aq = engine_->queueManager().activeQueueId();
     (void)aq;
     auto r = engine_->play();
     if (!r)
@@ -59,11 +60,12 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     // persisted position. A stopped session that replays at the track head is
     // a new start -- "resumed" would read as "Resuming X from 00:00".
     constexpr double resumeEpsilon = 0.5;
-    const double afterPos = engine_->position();
-    const bool resumed = before == kanariv::types::PlaybackState::Paused ||
-                         (before == kanariv::types::PlaybackState::Stopped && beforeTrack != 0 &&
-                          engine_->currentTrackId() == beforeTrack && afterPos >= resumeEpsilon &&
-                          std::abs(afterPos - beforePos) < resumeEpsilon);
+    const double afterPos = engine_->currentTrack().positionSeconds();
+    const bool resumed =
+        before == kanariv::types::PlaybackState::Paused ||
+        (before == kanariv::types::PlaybackState::Stopped && beforeTrack != 0 &&
+         engine_->currentTrack().id() == beforeTrack && afterPos >= resumeEpsilon &&
+         std::abs(afterPos - beforePos) < resumeEpsilon);
     return statusAfterChange(resumed ? "resumed" : "started");
 }
 
@@ -81,7 +83,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     // Forgiving resume, resolved server-side: Playing is a no-op success the
     // reply marks "already_playing" (clients used to warn), and Stopped
     // replays the persisted track instead of failing State.
-    const auto before = engine_->state();
+    const auto before = engine_->playbackState();
     if (before == kanariv::types::PlaybackState::Playing) {
         requestMediaSessionRefresh();
         return statusAfterChange("already_playing");
@@ -102,7 +104,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     // clear it), so that is the one case that starts the active queue instead
     // of seeking. Every other seek or resume failure is reported: treating it
     // as "no track" used to replay the queue and hide the real error.
-    if (engine_->state() == kanariv::types::PlaybackState::Stopped) {
+    if (engine_->playbackState() == kanariv::types::PlaybackState::Stopped) {
         auto r = engine_->play();
         if (!r)
             return std::unexpected{r.error()};
@@ -112,7 +114,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     auto seeked = engine_->seek(0.0);
     if (!seeked)
         return std::unexpected{seeked.error()};
-    if (engine_->state() == kanariv::types::PlaybackState::Paused) {
+    if (engine_->playbackState() == kanariv::types::PlaybackState::Paused) {
         auto resumed = engine_->resume();
         if (!resumed)
             return std::unexpected{resumed.error()};
@@ -175,7 +177,7 @@ Service::Impl::handle(const kanariv::ipc::SeekBy& s) {
     }
     // Resolve the base and clamp under the dispatch lock, so a relative seek
     // cannot race another client's transport command between two roundtrips.
-    double target = engine_->position() + s.delta;
+    double target = engine_->currentTrack().positionSeconds() + s.delta;
     if (target < 0.0)
         target = 0.0;
     auto r = engine_->seek(target);
@@ -301,7 +303,7 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         std::uint32_t sampleRate = 48000;
         std::size_t newSamples = 0;
         std::scoped_lock lock(cavaMtx_);
-        if (!engine_->copyPcmSince(pcm, sampleRate, cavaCursor_, newSamples)) {
+        if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, cavaCursor_, newSamples)) {
             lastCavaBands_.clear();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
@@ -336,7 +338,7 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     }
     std::array<float, 2048> pcm{};
     std::uint32_t sampleRate = 48000;
-    if (!engine_->copyRecentPcm(pcm, sampleRate)) {
+    if (!engine_->currentTrack().copyRecentPcm(pcm, sampleRate)) {
         sp.active = false;
         sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
