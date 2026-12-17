@@ -1,8 +1,8 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
-#include <kanariv/ipc/client.hpp>
 #include <kanariv/config/config.hpp>
+#include <kanariv/ipc/client.hpp>
 #include <kanariv/ipc/command.hpp>
 #include <kanariv/ipc/result.hpp>
 #include <kanariv/utils/error.hpp>
@@ -72,7 +72,8 @@ Client::Client(std::filesystem::path dbPath) : Client(ClientConfig{std::move(dbP
 Client::Client(std::filesystem::path dbPath, std::string_view socketPath)
     : Client(ClientConfig{std::move(dbPath), std::string(socketPath)}) {}
 
-Client::Client(const kanariv::config::Config& cfg) : Client(ClientConfig{cfg.dbPath, cfg.socketPath}) {}
+Client::Client(const kanariv::config::Config& cfg)
+    : Client(ClientConfig{cfg.dbPath, cfg.socketPath}) {}
 
 const ClientConfig& Client::config() const noexcept {
     return config_;
@@ -82,7 +83,7 @@ std::filesystem::path Client::dbPath() const noexcept {
     return config_.dbPath;
 }
 
-bool Client::probe() const {
+bool Client::isDaemonReachable() const {
     // Bounded: a wedged daemon must not stall "is it running?" on startup.
     return IpcClient::connect(config_.dbPath, config_.socketPath,
                               std::chrono::steady_clock::now() + probeTimeout)
@@ -176,7 +177,7 @@ Session::waitForStatus(std::chrono::milliseconds timeout) {
                 timeout + statusWaitMargin);
 }
 
-void Session::reset() noexcept {
+void Session::disconnect() noexcept {
     std::lock_guard lk{impl_->mtx};
     impl_->conn.reset();
 }

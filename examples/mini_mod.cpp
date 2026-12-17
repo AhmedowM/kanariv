@@ -35,7 +35,7 @@ class MiniPlayer {
         }
 
         // Wait for playback to finish
-        while (player->state() == State::Playing) {
+        while (player->playbackState() == State::Playing) {
             std::this_thread::sleep_for(std::chrono::milliseconds{100});
             double pos = player->position().count();
             if (pos > 0) {

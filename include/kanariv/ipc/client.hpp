@@ -111,7 +111,7 @@ class KANARIV_API Client {
      * @details Never blocks longer than the deadline, so a wedged daemon cannot
      * stall startup.
      */
-    bool probe() const;
+    bool isDaemonReachable() const;
 
     /**
      * @brief Sends one command to the daemon and waits for its result.
@@ -217,7 +217,7 @@ class KANARIV_API Session {
      * @details Use before a long idle gap, or to release the daemon-side
      * connection slot immediately instead of waiting for its idle timeout.
      */
-    void reset() noexcept;
+    void disconnect() noexcept;
 
   private:
     struct Impl;
