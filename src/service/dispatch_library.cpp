@@ -15,27 +15,27 @@
 #include <filesystem>
 #include <format>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
-#include <kanariv/types/result.hpp>
+#include <kanariv/library/analyze.hpp>
+#include <kanariv/library/scan.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/media/scan.hpp>
-#include <kanariv/library/analyze.hpp>
-#include <kanariv/library/scan.hpp>
 #include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/db.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <span>
-#include <thread>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <utils/path_utf8.hpp>
 #include <vector>
@@ -104,10 +104,14 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
         for (auto t : kanariv::media::scanTracks(root, mode)) {
             ++seen;
             lastFile = t.path;
-            if (auto ex = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(t.path);
+            if (auto ex = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                              ->tracks()
+                              .findByPath(t.path);
                 ex && ex->size == t.size && ex->mtime == t.mtime)
                 continue;
-            auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().insertTrack(t);
+            auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                         ->tracks()
+                         .insertTrack(t);
             if (r) {
                 ++n;
             } else if (logger_) {
@@ -137,11 +141,12 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryAnalyze& cmd) {
     auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
     if (!db) {
-        return std::unexpected{kanariv::utils::makeError(
-            kanariv::utils::StatusCode::State, "database unavailable: command requires a database")};
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State,
+                                      "database unavailable: command requires a database")};
     }
-    auto report = kanariv::library::analyzeLibrary(
-        *db, cmd.library_id.value_or(0), kanariv::library::AnalyzeOptions{cmd.reanalyze});
+    auto report = kanariv::library::analyzeLibrary(*db, cmd.library_id.value_or(0),
+                                                   kanariv::library::AnalyzeOptions{cmd.reanalyze});
     if (!report)
         return std::unexpected{report.error()};
     return Result{kanariv::ipc::AnalyzeReport{report->tracks, report->analyzed, report->failed,
@@ -150,7 +155,9 @@ Service::Impl::handle(const kanariv::ipc::LibraryAnalyze& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibrarySearch& cmd) {
-    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().searchTracks(cmd.query, cmd.limit);
+    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                      ->library()
+                      .searchTracks(cmd.query, cmd.limit);
     if (!tracks)
         return std::unexpected{tracks.error()};
     // fallback to like handled inside search; if empty still return
@@ -161,8 +168,9 @@ Service::Impl::handle(const kanariv::ipc::LibrarySearch& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryStats& cmd) {
-    auto st = static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres,
-                                             cmd.top_artists);
+    auto st = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                  ->library()
+                  .libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres, cmd.top_artists);
     if (!st)
         return std::unexpected{st.error()};
     return Result{std::move(*st)};
@@ -188,7 +196,8 @@ Service::Impl::handle(const kanariv::ipc::LibraryList& cmd) {
         q.genre = *cmd.genre;
     if (cmd.rating.has_value())
         q.rating = *cmd.rating;
-    auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().listTracks(q);
+    auto tracks =
+        static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().listTracks(q);
     if (!tracks)
         return std::unexpected{tracks.error()};
     return Result{Tracks{std::move(*tracks)}};
@@ -201,7 +210,9 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                          "no track currently playing")};
     }
-    auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(track_id);
+    auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                  ->tracks()
+                  .getTrack(track_id);
     if (!tr)
         return std::unexpected{tr.error()};
     kanariv::ipc::TrackInfo ti{};
@@ -257,13 +268,19 @@ Service::Impl::handle(const kanariv::ipc::LibraryAdd& cmd) {
             t.channels = static_cast<uint32_t>(meta->channels);
             t.bitrate = meta->bitrate;
         }
-        auto ins = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().insertTrack(t);
+        auto ins = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                       ->tracks()
+                       .insertTrack(t);
         if (!ins) {
             if (ins.error().code == kanariv::utils::StatusCode::AlreadyExists) {
-                auto existing = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByFingerprint(t.fingerprint);
+                auto existing = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                                    ->tracks()
+                                    .findByFingerprint(t.fingerprint);
                 if (existing)
                     return {};
-                auto byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(t.path);
+                auto byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                                  ->tracks()
+                                  .findByPath(t.path);
                 if (byPath)
                     return {};
             }
@@ -329,7 +346,9 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
     // A digits-only query is a library id; anything else falls through to a
     // path lookup, as before.
     if (const auto id = kanariv::utils::parseId(q); id && *id != 0) {
-        auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().deleteTrack(*id);
+        auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                     ->tracks()
+                     .deleteTrack(*id);
         if (r)
             return Result{Empty{}};
         if (r.error().code != kanariv::utils::StatusCode::NotFound)
@@ -338,7 +357,9 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
     }
     // try by path (separator-insensitive: stored rows mix native and
     // generic forms depending on which command added them)
-    auto byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(cmd.query);
+    auto byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                      ->tracks()
+                      .findByPath(cmd.query);
     if (!byPath) {
         std::string alt = cmd.query;
         bool changed = false;
@@ -356,19 +377,27 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
 #endif
         }
         if (changed)
-            byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(alt);
+            byPath = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                         ->tracks()
+                         .findByPath(alt);
     }
     if (byPath) {
-        auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().deleteTrack(byPath->id);
+        auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                     ->tracks()
+                     .deleteTrack(byPath->id);
         if (!r)
             return std::unexpected{r.error()};
         return Result{Empty{}};
     }
     // also try trimmed path
     if (q != cmd.query) {
-        auto byPath2 = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(q);
+        auto byPath2 = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                           ->tracks()
+                           .findByPath(q);
         if (byPath2) {
-            auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().deleteTrack(byPath2->id);
+            auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                         ->tracks()
+                         .deleteTrack(byPath2->id);
             if (!r)
                 return std::unexpected{r.error()};
             return Result{Empty{}};
@@ -378,16 +407,17 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
         kanariv::utils::StatusCode::NotFound, std::format("track not found: {}", cmd.query))};
 }
 
-kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
     if (cmd.file.empty()) {
-        return std::unexpected{kanariv::utils::makeError(
-            kanariv::utils::StatusCode::InvalidArg, "preview: missing file path")};
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
+                                                         "preview: missing file path")};
     }
     std::error_code ec;
     if (!std::filesystem::exists(std::filesystem::path{cmd.file}, ec)) {
-        return std::unexpected{kanariv::utils::makeError(
-            kanariv::utils::StatusCode::NotFound,
-            std::format("preview: file not found {}", cmd.file))};
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                      std::format("preview: file not found {}", cmd.file))};
     }
     auto playerRes = kanariv::player::Player::create();
     if (!playerRes) {
@@ -420,11 +450,15 @@ Service::Impl::handle(const kanariv::ipc::TrackRate& cmd) {
     if (cmd.rating < 0 || cmd.rating > 5)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "track rate: rating must be 0..5")};
-    if (!static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(cmd.track_id))
+    if (!static_cast<kanariv::storage::Storage*>(storage_.database.get())
+             ->tracks()
+             .getTrack(cmd.track_id))
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                       std::format("track not found: {}", cmd.track_id))};
-    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().setRating(cmd.track_id, cmd.rating);
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                 ->tracks()
+                 .setRating(cmd.track_id, cmd.rating);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -433,7 +467,9 @@ Service::Impl::handle(const kanariv::ipc::TrackRate& cmd) {
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryMaintenance& cmd) {
     if (cmd.action == "report") {
-        auto report = static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().libraryReport(cmd.library_id);
+        auto report = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                          ->library()
+                          .generateMaintenanceReport(cmd.library_id);
         if (!report)
             return std::unexpected{report.error()};
         kanariv::ipc::LibraryMaintenanceReport rep{};
@@ -448,7 +484,9 @@ Service::Impl::handle(const kanariv::ipc::LibraryMaintenance& cmd) {
         kanariv::types::LibraryMaintenanceOptions opts{};
         opts.dry_run = cmd.dry_run;
         opts.prune_missing = true;
-        auto report = static_cast<kanariv::storage::Storage*>(storage_.database.get())->library().libraryApplyMaintenance(cmd.library_id, opts);
+        auto report = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                          ->library()
+                          .libraryApplyMaintenance(cmd.library_id, opts);
         if (!report)
             return std::unexpected{report.error()};
         if (cmd.dry_run) {

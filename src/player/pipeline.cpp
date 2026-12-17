@@ -41,7 +41,7 @@ kanariv::utils::Error stateError(std::string_view message) {
 
 } // namespace
 
-Pipeline::Pipeline(Config cfg) : cfg_(std::move(cfg)) {
+Pipeline::Pipeline(PipelineConfig cfg) : cfg_(std::move(cfg)) {
     volume_ = kanariv::utils::clampVolume(cfg_.volume);
     gain_ = sanitizedGain(cfg_.gain);
     if (cfg_.enableProducerThread) {
@@ -58,7 +58,7 @@ Pipeline::~Pipeline() {
 }
 
 Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t channels,
-                                      std::shared_ptr<Source> source,
+                                      std::shared_ptr<PipelineSource> source,
                                       std::optional<std::size_t> ringFrames) {
     if (sampleRate == 0)
         sampleRate = 48000;
@@ -72,7 +72,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
     // the shared ring and the parked pointer) and is discarded.
     std::unique_ptr<AudioOutput> oldOutput;
     std::shared_ptr<Ring> oldRing;
-    std::shared_ptr<Source> oldSource;
+    std::shared_ptr<PipelineSource> oldSource;
     float openVol = 1.0f;
     float openGain = 1.0f;
     {
@@ -101,7 +101,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
     std::unique_ptr<AudioOutput> output;
     if (capacity > 0) {
         ring = std::make_shared<Ring>(capacity, channels);
-        AudioOutput::Config outCfg;
+        AudioOutputConfig outCfg;
         outCfg.sampleRate = sampleRate;
         outCfg.channels = channels;
         outCfg.ring = ring.get();
@@ -143,7 +143,7 @@ void Pipeline::close() {
     std::lock_guard<std::mutex> ctl(controlMutex_);
     std::unique_ptr<AudioOutput> output;
     std::shared_ptr<Ring> ring;
-    std::shared_ptr<Source> source;
+    std::shared_ptr<PipelineSource> source;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         gen_.fetch_add(1, std::memory_order_acq_rel);
@@ -175,7 +175,7 @@ void Pipeline::requestPreroll() {
 }
 
 void Pipeline::runPendingPreroll(std::vector<float>& scratch) {
-    std::shared_ptr<Source> source;
+    std::shared_ptr<PipelineSource> source;
     std::shared_ptr<Ring> ring;
     std::uint32_t ch = 0;
     SourceToken token;
@@ -204,15 +204,15 @@ void Pipeline::runPendingPreroll(std::vector<float>& scratch) {
         scratch.resize(chunkFrames * ch);
     std::size_t filled = 0;
     while (filled < target && ring->availableWrite() >= chunkFrames * ch && token.current()) {
-        const Source::Result r = source->produce(std::span<float>(scratch.data(), chunkFrames * ch),
-                                                 token, ProduceMode::Preroll);
+        const PipelineSource::Result r = source->produce(
+            std::span<float>(scratch.data(), chunkFrames * ch), token, ProduceMode::Preroll);
         if (!r.samples.empty()) {
             std::lock_guard<std::mutex> lk(mtx_);
             if (ring_ == ring && token.current())
                 (void)ring->write(r.samples);
         }
         filled += r.samples.size() / ch;
-        if (r.status == Source::Status::Failed) {
+        if (r.status == PipelineStatus::Failed) {
             std::lock_guard<std::mutex> lk(mtx_);
             if (ring_ == ring && token.current()) {
                 const std::string_view why =
@@ -223,7 +223,7 @@ void Pipeline::runPendingPreroll(std::vector<float>& scratch) {
             }
             return;
         }
-        if (r.samples.empty() || r.status == Source::Status::EndOfStream)
+        if (r.samples.empty() || r.status == PipelineStatus::EndOfStream)
             break;
     }
 }
@@ -231,7 +231,7 @@ void Pipeline::runPendingPreroll(std::vector<float>& scratch) {
 Pipeline::ExpectedVoid Pipeline::play() {
     std::lock_guard<std::mutex> ctl(controlMutex_);
 
-    std::shared_ptr<Source> source;
+    std::shared_ptr<PipelineSource> source;
     bool rewind = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -356,7 +356,7 @@ Pipeline::ExpectedVoid Pipeline::stop() {
 
 Pipeline::ExpectedVoid Pipeline::seek(double seconds) {
     std::lock_guard<std::mutex> ctl(controlMutex_);
-    std::shared_ptr<Source> source;
+    std::shared_ptr<PipelineSource> source;
     bool wasPlaying = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -502,7 +502,7 @@ void Pipeline::failLocked(std::string_view reason) {
 }
 
 Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blockOnFull) {
-    std::shared_ptr<Source> source;
+    std::shared_ptr<PipelineSource> source;
     std::shared_ptr<Ring> ring;
     std::uint32_t ch = 0;
     SourceToken token;
@@ -536,8 +536,8 @@ Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blo
     if (scratch.size() < maxFrames * ch)
         scratch.resize(maxFrames * ch);
 
-    const Source::Result r = source->produce(std::span<float>(scratch.data(), maxFrames * ch),
-                                             token, ProduceMode::Playback);
+    const PipelineSource::Result r = source->produce(
+        std::span<float>(scratch.data(), maxFrames * ch), token, ProduceMode::Playback);
 
     bool drained = false;
     bool failed = false;
@@ -548,16 +548,16 @@ Pipeline::ProduceStep Pipeline::produceOne(std::vector<float>& scratch, bool blo
             token.current()) {
             if (!r.samples.empty())
                 (void)ring->write(r.samples);
-            if (r.status == Source::Status::EndOfStream)
+            if (r.status == PipelineStatus::EndOfStream)
                 drained = ring->availableRead() == 0;
-            failed = r.status == Source::Status::Failed;
+            failed = r.status == PipelineStatus::Failed;
         }
     }
     if (failed) {
         finishFailed(token, *ring, r.error);
         return ProduceStep::Idle;
     }
-    if (r.status == Source::Status::EndOfStream) {
+    if (r.status == PipelineStatus::EndOfStream) {
         if (!drained) {
             if (blockOnFull) {
                 (void)ring->waitForRead(consumed, kanariv::playback::policy::ringWakeBudget);

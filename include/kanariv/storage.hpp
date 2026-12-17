@@ -9,9 +9,11 @@
  * maintenance, search, and json.
  */
 
+#include <kanariv/storage/bookmark_store.hpp>
 #include <kanariv/storage/history_store.hpp>
 #include <kanariv/storage/json.hpp>
 #include <kanariv/storage/library_store.hpp>
+#include <kanariv/storage/lyrics_store.hpp>
 #include <kanariv/storage/maintenance.hpp>
 #include <kanariv/storage/playlist_store.hpp>
 #include <kanariv/storage/queue_store.hpp>

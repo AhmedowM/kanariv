@@ -441,7 +441,7 @@ void Engine::Impl::preloadCrossfade() {
     }
 }
 
-kanariv::player::detail::Source::Result
+kanariv::player::detail::PipelineSource::Result
 Engine::Impl::EngineSource::produce(std::span<float> out,
                                     kanariv::player::detail::SourceToken token,
                                     kanariv::player::detail::ProduceMode mode) {
@@ -554,7 +554,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         }
         if (outcome == playback::policy::DecodeOutcome::Failed) {
             if (!playback)
-                return {out.first(0), Status::Failed, "preroll decode failed"};
+                return {out.first(0), kanariv::player::detail::PipelineStatus::Failed,
+                        "preroll decode failed"};
             // A decode failure is not a clean end (P2). Nothing more can come
             // from this decoder, so report it and let the configured transition
             // move on; silently advancing hid the failure.
@@ -567,7 +568,9 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             e.pushEvent(ev);
         }
         if (!playback)
-            return {out.first(0), Status::EndOfStream}; // short file: stop prerolling
+            return {out.first(0),
+                    kanariv::player::detail::PipelineStatus::EndOfStream}; // short file: stop
+                                                                           // prerolling
         // EOF reached: the policy names who owns the transition; the caller
         // gathers the gap sub-state and applies the action.
         detail::EofInput eof;
@@ -626,7 +629,7 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         if (token.current())
             (void)e.tryPublishCrossfade();
     }
-    return {out.first(frames * ch), Status::Continue};
+    return {out.first(frames * ch), kanariv::player::detail::PipelineStatus::Continue};
 }
 
 kanariv::utils::Expected<void> Engine::Impl::EngineSource::seek(double seconds) {

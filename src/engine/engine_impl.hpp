@@ -90,7 +90,7 @@ struct QueueState {
  * loaded track -- read one narrow value instead of the struct; consistency
  * across fields still requires `queueMutex_`.
  */
-struct EngineState {
+struct LivePlaybackAtomics {
     std::atomic<int> shuffleEnabled{0}; ///< Persisted shuffle flag (0/1).
     std::atomic<kanariv::types::RepeatMode> repeatMode{
         kanariv::types::RepeatMode::Off};   ///< Persisted repeat mode.
@@ -133,7 +133,7 @@ struct Engine::Impl {
      * policy decision (Error event, then the configured transition), so the
      * pipeline keeps its single job of draining the ring.
      */
-    struct EngineSource final : kanariv::player::detail::Source {
+    struct EngineSource final : kanariv::player::detail::PipelineSource {
         explicit EngineSource(Engine::Impl& impl) noexcept : impl_(impl) {}
 
         Result produce(std::span<float> out, kanariv::player::detail::SourceToken token,
@@ -458,7 +458,7 @@ struct Engine::Impl {
     //   accounting counters are atomics (written under the relevant lock,
     //   read lock-free).
     kanariv::engine::EngineConfig cfg_{};
-    EngineState state_{};
+    LivePlaybackAtomics state_{};
     QueueState queue_{};
     std::atomic<bool> hasCurrent_{false};
     double duration_{0}; ///< decodeMtx_ only.

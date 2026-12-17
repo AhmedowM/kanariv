@@ -224,7 +224,7 @@ float sanitizedGain(float g) {
 
 /// miniaudio playback device and mutable control flags, hidden from the header.
 struct AudioOutput::Impl {
-    AudioOutput::Config cfg;
+    AudioOutputConfig cfg;
     ma_device device{};
     /// Dedicated context for a configured backend or the silent null backend;
     /// owned contexts must be paired with ma_context_uninit().
@@ -323,7 +323,7 @@ AudioOutput::~AudioOutput() {
     shutdown();
 }
 
-AudioOutput::Expected AudioOutput::create(const Config& cfg) {
+AudioOutput::Expected AudioOutput::create(const AudioOutputConfig& cfg) {
     auto out = std::make_unique<AudioOutput>();
     if (auto initResult = out->init(cfg); !initResult) {
         return std::unexpected(initResult.error());
@@ -409,7 +409,7 @@ void AudioOutput::shutdown() noexcept {
     }
 }
 
-AudioOutput::ExpectedVoid AudioOutput::init(const Config& cfg) {
+AudioOutput::ExpectedVoid AudioOutput::init(const AudioOutputConfig& cfg) {
     std::lock_guard<std::mutex> lk(impl_->stateMutex);
     // Validate the documented preconditions instead of silently accepting a
     // config the callback cannot serve (P4).
@@ -455,8 +455,8 @@ AudioOutput::ExpectedVoid AudioOutput::init(const Config& cfg) {
                 std::string("ma_context_init(null) failed: ") + ma_result_description(ctxRes);
             if (cfg.logger)
                 cfg.logger->warn("audio output init failed: {}", msg);
-            return std::unexpected(
-                kanariv::utils::makeError(kanariv::utils::StatusCode::Device, std::string_view(msg)));
+            return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Device,
+                                                             std::string_view(msg)));
         }
     } else if (const auto resolved = resolveConfiguredDevice(cfg.deviceId, cfg.deviceName)) {
         const ma_backend backends[] = {resolved->backend};
@@ -520,7 +520,8 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     ma_uint32 totalSamples = frameCount * channels;
     float vol = self->volume.load(std::memory_order_relaxed);
     float gain = self->gain.load(std::memory_order_relaxed);
-    // lock-free, no allocation: tap pre-volume PCM so muted/low-volume playback still feeds visualizers
+    // lock-free, no allocation: tap pre-volume PCM so muted/low-volume playback still feeds
+    // visualizers
     detail::fillFromRing(std::span<float>(output, totalSamples), self->cfg.ring, channels, 1.0f);
     self->pushTap(output, frameCount, channels);
     const float scale = vol * gain;

@@ -7,16 +7,16 @@
 #include <sqlite3.h>
 
 #include <cstdint>
-#include <storage/statement.hpp>
-#include <storage/stmt_helpers.hpp>
 #include <expected>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/utils/time.hpp>
 #include <optional>
+#include <storage/statement.hpp>
+#include <storage/stmt_helpers.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -31,6 +31,20 @@ HistoryStore::HistoryStore(std::shared_ptr<SqliteConnection> conn) : conn_(std::
 HistoryStore::~HistoryStore() = default;
 
 bool HistoryStore::isOpen() const noexcept {
+    return conn_ && conn_->handle() != nullptr;
+}
+
+BookmarkStore::BookmarkStore(std::shared_ptr<SqliteConnection> conn) : conn_(std::move(conn)) {}
+BookmarkStore::~BookmarkStore() = default;
+
+bool BookmarkStore::isOpen() const noexcept {
+    return conn_ && conn_->handle() != nullptr;
+}
+
+LyricsStore::LyricsStore(std::shared_ptr<SqliteConnection> conn) : conn_(std::move(conn)) {}
+LyricsStore::~LyricsStore() = default;
+
+bool LyricsStore::isOpen() const noexcept {
     return conn_ && conn_->handle() != nullptr;
 }
 
@@ -105,8 +119,7 @@ kanariv::utils::Expected<void> HistoryStore::clearHistory() {
     return {};
 }
 
-kanariv::utils::Expected<void> TrackStore::bookmarkAdd(int64_t tid, int64_t pos,
-                                                     std::string_view note) {
+kanariv::utils::Expected<void> BookmarkStore::add(int64_t tid, int64_t pos, std::string_view note) {
     if (tid == 0 || pos < 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -133,8 +146,7 @@ kanariv::utils::Expected<void> TrackStore::bookmarkAdd(int64_t tid, int64_t pos,
     return {};
 }
 
-kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>>
-TrackStore::listBookmarks(int64_t tid) {
+kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>> BookmarkStore::list(int64_t tid) {
     if (tid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -161,7 +173,7 @@ TrackStore::listBookmarks(int64_t tid) {
     return out;
 }
 
-kanariv::utils::Expected<kanariv::types::Bookmark> TrackStore::bookmarkGet(int64_t id) {
+kanariv::utils::Expected<kanariv::types::Bookmark> BookmarkStore::get(int64_t id) {
     if (id == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -185,7 +197,7 @@ kanariv::utils::Expected<kanariv::types::Bookmark> TrackStore::bookmarkGet(int64
     return b;
 }
 
-kanariv::utils::Expected<void> TrackStore::bookmarkRemove(int64_t id) {
+kanariv::utils::Expected<void> BookmarkStore::remove(int64_t id) {
     if (id == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -205,8 +217,8 @@ kanariv::utils::Expected<void> TrackStore::bookmarkRemove(int64_t id) {
     return {};
 }
 
-kanariv::utils::Expected<void> TrackStore::lyricsSet(int64_t tid, std::string_view lrc_text,
-                                                   bool is_synced, std::string_view source) {
+kanariv::utils::Expected<void> LyricsStore::set(int64_t tid, std::string_view lrc_text,
+                                                bool is_synced, std::string_view source) {
     if (tid == 0 || lrc_text.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -246,7 +258,7 @@ kanariv::utils::Expected<void> TrackStore::lyricsSet(int64_t tid, std::string_vi
     return tx->commit();
 }
 
-kanariv::utils::Expected<kanariv::types::Lyrics> TrackStore::lyricsGet(int64_t tid) {
+kanariv::utils::Expected<kanariv::types::Lyrics> LyricsStore::get(int64_t tid) {
     if (tid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -274,7 +286,7 @@ kanariv::utils::Expected<kanariv::types::Lyrics> TrackStore::lyricsGet(int64_t t
     return l;
 }
 
-kanariv::utils::Expected<void> TrackStore::lyricsRemove(int64_t tid) {
+kanariv::utils::Expected<void> LyricsStore::remove(int64_t tid) {
     if (tid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};

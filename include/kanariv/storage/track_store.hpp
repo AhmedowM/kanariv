@@ -44,18 +44,6 @@ class KANARIV_API TrackStore final {
     findBySource(const kanariv::types::SourceRef& source);
     kanariv::utils::Expected<void> setRating(int64_t id, int32_t rating);
 
-    kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>>
-    listBookmarks(int64_t tid);
-    kanariv::utils::Expected<kanariv::types::Bookmark> bookmarkGet(int64_t id);
-    kanariv::utils::Expected<void> bookmarkAdd(int64_t tid, int64_t pos,
-                                               std::string_view note = {});
-    kanariv::utils::Expected<void> bookmarkRemove(int64_t id);
-
-    kanariv::utils::Expected<void> lyricsSet(int64_t tid, std::string_view lrc_text, bool is_synced,
-                                             std::string_view source);
-    kanariv::utils::Expected<kanariv::types::Lyrics> lyricsGet(int64_t tid);
-    kanariv::utils::Expected<void> lyricsRemove(int64_t tid);
-
   private:
     std::shared_ptr<SqliteConnection> conn_;
 };

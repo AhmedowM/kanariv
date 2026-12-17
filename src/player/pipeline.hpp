@@ -105,29 +105,37 @@ enum class ProduceMode : std::uint8_t {
  * interface in its own DLL, so the vtable and typeinfo must leave player.dll.
  * The header stays in `src/` -- no installed contract carries it.
  */
-class KANARIV_API Source {
-  public:
-    /// How one produce call ended.
-    enum class Status : std::uint8_t {
-        Continue,    ///< More audio may follow (possibly after a stall).
-        EndOfStream, ///< No new frames and none will come: the track is over.
-        Failed       ///< Decoder/IO failure; never a clean end of stream.
-    };
+/// How one produce call ended.
+enum class PipelineStatus : std::uint8_t {
+    Continue,    ///< More audio may follow (possibly after a stall).
+    EndOfStream, ///< No new frames and none will come: the track is over.
+    Failed       ///< Decoder/IO failure; never a clean end of stream.
+};
 
+/**
+ * @brief Audio producer feeding a Pipeline's SPSC ring.
+ * @details Single-epoch: seek(0) or seek(seconds) repositions the stream, and
+ * produce() returns interleaved float samples until EndOfStream or Failed.
+ * Must be KANARIV_API: in the split-DLL build engine.dll implements this
+ * interface in its own DLL, so the vtable and typeinfo must leave player.dll.
+ * The header stays in `src/` -- no installed contract carries it.
+ */
+class KANARIV_API PipelineSource {
+  public:
     /// One chunk: produced frames plus how the call ended.
     struct Result {
         /// Interleaved samples in the span handed to produce(); empty on
         /// stall, end of stream or failure.
         std::span<const float> samples{};
-        Status status{Status::Continue};
+        PipelineStatus status{PipelineStatus::Continue};
         /// Failure reason for lastError(); empty means a generic message.
         std::string_view error{};
     };
 
-    Source() = default;
-    Source(const Source&) = delete;
-    Source& operator=(const Source&) = delete;
-    virtual ~Source() = default;
+    PipelineSource() = default;
+    PipelineSource(const PipelineSource&) = delete;
+    PipelineSource& operator=(const PipelineSource&) = delete;
+    virtual ~PipelineSource() = default;
 
     /**
      * @brief Fill @p out with interleaved samples for the current epoch.
@@ -168,35 +176,35 @@ class KANARIV_API Source {
  * KANARIV_API is for the split-DLL build only; see Source. The header stays in
  * `src/` so the pipeline remains an internal seam, not an installed contract.
  */
+/**
+ * @struct PipelineConfig
+ * @brief Sink and graph configuration fixed for the pipeline's lifetime.
+ */
+struct PipelineConfig {
+    /// Default ring capacity in frames; 0 means clock-only (no ring, no
+    /// device) unless open() overrides it per graph.
+    std::size_t ringFrames{0};
+    /// Initial user volume, clamped to [0, 1].
+    float volume{1.0f};
+    /// Initial per-track gain (ReplayGain); 1.0 is neutral.
+    float gain{1.0f};
+    /// Non-owning logger; must outlive the pipeline.
+    kanariv::utils::Logger* logger{nullptr};
+    /// Start the background decode producer thread (set false for pull-driven pump()).
+    bool enableProducerThread{true};
+    /// Configured playback device (opaque id, name, or legacy index).
+    std::string deviceId{};
+    /// Display name paired with deviceId.
+    std::string deviceName{};
+    /// Force miniaudio's silent null backend (headless/test use).
+    bool useNullBackend{false};
+};
+
 class KANARIV_API Pipeline {
   public:
     using ExpectedVoid = kanariv::utils::Expected<void>;
 
-    /**
-     * @struct Config
-     * @brief Sink and graph configuration fixed for the pipeline's lifetime.
-     */
-    struct Config {
-        /// Default ring capacity in frames; 0 means clock-only (no ring, no
-        /// device) unless open() overrides it per graph.
-        std::size_t ringFrames{0};
-        /// Initial user volume, clamped to [0, 1].
-        float volume{1.0f};
-        /// Initial per-track gain (ReplayGain); 1.0 is neutral.
-        float gain{1.0f};
-        /// Non-owning logger; must outlive the pipeline.
-        kanariv::utils::Logger* logger{nullptr};
-        /// Start the background decode producer thread (set false for pull-driven pump()).
-        bool enableProducerThread{true};
-        /// Configured playback device (opaque id, name, or legacy index).
-        std::string deviceId{};
-        /// Display name paired with deviceId.
-        std::string deviceName{};
-        /// Force miniaudio's silent null backend (headless/test use).
-        bool useNullBackend{false};
-    };
-
-    explicit Pipeline(Config cfg);
+    explicit Pipeline(PipelineConfig cfg);
     ~Pipeline();
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
@@ -214,7 +222,7 @@ class KANARIV_API Pipeline {
      * stay alive (shared ownership) until its chunk returns.
      */
     ExpectedVoid open(std::uint32_t sampleRate, std::uint32_t channels,
-                      std::shared_ptr<Source> source,
+                      std::shared_ptr<PipelineSource> source,
                       std::optional<std::size_t> ringFrames = std::nullopt);
 
     /**
@@ -329,7 +337,7 @@ class KANARIV_API Pipeline {
     void finishEndOfStream(const SourceToken& token, const Ring& ring);
     void finishFailed(const SourceToken& token, const Ring& ring, std::string_view why);
 
-    Config cfg_;
+    PipelineConfig cfg_;
     /// Serializes control operations; see @par Lock protocol.
     mutable std::mutex controlMutex_;
     /// Guards the graph and the clock; see @par Lock protocol.
@@ -338,7 +346,7 @@ class KANARIV_API Pipeline {
     std::jthread producer_;
 
     std::shared_ptr<Ring> ring_;
-    std::shared_ptr<Source> source_;
+    std::shared_ptr<PipelineSource> source_;
     std::unique_ptr<AudioOutput> output_;
     bool opened_{false};
     /// play() must rewind: set by stop() and by a clean end of stream.

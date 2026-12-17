@@ -55,6 +55,8 @@ class PlaylistStore;
 class QueueStore;
 class LibraryStore;
 class HistoryStore;
+class BookmarkStore;
+class LyricsStore;
 /** @brief SQLite statement wrapper. */
 class SqliteStatement;
 } // namespace kanariv::storage

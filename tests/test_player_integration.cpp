@@ -145,7 +145,7 @@ TEST_CASE("player seek and volume", "[player_integration]") {
     REQUIRE((*dec)->seek(-1.0).error().code == StatusCode::InvalidArg);
     // audio output volume
     SpscRing<float> ring{8192, (*dec)->channels()};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = (*dec)->sampleRate();
     cfg.channels = (*dec)->channels();
     cfg.ring = &ring;

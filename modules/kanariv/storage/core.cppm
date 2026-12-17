@@ -1,7 +1,9 @@
 module;
+#include <kanariv/storage/bookmark_store.hpp>
 #include <kanariv/storage/history_store.hpp>
 #include <kanariv/storage/json_state_store.hpp>
 #include <kanariv/storage/library_store.hpp>
+#include <kanariv/storage/lyrics_store.hpp>
 #include <kanariv/storage/playlist_store.hpp>
 #include <kanariv/storage/queue_store.hpp>
 #include <kanariv/storage/storage.hpp>
@@ -10,9 +12,11 @@ module;
 export module kanariv.storage:core;
 
 export namespace kanariv::storage {
+using ::kanariv::storage::BookmarkStore;
 using ::kanariv::storage::HistoryStore;
 using ::kanariv::storage::JsonPlaybackStateStore;
 using ::kanariv::storage::LibraryStore;
+using ::kanariv::storage::LyricsStore;
 using ::kanariv::storage::makePlaybackStateStore;
 using ::kanariv::storage::makeStorage;
 using ::kanariv::storage::PlaylistStore;

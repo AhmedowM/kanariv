@@ -2,18 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <storage/storage_access.hpp>
-#include <storage/statement.hpp>
-#include <storage/transaction.hpp>
 #include <exception>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/storage/json.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/json.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
@@ -21,6 +18,9 @@
 #include <kanariv/utils/status_format.hpp>
 #include <mutex>
 #include <span>
+#include <storage/statement.hpp>
+#include <storage/storage_access.hpp>
+#include <storage/transaction.hpp>
 #include <string>
 #include <utility>
 
@@ -175,11 +175,11 @@ kanariv::utils::Expected<void> importJsonConn(SqliteConnection& conn,
 } // namespace internal
 
 kanariv::utils::Expected<void> exportJson(Storage& db, const std::filesystem::path& outPath) {
-    return db.library().exportJson(outPath);
+    return db.library().exportLibraryJson(outPath);
 }
 
 kanariv::utils::Expected<void> importJson(Storage& db, const std::filesystem::path& inPath) {
-    return db.library().importJson(inPath);
+    return db.library().importLibraryJson(inPath);
 }
 
 } // namespace kanariv::storage
