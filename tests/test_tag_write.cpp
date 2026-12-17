@@ -1,11 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/media/decoder.hpp>
-#include <kanariv/utils/error.hpp>
 #include <common.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <kanariv/media/decoder.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/utils/error.hpp>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -61,12 +61,11 @@ void requireRoundTrip(const std::string& fixture) {
 
 TEST_CASE("tag write gate allows writable formats", "[tag_write]") {
     for (const char* ext : {".mp3", ".MP3", ".flac", ".m4a", ".mp4", ".ogg", ".oga", ".opus",
-                            ".wav", ".aiff", ".aif", ".ape", ".mpc", ".wv"}) {
+                            ".wma", ".asf", ".wav", ".aiff", ".aif", ".ape", ".mpc", ".wv"}) {
         std::filesystem::path p = std::string("song") + ext;
         REQUIRE(canWriteFileTags(p));
     }
-    for (const char* name :
-         {"song.txt", "song.tak", "song.tta", "song.wma", "song.asf", "song.xyz", "song"}) {
+    for (const char* name : {"song.txt", "song.tak", "song.tta", "song.xyz", "song"}) {
         REQUIRE(!canWriteFileTags(std::filesystem::path(name)));
     }
 }
@@ -91,12 +90,8 @@ TEST_CASE("tag write round-trips opus", "[tag_write]") {
     requireRoundTrip("sample.opus");
 }
 
-TEST_CASE("tag write rejects wma", "[tag_write]") {
-    auto p = copyFixture("sample.wma");
-    kanariv::types::TrackRow t = taggedRow(p);
-    auto w = writeFileTags(p, t);
-    REQUIRE(!w.has_value());
-    REQUIRE(w.error().code == kanariv::utils::StatusCode::InvalidArg);
+TEST_CASE("tag write round-trips wma", "[tag_write]") {
+    requireRoundTrip("sample.wma");
 }
 
 TEST_CASE("tag write round-trips wav", "[tag_write]") {
