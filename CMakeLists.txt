@@ -470,6 +470,45 @@ FetchContent_MakeAvailable(glaze)
 set(KANARIV_JSON_PRIVATE_INCLUDE "${glaze_SOURCE_DIR}/include")
 
 if(KANARIV_ENABLE_DSP)
+if(KANARIV_ENABLE_TAG_WRITER)
+  FetchContent_Declare(
+    TagLib
+    GIT_REPOSITORY https://github.com/taglib/taglib.git
+    GIT_TAG deadc2990767dfbda0701e0ab35fdeea653db08f # v2.3.2
+  )
+  set(BUILD_TESTS OFF)
+  set(BUILD_EXAMPLES OFF)
+  set(BUILD_BINDINGS OFF)
+  set(BUILD_TESTING OFF)
+  set(CMAKE_DISABLE_FIND_PACKAGE_CppUnit TRUE)
+  set(WITH_ZLIB OFF)
+  set(_kanariv_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
+  set(BUILD_SHARED_LIBS OFF)
+  FetchContent_MakeAvailable(TagLib)
+  set(BUILD_SHARED_LIBS "${_kanariv_saved_build_shared_libs}")
+  unset(_kanariv_saved_build_shared_libs)
+  message(STATUS "TagLib fetched (v2.3.2): file tag writing enabled")
+  unset(BUILD_TESTS)
+  unset(BUILD_EXAMPLES)
+  unset(BUILD_BINDINGS)
+  unset(BUILD_TESTING)
+  unset(CMAKE_DISABLE_FIND_PACKAGE_CppUnit)
+  unset(WITH_ZLIB)
+  set_target_properties(tag PROPERTIES PUBLIC_HEADER "")
+  add_library(kanariv::tag ALIAS tag)
+  target_compile_definitions(tag PRIVATE TAGLIB_STATIC)
+  target_compile_options(tag PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
+  file(GLOB_RECURSE _taglib_hdrs "${taglib_SOURCE_DIR}/taglib/*.h")
+  set(KANARIV_TAGLIB_BUILD_INCLUDES "${taglib_SOURCE_DIR}" "${taglib_BINARY_DIR}")
+  foreach(_h IN LISTS _taglib_hdrs)
+    get_filename_component(_d "${_h}" DIRECTORY)
+    list(APPEND KANARIV_TAGLIB_BUILD_INCLUDES "${_d}")
+  endforeach()
+  list(REMOVE_DUPLICATES KANARIV_TAGLIB_BUILD_INCLUDES)
+  unset(_taglib_hdrs)
+  unset(_d)
+endif()
+
 # Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
 # FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).
 FetchContent_Declare(

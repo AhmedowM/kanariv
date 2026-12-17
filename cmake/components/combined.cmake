@@ -46,7 +46,7 @@ if(KANARIV_BUILD_SHARED)
     FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample
     Threads::Threads)
   if(KANARIV_ENABLE_TAG_WRITER)
-    target_link_libraries(combined PRIVATE $<BUILD_INTERFACE:kanariv::tag_ffi>)
+    target_link_libraries(combined PRIVATE $<BUILD_INTERFACE:tag>)
   endif()
   if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(combined PRIVATE rt)
