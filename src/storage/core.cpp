@@ -4,22 +4,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <storage/storage_access.hpp>
-#include <storage/fts.hpp>
-#include <storage/migration.hpp>
-#include <storage/queue.hpp>
-#include <storage/statement.hpp>
-#include <storage/stmt_helpers.hpp>
-#include <storage/transaction.hpp>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <kanariv/fwd.hpp>
 #include <kanariv/storage/json.hpp>
+#include <kanariv/storage/json_state_store.hpp>
 #include <kanariv/storage/maintenance.hpp>
 #include <kanariv/storage/search.hpp>
 #include <kanariv/storage/storage.hpp>
-#include <kanariv/storage/json_state_store.hpp>
-#include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -30,6 +23,13 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <storage/fts.hpp>
+#include <storage/migration.hpp>
+#include <storage/queue.hpp>
+#include <storage/statement.hpp>
+#include <storage/stmt_helpers.hpp>
+#include <storage/storage_access.hpp>
+#include <storage/transaction.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,12 +46,12 @@ void SqliteCloser::operator()(sqlite3* db) const noexcept {
 }
 
 Storage::Storage()
-    : conn_(std::make_shared<SqliteConnection>()),
-      tracks_(std::make_shared<TrackStore>(conn_)),
+    : conn_(std::make_shared<SqliteConnection>()), tracks_(std::make_shared<TrackStore>(conn_)),
       playlists_(std::make_shared<PlaylistStore>(conn_)),
-      queues_(std::make_shared<QueueStore>(conn_)),
-      library_(std::make_shared<LibraryStore>(conn_)),
-      history_(std::make_shared<HistoryStore>(conn_)) {}
+      queues_(std::make_shared<QueueStore>(conn_)), library_(std::make_shared<LibraryStore>(conn_)),
+      history_(std::make_shared<HistoryStore>(conn_)),
+      bookmarks_(std::make_shared<BookmarkStore>(conn_)),
+      lyrics_(std::make_shared<LyricsStore>(conn_)) {}
 
 Storage::Storage(const StorageOptions& opts) : Storage() {
     conn_->logger_ = opts.logger;
@@ -96,7 +96,7 @@ SqliteConnectionBase::getCachedForUse(std::string_view sql) const {
 }
 
 kanariv::utils::Expected<std::unique_ptr<Storage>> Storage::open(std::string_view path,
-                                                                  const StorageOptions& opts) {
+                                                                 const StorageOptions& opts) {
     std::string dbPath = path.empty() ? ":memory:" : std::string(path);
     sqlite3* raw = nullptr;
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
@@ -147,7 +147,8 @@ sqlite3* SqliteConnectionBase::handleLocked() const noexcept {
     return db_.get();
 }
 
-kanariv::utils::Expected<std::vector<kanariv::types::Library>> SqliteConnection::libraryListLocked() {
+kanariv::utils::Expected<std::vector<kanariv::types::Library>>
+SqliteConnection::libraryListLocked() {
     if (!db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
@@ -241,12 +242,12 @@ kanariv::utils::Expected<std::vector<kanariv::types::Library>> LibraryStore::lis
     return conn_->libraryListLocked();
 }
 
-kanariv::utils::Expected<void> LibraryStore::libraryUpdate(const kanariv::types::Library& l) {
+kanariv::utils::Expected<void> LibraryStore::updateLibrary(const kanariv::types::Library& l) {
     std::unique_lock lk{conn_->dbMutex_};
     return conn_->libraryUpdateLocked(l);
 }
 
-kanariv::utils::Expected<void> LibraryStore::libraryDelete(int64_t id) {
+kanariv::utils::Expected<void> LibraryStore::deleteLibrary(int64_t id) {
     if (id == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -469,7 +470,7 @@ LibraryStore::searchTracks(std::string_view query, int limit) {
 }
 
 kanariv::utils::Expected<kanariv::types::LibraryMaintenanceReport>
-LibraryStore::libraryReport(int64_t libraryId) {
+LibraryStore::generateMaintenanceReport(int64_t libraryId) {
     return internal::libraryReportConn(*conn_, libraryId);
 }
 
@@ -479,11 +480,13 @@ LibraryStore::libraryApplyMaintenance(int64_t libraryId,
     return internal::libraryApplyMaintenanceConn(*conn_, libraryId, options);
 }
 
-kanariv::utils::Expected<void> LibraryStore::exportJson(const std::filesystem::path& outPath) {
+kanariv::utils::Expected<void>
+LibraryStore::exportLibraryJson(const std::filesystem::path& outPath) {
     return internal::exportJsonConn(*conn_, outPath);
 }
 
-kanariv::utils::Expected<void> LibraryStore::importJson(const std::filesystem::path& inPath) {
+kanariv::utils::Expected<void>
+LibraryStore::importLibraryJson(const std::filesystem::path& inPath) {
     return internal::importJsonConn(*conn_, inPath);
 }
 
@@ -515,14 +518,14 @@ StorageAccess::insertTrackLocked(Storage& db, const kanariv::types::TrackRow& t)
     return db.conn_->insertTrackLocked(t);
 }
 
-kanariv::utils::Expected<void>
-StorageAccess::updateTrackLocked(Storage& db, const kanariv::types::TrackRow& t) {
+kanariv::utils::Expected<void> StorageAccess::updateTrackLocked(Storage& db,
+                                                                const kanariv::types::TrackRow& t) {
     return db.conn_->updateTrackLocked(t);
 }
 
 kanariv::utils::Expected<void> StorageAccess::setReplayGainLocked(Storage& db, int64_t id,
-                                                                   double trackGainDb,
-                                                                   double albumGainDb) {
+                                                                  double trackGainDb,
+                                                                  double albumGainDb) {
     return db.conn_->setReplayGainLocked(id, trackGainDb, albumGainDb);
 }
 
@@ -551,7 +554,8 @@ contracts::Storage Storage::contracts() const {
     return contracts::Storage{
         .queues = queues_,
         .state = std::make_shared<JsonPlaybackStateStore>(
-            path().empty() ? std::filesystem::path{} : std::filesystem::path(path().string() + ".state.json"),
+            path().empty() ? std::filesystem::path{}
+                           : std::filesystem::path(path().string() + ".state.json"),
             logger()),
         .database = nullptr,
     };

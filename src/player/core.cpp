@@ -29,7 +29,7 @@ namespace {
  * old decoder (and its frames are discarded by the generation token) instead
  * of consuming the first chunk of the replacement decoder.
  */
-class DecoderSource final : public detail::Source {
+class DecoderSource final : public detail::PipelineSource {
   public:
     DecoderSource(std::unique_ptr<kanariv::media::Reader> reader,
                   std::unique_ptr<kanariv::media::Decoder> decoder)
@@ -52,21 +52,21 @@ class DecoderSource final : public detail::Source {
             return {};
         const std::uint32_t ch = decoder_->channels();
         if (ch == 0)
-            return {{}, Status::Failed, "decoder reports zero channels"};
+            return {{}, detail::PipelineStatus::Failed, "decoder reports zero channels"};
         if (ch != channels_)
-            return {{}, Status::Failed, "decoder channel layout changed"};
+            return {{}, detail::PipelineStatus::Failed, "decoder channel layout changed"};
         media::DecodeStatus status = media::DecodeStatus::Ok;
         const std::size_t frames = decoder_->decode(out, &status);
         switch (kanariv::playback::policy::classifyDecode(status, frames)) {
         case kanariv::playback::policy::DecodeOutcome::Failed:
             // A decode failure is not a normal end of stream (P2).
-            return {{}, Status::Failed, "decode error"};
+            return {{}, detail::PipelineStatus::Failed, "decode error"};
         case kanariv::playback::policy::DecodeOutcome::EndOfStream:
-            return {{}, Status::EndOfStream};
+            return {{}, detail::PipelineStatus::EndOfStream};
         case kanariv::playback::policy::DecodeOutcome::Continue:
             break;
         }
-        return {out.first(frames * ch), Status::Continue};
+        return {out.first(frames * ch), detail::PipelineStatus::Continue};
     }
 
     kanariv::utils::Expected<void> seek(double seconds) override {
@@ -175,7 +175,7 @@ std::string Player::lastError() const {
 
 bool Player::Impl::init(const PlayerOptions& opts) {
     logger_ = opts.logger;
-    detail::Pipeline::Config cfg;
+    detail::PipelineConfig cfg;
     cfg.ringFrames = kanariv::playback::policy::playerRingFrames;
     cfg.logger = opts.logger;
     cfg.useNullBackend = opts.useNullBackend;

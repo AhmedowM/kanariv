@@ -333,7 +333,7 @@ kanariv::utils::Expected<void> PlaylistStore::playlistAddTrack(int64_t pid, int6
     return tx->commit();
 }
 
-kanariv::utils::Expected<void> PlaylistStore::playlistRemoveTrack(int64_t pid, int64_t tid) {
+kanariv::utils::Expected<void> PlaylistStore::removeTrackFromPlaylist(int64_t pid, int64_t tid) {
     if (pid == 0 || tid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -388,8 +388,8 @@ kanariv::utils::Expected<void> PlaylistStore::playlistRemoveTrack(int64_t pid, i
     return tx->commit();
 }
 
-kanariv::utils::Expected<void> PlaylistStore::playlistReorder(int64_t pid, int64_t from,
-                                                              int64_t to) {
+kanariv::utils::Expected<void> PlaylistStore::reorderPlaylistTrack(int64_t pid, int64_t from,
+                                                                   int64_t to) {
     if (pid == 0 || from < 0 || to < 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     std::unique_lock lk{conn_->dbMutex_};
@@ -462,7 +462,7 @@ kanariv::utils::Expected<void> PlaylistStore::playlistReorder(int64_t pid, int64
 }
 
 kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
-PlaylistStore::playlistGetTracks(int64_t pid) {
+PlaylistStore::listPlaylistTracks(int64_t pid) {
     if (pid == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};
     // Resolve the playlist row first (acquires its own shared lock). Manual

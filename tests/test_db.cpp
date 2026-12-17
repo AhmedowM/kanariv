@@ -308,14 +308,14 @@ TEST_CASE("playlistGetTracks smart playlist evaluation", "[db]") {
     REQUIRE(pid.has_value());
     REQUIRE(db->playlists().playlistAddTrack(*pid, 1).has_value());
     REQUIRE(db->playlists().playlistAddTrack(*pid, 2).has_value());
-    auto manual = db->playlists().playlistGetTracks(*pid);
+    auto manual = db->playlists().listPlaylistTracks(*pid);
     REQUIRE(manual.has_value());
     REQUIRE(manual->size() == 2);
 
     // Create a smart playlist: rating=5.
     auto spid = db->playlists().createPlaylist("top rated", 1, "rating=5");
     REQUIRE(spid.has_value());
-    auto top = db->playlists().playlistGetTracks(*spid);
+    auto top = db->playlists().listPlaylistTracks(*spid);
     REQUIRE(top.has_value());
     REQUIRE(top->size() == 2);
     for (auto& t : *top)
@@ -324,7 +324,7 @@ TEST_CASE("playlistGetTracks smart playlist evaluation", "[db]") {
     // Create a smart playlist: year>=2000.
     auto spid2 = db->playlists().createPlaylist("modern", 1, "year>=2000");
     REQUIRE(spid2.has_value());
-    auto modern = db->playlists().playlistGetTracks(*spid2);
+    auto modern = db->playlists().listPlaylistTracks(*spid2);
     REQUIRE(modern.has_value());
     REQUIRE(modern->size() == 2);
     for (auto& t : *modern)
@@ -333,7 +333,7 @@ TEST_CASE("playlistGetTracks smart playlist evaluation", "[db]") {
     // Invalid smart_query should propagate an error.
     auto badpid = db->playlists().createPlaylist("bad", 1, "bogus=1");
     REQUIRE(badpid.has_value());
-    auto bad = db->playlists().playlistGetTracks(*badpid);
+    auto bad = db->playlists().listPlaylistTracks(*badpid);
     REQUIRE(!bad.has_value());
     REQUIRE(bad.error().code == kanariv::utils::StatusCode::InvalidArg);
 }
@@ -579,9 +579,9 @@ TEST_CASE("bookmark add/list/remove", "[db]") {
     auto tr = db->tracks().insertTrack(t);
     REQUIRE(tr.has_value());
 
-    REQUIRE(db->tracks().bookmarkAdd(*tr, 1234, "note one").has_value());
-    REQUIRE(db->tracks().bookmarkAdd(*tr, 5678, "").has_value());
-    auto list = db->tracks().listBookmarks(*tr);
+    REQUIRE(db->bookmarks().add(*tr, 1234, "note one").has_value());
+    REQUIRE(db->bookmarks().add(*tr, 5678, "").has_value());
+    auto list = db->bookmarks().list(*tr);
     REQUIRE(list.has_value());
     REQUIRE(list->size() == 2);
     REQUIRE(list->at(0).track_id == *tr);
@@ -590,17 +590,17 @@ TEST_CASE("bookmark add/list/remove", "[db]") {
     REQUIRE(list->at(0).created > 0);
     REQUIRE(list->at(1).position_ms == 5678);
 
-    REQUIRE(db->tracks().bookmarkRemove(list->at(0).id).has_value());
-    auto after = db->tracks().listBookmarks(*tr);
+    REQUIRE(db->bookmarks().remove(list->at(0).id).has_value());
+    auto after = db->bookmarks().list(*tr);
     REQUIRE(after.has_value());
     REQUIRE(after->size() == 1);
     REQUIRE(after->at(0).position_ms == 5678);
 
-    auto missing = db->tracks().bookmarkRemove(999999);
+    auto missing = db->bookmarks().remove(999999);
     REQUIRE(!missing.has_value());
     REQUIRE(missing.error().code == StatusCode::NotFound);
-    REQUIRE(!db->tracks().bookmarkAdd(0, 0).has_value());
-    REQUIRE(!db->tracks().bookmarkAdd(*tr, -1).has_value());
+    REQUIRE(!db->bookmarks().add(0, 0).has_value());
+    REQUIRE(!db->bookmarks().add(*tr, -1).has_value());
 }
 
 TEST_CASE("history completion_pct round-trip 0/50/100", "[db]") {
@@ -925,7 +925,7 @@ TEST_CASE("migration 10 converts every stored timestamp to epoch milliseconds", 
     CHECK((*tracks)[0].last_played == 1704164645123);
     CHECK((*tracks)[0].date_added == millis);
     CHECK((*tracks)[0].last_scanned == millis);
-    auto marks = db->tracks().listBookmarks(1);
+    auto marks = db->bookmarks().list(1);
     REQUIRE(marks.has_value());
     REQUIRE(marks->size() == 2);
     CHECK((*marks)[0].created == 0);
@@ -1286,13 +1286,13 @@ TEST_CASE("playlist mutations update modified timestamp and reject smart playlis
     CHECK(afterAdd->modified >= initial->modified);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    REQUIRE(db->playlists().playlistReorder(*pid, 0, 1).has_value());
+    REQUIRE(db->playlists().reorderPlaylistTrack(*pid, 0, 1).has_value());
     auto afterReorder = db->playlists().getPlaylist(*pid);
     REQUIRE(afterReorder.has_value());
     CHECK(afterReorder->modified >= afterAdd->modified);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    REQUIRE(db->playlists().playlistRemoveTrack(*pid, 1).has_value());
+    REQUIRE(db->playlists().removeTrackFromPlaylist(*pid, 1).has_value());
     auto afterRemove = db->playlists().getPlaylist(*pid);
     REQUIRE(afterRemove.has_value());
     CHECK(afterRemove->modified >= afterReorder->modified);
@@ -1303,11 +1303,11 @@ TEST_CASE("playlist mutations update modified timestamp and reject smart playlis
     REQUIRE_FALSE(addSmart.has_value());
     CHECK(addSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
 
-    auto remSmart = db->playlists().playlistRemoveTrack(*spid, 1);
+    auto remSmart = db->playlists().removeTrackFromPlaylist(*spid, 1);
     REQUIRE_FALSE(remSmart.has_value());
     CHECK(remSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
 
-    auto reordSmart = db->playlists().playlistReorder(*spid, 0, 0);
+    auto reordSmart = db->playlists().reorderPlaylistTrack(*spid, 0, 0);
     REQUIRE_FALSE(reordSmart.has_value());
     CHECK(reordSmart.error().code == kanariv::utils::StatusCode::InvalidArg);
 }

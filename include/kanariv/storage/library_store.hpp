@@ -35,26 +35,23 @@ class KANARIV_API LibraryStore final {
     bool isOpen() const noexcept;
 
     kanariv::utils::Expected<std::vector<kanariv::types::Library>> listLibraries();
-    kanariv::utils::Expected<int64_t> libraryAdd(std::string_view path,
-                                                 std::string_view name = {});
-    kanariv::utils::Expected<void> libraryUpdate(const kanariv::types::Library& l);
-    kanariv::utils::Expected<void> libraryDelete(int64_t id);
-    kanariv::utils::Expected<kanariv::types::LibraryStats>
-    libraryStats(std::optional<int> topTracks = std::nullopt,
-                 std::optional<int> topAlbums = std::nullopt,
-                 std::optional<int> topGenres = std::nullopt,
-                 std::optional<int> topArtists = std::nullopt);
+    kanariv::utils::Expected<int64_t> libraryAdd(std::string_view path, std::string_view name = {});
+    kanariv::utils::Expected<void> updateLibrary(const kanariv::types::Library& l);
+    kanariv::utils::Expected<void> deleteLibrary(int64_t id);
+    kanariv::utils::Expected<kanariv::types::LibraryStats> libraryStats(
+        std::optional<int> topTracks = std::nullopt, std::optional<int> topAlbums = std::nullopt,
+        std::optional<int> topGenres = std::nullopt, std::optional<int> topArtists = std::nullopt);
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
     listTracks(std::optional<kanariv::types::TrackQuery> q = std::nullopt);
     kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
     searchTracks(std::string_view query, int limit = 50);
     kanariv::utils::Expected<kanariv::types::LibraryMaintenanceReport>
-    libraryReport(int64_t libraryId);
+    generateMaintenanceReport(int64_t libraryId);
     kanariv::utils::Expected<kanariv::types::LibraryMaintenanceReport>
     libraryApplyMaintenance(int64_t libraryId,
                             const kanariv::types::LibraryMaintenanceOptions& options);
-    kanariv::utils::Expected<void> exportJson(const std::filesystem::path& outPath);
-    kanariv::utils::Expected<void> importJson(const std::filesystem::path& inPath);
+    kanariv::utils::Expected<void> exportLibraryJson(const std::filesystem::path& outPath);
+    kanariv::utils::Expected<void> importLibraryJson(const std::filesystem::path& inPath);
 
   private:
     std::shared_ptr<SqliteConnection> conn_;

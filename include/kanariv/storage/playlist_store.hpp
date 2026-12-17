@@ -37,15 +37,13 @@ class KANARIV_API PlaylistStore final {
     kanariv::utils::Expected<kanariv::types::Playlist> getPlaylist(int64_t id);
     kanariv::utils::Expected<void> deletePlaylist(int64_t id);
     kanariv::utils::Expected<void> renamePlaylist(int64_t id, std::string_view newName);
-    kanariv::utils::Expected<int64_t>
-    createPlaylistFromTracks(std::string_view name, std::span<const int64_t> trackIds);
+    kanariv::utils::Expected<int64_t> createPlaylistFromTracks(std::string_view name,
+                                                               std::span<const int64_t> trackIds);
     kanariv::utils::Expected<std::vector<kanariv::types::Playlist>> listPlaylists();
-    kanariv::utils::Expected<void> playlistAddTrack(int64_t pid, int64_t tid,
-                                                    int64_t pos = -1);
-    kanariv::utils::Expected<void> playlistRemoveTrack(int64_t pid, int64_t tid);
-    kanariv::utils::Expected<void> playlistReorder(int64_t pid, int64_t from, int64_t to);
-    kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>>
-    playlistGetTracks(int64_t pid);
+    kanariv::utils::Expected<void> playlistAddTrack(int64_t pid, int64_t tid, int64_t pos = -1);
+    kanariv::utils::Expected<void> removeTrackFromPlaylist(int64_t pid, int64_t tid);
+    kanariv::utils::Expected<void> reorderPlaylistTrack(int64_t pid, int64_t from, int64_t to);
+    kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>> listPlaylistTracks(int64_t pid);
 
   private:
     std::shared_ptr<SqliteConnection> conn_;

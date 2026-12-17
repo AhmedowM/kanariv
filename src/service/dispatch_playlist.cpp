@@ -56,7 +56,7 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistTracks& cmd) {
     auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                       ->playlists()
-                      .playlistGetTracks(cmd.pid);
+                      .listPlaylistTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
     std::span<const kanariv::types::TrackRow> span{*tracks};
@@ -68,7 +68,7 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistLoad& cmd) {
     auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                       ->playlists()
-                      .playlistGetTracks(cmd.pid);
+                      .listPlaylistTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
     auto pl = static_cast<kanariv::storage::Storage*>(storage_.database.get())
@@ -172,7 +172,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistAdd& cmd) {
     auto tr = db->tracks().getTrack(cmd.track_id);
     if (!tr)
         return std::unexpected{tr.error()};
-    auto items = db->playlists().playlistGetTracks(cmd.pid);
+    auto items = db->playlists().listPlaylistTracks(cmd.pid);
     if (!items)
         return std::unexpected{items.error()};
     for (auto& t : std::span<const kanariv::types::TrackRow>(*items)) {
@@ -196,7 +196,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistRemove& cmd) {
     if (pl->type != 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "cannot modify a smart playlist")};
-    auto r = db->playlists().playlistRemoveTrack(cmd.pid, cmd.track_id);
+    auto r = db->playlists().removeTrackFromPlaylist(cmd.pid, cmd.track_id);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -211,7 +211,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistReorder& cmd) {
     if (pl->type != 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "cannot modify a smart playlist")};
-    auto r = db->playlists().playlistReorder(cmd.pid, cmd.from, cmd.to);
+    auto r = db->playlists().reorderPlaylistTrack(cmd.pid, cmd.from, cmd.to);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -244,7 +244,7 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlaylistExport& cmd) {
     auto tracks = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                       ->playlists()
-                      .playlistGetTracks(cmd.pid);
+                      .listPlaylistTracks(cmd.pid);
     if (!tracks)
         return std::unexpected{tracks.error()};
     std::vector<kanariv::types::TrackRow> out;
@@ -392,7 +392,7 @@ Service::Impl::handle(const kanariv::ipc::PlaylistImport& cmd) {
     rep.duplicates = duplicates;
     auto tracksRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                          ->playlists()
-                         .playlistGetTracks(*pidRes);
+                         .listPlaylistTracks(*pidRes);
     if (!tracksRes)
         return std::unexpected{tracksRes.error()};
     for (auto& t : std::span<const kanariv::types::TrackRow>(*tracksRes))

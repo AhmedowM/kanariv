@@ -80,6 +80,58 @@ KANARIV_API kanariv::types::DeviceList enumerateDevices();
 KANARIV_API std::optional<std::uint32_t> legacyDeviceIndex(std::string_view id);
 
 /**
+ * @struct AudioOutputConfig
+ * @brief Audio output configuration parameters
+ * @ingroup kanariv_player
+ */
+struct AudioOutputConfig {
+    /** @brief Output sample rate in hertz. */
+    uint32_t sampleRate = 48000;
+    /** @brief Number of output channels. */
+    uint32_t channels = 2;
+    /** @brief SPSC ring buffer consumed by the audio callback. */
+    kanariv::utils::SpscRing<float>* ring = nullptr;
+    /** @brief Initial volume, clamped to the range [0, 1]. */
+    float volume = 1.0f;
+    /**
+     * @brief Initial gain applied on top of volume; 1.0 is neutral.
+     *
+     * Per-track factor owned by the caller (ReplayGain linear multiplier).
+     * Kept separate from volume so a user volume change cannot silently
+     * discard it. Invalid values (NaN, negative) fall back to 1.0.
+     */
+    float gain = 1.0f;
+    /**
+     * @brief Non-owning logger; null disables logging.
+     * @par Ownership
+     * The logger must outlive the AudioOutput.
+     */
+    kanariv::utils::Logger* logger{nullptr};
+    /**
+     * @brief Configured playback device: an opaque id from
+     * enumerateDevices(), a device name, or a legacy numeric index.
+     *
+     * Empty and "auto" select the default device. A reference that no
+     * longer resolves logs a warning and falls back to the default device,
+     * so a stale config never blocks playback.
+     */
+    std::string deviceId{};
+    /** @brief Display name paired with deviceId.
+     *
+     * Tried when the id is not enumerated anymore (for example after a
+     * backend change) before falling back to the default device.
+     */
+    std::string deviceName{};
+    /**
+     * @brief Force miniaudio's silent null backend (`ma_backend_null`).
+     *
+     * Intended for headless/deterministic tests; bypasses `deviceId` /
+     * `deviceName` resolution and never touches OS audio hardware.
+     */
+    bool useNullBackend{false};
+};
+
+/**
  * @class AudioOutput
  * @brief Lock-free audio output device with ring buffer integration
  * @ingroup kanariv_player
@@ -122,58 +174,6 @@ class KANARIV_API AudioOutput {
     /** @brief Result of control operations that produce no value. */
     using ExpectedVoid = kanariv::utils::Expected<void>;
 
-    /**
-     * @struct Config
-     * @brief Audio output configuration parameters
-     * @ingroup kanariv_player
-     */
-    struct Config {
-        /** @brief Output sample rate in hertz. */
-        uint32_t sampleRate = 48000;
-        /** @brief Number of output channels. */
-        uint32_t channels = 2;
-        /** @brief SPSC ring buffer consumed by the audio callback. */
-        kanariv::utils::SpscRing<float>* ring = nullptr;
-        /** @brief Initial volume, clamped to the range [0, 1]. */
-        float volume = 1.0f;
-        /**
-         * @brief Initial gain applied on top of volume; 1.0 is neutral.
-         *
-         * Per-track factor owned by the caller (ReplayGain linear multiplier).
-         * Kept separate from volume so a user volume change cannot silently
-         * discard it. Invalid values (NaN, negative) fall back to 1.0.
-         */
-        float gain = 1.0f;
-        /**
-         * @brief Non-owning logger; null disables logging.
-         * @par Ownership
-         * The logger must outlive the AudioOutput.
-         */
-        kanariv::utils::Logger* logger{nullptr};
-        /**
-         * @brief Configured playback device: an opaque id from
-         * enumerateDevices(), a device name, or a legacy numeric index.
-         *
-         * Empty and "auto" select the default device. A reference that no
-         * longer resolves logs a warning and falls back to the default device,
-         * so a stale config never blocks playback.
-         */
-        std::string deviceId{};
-        /** @brief Display name paired with deviceId.
-         *
-         * Tried when the id is not enumerated anymore (for example after a
-         * backend change) before falling back to the default device.
-         */
-        std::string deviceName{};
-        /**
-         * @brief Force miniaudio's silent null backend (`ma_backend_null`).
-         *
-         * Intended for headless/deterministic tests; bypasses `deviceId` /
-         * `deviceName` resolution and never touches OS audio hardware.
-         */
-        bool useNullBackend{false};
-    };
-
     /** @brief Default-constructs an uninitialized output; use create(). */
     AudioOutput();
 
@@ -196,7 +196,7 @@ class KANARIV_API AudioOutput {
      * @par Thread safety
      * Thread-safe; can be called from any thread.
      */
-    static Expected create(const Config& cfg);
+    static Expected create(const AudioOutputConfig& cfg);
 
     /**
      * @brief Set playback volume
@@ -318,7 +318,7 @@ class KANARIV_API AudioOutput {
      * - ma_device_config_init(ma_device_type_playback)
      * - Format: ma_format_f32 (float32)
      */
-    ExpectedVoid init(const Config& cfg);
+    ExpectedVoid init(const AudioOutputConfig& cfg);
 
     /**
      * @brief Copy the most recent mono-mixed PCM samples from the audio tap.

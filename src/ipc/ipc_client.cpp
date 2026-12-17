@@ -53,7 +53,7 @@ constexpr std::size_t writeChunk = 4096;
 constexpr std::intptr_t noHandle = -1;
 
 /// @brief Outcome of a bounded transfer.
-enum class IoStatus : std::uint8_t {
+enum class ClientIoStatus : std::uint8_t {
     Ok,      ///< The whole requested range was transferred.
     Closed,  ///< The peer closed the connection or the transport failed.
     Timeout, ///< The deadline elapsed before the transfer completed.
@@ -78,14 +78,14 @@ std::chrono::milliseconds waitSlice(IpcClient::Deadline deadline) noexcept {
     return std::clamp(left, std::chrono::milliseconds{1}, connectPollSlice);
 }
 
-kanariv::utils::Error transferError(IoStatus status) {
+kanariv::utils::Error transferError(ClientIoStatus status) {
     switch (status) {
-    case IoStatus::Stopped:
+    case ClientIoStatus::Stopped:
         return kanariv::utils::makeError(kanariv::utils::StatusCode::Busy, "cancelled");
-    case IoStatus::Timeout:
+    case ClientIoStatus::Timeout:
         return kanariv::utils::makeError(kanariv::utils::StatusCode::Timeout, "timeout");
-    case IoStatus::Ok:
-    case IoStatus::Closed:
+    case ClientIoStatus::Ok:
+    case ClientIoStatus::Closed:
         break;
     }
     return kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "connection closed");
@@ -94,9 +94,9 @@ kanariv::utils::Error transferError(IoStatus status) {
 #ifdef _WIN32
 
 /// @brief Helper for cancellable, bounded OVERLAPPED I/O on a Windows named pipe.
-inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD len,
-                                   DWORD& transferred, IpcClient::Deadline deadline,
-                                   std::stop_token st) {
+inline ClientIoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD len,
+                                         DWORD& transferred, IpcClient::Deadline deadline,
+                                         std::stop_token st) {
     struct EventHandle {
         HANDLE h{nullptr};
         EventHandle() noexcept : h(::CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
@@ -107,7 +107,7 @@ inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD le
     };
     thread_local EventHandle ioEvent;
     if (!ioEvent.h)
-        return IoStatus::Closed;
+        return ClientIoStatus::Closed;
     ::ResetEvent(ioEvent.h);
 
     OVERLAPPED ov{};
@@ -116,12 +116,12 @@ inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD le
                            : ::WriteFile(pipe, buf, len, &transferred, &ov);
     if (ok) {
         if (isRead && transferred == 0)
-            return IoStatus::Closed;
-        return IoStatus::Ok;
+            return ClientIoStatus::Closed;
+        return ClientIoStatus::Ok;
     }
     const DWORD err = ::GetLastError();
     if (err != ERROR_IO_PENDING)
-        return IoStatus::Closed;
+        return ClientIoStatus::Closed;
 
     // Wait for completion, stop_token, or deadline without polling.
     HANDLE stopEvt = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -129,11 +129,13 @@ inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD le
         (void)::CancelIoEx(pipe, &ov);
         DWORD ignored = 0;
         (void)::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
-        return IoStatus::Closed;
+        return ClientIoStatus::Closed;
     }
     struct StopEvtGuard {
         HANDLE h;
-        ~StopEvtGuard() { ::CloseHandle(h); }
+        ~StopEvtGuard() {
+            ::CloseHandle(h);
+        }
     } stopGuard{stopEvt};
     if (st.stop_requested())
         ::SetEvent(stopEvt);
@@ -149,85 +151,86 @@ inline IoStatus overlappedTransfer(HANDLE pipe, bool isRead, void* buf, DWORD le
     const DWORD w = ::WaitForMultipleObjects(2, handles, FALSE, waitMs);
     if (w == WAIT_OBJECT_0) {
         if (!::GetOverlappedResult(pipe, &ov, &transferred, FALSE))
-            return IoStatus::Closed;
+            return ClientIoStatus::Closed;
         if (isRead && transferred == 0)
-            return IoStatus::Closed;
-        return IoStatus::Ok;
+            return ClientIoStatus::Closed;
+        return ClientIoStatus::Ok;
     }
     (void)::CancelIoEx(pipe, &ov);
     DWORD ignored = 0;
     (void)::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
-    return (w == WAIT_OBJECT_0 + 1 || st.stop_requested()) ? IoStatus::Stopped : IoStatus::Timeout;
+    return (w == WAIT_OBJECT_0 + 1 || st.stop_requested()) ? ClientIoStatus::Stopped
+                                                           : ClientIoStatus::Timeout;
 }
 
 /// @brief Reads exactly `out.size()` bytes using OVERLAPPED I/O.
-IoStatus readExact(HANDLE pipe, std::span<std::byte> out, IpcClient::Deadline deadline,
-                   std::stop_token st) {
+ClientIoStatus readExact(HANDLE pipe, std::span<std::byte> out, IpcClient::Deadline deadline,
+                         std::stop_token st) {
     std::size_t got = 0;
     while (got < out.size()) {
         if (st.stop_requested())
-            return IoStatus::Stopped;
+            return ClientIoStatus::Stopped;
         DWORD read = 0;
         const auto chunk = static_cast<DWORD>(out.size() - got);
-        const IoStatus stIo =
+        const ClientIoStatus stIo =
             overlappedTransfer(pipe, true, out.data() + got, chunk, read, deadline, st);
-        if (stIo != IoStatus::Ok)
+        if (stIo != ClientIoStatus::Ok)
             return stIo;
         got += static_cast<std::size_t>(read);
     }
-    return IoStatus::Ok;
+    return ClientIoStatus::Ok;
 }
 
 /// @brief Writes every byte of `data` using OVERLAPPED I/O.
-IoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, IpcClient::Deadline deadline,
-                  std::stop_token st) {
+ClientIoStatus writeAll(HANDLE pipe, std::span<const std::byte> data, IpcClient::Deadline deadline,
+                        std::stop_token st) {
     std::size_t sent = 0;
     while (sent < data.size()) {
         if (st.stop_requested())
-            return IoStatus::Stopped;
+            return ClientIoStatus::Stopped;
         const std::size_t chunk =
             (data.size() - sent < writeChunk) ? data.size() - sent : writeChunk;
         DWORD written = 0;
-        const IoStatus stIo =
+        const ClientIoStatus stIo =
             overlappedTransfer(pipe, false, const_cast<std::byte*>(data.data() + sent),
                                static_cast<DWORD>(chunk), written, deadline, st);
-        if (stIo != IoStatus::Ok)
+        if (stIo != ClientIoStatus::Ok)
             return stIo;
         if (written == 0)
-            return IoStatus::Closed;
+            return ClientIoStatus::Closed;
         sent += static_cast<std::size_t>(written);
     }
-    return IoStatus::Ok;
+    return ClientIoStatus::Ok;
 }
 
 #else
 
 /// @brief Waits until `fd` is ready for `events`, the deadline expires, or the stop token fires.
-IoStatus waitReady(int fd, short events, IpcClient::Deadline deadline, std::stop_token st) {
+ClientIoStatus waitReady(int fd, short events, IpcClient::Deadline deadline, std::stop_token st) {
     while (true) {
         if (st.stop_requested())
-            return IoStatus::Stopped;
+            return ClientIoStatus::Stopped;
         if (deadlineExpired(deadline))
-            return IoStatus::Timeout;
+            return ClientIoStatus::Timeout;
         pollfd probe{fd, events, 0};
         const int rc = ::poll(&probe, 1, static_cast<int>(waitSlice(deadline).count()));
         if (rc > 0)
-            return IoStatus::Ok;
+            return ClientIoStatus::Ok;
         if (rc == 0)
             continue; // Slice elapsed: re-check the stop token and deadline.
         if (errno == EINTR)
             continue;
-        return IoStatus::Closed;
+        return ClientIoStatus::Closed;
     }
 }
 
 /// @brief Reads exactly `out.size()` bytes from a non-blocking socket.
-IoStatus readExact(int fd, std::span<std::byte> out, IpcClient::Deadline deadline,
-                   std::stop_token st) {
+ClientIoStatus readExact(int fd, std::span<std::byte> out, IpcClient::Deadline deadline,
+                         std::stop_token st) {
     std::size_t got = 0;
     while (got < out.size()) {
         if (st.stop_requested())
-            return IoStatus::Stopped;
+            return ClientIoStatus::Stopped;
         const ::ssize_t n =
             ::recv(fd, reinterpret_cast<char*>(out.data()) + got, out.size() - got, 0);
         if (n > 0) {
@@ -235,16 +238,16 @@ IoStatus readExact(int fd, std::span<std::byte> out, IpcClient::Deadline deadlin
             continue;
         }
         if (n == 0)
-            return IoStatus::Closed; // Ordered shutdown by the peer.
+            return ClientIoStatus::Closed; // Ordered shutdown by the peer.
         if (errno == EINTR)
             continue;
         if (errno != EAGAIN && errno != EWOULDBLOCK)
-            return IoStatus::Closed;
+            return ClientIoStatus::Closed;
         const auto ready = waitReady(fd, POLLIN, deadline, st);
-        if (ready != IoStatus::Ok)
+        if (ready != ClientIoStatus::Ok)
             return ready;
     }
-    return IoStatus::Ok;
+    return ClientIoStatus::Ok;
 }
 
 /**
@@ -260,12 +263,12 @@ inline constexpr int sendFlags = 0;
 #endif
 
 /// @brief Writes every byte of `data` to a non-blocking socket.
-IoStatus writeAll(int fd, std::span<const std::byte> data, IpcClient::Deadline deadline,
-                  std::stop_token st) {
+ClientIoStatus writeAll(int fd, std::span<const std::byte> data, IpcClient::Deadline deadline,
+                        std::stop_token st) {
     std::size_t sent = 0;
     while (sent < data.size()) {
         if (st.stop_requested())
-            return IoStatus::Stopped;
+            return ClientIoStatus::Stopped;
         const ::ssize_t n = ::send(fd, reinterpret_cast<const char*>(data.data()) + sent,
                                    data.size() - sent, sendFlags);
         if (n > 0) {
@@ -273,16 +276,16 @@ IoStatus writeAll(int fd, std::span<const std::byte> data, IpcClient::Deadline d
             continue;
         }
         if (n == 0)
-            return IoStatus::Closed;
+            return ClientIoStatus::Closed;
         if (errno == EINTR)
             continue;
         if (errno != EAGAIN && errno != EWOULDBLOCK)
-            return IoStatus::Closed;
+            return ClientIoStatus::Closed;
         const auto ready = waitReady(fd, POLLOUT, deadline, st);
-        if (ready != IoStatus::Ok)
+        if (ready != ClientIoStatus::Ok)
             return ready;
     }
-    return IoStatus::Ok;
+    return ClientIoStatus::Ok;
 }
 
 #endif
@@ -416,7 +419,7 @@ kanariv::utils::Expected<IpcClient> IpcClient::connect(const std::filesystem::pa
                 kanariv::utils::makeError(kanariv::utils::StatusCode::Io, "connect failed")};
         }
         const auto ready = waitReady(fd, POLLOUT, deadline, st);
-        if (ready != IoStatus::Ok) {
+        if (ready != ClientIoStatus::Ok) {
             ::close(fd);
             return std::unexpected{transferError(ready)};
         }
@@ -526,7 +529,7 @@ kanariv::utils::Expected<void> IpcClient::Impl::rawSend(std::span<const std::byt
 #else
     const auto status = writeAll(static_cast<int>(handle), data, deadline, st);
 #endif
-    if (status != IoStatus::Ok)
+    if (status != ClientIoStatus::Ok)
         return std::unexpected{transferError(status)};
     return {};
 }
@@ -546,7 +549,7 @@ kanariv::utils::Expected<std::string> IpcClient::Impl::rawRecv(Deadline deadline
     const int fd = static_cast<int>(handle);
     const auto headerStatus = readExact(fd, header, deadline, st);
 #endif
-    if (headerStatus != IoStatus::Ok)
+    if (headerStatus != ClientIoStatus::Ok)
         return std::unexpected{transferError(headerStatus)};
     // The ipc layer owns the header layout and the 16 MiB cap: never honour a
     // peer-claimed length before it has been validated.
@@ -560,7 +563,7 @@ kanariv::utils::Expected<std::string> IpcClient::Impl::rawRecv(Deadline deadline
 #else
     const auto payloadStatus = readExact(fd, out, deadline, st);
 #endif
-    if (payloadStatus != IoStatus::Ok)
+    if (payloadStatus != ClientIoStatus::Ok)
         return std::unexpected{transferError(payloadStatus)};
     return payload;
 }

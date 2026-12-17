@@ -247,7 +247,7 @@ Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_
     // The shared playback pipeline owns the ring, sink and producer thread for
     // the engine's whole lifetime; open() installs a graph per track.
     source_ = std::make_shared<EngineSource>(*this);
-    kanariv::player::detail::Pipeline::Config pcfg;
+    kanariv::player::detail::PipelineConfig pcfg;
     pcfg.volume = volume_.load(std::memory_order_relaxed);
     pcfg.logger = cfg_.logger;
     pcfg.deviceId = cfg_.device;

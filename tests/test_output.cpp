@@ -19,8 +19,11 @@
 
 TEST_CASE("output callback no alloc") {
     kanariv::utils::SpscRing<float> ring{8192, 2};
-    auto out = kanariv::player::AudioOutput::create(
-        {.sampleRate = 48000, .channels = 2, .ring = &ring, .volume = 1.0f, .useNullBackend = true});
+    auto out = kanariv::player::AudioOutput::create({.sampleRate = 48000,
+                                                     .channels = 2,
+                                                     .ring = &ring,
+                                                     .volume = 1.0f,
+                                                     .useNullBackend = true});
     REQUIRE(out);
     std::array<float, 512> buf{};
     kanariv::player::detail::fillFromRing(buf, nullptr, 1, 1.0f);
@@ -31,8 +34,11 @@ TEST_CASE("output callback no alloc") {
 TEST_CASE("output fillFromRing pattern * volume and tail zero", "[output]") {
     kanariv::utils::SpscRing<float> ring{8192, 2};
     // volume 0.5
-    auto outRes = kanariv::player::AudioOutput::create(
-        {.sampleRate = 48000, .channels = 2, .ring = &ring, .volume = 0.5f, .useNullBackend = true});
+    auto outRes = kanariv::player::AudioOutput::create({.sampleRate = 48000,
+                                                        .channels = 2,
+                                                        .ring = &ring,
+                                                        .volume = 0.5f,
+                                                        .useNullBackend = true});
     REQUIRE(outRes.has_value());
     auto& out = *outRes.value();
     REQUIRE(out.volume() == 0.5f);
@@ -69,8 +75,11 @@ TEST_CASE("output fillFromRing pattern * volume and tail zero", "[output]") {
 
 TEST_CASE("output setVolume clamp", "[output]") {
     kanariv::utils::SpscRing<float> ring{1024, 1};
-    auto outRes = kanariv::player::AudioOutput::create(
-        {.sampleRate = 48000, .channels = 1, .ring = &ring, .volume = 1.0f, .useNullBackend = true});
+    auto outRes = kanariv::player::AudioOutput::create({.sampleRate = 48000,
+                                                        .channels = 1,
+                                                        .ring = &ring,
+                                                        .volume = 1.0f,
+                                                        .useNullBackend = true});
     REQUIRE(outRes.has_value());
     auto& out = *outRes.value();
     out.setVolume(-1.0f);
@@ -88,7 +97,7 @@ TEST_CASE("output setVolume clamp", "[output]") {
 TEST_CASE("output gain is a separate factor from volume", "[output]") {
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{1024, 2};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
@@ -111,7 +120,7 @@ TEST_CASE("output gain is a separate factor from volume", "[output]") {
 TEST_CASE("output gain comes from config and is sanitized", "[output]") {
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{1024, 2};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
@@ -135,8 +144,11 @@ TEST_CASE("output gain comes from config and is sanitized", "[output]") {
 
 TEST_CASE("output fillFromRing volume 1.0 passthrough", "[output]") {
     kanariv::utils::SpscRing<float> ring{8192, 1};
-    auto outRes = kanariv::player::AudioOutput::create(
-        {.sampleRate = 48000, .channels = 1, .ring = &ring, .volume = 1.0f, .useNullBackend = true});
+    auto outRes = kanariv::player::AudioOutput::create({.sampleRate = 48000,
+                                                        .channels = 1,
+                                                        .ring = &ring,
+                                                        .volume = 1.0f,
+                                                        .useNullBackend = true});
     REQUIRE(outRes.has_value());
     auto& out = *outRes.value();
     std::array<float, 4> pat{0.1f, 0.2f, 0.3f, 0.4f};
@@ -183,7 +195,7 @@ TEST_CASE("output rejects double init", "[output][validation]") {
     using kanariv::player::AudioOutput;
     using kanariv::utils::StatusCode;
     kanariv::utils::SpscRing<float> ring{1024, 2};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
@@ -201,7 +213,7 @@ TEST_CASE("output start stop lifecycle", "[output]") {
     using kanariv::player::AudioOutput;
     using kanariv::utils::StatusCode;
     kanariv::utils::SpscRing<float> ring{4096, 2};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
@@ -225,7 +237,7 @@ TEST_CASE("output start stop lifecycle", "[output]") {
 TEST_CASE("output drives the callback", "[output]") {
     using kanariv::player::AudioOutput;
     kanariv::utils::SpscRing<float> ring{4096, 2};
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = 48000;
     cfg.channels = 2;
     cfg.ring = &ring;
@@ -270,7 +282,7 @@ TEST_CASE("legacy device indices parse decimal digits only", "[output][devices]"
     REQUIRE(legacyDeviceIndex("12") == 12u);
     REQUIRE(legacyDeviceIndex("4294967295") == 4294967295u);
     REQUIRE_FALSE(legacyDeviceIndex(""));
-    REQUIRE_FALSE(legacyDeviceIndex("4294967296")); // exceeds uint32
+    REQUIRE_FALSE(legacyDeviceIndex("4294967296"));  // exceeds uint32
     REQUIRE_FALSE(legacyDeviceIndex("99999999999")); // longer than any index
     REQUIRE_FALSE(legacyDeviceIndex("-1"));
     REQUIRE_FALSE(legacyDeviceIndex(" 1"));

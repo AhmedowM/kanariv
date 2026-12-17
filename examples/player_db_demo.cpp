@@ -1,16 +1,16 @@
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/types/db.hpp>
-#include <kanariv/media/decoder.hpp>
-#include <kanariv/media/reader.hpp>
-#include <kanariv/player/output.hpp>
-#include <kanariv/utils/error.hpp>
-#include <kanariv/utils/status_format.hpp>
-#include <kanariv/utils/ring.hpp>
 #include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <iostream>
+#include <kanariv/media/decoder.hpp>
+#include <kanariv/media/reader.hpp>
+#include <kanariv/player/output.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/types/db.hpp>
+#include <kanariv/utils/error.hpp>
+#include <kanariv/utils/ring.hpp>
+#include <kanariv/utils/status_format.hpp>
 #include <memory>
 #include <span>
 #include <string>
@@ -50,7 +50,8 @@ std::string findSample() {
     }
     if (auto* env = std::getenv("KANARIV_SAMPLE"))
         return toAbs(env);
-    if (std::filesystem::exists("C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav"))
+    if (std::filesystem::exists(
+            "C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav"))
         return "C:/Users/Secondary/Projects/kanariv-cpp/tests/fixtures/sample.wav";
     return "tests/fixtures/sample.wav";
 }
@@ -151,7 +152,7 @@ bool playTrackViaPlayer(const kanariv::types::TrackRow& track) {
               << " ch, totalFrames=" << decoder->totalFrames() << "\n";
 
     SpscRing<float> ring(8192 * decoder->channels(), decoder->channels());
-    AudioOutput::Config cfg;
+    kanariv::player::AudioOutputConfig cfg;
     cfg.sampleRate = decoder->sampleRate();
     cfg.channels = decoder->channels();
     cfg.ring = &ring;

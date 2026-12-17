@@ -1,8 +1,6 @@
 #include <filesystem>
-#include <kanariv/storage/maintenance.hpp>
-
-#include "storage_impl.hpp"
 #include <kanariv/fwd.hpp>
+#include <kanariv/storage/maintenance.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/log.hpp>
@@ -12,6 +10,8 @@
 #include <string_view>
 #include <system_error>
 #include <utils/path_utf8.hpp>
+
+#include "storage_impl.hpp"
 
 namespace kanariv::storage {
 
@@ -95,7 +95,8 @@ kanariv::utils::Expected<LibraryMaintenanceReport> libraryReportConn(SqliteConne
             break;
         case PathState::unknown:
             if (conn.logger_)
-                conn.logger_->warn("maintenance: cannot check track {} path, keeping row", track.id);
+                conn.logger_->warn("maintenance: cannot check track {} path, keeping row",
+                                   track.id);
             break;
         case PathState::present:
             break;
@@ -111,8 +112,8 @@ kanariv::utils::Expected<LibraryMaintenanceReport> libraryReportConn(SqliteConne
     return report;
 }
 
-kanariv::utils::Expected<std::size_t> libraryPruneMissingConn(SqliteConnection& conn,
-                                                              const LibraryMaintenanceReport& report) {
+kanariv::utils::Expected<std::size_t>
+libraryPruneMissingConn(SqliteConnection& conn, const LibraryMaintenanceReport& report) {
     std::size_t pruned = 0;
     std::unique_lock lk{conn.dbMutex_};
     for (const auto& track : report.missing_tracks) {
@@ -120,8 +121,7 @@ kanariv::utils::Expected<std::size_t> libraryPruneMissingConn(SqliteConnection& 
         if (state != PathState::missing) {
             if (conn.logger_) {
                 conn.logger_->warn("maintenance: skipping prune of track {} (path state {})",
-                                   track.id,
-                                   state == PathState::present ? "present" : "unknown");
+                                   track.id, state == PathState::present ? "present" : "unknown");
             }
             continue;
         }
@@ -150,7 +150,7 @@ libraryApplyMaintenanceConn(SqliteConnection& conn, int64_t libraryId,
 } // namespace internal
 
 kanariv::utils::Expected<LibraryMaintenanceReport> libraryReport(Storage& db, int64_t libraryId) {
-    return db.library().libraryReport(libraryId);
+    return db.library().generateMaintenanceReport(libraryId);
 }
 
 kanariv::utils::Expected<std::size_t> libraryPruneMissing(Storage& db,

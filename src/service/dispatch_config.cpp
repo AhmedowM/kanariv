@@ -11,10 +11,10 @@
 #include <iterator>
 #include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
-#include <kanariv/types/result.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/utils/log.hpp>
@@ -282,7 +282,7 @@ Service::Impl::handle(const kanariv::ipc::DeviceTest& cmd) {
         constexpr std::size_t ringCapacity = 2048; // ~42 ms of audio
 
         kanariv::utils::SpscRing<float> ring(ringCapacity, channels);
-        kanariv::player::AudioOutput::Config outCfg{};
+        kanariv::player::AudioOutputConfig outCfg{};
         outCfg.sampleRate = sampleRate;
         outCfg.channels = channels;
         outCfg.ring = &ring;
