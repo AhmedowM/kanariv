@@ -470,13 +470,11 @@ TEST_CASE("transport policy classifies long-running commands", "[client][c2]") {
     CHECK(ipc::transportPolicyFor(ipc::Command{ipc::Shutdown{}}) == TransportPolicy::Interactive);
 
     // One request carrying bulk payloads.
-    for (const auto& cmd : {ipc::Command{ipc::QueueAddBatch{}},
-                            ipc::Command{ipc::QueueRemoveBatch{}},
-                            ipc::Command{ipc::PlaylistExport{}},
-                            ipc::Command{ipc::PlaylistImport{}},
-                            ipc::Command{ipc::LibraryAdd{}},
-                            ipc::Command{ipc::LibraryMaintenance{}},
-                            ipc::Command{ipc::TagBatchEdit{}}})
+    for (const auto& cmd :
+         {ipc::Command{ipc::QueueAddBatch{}}, ipc::Command{ipc::QueueRemoveBatch{}},
+          ipc::Command{ipc::PlaylistExport{}}, ipc::Command{ipc::PlaylistImport{}},
+          ipc::Command{ipc::LibraryAdd{}}, ipc::Command{ipc::LibraryMaintenance{}},
+          ipc::Command{ipc::TagBatchEdit{}}})
         CHECK(ipc::transportPolicyFor(cmd) == TransportPolicy::Batch);
 
     // A tree walk outlives even the batch budget.
@@ -497,7 +495,7 @@ TEST_CASE("probe returns false quickly when nothing listens", "[client][c3]") {
     kanariv::ipc::Client client(dir / "library.db", endpoint);
 
     const auto start = Clock::now();
-    REQUIRE_FALSE(client.probe());
+    REQUIRE_FALSE(client.isDaemonReachable());
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
     REQUIRE(elapsed < std::chrono::milliseconds{1000});

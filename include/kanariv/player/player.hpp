@@ -313,7 +313,7 @@ class KANARIV_API Player {
      * @par Thread safety
      * Thread-safe; loads the state atomically.
      */
-    kanariv::types::PlaybackState state() const noexcept;
+    kanariv::types::PlaybackState playbackState() const noexcept;
 
     /**
      * @brief Get current playback position

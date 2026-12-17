@@ -432,7 +432,7 @@ Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
     if (!playRes) {
         return std::unexpected{playRes.error()};
     }
-    while (player.state() == kanariv::player::State::Playing) {
+    while (player.playbackState() == kanariv::player::State::Playing) {
         if (runStop_.stop_requested() || shuttingDown_.load(std::memory_order_acquire)) {
             (void)player.stop();
             break;

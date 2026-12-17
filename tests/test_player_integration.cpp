@@ -437,22 +437,22 @@ TEST_CASE("player stop then play restarts playback", "[player_integration][lifec
     auto player = makePlayer();
     REQUIRE(player->open(fixturePath("sample.wav")).has_value());
     REQUIRE(player->play().has_value());
-    REQUIRE(player->state() == State::Playing);
+    REQUIRE(player->playbackState() == State::Playing);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     REQUIRE(player->stop().has_value());
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 
     // stop() reset the graph; play() must restart the decode thread instead of
     // leaving a stale Playing state over an idle ring.
     REQUIRE(player->play().has_value());
-    REQUIRE(player->state() == State::Playing);
+    REQUIRE(player->playbackState() == State::Playing);
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    REQUIRE(player->state() == State::Playing);
+    REQUIRE(player->playbackState() == State::Playing);
     REQUIRE(player->position().count() > 0.0);
 
     REQUIRE(player->stop().has_value());
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 }
 
 TEST_CASE("player end of stream stops cleanly and play rewinds", "[player_integration][eos]") {
@@ -461,20 +461,20 @@ TEST_CASE("player end of stream stops cleanly and play rewinds", "[player_integr
     REQUIRE(player->seek(0.8).has_value());
     REQUIRE(player->play().has_value());
 
-    busyWaitUntil([&] { return player->state() != State::Playing; },
+    busyWaitUntil([&] { return player->playbackState() != State::Playing; },
                   std::chrono::milliseconds(10000), std::chrono::milliseconds(10));
     // A clean end must be Stopped, never Error.
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 
     // End of stream is restartable: play() rewinds to the beginning.
     auto replay = player->play();
     REQUIRE(replay.has_value());
-    REQUIRE(player->state() == State::Playing);
+    REQUIRE(player->playbackState() == State::Playing);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    REQUIRE(player->state() == State::Playing);
+    REQUIRE(player->playbackState() == State::Playing);
 
     REQUIRE(player->stop().has_value());
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 }
 
 TEST_CASE("player decode error reports Error not Stopped", "[player_integration][eos]") {
@@ -489,19 +489,19 @@ TEST_CASE("player decode error reports Error not Stopped", "[player_integration]
     REQUIRE(player->openReader(std::move(reader)).has_value());
     REQUIRE(player->play().has_value());
 
-    busyWaitUntil([&] { return player->state() != State::Playing; },
+    busyWaitUntil([&] { return player->playbackState() != State::Playing; },
                   std::chrono::milliseconds(10000), std::chrono::milliseconds(10));
-    REQUIRE(player->state() == State::Error);
+    REQUIRE(player->playbackState() == State::Error);
 
     // Error is not restartable without reopening.
     auto replay = player->play();
     REQUIRE(!replay.has_value());
     REQUIRE(replay.error().code == StatusCode::State);
-    REQUIRE(player->state() == State::Error);
+    REQUIRE(player->playbackState() == State::Error);
 
     // stop() still resets to a usable state.
     REQUIRE(player->stop().has_value());
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 }
 
 TEST_CASE("player start seek stop stress", "[player_integration][stress]") {
@@ -515,14 +515,14 @@ TEST_CASE("player start seek stop stress", "[player_integration][stress]") {
     std::atomic<bool> done{false};
     std::thread observer([&] {
         while (!done.load(std::memory_order_relaxed)) {
-            (void)player->state();
+            (void)player->playbackState();
             (void)player->position();
         }
     });
 
     for (int i = 0; i < 100; ++i) {
         REQUIRE(player->seek((i % 4) * 0.1).has_value());
-        if (i % 3 == 0 && player->state() == State::Playing) {
+        if (i % 3 == 0 && player->playbackState() == State::Playing) {
             REQUIRE(player->pause().has_value());
             REQUIRE(player->resume().has_value());
         }
@@ -542,5 +542,5 @@ TEST_CASE("player start seek stop stress", "[player_integration][stress]") {
     observer.join();
 
     REQUIRE(player->stop().has_value());
-    REQUIRE(player->state() == State::Stopped);
+    REQUIRE(player->playbackState() == State::Stopped);
 }

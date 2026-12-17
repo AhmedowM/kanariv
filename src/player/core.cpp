@@ -161,7 +161,7 @@ Player::ExpectedVoid Player::setVolume(float volume) {
     return impl_->setVolume(volume);
 }
 
-State Player::state() const noexcept {
+State Player::playbackState() const noexcept {
     return impl_->state();
 }
 
