@@ -83,6 +83,9 @@ struct Storage;
 namespace kanariv::engine {
 /** @brief Playback engine. */
 class Engine;
+class QueueManager;
+class CurrentTrackView;
+class EngineEventBus;
 /** @brief Engine event category. */
 enum class EngineEventType : std::uint8_t;
 /** @brief Engine event payload. */

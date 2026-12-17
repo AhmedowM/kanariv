@@ -29,7 +29,9 @@ Service::Impl::handle(const kanariv::ipc::HistoryList& cmd) {
     int limit = cmd.limit.value_or(50);
     if (limit <= 0)
         limit = 50;
-    auto hist = engine_->listHistory(limit);
+    auto hist = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                    ->history()
+                    .listHistory(limit);
     if (!hist)
         return std::unexpected{hist.error()};
     return Result{kanariv::ipc::History{std::move(*hist)}};
@@ -37,7 +39,8 @@ Service::Impl::handle(const kanariv::ipc::HistoryList& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::HistoryClear&) {
-    auto r = engine_->clearHistory();
+    auto r =
+        static_cast<kanariv::storage::Storage*>(storage_.database.get())->history().clearHistory();
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -45,7 +48,7 @@ Service::Impl::handle(const kanariv::ipc::HistoryClear&) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::BookmarkList& cmd) {
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrackId());
+    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
@@ -61,7 +64,7 @@ Service::Impl::handle(const kanariv::ipc::BookmarkAdd& cmd) {
     if (cmd.position_ms < 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "bookmark: negative position")};
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrackId());
+    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
@@ -104,7 +107,7 @@ Service::Impl::handle(const kanariv::ipc::BookmarkGoto& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LyricsGet& cmd) {
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrackId());
+    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
@@ -120,7 +123,7 @@ Service::Impl::handle(const kanariv::ipc::LyricsSet& cmd) {
     if (cmd.lrc_text.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "lyrics: empty text")};
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrackId());
+    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
@@ -139,7 +142,7 @@ Service::Impl::handle(const kanariv::ipc::LyricsSet& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LyricsRemove& cmd) {
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrackId());
+    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};

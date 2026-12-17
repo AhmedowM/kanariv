@@ -1,4 +1,5 @@
 #include "service_status.hpp"
+
 #include "memory_queue.hpp"
 
 #ifdef KANARIV_ENABLE_DATABASE
@@ -38,14 +39,14 @@ kanariv::utils::Expected<kanariv::ipc::Status>
 buildStatus(kanariv::engine::Engine& eng, const kanariv::contracts::Storage& storage) {
     kanariv::ipc::Status s{};
     s.version = std::string(kanariv::version::version());
-    s.state = eng.state();
-    s.pos = eng.position();
-    s.dur = eng.duration();
+    s.state = eng.playbackState();
+    s.pos = eng.currentTrack().positionSeconds();
+    s.dur = eng.currentTrack().durationSeconds();
     s.vol = eng.volume();
     s.muted = eng.volume() == 0.0f;
-    s.shuffle = eng.shuffle();
-    s.repeat = eng.repeat();
-    s.track_id = eng.currentTrackId();
+    s.shuffle = eng.queueManager().activeShuffle();
+    s.repeat = eng.queueManager().activeRepeat();
+    s.track_id = eng.currentTrack().id();
     // A storage-less service (S4) still reports usable playback state.
     if (!storage.hasQueues())
         return s;
@@ -60,7 +61,7 @@ buildStatus(kanariv::engine::Engine& eng, const kanariv::contracts::Storage& sto
             }
         } else
 #endif
-        if (const auto* mq = dynamic_cast<const MemoryQueueStore*>(storage.queues.get())) {
+            if (const auto* mq = dynamic_cast<const MemoryQueueStore*>(storage.queues.get())) {
             tr = mq->findTrack(s.track_id);
         }
         if (tr) {
@@ -70,7 +71,7 @@ buildStatus(kanariv::engine::Engine& eng, const kanariv::contracts::Storage& sto
         }
     }
     try {
-        int64_t activeQ = eng.activeQueueId();
+        int64_t activeQ = eng.queueManager().activeQueueId();
         // O(1) size via COUNT(*) + O(log n) position lookup (C-3): the old
         // code materialized the full queue vector and scanned it linearly
         // on every status call (including --watch each second).

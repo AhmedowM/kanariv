@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/player/output.hpp>
@@ -184,25 +184,25 @@ TEST_CASE("player position time-based via Engine steady_clock", "[player_integra
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
         REQUIRE(eng->play().has_value());
-        REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
-        double pos0 = eng->position();
+        REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Playing);
+        double pos0 = eng->currentTrack().positionSeconds();
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
-        double pos1 = eng->position();
+        double pos1 = eng->currentTrack().positionSeconds();
         REQUIRE(pos1 > pos0);
         REQUIRE(pos1 >= 0.08);
         // pause should freeze position
         REQUIRE(eng->pause().has_value());
-        REQUIRE(eng->state() == kanariv::types::PlaybackState::Paused);
-        double paused = eng->position();
+        REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Paused);
+        double paused = eng->currentTrack().positionSeconds();
         std::this_thread::sleep_for(std::chrono::milliseconds(80));
-        REQUIRE(eng->position() == paused);
+        REQUIRE(eng->currentTrack().positionSeconds() == paused);
         // resume should advance
         REQUIRE(eng->resume().has_value());
-        REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
+        REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Playing);
         std::this_thread::sleep_for(std::chrono::milliseconds(80));
-        REQUIRE(eng->position() > paused);
+        REQUIRE(eng->currentTrack().positionSeconds() > paused);
         REQUIRE(eng->stop().has_value());
-        REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
+        REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
     }
     std::error_code ec;
     std::filesystem::remove(dbPath, ec);
@@ -264,8 +264,9 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
     // Loop the single track: natural end stops on repeat Off, which would
     // end playback mid-test and fail the seeks below (this test races seeks,
     // not end behavior).
-    REQUIRE(
-        eng->queues().setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(eng->queueManager()
+                .setRepeat(eng->queueManager().activeQueueId(), kanariv::types::RepeatMode::All)
+                .has_value());
     // sequential seeks while playing (decode thread races with seek's ring reset)
     // we do small delays to let decode thread interleave but avoid true concurrent seeks which
     // cause data race
@@ -276,13 +277,13 @@ TEST_CASE("player seek-while-playing race via Engine", "[player_integration][see
             okCount++;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         // also verify position after seek
-        double pos = eng->position();
+        double pos = eng->currentTrack().positionSeconds();
         REQUIRE(pos >= 0.0);
         REQUIRE(pos <= 5.0);
     }
     REQUIRE(okCount > 5);
     // ensure engine still playing and position is valid
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Playing);
     // seek to invalid -> should fail InvalidArg
     REQUIRE(!eng->seek(-1.0).has_value());
     REQUIRE(eng->seek(-1.0).error().code == StatusCode::InvalidArg);
@@ -318,8 +319,9 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play().has_value());
-    REQUIRE(
-        eng->queues().setRepeat(eng->activeQueueId(), kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(eng->queueManager()
+                .setRepeat(eng->queueManager().activeQueueId(), kanariv::types::RepeatMode::All)
+                .has_value());
     // A seeker and the 1 ms monitor thread keep the queue lock hot; control
     // calls must wait for it instead of failing with Busy on a momentary hold.
     std::atomic<bool> run{true};
@@ -333,9 +335,9 @@ TEST_CASE("control APIs wait for the queue lock", "[player_integration][race]") 
     for (int i = 0; i < 100; ++i) {
         const auto repeat =
             i % 2 ? kanariv::types::RepeatMode::All : kanariv::types::RepeatMode::One;
-        if (!eng->queues().setRepeat(eng->activeQueueId(), repeat))
+        if (!eng->queueManager().setRepeat(eng->queueManager().activeQueueId(), repeat))
             ++failed;
-        if (!eng->queues().setShuffle(eng->activeQueueId(), i % 2 == 0))
+        if (!eng->queueManager().setShuffle(eng->queueManager().activeQueueId(), i % 2 == 0))
             ++failed;
     }
     run.store(false, std::memory_order_relaxed);
@@ -420,10 +422,10 @@ TEST_CASE("gapless via Player Engine 300ms lookahead", "[player_integration][gap
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play().has_value());
-    int64_t first = eng->currentTrackId();
-    busyWaitUntil([&] { return eng->currentTrackId() != first; }, std::chrono::milliseconds(3000),
-                  std::chrono::milliseconds(20));
-    REQUIRE(eng->currentTrackId() != first);
+    int64_t first = eng->currentTrack().id();
+    busyWaitUntil([&] { return eng->currentTrack().id() != first; },
+                  std::chrono::milliseconds(3000), std::chrono::milliseconds(20));
+    REQUIRE(eng->currentTrack().id() != first);
     eng.reset();
     std::error_code ec;
     std::filesystem::remove(dbPath, ec);

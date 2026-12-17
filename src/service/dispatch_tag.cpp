@@ -30,11 +30,11 @@ void kanariv_tag_free_cover(KanarivCoverArt* cover);
 #include <fstream>
 #include <iterator>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
-#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/db.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -106,7 +106,8 @@ Service::Impl::handle(const kanariv::ipc::TagEdit& cmd) {
     if (!ok)
         return std::unexpected{kanariv::utils::makeError(
             kanariv::utils::StatusCode::InvalidArg, std::format("invalid field: {}", cmd.field))};
-    auto trRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(cmd.id);
+    auto trRes =
+        static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(cmd.id);
     if (!trRes)
         return std::unexpected{trRes.error()};
     kanariv::types::TrackRow t = std::move(*trRes);
@@ -169,14 +170,14 @@ Service::Impl::handle(const kanariv::ipc::TagEdit& cmd) {
     // A loaded (playing or paused) track holds the file open through the
     // decoder: suspend to release the handles, write + re-register, reopen.
     auto& eng = *engine_;
-    bool loaded = (eng.state() == kanariv::types::PlaybackState::Playing ||
-                   eng.state() == kanariv::types::PlaybackState::Paused) &&
-                  eng.currentTrackId() == t.id;
+    bool loaded = (eng.playbackState() == kanariv::types::PlaybackState::Playing ||
+                   eng.playbackState() == kanariv::types::PlaybackState::Paused) &&
+                  eng.currentTrack().id() == t.id;
     double resumePos = 0.0;
     bool wasPaused = false;
     if (loaded) {
-        resumePos = eng.position();
-        wasPaused = (eng.state() == kanariv::types::PlaybackState::Paused);
+        resumePos = eng.currentTrack().positionSeconds();
+        wasPaused = (eng.playbackState() == kanariv::types::PlaybackState::Paused);
         if (auto s = EngineAccess::suspendCurrentTrack(eng); !s)
             return std::unexpected{s.error()};
     }
@@ -191,7 +192,8 @@ Service::Impl::handle(const kanariv::ipc::TagEdit& cmd) {
             (void)EngineAccess::resumeAfterTagWrite(eng, t, resumePos, wasPaused);
         return std::unexpected{wr.error()};
     }
-    auto reg = detail::reregisterTrackRow(static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks(), t);
+    auto reg = detail::reregisterTrackRow(
+        static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks(), t);
     if (!reg) {
         if (loaded)
             (void)EngineAccess::resumeAfterTagWrite(eng, t, resumePos, wasPaused);
@@ -225,7 +227,9 @@ Service::Impl::handle(const kanariv::ipc::TagBatchEdit& cmd) {
             id = *entry.id;
             er.id = id;
         } else if (entry.path.has_value()) {
-            auto fpRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(*entry.path);
+            auto fpRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                             ->tracks()
+                             .findByPath(*entry.path);
             if (!fpRes) {
                 er.ok = false;
                 er.error = std::format("track not found for path '{}'", *entry.path);
@@ -266,7 +270,8 @@ Service::Impl::handle(const kanariv::ipc::TagBatchEdit& cmd) {
         }
 
         // Fetch the track row, merge the field, write file tags, re-register.
-        auto trRes = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(id);
+        auto trRes =
+            static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(id);
         if (!trRes) {
             er.ok = false;
             er.error = trRes.error().message;
@@ -338,14 +343,14 @@ Service::Impl::handle(const kanariv::ipc::TagBatchEdit& cmd) {
         }
 
         auto& eng = *engine_;
-        bool loaded = (eng.state() == kanariv::types::PlaybackState::Playing ||
-                       eng.state() == kanariv::types::PlaybackState::Paused) &&
-                      eng.currentTrackId() == t.id;
+        bool loaded = (eng.playbackState() == kanariv::types::PlaybackState::Playing ||
+                       eng.playbackState() == kanariv::types::PlaybackState::Paused) &&
+                      eng.currentTrack().id() == t.id;
         double resumePos = 0.0;
         bool wasPaused = false;
         if (loaded) {
-            resumePos = eng.position();
-            wasPaused = (eng.state() == kanariv::types::PlaybackState::Paused);
+            resumePos = eng.currentTrack().positionSeconds();
+            wasPaused = (eng.playbackState() == kanariv::types::PlaybackState::Paused);
             if (auto s = EngineAccess::suspendCurrentTrack(eng); !s) {
                 er.ok = false;
                 er.error = s.error().message;
@@ -364,7 +369,8 @@ Service::Impl::handle(const kanariv::ipc::TagBatchEdit& cmd) {
             ++out.failed;
             continue;
         }
-        auto reg = detail::reregisterTrackRow(static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks(), t);
+        auto reg = detail::reregisterTrackRow(
+            static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks(), t);
         if (!reg) {
             if (loaded)
                 (void)EngineAccess::resumeAfterTagWrite(eng, t, resumePos, wasPaused);
@@ -398,7 +404,9 @@ Service::Impl::handle(const kanariv::ipc::TagGet& cmd) {
         trackId = *cmd.id;
     } else if (cmd.path.has_value()) {
         // Resolve path to track id.
-        auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().findByPath(*cmd.path);
+        auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                      ->tracks()
+                      .findByPath(*cmd.path);
         if (!tr)
             return std::unexpected{tr.error()};
         trackId = tr->id;
@@ -406,7 +414,9 @@ Service::Impl::handle(const kanariv::ipc::TagGet& cmd) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "tag get: id or path required")};
     }
-    auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())->tracks().getTrack(trackId);
+    auto tr = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                  ->tracks()
+                  .getTrack(trackId);
     if (!tr) {
         if (tr.error().message.empty())
             return std::unexpected{kanariv::utils::makeError(

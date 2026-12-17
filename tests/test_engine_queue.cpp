@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -50,9 +50,9 @@ TEST_CASE("engine queue shuffle creates perm via mt19937", "[engine_queue]") {
     auto eng = std::move(eRes.value());
     auto sharedDb = std::shared_ptr<kanariv::storage::Storage>(std::move(db));
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->queues().setShuffle(1, true).has_value());
+    REQUIRE(eng->queueManager().setShuffle(1, true).has_value());
     // after shuffle, the persisted perm should contain the 4 entry IDs
-    const auto snap = eng->queues().inspectQueue(1);
+    const auto snap = eng->queueManager().inspectQueue(1);
     REQUIRE(snap.has_value());
     REQUIRE(snap->state.shuffle_perm.size() == 4);
     std::set<int64_t> permSet(snap->state.shuffle_perm.begin(), snap->state.shuffle_perm.end());
@@ -88,11 +88,11 @@ TEST_CASE("engine setShuffle toggles the current mode", "[engine_queue][shuffle]
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    CHECK_FALSE(eng->shuffle());
-    REQUIRE(eng->queues().setShuffle(1, true).has_value());
-    CHECK(eng->shuffle());
-    REQUIRE(eng->queues().setShuffle(1, false).has_value());
-    CHECK_FALSE(eng->shuffle());
+    CHECK_FALSE(eng->queueManager().activeShuffle());
+    REQUIRE(eng->queueManager().setShuffle(1, true).has_value());
+    CHECK(eng->queueManager().activeShuffle());
+    REQUIRE(eng->queueManager().setShuffle(1, false).has_value());
+    CHECK_FALSE(eng->queueManager().activeShuffle());
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -121,7 +121,7 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->queues().setRepeat(1, kanariv::types::RepeatMode::Off).has_value());
+    REQUIRE(eng->queueManager().setRepeat(1, kanariv::types::RepeatMode::Off).has_value());
     REQUIRE(eng->play().has_value());
     {
         sqlite3* ch = nullptr;
@@ -134,13 +134,13 @@ TEST_CASE("engine queue repeat Off stops at end", "[engine_queue]") {
         sqlite3_finalize(stc);
         sqlite3_close(ch);
     }
-    int64_t firstId = eng->currentTrackId();
+    int64_t firstId = eng->currentTrack().id();
     REQUIRE(eng->next().has_value());
     // next at end should wrap to beginning (Musicolet/AIMP) or reshuffle if shuffle on
     auto r = eng->next();
     REQUIRE(r.has_value());
     // wrapped to first track
-    REQUIRE(eng->currentTrackId() == firstId);
+    REQUIRE(eng->currentTrack().id() == firstId);
     // queue still has 2 rows (cursor persisted, not deleted)
     {
         sqlite3* ch = nullptr;
@@ -181,7 +181,7 @@ TEST_CASE("engine queue repeat All loops", "[engine_queue]") {
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->queues().setRepeat(1, kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(eng->queueManager().setRepeat(1, kanariv::types::RepeatMode::All).has_value());
     REQUIRE(eng->play().has_value());
     // queue persists via cursor, count stays 2 after play (not dequeued)
     {
@@ -246,11 +246,11 @@ TEST_CASE("engine queue repeat One seek without dequeue", "[engine_queue]") {
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
-    REQUIRE(eng->queues().setRepeat(1, kanariv::types::RepeatMode::One).has_value());
+    REQUIRE(eng->queueManager().setRepeat(1, kanariv::types::RepeatMode::One).has_value());
     REQUIRE(eng->play().has_value());
-    int64_t first = eng->currentTrackId();
+    int64_t first = eng->currentTrack().id();
     REQUIRE(eng->next().has_value());
-    int64_t second = eng->currentTrackId();
+    int64_t second = eng->currentTrack().id();
     REQUIRE(first == second);
     eng.reset();
     safeRemoveDb(dbPath);
@@ -281,7 +281,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
         REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(
                                        std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                     .has_value());
-        REQUIRE(eng->queues().setShuffle(1, true).has_value());
+        REQUIRE(eng->queueManager().setShuffle(1, true).has_value());
         REQUIRE(eng->play().has_value());
         // current_entry_id and shuffle_perm persisted
         eng->shutdown();
@@ -293,7 +293,7 @@ TEST_CASE("engine queue perm persistence blob cursor qid", "[engine_queue]") {
     REQUIRE(e2Res.has_value());
     auto eng2 = std::move(e2Res.value());
     // after reopen shuffle should still be on and current_entry_id persisted
-    const auto snap2 = eng2->queues().inspectQueue(1);
+    const auto snap2 = eng2->queueManager().inspectQueue(1);
     REQUIRE(snap2.has_value());
     REQUIRE(snap2->state.shuffle_enabled);
     REQUIRE(snap2->state.current_entry_id > 0);
@@ -309,7 +309,7 @@ TEST_CASE("engine queue invalid repeat returns InvalidArg", "[engine_queue]") {
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     // without db should fail State
-    REQUIRE(!eng->queues().setRepeat(1, (kanariv::types::RepeatMode)99).has_value());
+    REQUIRE(!eng->queueManager().setRepeat(1, (kanariv::types::RepeatMode)99).has_value());
 }
 
 TEST_CASE("shufflePerm deterministic with mt19937 seed 42", "[engine_queue][shuffle]") {
@@ -376,16 +376,16 @@ TEST_CASE("engine play resumes when paused", "[engine_queue]") {
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play().has_value());
-    int64_t first = eng->currentTrackId();
+    int64_t first = eng->currentTrack().id();
     REQUIRE(eng->pause().has_value());
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Paused);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Paused);
     // play when paused should resume, not next
     REQUIRE(eng->play().has_value());
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Playing);
-    REQUIRE(eng->currentTrackId() == first);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Playing);
+    REQUIRE(eng->currentTrack().id() == first);
     // play when playing should restart, not next
     REQUIRE(eng->play().has_value());
-    REQUIRE(eng->currentTrackId() == first);
+    REQUIRE(eng->currentTrack().id() == first);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -415,12 +415,12 @@ TEST_CASE("engine prev non-shuffle", "[engine_queue]") {
                                    std::shared_ptr<kanariv::storage::Storage>(std::move(db))))
                 .has_value());
     REQUIRE(eng->play().has_value());
-    int64_t first = eng->currentTrackId();
+    int64_t first = eng->currentTrack().id();
     REQUIRE(eng->next().has_value());
-    int64_t second = eng->currentTrackId();
+    int64_t second = eng->currentTrack().id();
     REQUIRE(first != second);
     REQUIRE(eng->prev().has_value());
-    REQUIRE(eng->currentTrackId() == first);
+    REQUIRE(eng->currentTrack().id() == first);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -516,8 +516,8 @@ TEST_CASE("engine play missing file fails without simulation", "[engine_queue]")
     REQUIRE(!pr.has_value());
     REQUIRE(pr.error().code == StatusCode::NotFound);
     // stays stopped and emits no TrackStarted event
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
-    REQUIRE(!eng->pollEvent().has_value());
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
+    REQUIRE(!eng->events().poll().has_value());
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -547,11 +547,11 @@ TEST_CASE("engine activateQueue adopts the queue's stored repeat mode", "[engine
 
         // Start from a different mode so adoption is observable, including Off.
         const RepeatMode initial = mode == RepeatMode::One ? RepeatMode::Off : RepeatMode::One;
-        REQUIRE(eng->queues().setRepeat(1, initial).has_value());
-        REQUIRE(eng->repeat() == initial);
+        REQUIRE(eng->queueManager().setRepeat(1, initial).has_value());
+        REQUIRE(eng->queueManager().activeRepeat() == initial);
 
-        REQUIRE(eng->queues().activateQueue(*qid).has_value());
-        REQUIRE(eng->repeat() == mode);
+        REQUIRE(eng->queueManager().activateQueue(*qid).has_value());
+        REQUIRE(eng->queueManager().activeRepeat() == mode);
 
         const auto persisted = sharedDb->queues().getQueueState(*qid);
         REQUIRE(persisted.has_value());
@@ -585,9 +585,9 @@ TEST_CASE("stop keeps current entry so play replays the stopped track", "[engine
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
     REQUIRE(eng->play().has_value());
-    int64_t first = eng->currentTrackId();
+    int64_t first = eng->currentTrack().id();
     REQUIRE(eng->next().has_value());
-    int64_t second = eng->currentTrackId();
+    int64_t second = eng->currentTrack().id();
     REQUIRE(second != first);
     auto st1 = sharedDb->queues().getQueueState(1);
     REQUIRE(st1.has_value());
@@ -595,13 +595,13 @@ TEST_CASE("stop keeps current entry so play replays the stopped track", "[engine
     const int64_t secondEntryId = st1->current_entry_id;
 
     REQUIRE(eng->stop().has_value());
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
     auto st2 = sharedDb->queues().getQueueState(1);
     REQUIRE(st2.has_value());
     REQUIRE(st2->current_entry_id == secondEntryId);
 
     REQUIRE(eng->play().has_value());
-    REQUIRE(eng->currentTrackId() == second);
+    REQUIRE(eng->currentTrack().id() == second);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -630,14 +630,14 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->queues().setShuffle(1, true).has_value());
+    REQUIRE(eng->queueManager().setShuffle(1, true).has_value());
     REQUIRE(eng->play().has_value());
-    const int64_t first = eng->currentTrackId();
+    const int64_t first = eng->currentTrack().id();
     REQUIRE(eng->next().has_value());
-    const int64_t second = eng->currentTrackId();
+    const int64_t second = eng->currentTrack().id();
     REQUIRE(second != first);
 
-    const auto snapBefore = eng->queues().inspectQueue(1);
+    const auto snapBefore = eng->queueManager().inspectQueue(1);
     REQUIRE(snapBefore.has_value());
     const std::vector<int64_t> permBefore = snapBefore->state.shuffle_perm;
     REQUIRE(permBefore.size() == tracks);
@@ -645,14 +645,14 @@ TEST_CASE("stop with shuffle replays the stopped track and keeps the permutation
     const int64_t secondEntryId = snapBefore->state.current_entry_id;
 
     REQUIRE(eng->stop().has_value());
-    const auto snapAfter = eng->queues().inspectQueue(1);
+    const auto snapAfter = eng->queueManager().inspectQueue(1);
     REQUIRE(snapAfter.has_value());
     REQUIRE(snapAfter->state.current_entry_id == secondEntryId);
     // Stop leaves the shuffle permutation untouched.
     REQUIRE(snapAfter->state.shuffle_perm == permBefore);
 
     REQUIRE(eng->play().has_value());
-    REQUIRE(eng->currentTrackId() == second);
+    REQUIRE(eng->currentTrack().id() == second);
     eng.reset();
     safeRemoveDb(dbPath);
 }
@@ -836,19 +836,19 @@ TEST_CASE("queue move in shuffle mode reorders shuffle_perm and preserves origin
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    REQUIRE(eng->queues().setShuffle(1, true).has_value());
+    REQUIRE(eng->queueManager().setShuffle(1, true).has_value());
 
-    const auto snapBefore = eng->queues().inspectQueue(1);
+    const auto snapBefore = eng->queueManager().inspectQueue(1);
     REQUIRE(snapBefore.has_value());
     const auto permBefore = snapBefore->state.shuffle_perm;
     REQUIRE(permBefore.size() == tracks);
 
     const int64_t movedEntryId = permBefore[3];
-    REQUIRE(eng->queues()
-                .move(1, movedEntryId, kanariv::types::QueueInsertTarget::AtPosition, 0)
+    REQUIRE(eng->queueManager()
+                .moveEntry(1, movedEntryId, kanariv::types::QueueInsertTarget::AtPosition, 0)
                 .has_value());
 
-    const auto snapAfter = eng->queues().inspectQueue(1);
+    const auto snapAfter = eng->queueManager().inspectQueue(1);
     REQUIRE(snapAfter.has_value());
     const auto permAfter = snapAfter->state.shuffle_perm;
     REQUIRE(permAfter.size() == tracks);
@@ -892,31 +892,33 @@ TEST_CASE(
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
 
-    REQUIRE(eng->queues().insert(1, tids[0]).has_value());
-    REQUIRE(eng->queues().insert(1, tids[1]).has_value());
+    REQUIRE(eng->queueManager().insertTrack(1, tids[0]).has_value());
+    REQUIRE(eng->queueManager().insertTrack(1, tids[1]).has_value());
 
-    auto q2Res = eng->queues().createQueue("secondary");
+    auto q2Res = eng->queueManager().createQueue("secondary");
     REQUIRE(q2Res.has_value());
     const int64_t q2 = *q2Res;
-    REQUIRE(eng->queues().insert(q2, tids[2]).has_value());
-    REQUIRE(eng->queues().insert(q2, tids[3]).has_value());
+    REQUIRE(eng->queueManager().insertTrack(q2, tids[2]).has_value());
+    REQUIRE(eng->queueManager().insertTrack(q2, tids[3]).has_value());
 
     // Delete active queue (by explicit id and 0 alias) must fail.
-    REQUIRE_FALSE(eng->queues().deleteQueue(1).has_value());
-    REQUIRE_FALSE(eng->queues().deleteQueue(0).has_value());
+    REQUIRE_FALSE(eng->queueManager().deleteQueue(1).has_value());
+    REQUIRE_FALSE(eng->queueManager().deleteQueue(0).has_value());
 
     // Play q1 and seek to ~4.0s.
     REQUIRE(eng->play().has_value());
     REQUIRE(eng->seek(4.0).has_value());
-    REQUIRE(eng->position() >= 3.9);
+    REQUIRE(eng->currentTrack().positionSeconds() >= 3.9);
 
     // Activate q2: stops audio, saves q1's live position_ms without zeroing it,
     // and does NOT implicitly start playback on q2.
-    REQUIRE(eng->queues().activateQueue(q2, kanariv::types::TrackPosition::TrackStart).has_value());
-    REQUIRE(eng->activeQueueId() == q2);
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
+    REQUIRE(eng->queueManager()
+                .activateQueue(q2, kanariv::types::TrackPosition::TrackStart)
+                .has_value());
+    REQUIRE(eng->queueManager().activeQueueId() == q2);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
 
-    const auto q1Snap = eng->queues().inspectQueue(1);
+    const auto q1Snap = eng->queueManager().inspectQueue(1);
     REQUIRE(q1Snap.has_value());
     CHECK_FALSE(q1Snap->is_active);
     CHECK(q1Snap->state.position_ms >= 3900);
@@ -927,19 +929,22 @@ TEST_CASE(
     REQUIRE(eng->seek(3.0).has_value());
 
     // Switch back to q1 with SavedPosition: position should restore >= 3.9s.
-    REQUIRE(
-        eng->queues().activateQueue(1, kanariv::types::TrackPosition::SavedPosition).has_value());
-    REQUIRE(eng->activeQueueId() == 1);
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
-    CHECK(eng->position() >= 3.9);
+    REQUIRE(eng->queueManager()
+                .activateQueue(1, kanariv::types::TrackPosition::SavedPosition)
+                .has_value());
+    REQUIRE(eng->queueManager().activeQueueId() == 1);
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
+    CHECK(eng->currentTrack().positionSeconds() >= 3.9);
 
     // Switch to q2 with TrackStart: q2's position_ms resets to 0.
-    REQUIRE(eng->queues().activateQueue(q2, kanariv::types::TrackPosition::TrackStart).has_value());
-    REQUIRE(eng->state() == kanariv::types::PlaybackState::Stopped);
-    CHECK(eng->position() == 0.0);
+    REQUIRE(eng->queueManager()
+                .activateQueue(q2, kanariv::types::TrackPosition::TrackStart)
+                .has_value());
+    REQUIRE(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
+    CHECK(eng->currentTrack().positionSeconds() == 0.0);
 
     // Read-only listQueues() reflects active queue, counts, and names.
-    const auto list = eng->queues().listQueues();
+    const auto list = eng->queueManager().listQueues();
     REQUIRE(list.has_value());
     REQUIRE(list->size() >= 2);
     bool sawQ1 = false, sawQ2 = false;
@@ -958,7 +963,7 @@ TEST_CASE(
     CHECK(sawQ2);
 
     // Non-active q1 can now be deleted.
-    REQUIRE(eng->queues().deleteQueue(1).has_value());
+    REQUIRE(eng->queueManager().deleteQueue(1).has_value());
 
     eng.reset();
     safeRemoveDb(dbPath);
@@ -992,47 +997,53 @@ TEST_CASE("QueueController duplicates and insert targets in original and shuffle
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
 
     // Duplicate tracks allowed as distinct entries.
-    auto e1 = eng->queues().insert(1, tids[0], kanariv::types::QueueInsertTarget::Append);
-    auto e2 = eng->queues().insert(1, tids[0], kanariv::types::QueueInsertTarget::Append);
+    auto e1 =
+        eng->queueManager().insertTrack(1, tids[0], kanariv::types::QueueInsertTarget::Append);
+    auto e2 =
+        eng->queueManager().insertTrack(1, tids[0], kanariv::types::QueueInsertTarget::Append);
     REQUIRE(e1.has_value());
     REQUIRE(e2.has_value());
     REQUIRE(*e1 != *e2);
 
     // Removing one duplicate entry leaves the other intact.
-    REQUIRE(eng->queues().remove(1, *e1).has_value());
-    auto snap1 = eng->queues().inspectQueue(1);
+    REQUIRE(eng->queueManager().removeEntry(1, *e1).has_value());
+    auto snap1 = eng->queueManager().inspectQueue(1);
     REQUIRE(snap1.has_value());
     REQUIRE(snap1->entries.size() == 1);
     REQUIRE(snap1->entries[0].id == *e2);
 
     // Start playing e2, test Next and AtPosition in linear mode.
     REQUIRE(eng->play().has_value());
-    auto e3 = eng->queues().insert(1, tids[1], kanariv::types::QueueInsertTarget::Append);
+    auto e3 =
+        eng->queueManager().insertTrack(1, tids[1], kanariv::types::QueueInsertTarget::Append);
     REQUIRE(e3.has_value());
-    auto eNext = eng->queues().insert(1, tids[2], kanariv::types::QueueInsertTarget::Next);
+    auto eNext =
+        eng->queueManager().insertTrack(1, tids[2], kanariv::types::QueueInsertTarget::Next);
     REQUIRE(eNext.has_value());
-    auto snapLin = eng->queues().inspectQueue(1);
+    auto snapLin = eng->queueManager().inspectQueue(1);
     REQUIRE(snapLin.has_value());
     // Order: e2 (current), eNext, e3
     REQUIRE(snapLin->playback_order == std::vector<int64_t>{*e2, *eNext, *e3});
 
-    auto ePos = eng->queues().insert(1, tids[3], kanariv::types::QueueInsertTarget::AtPosition, 1);
+    auto ePos = eng->queueManager().insertTrack(1, tids[3],
+                                                kanariv::types::QueueInsertTarget::AtPosition, 1);
     REQUIRE(ePos.has_value());
-    snapLin = eng->queues().inspectQueue(1);
+    snapLin = eng->queueManager().inspectQueue(1);
     REQUIRE(snapLin.has_value());
     REQUIRE(snapLin->playback_order == std::vector<int64_t>{*e2, *ePos, *eNext, *e3});
 
     // Enable shuffle and test Next/Append/AtPosition in shuffled view.
-    REQUIRE(eng->queues().setShuffle(1, true, kanariv::types::ShuffleMode::All).has_value());
-    auto snapShufBefore = eng->queues().inspectQueue(1);
+    REQUIRE(eng->queueManager().setShuffle(1, true, kanariv::types::ShuffleMode::All).has_value());
+    auto snapShufBefore = eng->queueManager().inspectQueue(1);
     REQUIRE(snapShufBefore.has_value());
     REQUIRE(snapShufBefore->playback_order.front() == *e2);
 
     const std::vector<int64_t> batchIds{tids[0], tids[1]};
-    auto batchRes = eng->queues().insertBatch(1, batchIds, kanariv::types::QueueInsertTarget::Next);
+    auto batchRes =
+        eng->queueManager().insertTracks(1, batchIds, kanariv::types::QueueInsertTarget::Next);
     REQUIRE(batchRes.has_value());
     REQUIRE(batchRes->size() == 2);
-    auto snapShufAfter = eng->queues().inspectQueue(1);
+    auto snapShufAfter = eng->queueManager().inspectQueue(1);
     REQUIRE(snapShufAfter.has_value());
     REQUIRE(snapShufAfter->playback_order[0] == *e2);
     REQUIRE(snapShufAfter->playback_order[1] == (*batchRes)[0]);
@@ -1068,27 +1079,30 @@ TEST_CASE("QueueController ShuffleMode Upcoming, All, NextCycle and ShuffleCycle
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    auto inserted = eng->queues().insertBatch(1, tids);
+    auto inserted = eng->queueManager().insertTracks(1, tids);
     REQUIRE(inserted.has_value());
     const auto& eids = *inserted;
 
     REQUIRE(eng->play().has_value());
     REQUIRE(eng->next().has_value()); // now on eids[1]
-    REQUIRE(eng->currentTrackId() == tids[1]);
+    REQUIRE(eng->currentTrack().id() == tids[1]);
 
     // ShuffleMode::Upcoming keeps eids[0] and eids[1] in place, only shuffles upcoming.
-    REQUIRE(eng->queues().setShuffle(1, true, kanariv::types::ShuffleMode::Upcoming).has_value());
-    auto snapUp = eng->queues().inspectQueue(1);
+    REQUIRE(
+        eng->queueManager().setShuffle(1, true, kanariv::types::ShuffleMode::Upcoming).has_value());
+    auto snapUp = eng->queueManager().inspectQueue(1);
     REQUIRE(snapUp.has_value());
     REQUIRE(snapUp->state.shuffle_perm.size() == 4);
     CHECK(snapUp->state.shuffle_perm[0] == eids[0]);
     CHECK(snapUp->state.shuffle_perm[1] == eids[1]);
 
     // ShuffleMode::NextCycle defers until end of cycle (even with Repeat Off natural end).
-    REQUIRE(eng->queues().setShuffle(1, false).has_value());
-    REQUIRE(eng->queues().setRepeat(1, kanariv::types::RepeatMode::Off).has_value());
-    REQUIRE(eng->queues().setShuffle(1, true, kanariv::types::ShuffleMode::NextCycle).has_value());
-    auto snapPend = eng->queues().inspectQueue(1);
+    REQUIRE(eng->queueManager().setShuffle(1, false).has_value());
+    REQUIRE(eng->queueManager().setRepeat(1, kanariv::types::RepeatMode::Off).has_value());
+    REQUIRE(eng->queueManager()
+                .setShuffle(1, true, kanariv::types::ShuffleMode::NextCycle)
+                .has_value());
+    auto snapPend = eng->queueManager().inspectQueue(1);
     REQUIRE(snapPend.has_value());
     CHECK(snapPend->state.shuffle_pending_next_cycle);
     CHECK(snapPend->state.shuffle_perm.empty());
@@ -1101,23 +1115,23 @@ TEST_CASE("QueueController ShuffleMode Upcoming, All, NextCycle and ShuffleCycle
     busyWaitUntil(
         [&] {
             (void)eng->tick();
-            return eng->state() == kanariv::types::PlaybackState::Stopped;
+            return eng->playbackState() == kanariv::types::PlaybackState::Stopped;
         },
         std::chrono::milliseconds(3000), std::chrono::milliseconds(20));
-    auto snapAfterEof = eng->queues().inspectQueue(1);
+    auto snapAfterEof = eng->queueManager().inspectQueue(1);
     REQUIRE(snapAfterEof.has_value());
     REQUIRE_FALSE(snapAfterEof->state.shuffle_pending_next_cycle);
     REQUIRE(snapAfterEof->state.shuffle_perm.size() == 4);
 
     // ShuffleCyclePolicy::Reuse keeps the exact same permutation across wrap.
-    REQUIRE(eng->queues()
+    REQUIRE(eng->queueManager()
                 .setShuffleCyclePolicy(1, kanariv::types::ShuffleCyclePolicy::Reuse)
                 .has_value());
-    REQUIRE(eng->queues().setRepeat(1, kanariv::types::RepeatMode::All).has_value());
+    REQUIRE(eng->queueManager().setRepeat(1, kanariv::types::RepeatMode::All).has_value());
     const auto permReuse = snapAfterEof->state.shuffle_perm;
     REQUIRE(eng->playEntry(permReuse.back()).has_value());
     REQUIRE(eng->next().has_value());
-    auto snapReuse = eng->queues().inspectQueue(1);
+    auto snapReuse = eng->queueManager().inspectQueue(1);
     REQUIRE(snapReuse.has_value());
     CHECK(snapReuse->state.shuffle_perm == permReuse);
     CHECK(snapReuse->state.current_entry_id == permReuse.front());
@@ -1152,45 +1166,46 @@ TEST_CASE("QueueController PlayingEntryPolicy FinishCurrent, StopAndAdvance, Sto
     REQUIRE(eRes.has_value());
     auto eng = std::move(eRes.value());
     REQUIRE(eng->attachStorage(kanariv::storage::makeStorage(sharedDb)).has_value());
-    auto eids = eng->queues().insertBatch(1, tids);
+    auto eids = eng->queueManager().insertTracks(1, tids);
     REQUIRE(eids.has_value());
 
     // 1. Reject
     REQUIRE(eng->play().has_value());
-    REQUIRE(eng->currentTrackId() == tids[0]);
-    auto rejRem = eng->queues().remove(1, (*eids)[0], kanariv::types::PlayingEntryPolicy::Reject);
+    REQUIRE(eng->currentTrack().id() == tids[0]);
+    auto rejRem =
+        eng->queueManager().removeEntry(1, (*eids)[0], kanariv::types::PlayingEntryPolicy::Reject);
     REQUIRE_FALSE(rejRem.has_value());
     CHECK(rejRem.error().code == StatusCode::State);
-    auto rejClr = eng->queues().clear(1, kanariv::types::PlayingEntryPolicy::Reject);
+    auto rejClr = eng->queueManager().clearEntries(1, kanariv::types::PlayingEntryPolicy::Reject);
     REQUIRE_FALSE(rejClr.has_value());
     CHECK(rejClr.error().code == StatusCode::State);
 
     // 2. FinishCurrent: removes from queue, keeps playing, next() plays tids[1].
-    REQUIRE(eng->queues()
-                .remove(1, (*eids)[0], kanariv::types::PlayingEntryPolicy::FinishCurrent)
+    REQUIRE(eng->queueManager()
+                .removeEntry(1, (*eids)[0], kanariv::types::PlayingEntryPolicy::FinishCurrent)
                 .has_value());
-    CHECK(eng->state() == kanariv::types::PlaybackState::Playing);
-    CHECK(eng->currentTrackId() == tids[0]);
-    auto snapFin = eng->queues().inspectQueue(1);
+    CHECK(eng->playbackState() == kanariv::types::PlaybackState::Playing);
+    CHECK(eng->currentTrack().id() == tids[0]);
+    auto snapFin = eng->queueManager().inspectQueue(1);
     REQUIRE(snapFin.has_value());
     CHECK(snapFin->entries.size() == 2);
     REQUIRE(eng->next().has_value());
-    CHECK(eng->currentTrackId() == tids[1]);
+    CHECK(eng->currentTrack().id() == tids[1]);
 
     // 3. StopAndAdvance: stops current and starts next entry (tids[2]).
-    REQUIRE(eng->queues()
-                .remove(1, (*eids)[1], kanariv::types::PlayingEntryPolicy::StopAndAdvance)
+    REQUIRE(eng->queueManager()
+                .removeEntry(1, (*eids)[1], kanariv::types::PlayingEntryPolicy::StopAndAdvance)
                 .has_value());
-    CHECK(eng->state() == kanariv::types::PlaybackState::Playing);
-    CHECK(eng->currentTrackId() == tids[2]);
+    CHECK(eng->playbackState() == kanariv::types::PlaybackState::Playing);
+    CHECK(eng->currentTrack().id() == tids[2]);
 
     // 4. Stop via replaceEntries: stops playback and replaces queue entries.
-    REQUIRE(eng->queues()
+    REQUIRE(eng->queueManager()
                 .replaceEntries(1, std::span<const int64_t>(&tids[0], 1),
                                 kanariv::types::PlayingEntryPolicy::Stop)
                 .has_value());
-    CHECK(eng->state() == kanariv::types::PlaybackState::Stopped);
-    auto snapRep = eng->queues().inspectQueue(1);
+    CHECK(eng->playbackState() == kanariv::types::PlaybackState::Stopped);
+    auto snapRep = eng->queueManager().inspectQueue(1);
     REQUIRE(snapRep.has_value());
     REQUIRE(snapRep->entries.size() == 1);
     CHECK(snapRep->entries[0].track_id == tids[0]);

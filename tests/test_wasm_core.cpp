@@ -2,12 +2,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/media/source.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/types/record.hpp>
 #include <memory>
@@ -113,8 +113,8 @@ TEST_CASE("Engine single-threaded tick() plays MemorySource via SourceResolver",
     REQUIRE(db->queues().queueEnqueue(1, *ins).has_value());
 
     REQUIRE(engine.play().has_value());
-    REQUIRE(engine.state() == kanariv::types::PlaybackState::Playing);
+    REQUIRE(engine.playbackState() == kanariv::types::PlaybackState::Playing);
     REQUIRE(engine.tick().has_value());
     REQUIRE(engine.stop().has_value());
-    REQUIRE(engine.state() == kanariv::types::PlaybackState::Stopped);
+    REQUIRE(engine.playbackState() == kanariv::types::PlaybackState::Stopped);
 }

@@ -8,7 +8,7 @@
 #include <engine/shuffle.hpp>
 #include <expected>
 #include <kanariv/engine/config.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/db.hpp>
 #include <kanariv/utils/error.hpp>
@@ -84,42 +84,49 @@ std::optional<int64_t> nextRemainingEntryId(std::span<const int64_t> playbackOrd
 } // namespace
 
 // ---------------------------------------------------------------------------
-// QueueController forwarding surface
+// QueueManager forwarding surface
 // ---------------------------------------------------------------------------
 
 kanariv::utils::Expected<std::vector<kanariv::types::QueueSummary>>
-QueueController::listQueues() const {
+QueueManager::listQueues() const {
     return engine_.impl_->listQueues();
 }
 
 kanariv::utils::Expected<kanariv::types::QueueSnapshot>
-QueueController::inspectQueue(int64_t qid) const {
+QueueManager::inspectQueue(int64_t qid) const {
     return engine_.impl_->inspectQueue(qid);
 }
 
-int64_t QueueController::activeQueueId() const noexcept {
+int64_t QueueManager::activeQueueId() const noexcept {
     return engine_.impl_->activeQueueId();
 }
 
+bool QueueManager::activeShuffle() const noexcept {
+    return engine_.impl_->shuffle();
+}
+
+kanariv::types::RepeatMode QueueManager::activeRepeat() const noexcept {
+    return engine_.impl_->repeat();
+}
+
 kanariv::utils::Expected<int64_t>
-QueueController::createQueue(std::string_view name, bool temporary,
-                             kanariv::types::RepeatMode repeat,
-                             kanariv::types::ShuffleCyclePolicy cyclePolicy) {
+QueueManager::createQueue(std::string_view name, bool temporary, kanariv::types::RepeatMode repeat,
+                          kanariv::types::ShuffleCyclePolicy cyclePolicy) {
     return engine_.impl_->createQueue(name, temporary, repeat, cyclePolicy);
 }
 
-QueueController::ExpectedVoid QueueController::deleteQueue(int64_t qid) {
+QueueManager::ExpectedVoid QueueManager::deleteQueue(int64_t qid) {
     return engine_.impl_->deleteQueue(qid);
 }
 
-QueueController::ExpectedVoid
-QueueController::activateQueue(int64_t qid, kanariv::types::TrackPosition position) {
+QueueManager::ExpectedVoid QueueManager::activateQueue(int64_t qid,
+                                                       kanariv::types::TrackPosition position) {
     return engine_.impl_->activateQueue(qid, position);
 }
 
-kanariv::utils::Expected<int64_t> QueueController::insert(int64_t qid, int64_t trackId,
-                                                          kanariv::types::QueueInsertTarget target,
-                                                          std::optional<std::size_t> position) {
+kanariv::utils::Expected<int64_t>
+QueueManager::insertTrack(int64_t qid, int64_t trackId, kanariv::types::QueueInsertTarget target,
+                          std::optional<std::size_t> position) {
     const int64_t tids[1] = {trackId};
     auto res = engine_.impl_->insertQueueEntries(qid, tids, target, position);
     if (!res)
@@ -131,46 +138,45 @@ kanariv::utils::Expected<int64_t> QueueController::insert(int64_t qid, int64_t t
 }
 
 kanariv::utils::Expected<std::vector<int64_t>>
-QueueController::insertBatch(int64_t qid, std::span<const int64_t> trackIds,
-                             kanariv::types::QueueInsertTarget target,
-                             std::optional<std::size_t> position) {
+QueueManager::insertTracks(int64_t qid, std::span<const int64_t> trackIds,
+                           kanariv::types::QueueInsertTarget target,
+                           std::optional<std::size_t> position) {
     return engine_.impl_->insertQueueEntries(qid, trackIds, target, position);
 }
 
-QueueController::ExpectedVoid QueueController::move(int64_t qid, int64_t entryId,
-                                                    kanariv::types::QueueInsertTarget target,
-                                                    std::optional<std::size_t> position) {
+QueueManager::ExpectedVoid QueueManager::moveEntry(int64_t qid, int64_t entryId,
+                                                   kanariv::types::QueueInsertTarget target,
+                                                   std::optional<std::size_t> position) {
     return engine_.impl_->moveQueueEntry(qid, entryId, target, position);
 }
 
-QueueController::ExpectedVoid QueueController::remove(int64_t qid, int64_t entryId,
-                                                      kanariv::types::PlayingEntryPolicy policy) {
+QueueManager::ExpectedVoid QueueManager::removeEntry(int64_t qid, int64_t entryId,
+                                                     kanariv::types::PlayingEntryPolicy policy) {
     return engine_.impl_->removeQueueEntry(qid, entryId, policy);
 }
 
-QueueController::ExpectedVoid QueueController::clear(int64_t qid,
-                                                     kanariv::types::PlayingEntryPolicy policy) {
+QueueManager::ExpectedVoid QueueManager::clearEntries(int64_t qid,
+                                                      kanariv::types::PlayingEntryPolicy policy) {
     return engine_.impl_->clearQueue(qid, policy);
 }
 
-QueueController::ExpectedVoid
-QueueController::replaceEntries(int64_t qid, std::span<const int64_t> trackIds,
-                                kanariv::types::PlayingEntryPolicy policy) {
+QueueManager::ExpectedVoid QueueManager::replaceEntries(int64_t qid,
+                                                        std::span<const int64_t> trackIds,
+                                                        kanariv::types::PlayingEntryPolicy policy) {
     return engine_.impl_->replaceQueueEntries(qid, trackIds, policy);
 }
 
-QueueController::ExpectedVoid QueueController::setShuffle(int64_t qid, bool enabled,
-                                                          kanariv::types::ShuffleMode mode) {
+QueueManager::ExpectedVoid QueueManager::setShuffle(int64_t qid, bool enabled,
+                                                    kanariv::types::ShuffleMode mode) {
     return engine_.impl_->setQueueShuffle(qid, enabled, mode);
 }
 
-QueueController::ExpectedVoid
-QueueController::setShuffleCyclePolicy(int64_t qid, kanariv::types::ShuffleCyclePolicy policy) {
+QueueManager::ExpectedVoid
+QueueManager::setShuffleCyclePolicy(int64_t qid, kanariv::types::ShuffleCyclePolicy policy) {
     return engine_.impl_->setQueueShuffleCyclePolicy(qid, policy);
 }
 
-QueueController::ExpectedVoid QueueController::setRepeat(int64_t qid,
-                                                         kanariv::types::RepeatMode mode) {
+QueueManager::ExpectedVoid QueueManager::setRepeat(int64_t qid, kanariv::types::RepeatMode mode) {
     return engine_.impl_->setQueueRepeat(qid, mode);
 }
 

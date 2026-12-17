@@ -7,7 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <kanariv/contracts/queue_store.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #ifdef KANARIV_ENABLE_DATABASE
 #include <kanariv/storage/storage.hpp>
 #endif
@@ -271,8 +271,8 @@ Service::Impl::handle(const kanariv::ipc::QueueList& ql) {
     if (ql.order != "playback" && ql.order != "added" && !ql.order.empty())
         return std::unexpected{kanariv::utils::makeError(
             kanariv::utils::StatusCode::InvalidArg, "queue list: invalid order (added|playback)")};
-    int64_t qid = engine_->activeQueueId();
-    auto snap = engine_->queues().inspectQueue(qid);
+    int64_t qid = engine_->queueManager().activeQueueId();
+    auto snap = engine_->queueManager().inspectQueue(qid);
     if (!snap)
         return std::unexpected{snap.error()};
     std::vector<kanariv::types::TrackRow> tracks;
@@ -294,7 +294,7 @@ Service::Impl::handle(const kanariv::ipc::QueueList& ql) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueQueues&) {
-    auto summaries = engine_->queues().listQueues();
+    auto summaries = engine_->queueManager().listQueues();
     if (!summaries)
         return std::unexpected{summaries.error()};
     kanariv::ipc::Queues out{};
@@ -311,7 +311,7 @@ Service::Impl::handle(const kanariv::ipc::QueueCreate& qc) {
     if (qc.name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "queue create: missing name")};
-    auto id = engine_->queues().createQueue(qc.name, false, config_.base.repeatDefault);
+    auto id = engine_->queueManager().createQueue(qc.name, false, config_.base.repeatDefault);
     if (!id)
         return std::unexpected{id.error()};
     return Result{kanariv::ipc::QueueCreated{*id, qc.name}};
@@ -319,7 +319,7 @@ Service::Impl::handle(const kanariv::ipc::QueueCreate& qc) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueDelete& qd) {
-    auto r = engine_->queues().deleteQueue(qd.qid);
+    auto r = engine_->queueManager().deleteQueue(qd.qid);
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
@@ -351,17 +351,19 @@ Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
     }
     std::string first = kanariv::utils::detail::pathToUtf8(
         kanariv::utils::detail::pathFromUtf8(cmd.paths.front()).filename());
-    auto qid = engine_->queues().createQueue("temp: " + first, !cmd.save);
+    auto qid = engine_->queueManager().createQueue("temp: " + first, !cmd.save);
     if (!qid)
         return std::unexpected{qid.error()};
     for (std::size_t off = 0; off < ids.size(); off += kanariv::contracts::queueBatchChunk) {
         const std::size_t n = std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
-        auto er = engine_->queues().insertBatch(*qid, std::span<const int64_t>(ids).subspan(off, n),
-                                                kanariv::types::QueueInsertTarget::Append);
+        auto er = engine_->queueManager().insertTracks(
+            *qid, std::span<const int64_t>(ids).subspan(off, n),
+            kanariv::types::QueueInsertTarget::Append);
         if (!er)
             return std::unexpected{er.error()};
     }
-    auto act = engine_->queues().activateQueue(*qid, kanariv::types::TrackPosition::TrackStart);
+    auto act =
+        engine_->queueManager().activateQueue(*qid, kanariv::types::TrackPosition::TrackStart);
     if (!act)
         return std::unexpected{act.error()};
     auto pr = engine_->play();
@@ -372,7 +374,8 @@ Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
-    auto act = engine_->queues().activateQueue(qs.qid, kanariv::types::TrackPosition::TrackStart);
+    auto act =
+        engine_->queueManager().activateQueue(qs.qid, kanariv::types::TrackPosition::TrackStart);
     if (!act)
         return std::unexpected{act.error()};
     return statusAfterChange();
@@ -389,7 +392,7 @@ Service::Impl::handle(const kanariv::ipc::QueueJump& qj) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
-    int64_t qid = engine_->activeQueueId();
+    int64_t qid = engine_->queueManager().activeQueueId();
     auto resolved = detail::resolveAddQuery(storage_, qa.query, qa.search);
     if (!resolved)
         return std::unexpected{resolved.error()};
@@ -407,9 +410,9 @@ Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
     if (!ids.empty()) {
         for (std::size_t off = 0; off < ids.size(); off += kanariv::contracts::queueBatchChunk) {
             const std::size_t n = std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
-            auto er =
-                engine_->queues().insertBatch(qid, std::span<const int64_t>(ids).subspan(off, n),
-                                              kanariv::types::QueueInsertTarget::Append);
+            auto er = engine_->queueManager().insertTracks(
+                qid, std::span<const int64_t>(ids).subspan(off, n),
+                kanariv::types::QueueInsertTarget::Append);
             if (!er)
                 return std::unexpected{er.error()};
         }
@@ -420,7 +423,7 @@ Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueAddBatch& qb) {
-    int64_t qid = engine_->activeQueueId();
+    int64_t qid = engine_->queueManager().activeQueueId();
     auto q = storage_.queues->getQueue(qid);
     if (!q)
         return std::unexpected{q.error()};
@@ -453,9 +456,9 @@ Service::Impl::handle(const kanariv::ipc::QueueAddBatch& qb) {
         std::size_t committed = 0;
         for (std::size_t off = 0; off < ids.size(); off += kanariv::contracts::queueBatchChunk) {
             const std::size_t n = std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
-            auto er =
-                engine_->queues().insertBatch(qid, std::span<const int64_t>(ids).subspan(off, n),
-                                              kanariv::types::QueueInsertTarget::Append);
+            auto er = engine_->queueManager().insertTracks(
+                qid, std::span<const int64_t>(ids).subspan(off, n),
+                kanariv::types::QueueInsertTarget::Append);
             if (!er) {
                 for (std::size_t k = off; k < ids.size(); ++k) {
                     report.items[reportIdx[k]].status = "failed";
@@ -475,13 +478,13 @@ Service::Impl::handle(const kanariv::ipc::QueueAddBatch& qb) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueRemove& qr) {
-    int64_t qid = engine_->activeQueueId();
+    int64_t qid = engine_->queueManager().activeQueueId();
     auto selector = detail::parseQueueSelector(qr.idOrIndex);
     if (!selector) {
         return std::unexpected{kanariv::utils::makeError(
             selector.error().code, std::format("queue remove: {}", selector.error().message))};
     }
-    auto snap = engine_->queues().inspectQueue(qid);
+    auto snap = engine_->queueManager().inspectQueue(qid);
     if (!snap)
         return std::unexpected{snap.error()};
     int64_t entryId = 0;
@@ -501,7 +504,7 @@ Service::Impl::handle(const kanariv::ipc::QueueRemove& qr) {
     if (entryId == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                          "queue item not found")};
-    auto removedRes = engine_->queues().remove(qid, entryId);
+    auto removedRes = engine_->queueManager().removeEntry(qid, entryId);
     if (!removedRes)
         return std::unexpected{removedRes.error()};
     auto tracks = storage_.queues->tracksForQueue(qid);
@@ -513,7 +516,7 @@ Service::Impl::handle(const kanariv::ipc::QueueRemove& qr) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueRemoveBatch& qb) {
-    int64_t qid = engine_->activeQueueId();
+    int64_t qid = engine_->queueManager().activeQueueId();
     auto q = storage_.queues->getQueue(qid);
     if (!q)
         return std::unexpected{q.error()};
@@ -529,7 +532,7 @@ Service::Impl::handle(const kanariv::ipc::QueueRemoveBatch& qb) {
             report.items.push_back(std::move(item));
             continue;
         }
-        auto snap = engine_->queues().inspectQueue(qid);
+        auto snap = engine_->queueManager().inspectQueue(qid);
         if (!snap)
             return std::unexpected{snap.error()};
         int64_t entryId = 0;
@@ -555,7 +558,7 @@ Service::Impl::handle(const kanariv::ipc::QueueRemoveBatch& qb) {
             continue;
         }
         item.track = snap->tracks[*origIdx];
-        auto removedRes = engine_->queues().remove(qid, entryId);
+        auto removedRes = engine_->queueManager().removeEntry(qid, entryId);
         if (!removedRes) {
             item.track = kanariv::types::TrackRow{};
             item.status = removedRes.error().code == kanariv::utils::StatusCode::NotFound
@@ -577,16 +580,16 @@ Service::Impl::handle(const kanariv::ipc::QueueRemoveBatch& qb) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueMove& qm) {
-    int64_t qid = engine_->activeQueueId();
-    auto snap = engine_->queues().inspectQueue(qid);
+    int64_t qid = engine_->queueManager().activeQueueId();
+    auto snap = engine_->queueManager().inspectQueue(qid);
     if (!snap)
         return std::unexpected{snap.error()};
     if (qm.from >= snap->entries.size() || qm.to >= snap->entries.size())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "queue move: index out of range")};
     const int64_t entryId = snap->entries[qm.from].id;
-    auto moved =
-        engine_->queues().move(qid, entryId, kanariv::types::QueueInsertTarget::AtPosition, qm.to);
+    auto moved = engine_->queueManager().moveEntry(
+        qid, entryId, kanariv::types::QueueInsertTarget::AtPosition, qm.to);
     if (!moved)
         return std::unexpected{moved.error()};
     auto tracks = storage_.queues->tracksForQueue(qid);
@@ -598,11 +601,11 @@ Service::Impl::handle(const kanariv::ipc::QueueMove& qm) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueClear&) {
-    int64_t qid = engine_->activeQueueId();
+    int64_t qid = engine_->queueManager().activeQueueId();
     const auto policy = config_.base.clearStopsPlayback
                             ? kanariv::types::PlayingEntryPolicy::Stop
                             : kanariv::types::PlayingEntryPolicy::FinishCurrent;
-    auto r = engine_->queues().clear(qid, policy);
+    auto r = engine_->queueManager().clearEntries(qid, policy);
     if (!r)
         return std::unexpected{r.error()};
     noteStateChanged();
@@ -611,9 +614,9 @@ Service::Impl::handle(const kanariv::ipc::QueueClear&) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueShuffle& qs) {
-    const int64_t qid = engine_->activeQueueId();
-    const bool want = qs.on.value_or(!engine_->shuffle());
-    auto r = engine_->queues().setShuffle(qid, want);
+    const int64_t qid = engine_->queueManager().activeQueueId();
+    const bool want = qs.on.value_or(!engine_->queueManager().activeShuffle());
+    auto r = engine_->queueManager().setShuffle(qid, want);
     if (!r)
         return std::unexpected{r.error()};
     return statusAfterChange();
@@ -622,7 +625,8 @@ Service::Impl::handle(const kanariv::ipc::QueueShuffle& qs) {
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueRepeat& qr) {
     if (qr.mode.has_value()) {
-        auto r = engine_->queues().setRepeat(engine_->activeQueueId(), *qr.mode);
+        auto r =
+            engine_->queueManager().setRepeat(engine_->queueManager().activeQueueId(), *qr.mode);
         if (!r)
             return std::unexpected{r.error()};
     }

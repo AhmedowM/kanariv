@@ -10,4 +10,4 @@
 
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>

@@ -4,7 +4,7 @@
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
-#include <kanariv/engine/queue_controller.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/reader.hpp>
 #include <kanariv/types/db.hpp>
@@ -27,7 +27,7 @@ namespace kanariv::engine {
 
 Engine::Engine(const kanariv::engine::EngineConfig& cfg)
     : impl_(std::make_unique<Impl>(cfg)),
-      queues_(std::unique_ptr<QueueController>(new QueueController(*this))) {}
+      queueManager_(std::unique_ptr<QueueManager>(new QueueManager(*this))) {}
 
 Engine::ExpectedVoid Engine::attachStorage(kanariv::contracts::Storage storage) {
     return impl_->attachStorage(std::move(storage));
@@ -73,61 +73,24 @@ float Engine::volume() const noexcept {
     return impl_->volume();
 }
 
-kanariv::types::PlaybackState Engine::state() const noexcept {
+kanariv::types::PlaybackState Engine::playbackState() const noexcept {
     return impl_->state();
 }
 
-double Engine::duration() const noexcept {
-    return impl_->duration();
+QueueManager& Engine::queueManager() noexcept {
+    return *queueManager_;
 }
 
-double Engine::position() const noexcept {
-    return impl_->position();
+const QueueManager& Engine::queueManager() const noexcept {
+    return *queueManager_;
 }
 
-bool Engine::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {
-    return impl_->copyRecentPcm(out, sampleRateOut);
+CurrentTrackView Engine::currentTrack() const noexcept {
+    return CurrentTrackView(*this);
 }
 
-bool Engine::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
-                          std::size_t& countOut) const noexcept {
-    return impl_->copyPcmSince(out, sampleRateOut, cursor, countOut);
-}
-
-int64_t Engine::currentTrackId() const noexcept {
-    return impl_->currentTrackId();
-}
-
-bool Engine::shuffle() const noexcept {
-    return impl_->shuffle();
-}
-
-kanariv::types::RepeatMode Engine::repeat() const noexcept {
-    return impl_->repeat();
-}
-
-kanariv::utils::Expected<kanariv::types::LibraryStats> Engine::stats() {
-    return impl_->stats();
-}
-
-kanariv::utils::Expected<std::vector<kanariv::types::HistoryEntry>> Engine::listHistory(int limit) {
-    return impl_->listHistory(limit);
-}
-
-kanariv::utils::Expected<void> Engine::clearHistory() {
-    return impl_->clearHistory();
-}
-
-QueueController& Engine::queues() noexcept {
-    return *queues_;
-}
-
-const QueueController& Engine::queues() const noexcept {
-    return *queues_;
-}
-
-int64_t Engine::activeQueueId() const noexcept {
-    return impl_->activeQueueId();
+EngineEventBus Engine::events() noexcept {
+    return EngineEventBus(*this);
 }
 
 Engine::ExpectedVoid Engine::next() {
@@ -138,10 +101,6 @@ Engine::ExpectedVoid Engine::prev() {
     return impl_->prev();
 }
 
-Engine::ExpectedVoid Engine::setCallbacks(const kanariv::engine::EngineCallbacks& cbs) {
-    return impl_->setCallbacks(cbs);
-}
-
 void Engine::setSourceResolver(SourceResolver resolver) {
     impl_->setSourceResolver(std::move(resolver));
 }
@@ -150,16 +109,43 @@ Engine::ExpectedVoid Engine::tick() {
     return impl_->tick();
 }
 
-kanariv::utils::Expected<kanariv::engine::EngineEvent> Engine::pollEvent() {
-    return impl_->pollEvent();
+int64_t CurrentTrackView::id() const noexcept {
+    return engine_.impl_->currentTrackId();
 }
 
-Engine::ExpectedVoid Engine::drainEvents(kanariv::engine::EngineEvent* buf, size_t cap, size_t* n) {
-    return impl_->drainEvents(buf, cap, n);
+double CurrentTrackView::positionSeconds() const noexcept {
+    return engine_.impl_->position();
 }
 
-std::vector<kanariv::engine::EngineEvent> Engine::drainAll() {
-    return impl_->drainAll();
+double CurrentTrackView::durationSeconds() const noexcept {
+    return engine_.impl_->duration();
+}
+
+bool CurrentTrackView::copyRecentPcm(std::span<float> out,
+                                     std::uint32_t& sampleRateOut) const noexcept {
+    return engine_.impl_->copyRecentPcm(out, sampleRateOut);
+}
+
+bool CurrentTrackView::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                    std::uint64_t& cursor, std::size_t& countOut) const noexcept {
+    return engine_.impl_->copyPcmSince(out, sampleRateOut, cursor, countOut);
+}
+
+Engine::ExpectedVoid EngineEventBus::setCallbacks(const kanariv::engine::EngineCallbacks& cbs) {
+    return engine_.impl_->setCallbacks(cbs);
+}
+
+kanariv::utils::Expected<kanariv::engine::EngineEvent> EngineEventBus::poll() {
+    return engine_.impl_->pollEvent();
+}
+
+Engine::ExpectedVoid EngineEventBus::drain(kanariv::engine::EngineEvent* buf, size_t cap,
+                                           size_t* n) {
+    return engine_.impl_->drainEvents(buf, cap, n);
+}
+
+std::vector<kanariv::engine::EngineEvent> EngineEventBus::drainAll() {
+    return engine_.impl_->drainAll();
 }
 
 Engine::ExpectedEngine Engine::create(const kanariv::engine::EngineConfig& cfg) {
