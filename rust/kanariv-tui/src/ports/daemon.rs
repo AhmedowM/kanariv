@@ -744,6 +744,227 @@ fn execute_effect(
         Effect::SendShutdownDaemon => {
             let _ = send_persistent(conn, socket_path, &Command::Shutdown, DEFAULT_TIMEOUT);
         }
+        Effect::SendMoveQueueEntry { from, to } => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::QueueMove { from, to },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchQueue,
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendDeletePlaylist(pid) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::PlaylistDelete { pid },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchPlaylists,
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendRemovePlaylistTrack {
+            pid,
+            track_id,
+            req_id,
+        } => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::PlaylistRemove { pid, track_id },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchPlaylistTracks {
+                        req_id,
+                        playlist_id: pid,
+                    },
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendReorderPlaylistTrack {
+            pid,
+            from,
+            to,
+            req_id,
+        } => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::PlaylistReorder { pid, from, to },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchPlaylistTracks {
+                        req_id,
+                        playlist_id: pid,
+                    },
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendRateTrack { track_id, rating } => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::TrackRate { track_id, rating },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => {
+                    let _ = action_tx.send(Action::InfoMessage {
+                        message: format!("Rated track {track_id}: {rating}/5"),
+                        now: Instant::now(),
+                    });
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendAnalyzeLibrary => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::LibraryAnalyze {
+                    reanalyze: false,
+                    library_id: None,
+                },
+                Duration::from_secs(60),
+            ) {
+                Ok(_) => {
+                    let _ = action_tx.send(Action::InfoMessage {
+                        message: "ReplayGain analysis complete".to_string(),
+                        now: Instant::now(),
+                    });
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendTestDevice(id) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::DeviceTest { id, tone: true },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => {
+                    let _ = action_tx.send(Action::InfoMessage {
+                        message: "Device test tone played".to_string(),
+                        now: Instant::now(),
+                    });
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::FetchLyrics(track_id) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::LyricsGet { track_id },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(payload) => {
+                    let lyrics = match payload.reply {
+                        Reply::Lyrics(l) => Some(l),
+                        _ => None,
+                    };
+                    let _ = action_tx.send(Action::LyricsLoaded(lyrics));
+                }
+                Err(err) => {
+                    let _ = action_tx.send(Action::LyricsLoaded(None));
+                    report_err(err);
+                }
+            }
+        }
+        Effect::FetchBookmarks(track_id) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::BookmarkList { track_id },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(payload) => {
+                    if let Reply::Bookmarks(bms) = payload.reply {
+                        let _ = action_tx.send(Action::BookmarksLoaded(bms));
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendAddBookmark {
+            position_ms,
+            note,
+            track_id,
+        } => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::BookmarkAdd {
+                    position_ms,
+                    note,
+                    track_id,
+                },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchBookmarks(track_id),
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendGotoBookmark(id) => {
+            if let Err(err) = send_persistent(
+                conn,
+                socket_path,
+                &Command::BookmarkGoto { id },
+                DEFAULT_TIMEOUT,
+            ) {
+                report_err(err);
+            }
+        }
+        Effect::SendRemoveBookmark(id) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::BookmarkRemove { id },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(_) => execute_effect(
+                    conn,
+                    socket_path,
+                    config_path,
+                    Effect::FetchBookmarks(None),
+                    action_tx,
+                ),
+                Err(err) => report_err(err),
+            }
+        }
         Effect::FetchQueue => {
             let cmd = Command::QueueList {
                 order: "playback".to_string(),

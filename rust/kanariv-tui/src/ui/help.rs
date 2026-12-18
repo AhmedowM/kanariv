@@ -18,6 +18,8 @@ pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
         Modal::ErrorLog => render_error_log(frame, area, state, theme),
         Modal::SwitchQueue => render_switch_queue(frame, area, state, theme),
         Modal::ScanLibrary => render_scan_library(frame, area, state, theme),
+        Modal::Lyrics => render_lyrics(frame, area, state, theme),
+        Modal::Bookmarks => render_bookmarks(frame, area, state, theme),
     }
 }
 
@@ -55,8 +57,10 @@ fn render_help(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme
         Line::from("  Tab / Enter    Switch pane focus / Play or load selected item"),
         Line::from("  /              Search library (FTS5); Esc finishes typing"),
         Line::from("  s              Scan directory (Library tab) / Toggle shuffle"),
-        Line::from("  u              Switch active queue"),
-        Line::from("  a / Del        Enqueue selected track / Remove from queue or library"),
+        Line::from("  u / l / b      Switch queue / Lyrics / Bookmarks (Now Playing)"),
+        Line::from("  Shift+Up/Down  Reorder queue or playlist track"),
+        Line::from("  a / Del / C    Enqueue / Remove selected / Clear queue"),
+        Line::from("  A / Alt+0..5   Analyze ReplayGain (Library) / Rate track 0..5"),
         Line::default(),
         Line::from(Span::styled("Playback", theme.accent())),
         Line::from("  Space          Play / Pause"),
@@ -227,6 +231,81 @@ fn render_switch_queue(frame: &mut Frame<'_>, area: Rect, state: &AppState, them
         })
         .collect();
     let mut ls = ListState::default().with_selected(Some(state.queue_modal_selected));
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(theme.selection()),
+        inner,
+        &mut ls,
+    );
+}
+
+fn render_lyrics(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = fixed_or_pct_rect(area, 72, 22, 76, 80);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(
+            " Lyrics (Up/Down scroll · l/Esc close) ",
+            theme.accent(),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    let lines: Vec<Line<'_>> = match &state.lyrics {
+        Some(l) if !l.lrc_text.trim().is_empty() => l
+            .lrc_text
+            .lines()
+            .skip(state.lyrics_scroll)
+            .map(|line| Line::from(Span::styled(line, theme.text())))
+            .collect(),
+        _ => vec![Line::from(Span::styled(
+            "No lyrics found for current track.",
+            theme.muted(),
+        ))],
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+fn render_bookmarks(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = fixed_or_pct_rect(area, 64, 16, 68, 70);
+    frame.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(
+            " Bookmarks (Enter jump · a add · Del remove · Esc close) ",
+            theme.accent(),
+        ));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    if state.bookmarks.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No bookmarks yet. Press 'a' to bookmark current position.")
+                .style(theme.muted()),
+            inner,
+        );
+        return;
+    }
+
+    let items: Vec<ListItem<'_>> = state
+        .bookmarks
+        .iter()
+        .map(|bm| {
+            let secs = bm.position_ms / 1000;
+            let mins = secs / 60;
+            let rem = secs % 60;
+            let label = if bm.note.is_empty() {
+                format!("[{mins:02}:{rem:02}] track #{}", bm.track_id)
+            } else {
+                format!("[{mins:02}:{rem:02}] {} (track #{})", bm.note, bm.track_id)
+            };
+            ListItem::new(Line::from(Span::styled(label, theme.text())))
+        })
+        .collect();
+    let mut ls = ListState::default().with_selected(Some(state.bookmark_selected));
     frame.render_stateful_widget(
         List::new(items).highlight_style(theme.selection()),
         inner,
