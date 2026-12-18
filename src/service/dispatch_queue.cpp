@@ -271,7 +271,7 @@ Service::Impl::handle(const kanariv::ipc::QueueList& ql) {
     if (ql.order != "playback" && ql.order != "added" && !ql.order.empty())
         return std::unexpected{kanariv::utils::makeError(
             kanariv::utils::StatusCode::InvalidArg, "queue list: invalid order (added|playback)")};
-    int64_t qid = engine_->queueManager().activeQueueId();
+    int64_t qid = ql.qid.value_or(engine_->queueManager().activeQueueId());
     auto snap = engine_->queueManager().inspectQueue(qid);
     if (!snap)
         return std::unexpected{snap.error()};

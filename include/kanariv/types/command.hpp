@@ -256,6 +256,10 @@ struct QueueList final {
      * @brief TrackRow order ("playback" or "added").
      */
     std::string order{"playback"};
+    /**
+     * @brief Optional target queue id (nullopt = active queue).
+     */
+    std::optional<int64_t> qid{};
 };
 
 /**

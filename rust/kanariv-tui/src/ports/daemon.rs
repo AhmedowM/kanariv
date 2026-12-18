@@ -747,6 +747,7 @@ fn execute_effect(
         Effect::FetchQueue => {
             let cmd = Command::QueueList {
                 order: "playback".to_string(),
+                qid: None,
             };
             match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(payload) => {
