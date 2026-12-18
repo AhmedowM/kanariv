@@ -9,7 +9,7 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>

@@ -11,7 +11,7 @@
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>
@@ -865,7 +865,7 @@ TEST_CASE("queue move in shuffle mode reorders shuffle_perm and preserves origin
 }
 
 TEST_CASE(
-    "QueueController multi-queue activateQueue TrackStart vs SavedPosition and read-only views",
+    "QueueManager multi-queue activateQueue TrackStart vs SavedPosition and read-only views",
     "[engine_queue][multi_queue]") {
     const std::string dbPath = tempDbPath("eng_q_activate_pos").string();
     auto dbRes = Storage::open(dbPath);
@@ -969,7 +969,7 @@ TEST_CASE(
     safeRemoveDb(dbPath);
 }
 
-TEST_CASE("QueueController duplicates and insert targets in original and shuffled views",
+TEST_CASE("QueueManager duplicates and insert targets in original and shuffled views",
           "[engine_queue][insert]") {
     const std::string dbPath = tempDbPath("eng_q_insert_targets").string();
     auto dbRes = Storage::open(dbPath);
@@ -1053,7 +1053,7 @@ TEST_CASE("QueueController duplicates and insert targets in original and shuffle
     safeRemoveDb(dbPath);
 }
 
-TEST_CASE("QueueController ShuffleMode Upcoming, All, NextCycle and ShuffleCyclePolicy",
+TEST_CASE("QueueManager ShuffleMode Upcoming, All, NextCycle and ShuffleCyclePolicy",
           "[engine_queue][shuffle]") {
     const std::string dbPath = tempDbPath("eng_q_shuf_modes").string();
     auto dbRes = Storage::open(dbPath);
@@ -1140,7 +1140,7 @@ TEST_CASE("QueueController ShuffleMode Upcoming, All, NextCycle and ShuffleCycle
     safeRemoveDb(dbPath);
 }
 
-TEST_CASE("QueueController PlayingEntryPolicy FinishCurrent, StopAndAdvance, Stop, Reject",
+TEST_CASE("QueueManager PlayingEntryPolicy FinishCurrent, StopAndAdvance, Stop, Reject",
           "[engine_queue][policy]") {
     const std::string dbPath = tempDbPath("eng_q_playing_policy").string();
     auto dbRes = Storage::open(dbPath);

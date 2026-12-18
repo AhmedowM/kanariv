@@ -23,7 +23,7 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/engine.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -262,7 +262,7 @@ struct Engine::Impl {
     ExpectedVoid advanceLocked(bool stopAtEnd, int lockWaitMs = 0,
                                std::optional<uint64_t> expectedEpoch = std::nullopt);
 
-    // QueueController operations
+    // QueueManager operations
     kanariv::utils::Expected<std::vector<kanariv::types::QueueSummary>> listQueues() const;
     kanariv::utils::Expected<kanariv::types::QueueSnapshot> inspectQueue(int64_t qid) const;
     kanariv::utils::Expected<int64_t> createQueue(std::string_view name, bool temporary,

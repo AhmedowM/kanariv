@@ -1,7 +1,7 @@
 module;
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 
-export module kanariv.types:db;
+export module kanariv.types:storage;
 
 export namespace kanariv::types {
 using ::kanariv::types::HistoryQuery;

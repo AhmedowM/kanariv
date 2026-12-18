@@ -60,7 +60,7 @@
  * State, NoMem, Internal, AlreadyExists, Busy, Corrupt, NoSpace).
  *
  * Build: CMake 3.28+, C++23 modules, Ninja. Vendored deps: SQLite (FTS5),
- * miniaudio, BLAKE3, FFmpeg (required). JSON (nlohmann backend) is private
+ * miniaudio, BLAKE3, FFmpeg (required). The JSON backend (Glaze) is private
  * to the build -- downstream needs no JSON package.
  *
  * @see kanariv.types

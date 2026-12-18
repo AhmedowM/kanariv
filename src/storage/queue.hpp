@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils.hpp>
 #include <memory>
 #include <optional>

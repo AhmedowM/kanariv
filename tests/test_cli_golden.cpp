@@ -300,7 +300,7 @@ TEST_CASE("cli volume validates range", "[cli]") {
 }
 
 TEST_CASE("cli shuffle/repeat echo valid modes", "[cli]") {
-    // Mode syntax is a CLI11 IsMember check, so a bad mode is a usage error
+    // Mode syntax is checked by the CLI parser, so a bad mode is a usage error
     // (2) rejected before any daemon interaction.
     auto s = runCli(withCfg("gold_shuf", {"queue", "shuffle", "bogus"}));
     REQUIRE(s.exitCode == 2);
@@ -377,7 +377,7 @@ TEST_CASE("cli no-daemon errors point at start", "[cli]") {
 }
 
 TEST_CASE("cli direct play needs existing files", "[cli]") {
-    // NOTE: relative name (CLI11 treats /abs paths as flags on Windows).
+    // NOTE: relative name (avoids Windows path/flag ambiguity).
     auto r = runCli(withCfg("gold_pos1", {"gold-missing-xyz.mp3"}));
     REQUIRE(r.exitCode == 1);
     REQUIRE(contains(r.err, "no such file"));

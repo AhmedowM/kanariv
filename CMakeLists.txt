@@ -15,7 +15,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(KANARIV_ENABLE_MODULES "build/install C++23 modules (optional, headers are canonical)" OFF)
-option(KANARIV_BUILD_CLI "build the kanariv executable (requires CLI11)" ON)
+option(KANARIV_BUILD_CLI "build the kanariv CLI and kanarivd daemon executables" ON)
 option(KANARIV_ENABLE_TAG_WRITER "enable TagLib file-tag writing" ON)
 option(KANARIV_ENABLE_IPC "build socket/pipe IPC server, client, and JSON wire codecs" ON)
 option(KANARIV_ENABLE_DATABASE "build SQLite storage and library components" ON)
@@ -25,7 +25,7 @@ if(EMSCRIPTEN)
   set(KANARIV_BUILD_SHARED OFF CACHE BOOL "build the shared kanariv library (OFF: static)" FORCE)
   set(KANARIV_BUILD_STATIC ON CACHE BOOL "build static component libraries" FORCE)
   set(KANARIV_ENABLE_MODULES OFF CACHE BOOL "build/install C++23 modules" FORCE)
-  set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv executable (requires CLI11)" FORCE)
+  set(KANARIV_BUILD_CLI OFF CACHE BOOL "build the kanariv CLI and kanarivd daemon executables" FORCE)
   set(KANARIV_ENABLE_TAG_WRITER OFF CACHE BOOL "enable TagLib file-tag writing" FORCE)
   set(KANARIV_ENABLE_IPC OFF CACHE BOOL "build socket/pipe IPC server, client, and JSON wire codecs" FORCE)
   if(KANARIV_WASM_PTHREADS)
@@ -140,7 +140,7 @@ unset(_launcher)
 
 # clang-tidy integration (requires compile_commands.json). Applied per target
 # through kanariv_apply_extra_flags (cmake/KanarivHelpers.cmake) so fetched
-# third-party targets (TagLib, Catch2, CLI11) are never tidied.
+# third-party targets (TagLib, Catch2) are never tidied.
 if(KANARIV_ENABLE_CLANG_TIDY)
   find_program(CLANG_TIDY_PROGRAM clang-tidy)
   if(CLANG_TIDY_PROGRAM)
@@ -352,7 +352,6 @@ configure_file(
   @ONLY
 )
 
-# CLI11 is private to the kanariv executable: skip entirely with KANARIV_BUILD_CLI=OFF.
 # Declared outside the library gate so docs-only configures validate it too.
 # (Options and EMSCRIPTEN overrides are declared near the top before module/version setup.)
 # KANARIV_BUILD_LIBRARIES exists only for docs-only configures: any surface that
@@ -443,14 +442,10 @@ target_compile_options(kissfft PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<
 set_target_properties(kissfft PROPERTIES C_VISIBILITY_PRESET hidden)
 endif() # KANARIV_ENABLE_DSP
 
-# FetchContent deps needed before components. CLI11/Catch2 are lazy: prefer
-# a system/vcpkg/Conan package first so plain configures don't pay for a git
-# clone; fetch only as fallback. nlohmann_json is vendored instead
-# (vendor/nlohmann/, see vendor/README.md): it is PRIVATE (backend for
-# src/utils/json.cpp only) -- its headers never enter installed headers, so
-# no JSON_Install and no find_dependency downstream. Components get vendor/
-# only through their own INCLUDES list (utils declares the path below); there
-# is no blanket vendor include in the component helper.
+# FetchContent deps needed before components. Catch2 is lazy: prefer a
+# system/vcpkg/Conan package first so plain configures don't pay for a git
+# clone; fetch only as fallback. Glaze is header-only and PRIVATE (backend
+# for src/utils/json.cpp only) -- its headers never enter installed headers.
 include(FetchContent)
 
 # FetchContent dependencies are pinned to commits, not tags, so a moved tag
@@ -654,8 +649,8 @@ if(EMSCRIPTEN)
   add_subdirectory(src/wasm)
 endif()
 
-# Rust CLI/TUI and embedded tag-writer staticlib. Isolated under rust/.
-if((KANARIV_ENABLE_TUI OR KANARIV_BUILD_CLI OR KANARIV_ENABLE_TAG_WRITER) AND NOT EMSCRIPTEN)
+# Rust CLI/TUI executable. Isolated under rust/.
+if(KANARIV_BUILD_CLI AND NOT EMSCRIPTEN AND NOT ANDROID)
   add_subdirectory(rust)
 endif()
 

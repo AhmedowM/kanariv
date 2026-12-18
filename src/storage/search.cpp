@@ -10,7 +10,7 @@
 
 #include "storage_impl.hpp"
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <mutex>

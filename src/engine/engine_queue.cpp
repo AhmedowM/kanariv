@@ -10,7 +10,7 @@
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <mutex>
@@ -181,7 +181,7 @@ QueueManager::ExpectedVoid QueueManager::setRepeat(int64_t qid, kanariv::types::
 }
 
 // ---------------------------------------------------------------------------
-// Engine::Impl QueueController backend
+// Engine::Impl QueueManager backend
 // ---------------------------------------------------------------------------
 
 int64_t Engine::Impl::activeQueueId() const noexcept {

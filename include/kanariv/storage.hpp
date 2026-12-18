@@ -20,4 +20,4 @@
 #include <kanariv/storage/search.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/storage/track_store.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>

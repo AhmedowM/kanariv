@@ -10,7 +10,7 @@
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <memory>
@@ -447,7 +447,7 @@ TEST_CASE("suspended track rejects resume play and seek", "[engine_state]") {
     safeRemoveDb(dbPath);
 }
 
-TEST_CASE("QueueController rolls back in-memory state when storage update fails",
+TEST_CASE("QueueManager rolls back in-memory state when storage update fails",
           "[engine_state][rollback]") {
     const std::string dbPath = tempDbPath("eng_q_rollback").string();
     auto dbRes = Storage::open(dbPath);

@@ -7,11 +7,10 @@ else()
   set(KANARIV_MSVC_MP_FLAG "")
 endif()
 
-# U-6b gate: our own targets treat use of the deprecated kanariv::db:: /
-# kanariv::engine:: aliases as an error -- new internal code must spell
-# kanariv::types:: directly. GCC/Clang only: MSVC's C4996 also fires for CRT /
+# Treat use of deprecated declarations as an error on GCC/Clang so internal
+# code avoids deprecated aliases. MSVC's C4996 also fires for CRT /
 # secure-CRT deprecations, so /we4996 would be too broad (MSVC is CI-only;
-# shipping compilers are GCC/Clang, where alias-use deprecation is verified).
+# shipping compilers are GCC/Clang).
 set(KANARIV_WARNING_FLAGS
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /wd4324 /WX ${KANARIV_MSVC_MP_FLAG}>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror=deprecated-declarations -Werror>)

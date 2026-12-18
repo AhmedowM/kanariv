@@ -13,7 +13,7 @@
 #include <kanariv/storage/maintenance.hpp>
 #include <kanariv/storage/search.hpp>
 #include <kanariv/storage/storage.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/status_format.hpp>

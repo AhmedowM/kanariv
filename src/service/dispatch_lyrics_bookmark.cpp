@@ -9,7 +9,7 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
 #include <string>

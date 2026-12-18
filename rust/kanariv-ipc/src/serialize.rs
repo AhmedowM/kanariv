@@ -1,7 +1,7 @@
 //! The write half of `src/ipc/result_json.cpp`: a typed [`Reply`] to the exact
 //! `result` object the C++ daemon puts on the wire.
 //!
-//! Key order is not cosmetic here. The C++ builds `nlohmann::ordered_json` and
+//! Key order is not cosmetic here. The C++ builds an ordered JSON object and
 //! dumps it compact, so a client that compares reply bytes -- or a user who
 //! diffs two transcripts -- sees insertion order. Every function below follows
 //! one branch of `toJson(const Result&)` line for line, and the tests in
