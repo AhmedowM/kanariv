@@ -1,7 +1,7 @@
 # Install targets, exports, docs, man page, license, systemd service.
 # Component targets are registered in the KANARIV_TARGETS directory property
-# by kanariv_add_component / kanariv_add_shared_variant (cmake/KanarivHelpers.cmake).
-# Vendor libs (sqlite3, blake3, tag) are appended manually.
+# by kanariv_add_component (cmake/KanarivHelpers.cmake).
+# Third-party static libs (sqlite3, blake3, kissfft, cavacore, tag) are appended manually.
 get_directory_property(KANARIV_INSTALL_LIBS DIRECTORY ${CMAKE_SOURCE_DIR} KANARIV_TARGETS)
 if(NOT KANARIV_INSTALL_LIBS)
   set(KANARIV_INSTALL_LIBS "")
@@ -25,38 +25,28 @@ foreach(_tgt IN LISTS KANARIV_INSTALL_LIBS)
     list(APPEND _kanariv_static ${_tgt})
   endif()
 endforeach()
-# combined owns no component sources of its own, so it is never registered in
+# sdk owns no component sources of its own, so it is never registered in
 # KANARIV_TARGETS; add it to the shared set explicitly when built.
-if(TARGET combined)
-  list(APPEND _kanariv_shared combined)
+if(TARGET sdk)
+  list(APPEND _kanariv_shared sdk)
 endif()
 set(KANARIV_INSTALL_LIBS ${_kanariv_static})
 unset(_kanariv_static)
 unset(_kanariv_objects)
 
-# Vendor libs ship as archives for static builds; in shared mode they are
-# DLLs and join the shared install set (DLL -> runtime, import lib -> dev).
-# Their headers still never ship: no public header references them.
-foreach(_vendor IN ITEMS sqlite3 blake3 kissfft cavacore tag)
-  if(NOT TARGET ${_vendor})
-    continue()
-  endif()
-  get_target_property(_vendor_type ${_vendor} TYPE)
-  if(_vendor_type STREQUAL "SHARED_LIBRARY")
-    list(APPEND _kanariv_shared ${_vendor})
-  elseif(KANARIV_BUILD_STATIC)
-    list(APPEND KANARIV_INSTALL_LIBS ${_vendor})
+# Third-party libs ship as archives when static libs are built; their headers
+# still never ship because no public header references them.
+foreach(_tp IN ITEMS sqlite3 blake3 kissfft cavacore tag)
+  if(TARGET ${_tp} AND KANARIV_BUILD_STATIC)
+    list(APPEND KANARIV_INSTALL_LIBS ${_tp})
   endif()
 endforeach()
-unset(_vendor_type)
 
 # Relocatable install tree: every shared library lands in one directory, so
-# each one resolves its siblings relative to itself while the CLI resolves
+# each one resolves its siblings relative to itself while kanarivd resolves
 # them from bin/ one level up. A DT_RUNPATH is not inherited by dependencies,
-# so per-library RPATHs are what make bin/kanariv run from an unpacked runtime
-# archive without LD_LIBRARY_PATH (verified by .github/workflows/shared-abi.yml;
-# before this the loader only found the CLI's direct NEEDED entries and died on
-# libengine.so.1).
+# so per-library RPATHs are what make bin/kanarivd run from an unpacked runtime
+# archive without LD_LIBRARY_PATH (verified by .github/workflows/shared-abi.yml).
 if(UNIX)
   if(APPLE)
     set(_kanariv_lib_rpath "@loader_path")
@@ -134,7 +124,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/include/kanariv/version_config.hpp DES
 # facades overwrite each other.
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT dev FILES_MATCHING PATTERN "*.hpp")
 
-# NOTE: vendor headers (sqlite3.h, blake3.h) are deliberately NOT installed --
+# NOTE: third-party headers (sqlite3.h, blake3.h) are deliberately NOT installed --
 # no public header references them (fwd-decls only). Only the static archives
 # below ship (transitive link deps). miniaudio.h was never installed either.
 

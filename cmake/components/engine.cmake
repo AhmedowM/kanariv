@@ -22,5 +22,5 @@ if(TARGET kanariv::storage)
   target_compile_definitions(engine_objects PRIVATE KANARIV_ENABLE_DATABASE=1)
 endif()
 unset(_kanariv_engine_private_deps)
-ca_set_module_warnings(engine)
+kanariv_set_module_warnings(engine)
 

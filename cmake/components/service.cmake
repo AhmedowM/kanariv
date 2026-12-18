@@ -86,7 +86,7 @@ unset(_kanariv_service_deps)
 unset(_kanariv_service_private_deps)
 unset(_kanariv_service_includes)
 # The media-session backend pulls in platform libraries (WinRT/COM, MediaPlayer,
-# libdbus-1). combined links the same object files, so the list lives in one
+# libdbus-1). sdk links the same object files, so the list lives in one
 # helper shared by both instead of being restated per target.
 kanariv_service_platform_libs(${KANARIV_SERVICE_TARGET} OBJECTS service_objects)
 
@@ -144,4 +144,4 @@ if(WIN32)
   unset(_KANARIV_CPPWINRT_INCLUDE_DIR)
 endif()
 
-ca_set_module_warnings(service)
+kanariv_set_module_warnings(service)

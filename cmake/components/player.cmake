@@ -30,5 +30,5 @@ target_compile_definitions(player_objects PRIVATE
   MA_NO_FLAC=1
   MA_NO_MP3=1
 )
-ca_set_module_warnings(player)
+kanariv_set_module_warnings(player)
 

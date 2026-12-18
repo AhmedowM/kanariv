@@ -1,5 +1,5 @@
 # KanarivHelpers.cmake -- DRY helpers for kanariv components
-# Provides ca_set_warnings / ca_set_module_warnings and shared component scaffolding.
+# Provides kanariv_set_warnings / kanariv_set_module_warnings and shared component scaffolding.
 
 if(DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL} AND NOT CMAKE_GENERATOR MATCHES "Ninja")
   set(KANARIV_MSVC_MP_FLAG "/MP$ENV{CMAKE_BUILD_PARALLEL_LEVEL}")
@@ -15,39 +15,30 @@ set(KANARIV_WARNING_FLAGS
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /wd4324 /WX ${KANARIV_MSVC_MP_FLAG}>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror=deprecated-declarations -Werror>)
 
-function(ca_set_warnings tgt)
+function(kanariv_set_warnings tgt)
   target_compile_options(${tgt} PRIVATE ${KANARIV_WARNING_FLAGS})
   if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(${tgt} PRIVATE -Wa,--mbig-obj)
   endif()
 endfunction()
 
-function(ca_set_module_warnings tgt)
+function(kanariv_set_module_warnings tgt)
   # Component files pass the plain component name; the real target carries the
   # flavour (W5) and target_* commands reject aliases, so resolve it first.
   get_property(_kanariv_component_target GLOBAL PROPERTY KANARIV_COMPONENT_TARGET_${tgt})
   if(_kanariv_component_target)
     set(tgt ${_kanariv_component_target})
   endif()
-  if(KANARIV_ENABLE_MODULES)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-      if(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
-        # GCC 14 re-applies visibility attributes while composing imported
-        # module partitions and reports them after the definition. The
-        # attributes are intentional on the canonical headers.
-        target_compile_options(${tgt} PRIVATE -Wno-attributes)
-      else()
-        target_compile_options(${tgt} PRIVATE
-          -Wno-template-names-tu-local
-          -Wno-expose-global-module-tu-local
-          -Wno-global-module)
-      endif()
-    endif()
+  if(KANARIV_ENABLE_MODULES AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${tgt} PRIVATE
+      -Wno-template-names-tu-local
+      -Wno-expose-global-module-tu-local
+      -Wno-global-module)
   endif()
 endfunction()
 
 # Append the KANARIV_EXTRA_* cache strings to one of our own targets. Never
-# call this on vendor targets, and never fold these into CMAKE_CXX_FLAGS /
+# call this on third-party targets, and never fold these into CMAKE_CXX_FLAGS /
 # CMAKE_C_FLAGS / CMAKE_EXE_LINKER_FLAGS: the cache defaults stay untouched
 # and an empty value is a no-op.
 #
@@ -120,7 +111,7 @@ function(kanariv_add_component NAME)
       target_link_libraries(${NAME}_objects PRIVATE ${ARG_PRIVATE_DEPS})
     endif()
     target_compile_features(${NAME}_objects PUBLIC cxx_std_23)
-    ca_set_warnings(${NAME}_objects)
+    kanariv_set_warnings(${NAME}_objects)
     kanariv_apply_extra_flags(${NAME}_objects)
     if(KANARIV_ENABLE_SANITIZERS)
       kanariv_apply_sanitizers(${NAME}_objects)
@@ -203,7 +194,7 @@ function(kanariv_add_component NAME)
   # actually use it (currently media; see media.cmake) -- not blanket-linked to
   # every component, which forced every target to resolve FFmpeg at link time
   # and pulled its include dirs into unrelated TUs.
-  ca_set_warnings(${_kanariv_primary})
+  kanariv_set_warnings(${_kanariv_primary})
   kanariv_apply_extra_flags(${_kanariv_primary})
   if(KANARIV_ENABLE_SANITIZERS)
     kanariv_apply_sanitizers(${_kanariv_primary})
@@ -253,8 +244,8 @@ function(kanariv_add_header_component NAME)
         BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules
         FILES ${ARG_MODULE_SOURCES})
     endif()
-    ca_set_warnings(${NAME})
-    ca_set_module_warnings(${NAME})
+    kanariv_set_warnings(${NAME})
+    kanariv_set_module_warnings(${NAME})
   endif()
   unset(_vis)
 endfunction()
@@ -447,7 +438,7 @@ function(_kanariv_find_dbus)
 endfunction()
 
 # Platform libraries the media-session backend needs, in one place (AR-05).
-# `service` links them for its own targets and `combined` links them again
+# `service` links them for its own targets and `sdk` links them again
 # because it carries the same object files; re-stating the list in both files
 # let a framework added to one silently miss the other.
 #
@@ -523,7 +514,7 @@ function(kanariv_add_header_self_containment)
     "${_hsc_inc}"
     "${CMAKE_CURRENT_BINARY_DIR}/include")
   target_compile_features(kanariv_header_self_containment PRIVATE cxx_std_23)
-  ca_set_warnings(kanariv_header_self_containment)
+  kanariv_set_warnings(kanariv_header_self_containment)
 
   set(_hsc_gen "${CMAKE_CURRENT_BINARY_DIR}/header_self_containment")
   file(MAKE_DIRECTORY "${_hsc_gen}")
@@ -543,8 +534,8 @@ endfunction()
 
 # Build an example executable with the standard boilerplate:
 #   add_executable + link libs + cxx_std_23 + extra flags + sanitizers (if
-#   enabled). No vendor include: examples only use installed kanariv headers,
-#   and vendor/ is scoped per component (see ARG_INCLUDES in
+#   enabled). No third-party include: examples only use installed kanariv headers,
+#   and third_party/ is scoped per component (see ARG_INCLUDES in
 #   kanariv_add_component).
 function(kanariv_add_example name srcs)
   cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "LIBS")

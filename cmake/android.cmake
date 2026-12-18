@@ -28,7 +28,7 @@ set(KANARIV_BUILD_CLI OFF CACHE BOOL
 set(KANARIV_BUILD_STATIC OFF CACHE BOOL
   "Build static component libraries" FORCE)
 set(KANARIV_BUILD_SHARED ON CACHE BOOL
-  "Build per-component shared libraries" FORCE)
+  "Build the shared kanariv library" FORCE)
 set(KANARIV_ENABLE_TESTS OFF CACHE BOOL "Build tests" FORCE)
 set(KANARIV_ENABLE_EXAMPLES OFF CACHE BOOL "Build examples" FORCE)
 set(KANARIV_ENABLE_MODULES OFF CACHE BOOL

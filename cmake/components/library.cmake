@@ -1,6 +1,6 @@
-# library.cmake -- kanariv::library (DB-coupled scan and ReplayGain analysis).
+# library.cmake -- kanariv::library (storage-coupled scan and ReplayGain analysis).
 # The only component that depends on both media (walk, fingerprints, tags,
-# loudness decode) and db (batched upsert of the discovered rows), so db itself
+# loudness decode) and storage (batched upsert of the discovered rows), so storage itself
 # no longer links the decoder stack (W2). Consumers that only need the scan
 # entry point depend on kanariv::contracts (ILibraryScanner) instead.
 # kanariv::dsp is direct: the analyze pass integrates the per-track album
@@ -20,5 +20,5 @@ if(KANARIV_ENABLE_DSP)
   target_compile_definitions(library_objects PRIVATE KANARIV_ENABLE_DSP=1)
 endif()
 unset(_kanariv_library_private_deps)
-ca_set_module_warnings(library)
+kanariv_set_module_warnings(library)
 

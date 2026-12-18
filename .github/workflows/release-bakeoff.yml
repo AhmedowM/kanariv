@@ -6,8 +6,7 @@
 #
 # - FFmpeg: kanariv-ffmpeg trimmed asset via KANARIV_TRIMMED_ROOT (required).
 # - Apple legs do NOT install brew llvm; they use --toolchain apple
-#   (xcrun resolves the compiler) plus --allow-unsupported-compiler, because
-#   CompilerPolicy.cmake treats AppleClang as below the C++23 baseline.
+#   (xcrun resolves the compiler).
 # - Checkout uses fetch-depth: 0 (release intents require a git tag).
 # - Legs are informational (continue-on-error) with a summary in `report`.
 
@@ -40,11 +39,6 @@ name: Release bake-off (manual)
         required: false
         description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
         default: 'ffmpeg-trimmed-8.1.2'
-      run_linux_arm:
-        required: false
-        description: 'Also run linux arm64 legs (ubuntu-24.04-arm)'
-        type: boolean
-        default: false
       smoke_debug:
         required: false
         description: 'On smoke failure, dump readelf/ldd/LD_DEBUG diagnostics (linux legs)'
@@ -126,7 +120,8 @@ jobs:
         id: cfg
         run: |
           # AppleClang legs use --toolchain apple (xcrun); brew legs clang.
-          if [ "${{ matrix.compiler }}" = "apple" ]; then TOOLCHAIN=apple; EXTRA="--allow-unsupported-compiler"; else TOOLCHAIN=clang; EXTRA=""; fi
+          if [ "${{ matrix.compiler }}" = "apple" ]; then TOOLCHAIN=apple; else TOOLCHAIN=clang; fi
+          EXTRA=""
           BUILD_DIR="build/${{ matrix.family }}-$TOOLCHAIN"
           set -o pipefail
           echo "provider=trimmed" >> "$GITHUB_OUTPUT"
@@ -199,7 +194,7 @@ jobs:
       matrix:
         compiler: [gcc, llvm]
         family: [release, release-lto, minsize, minsize-lto]
-        arch: ${{ fromJSON(inputs.run_linux_arm && '["x86_64", "arm64"]' || '["x86_64"]') }}
+        arch: [x86_64, arm64]
     env:
       KANARIV_TEST_NOAUDIO: 1
       DEPS_REPO: "AhmedowM/kanariv-ffmpeg"

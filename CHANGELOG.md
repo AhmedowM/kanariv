@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Unit tests for `CavaAnalyzer` and `LyricsStore` (`d4c7e3a3`).
+- `Download` link in the docs-site top navigation bar, responsive mobile/tablet navigation, and an interactive dot-matrix + border-glow canvas on the landing page (`68a7b008`, `09d2a7c0`, `4eda4bae`).
+
+### Changed
+- **CMake & workflow cleanup:**
+  - Renamed `combined` (`kanariv::combined`) to `sdk` (`kanariv::sdk`, `cmake/components/sdk.cmake`), `cmake/components/cli.cmake` to `daemon.cmake`, and `ca_set_*` warning helpers to `kanariv_set_*`.
+  - Removed dead CMake branches (`GCC < 15` module warnings, third-party `SHARED_LIBRARY` install branch, per-component `*_shared` config pruning) and stale workflow flags (`run_cpp`, `run_linux_arm`, `--allow-unsupported-compiler`).
+  - Updated `shared-abi.yml` to verify the single `libkanariv` (`kanariv::sdk`) shared library and `kanarivd`.
+- **Tests & modules:** Consolidated Catch2 test binaries into `kanariv_tests` (linked against `kanariv::sdk`) and `kanariv_whitebox_tests`, and renamed `modules/kanariv/utils/result.cppm` to `status_format.cppm` (`d4c7e3a3`).
+- **Repository & source layout:** Flattened `daemon/` and `src/media/ffmpeg_decoder.cpp`, moved `src/config/detail.hpp`, renamed `vendor/` to `third_party/` and `examples/downstream/database.cpp` to `storage.cpp`, flattened `rust/kanariv-cli/src/ipc.rs`, and split `rust/kanariv-tui/src/app/` (`70d0374b`, `1d2a8f65`).
+- **Documentation:** Documented public `storage`, `dsp`, and `ipc` members, filtered internal `::detail::` and deleted-function boilerplate from Doxygen XML in `docs-site`, and fixed API reference links and UTF-8 encoding (`09d2a7c0`, `4eda4bae`, `4209e7c0`).
+
 ## [v3.0.0-rc2] - 2026-12-18
 
 ### Added

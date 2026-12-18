@@ -9,12 +9,11 @@
 #
 # Gates (fatal):
 #   - build + ctest with KANARIV_TEST_NOAUDIO=1
-#   - every component lib exports kanariv symbols and no vendor symbols
-#   - the vendor libs (sqlite3, blake3, tag) still export their own ABI
+#   - libkanariv exports kanariv symbols and no third-party/FFmpeg/miniaudio symbols
 #   - the installed tree runs, with and without an explicit loader path
-#   - a downstream find_package(kanariv) consumer links kanariv::combined and runs
+#   - a downstream find_package(kanariv) consumer links kanariv::sdk and runs
 #   - no staged binary references the build tree
-#   - the runtime archive carries every component lib the CLI needs
+#   - the runtime archive carries libkanariv for kanarivd
 # Informational (::warning + step summary, never fatal):
 #   - brew-prefix references left in staged component libs (brew libc++)
 #   - bundled FFmpeg libs with no $ORIGIN RUNPATH (their own NEEDED chain)
@@ -66,7 +65,6 @@ jobs:
         --build-dir build/${{ matrix.label }}
         --define KANARIV_BUILD_SHARED=ON
         --define KANARIV_ENABLE_TESTS=ON
-        ${{ matrix.bundled }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,9 +76,9 @@ jobs:
           # CI/dev Linux toolchain (ci.yml).
           - { os: ubuntu-24.04, label: linux-gcc16, toolchain: gcc, setup: gcc, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz, bundled: "" }
           # Shipping macOS toolchain: AppleClang via xcrun (release.yml).
-          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz, bundled: "--allow-unsupported-compiler" }
+          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz }
           # Dev macOS toolchain: brew LLVM Clang (ci.yml / --toolchain auto).
-          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz, bundled: "" }
+          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,60 +180,35 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           failed=0
-          # Components plus the combined libkanariv. Vendor libs are checked
-          # below: they are separate shared objects that keep their own ABI.
-          for name in utils config dsp media library player db engine ipc client service app kanariv; do
-            lib="$BUILD_DIR/lib${name}.${ext}"
-            if [ ! -e "$lib" ]; then
-              echo "::error::missing shared library: $lib"
-              failed=1
-              continue
-            fi
+          # Single shared SDK library (kanariv::sdk -> libkanariv). Third-party
+          # libs (sqlite3, blake3, kissfft, cavacore, tag) are statically linked
+          # into libkanariv with hidden visibility.
+          lib="$BUILD_DIR/libkanariv.${ext}"
+          if [ ! -e "$lib" ]; then
+            echo "::error::missing shared library: $lib"
+            failed=1
+          else
             symbols="$(nm_symbols "$lib" || true)"
             total="$(printf '%s\n' "$symbols" | grep -c . || true)"
             kanariv="$(printf '%s\n' "$symbols" | grep -c 'kanariv' || true)"
-            # KANARIV_API is the whole ABI. A vendor symbol (or a hidden
-            # helper) escaping a component lib means the visibility preset
-            # stopped applying, so the surface is no longer deliberate.
+            # KANARIV_API is the whole ABI. Third-party or FFmpeg symbols
+            # escaping libkanariv means hidden visibility stopped applying.
             leaks="$(printf '%s\n' "$symbols" | grep -E '^_?(sqlite3_|blake3_|kiss_|avcodec_|avformat_|avutil_|swr_|swresample_|ma_)|TagLib' || true)"
             leak_count="$(printf '%s\n' "$leaks" | grep -c . || true)"
-            echo "| lib${name}.${ext} | ${total} | ${kanariv} | ${leak_count} vendor |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| libkanariv.${ext} | ${total} | ${kanariv} | ${leak_count} third-party |" >> "$GITHUB_STEP_SUMMARY"
             if [ "$kanariv" -lt 1 ]; then
-              echo "::error::lib${name}.${ext} exports no kanariv symbols (KANARIV_API boundary lost)"
+              echo "::error::libkanariv.${ext} exports no kanariv symbols (KANARIV_API boundary lost)"
               failed=1
             fi
             if [ "$leak_count" -ne 0 ]; then
-              echo "::error::lib${name}.${ext} exports non-kanariv symbols:"
+              echo "::error::libkanariv.${ext} exports non-kanariv symbols:"
               printf '%s\n' "$leaks" | head -n 10 || true
               failed=1
             fi
-          done
 
-          # Vendor libs must keep exporting their own ABI: if they stop, the
-          # vendor symbols above were inlined into a component instead.
-          check_vendor() { # $1 = lib basename, $2 = symbol regex, $3 = label
-            found=""
-            for cand in "$BUILD_DIR/lib$1.${ext}" "$BUILD_DIR/lib$1".*".${ext}" "$BUILD_DIR/lib$1.${ext}".*; do
-              if [ -e "$cand" ]; then found="$cand"; break; fi
-            done
-            if [ -z "$found" ]; then
-              echo "::error::vendor library not found: lib$1.${ext}"
-              failed=1
-              return 0
-            fi
-            n="$(nm_symbols "$found" | grep -cE "$2" || true)"
-            echo "| $(basename "$found") | $(nm_symbols "$found" | grep -c . || true) | 0 | vendor $3: $n |" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$n" -lt 1 ]; then
-              echo "::error::$(basename "$found") does not export $3"
-              failed=1
-            fi
-          }
-          check_vendor sqlite3 '^_?sqlite3_' 'sqlite3_*'
-          check_vendor blake3 '^_?blake3_' 'blake3_*'
-          check_vendor tag 'TagLib' 'TagLib'
-
-          echo "=== sample exports (bench: the surface is kanariv:: only) ==="
-          nm_symbols "$BUILD_DIR/libutils.${ext}" | head -n 5 || true
+            echo "=== sample exports (the surface is kanariv:: only) ==="
+            printf '%s\n' "$symbols" | head -n 5 || true
+          fi
 
           if [ "$failed" -ne 0 ]; then exit 1; fi
 
@@ -250,8 +223,13 @@ jobs:
           find "$STAGE" -type f | sort
 
           BIN="$STAGE/bin/kanariv"
+          DAEMON="$STAGE/bin/kanarivd"
           if [ ! -x "$BIN" ]; then
             echo "::error::staged kanariv binary is missing or not executable"
+            exit 1
+          fi
+          if [ ! -x "$DAEMON" ]; then
+            echo "::error::staged kanarivd binary is missing or not executable"
             exit 1
           fi
 
@@ -263,14 +241,15 @@ jobs:
             BARE="env -u LD_LIBRARY_PATH"
           fi
 
-          echo "=== kanariv --version (explicit loader path: gate) ==="
+          echo "=== kanariv / kanarivd --version (explicit loader path: gate) ==="
           $LOADER "$BIN" --version
+          $LOADER "$DAEMON" --version
 
           # Relocatability gate: the runtime archive has to work unpacked, so
           # the installed libs must resolve each other without a loader path
           # (cmake/Install.cmake sets the RPATHs).
-          echo "=== kanariv --version (no loader path: gate) ==="
-          if $BARE "$BIN" --version; then
+          echo "=== kanarivd --version (no loader path: gate) ==="
+          if $BARE "$DAEMON" --version; then
             echo "- installed tree resolves its own libraries without a loader path" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::error::installed tree does not resolve its libraries without LD_LIBRARY_PATH/DYLD_LIBRARY_PATH"
@@ -292,6 +271,7 @@ jobs:
             fi
           }
           dump_refs "$BIN"
+          dump_refs "$DAEMON"
           if [ "$RUNNER_OS" = "macOS" ]; then
             for f in "$STAGE"/lib/*.dylib; do
               if [ -e "$f" ]; then dump_refs "$f"; fi
@@ -347,7 +327,7 @@ jobs:
           set(CMAKE_CXX_STANDARD_REQUIRED ON)
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::combined)
+          target_link_libraries(smoke PRIVATE kanariv::sdk)
           EOF
 
           # Calls one exported function per linked component, so the boundary
@@ -401,7 +381,7 @@ jobs:
             -DCMAKE_CXX_STANDARD=23
           cmake --build "$CONSUMER/build"
           $LOADER "$CONSUMER/build/smoke"
-          echo "- downstream find_package(kanariv) consumer linked kanariv::combined and ran" >> "$GITHUB_STEP_SUMMARY"
+          echo "- downstream find_package(kanariv) consumer linked kanariv::sdk and ran" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package and inspect archives
         run: |
@@ -426,22 +406,14 @@ jobs:
             tar -tzf "$DEV" | sort | tee "$devlist"
           fi
 
-          # The runtime archive is what a user unpacks: it must carry the
-          # component libraries the CLI loads (Install.cmake installs shared
-          # targets into the runtime component), the vendor libs it links and
-          # the bundled FFmpeg.
-          missing=""
-          for name in utils config dsp media library player db engine ipc client service app kanariv sqlite3 blake3 tag; do
-            if ! grep -qE "lib${name}\.(so|dylib|[0-9])" "$rtlist"; then
-              missing="$missing $name"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::runtime archive is missing libraries:$missing"
-            echo "- runtime archive is missing libraries:$missing" >> "$GITHUB_STEP_SUMMARY"
+          # The runtime archive is what a user unpacks: it must carry libkanariv
+          # (kanariv::sdk) and the bundled FFmpeg.
+          if ! grep -qE "libkanariv\.(so|dylib|[0-9])" "$rtlist"; then
+            echo "::error::runtime archive is missing libkanariv"
+            echo "- runtime archive is missing libkanariv" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "- runtime archive contains every component and vendor library" >> "$GITHUB_STEP_SUMMARY"
+          echo "- runtime archive contains libkanariv" >> "$GITHUB_STEP_SUMMARY"
 
           # ... and the dev archive keeps being the SDK half: no runnable
           # payload required, but headers + the cmake package must be there.

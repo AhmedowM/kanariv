@@ -235,7 +235,7 @@ kanariv/
     service/service_paths.* service/service_status.*
                          # (*.cppm mirrors live under modules/; KANARIV_ENABLE_MODULES=ON)
   daemon/                # Daemon executable (kanarivd): main.cpp, signals.hpp, kanariv.service
-  cmake/components/      # Per-component build files (utils/types/contracts/config/dsp/media/player/storage/library/engine/ipc/service/cli/combined)
+  cmake/components/      # Per-component build files (utils/types/contracts/config/dsp/media/player/storage/library/engine/ipc/service/daemon/sdk)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
   examples/              # mini_cpp, player_storage_demo, engine_demo
   rust/                  # Rust CLI, TUI, and IPC client (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform)

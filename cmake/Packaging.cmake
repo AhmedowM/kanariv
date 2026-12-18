@@ -16,7 +16,7 @@ set(CPACK_COMPONENTS_ALL runtime dev)
 set(CPACK_PACKAGE_NAME "kanariv")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
 set(CPACK_PACKAGE_VENDOR "kanariv")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "C++23 music player library -- utils, player, db, engine, ipc, client, service")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "C++23 music player library -- types, utils, contracts, config, dsp, media, player, storage, library, engine, ipc, service, sdk")
 set(CPACK_PACKAGE_CONTACT "kanariv-devel@github.com")
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" CPACK_SYSTEM_NAME)
 # Architecture tag for filenames (normalize generator spellings).

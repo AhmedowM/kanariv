@@ -63,7 +63,7 @@ support matrix (Linux, Windows, macOS, FreeBSD, Android, and WebAssembly).
 
 ## Library components
 
-kanariv provides twelve installable component library targets (plus `kanariv::combined`) and an optional CLI:
+kanariv provides twelve installable component library targets (plus `kanariv::sdk`) and an optional CLI:
 
 | Target | Responsibility |
 |---|---|

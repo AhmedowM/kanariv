@@ -20,7 +20,7 @@ set(KANARIV_UTILS_SOURCES
   src/utils/json.cpp
   src/utils/log.cpp
   src/utils/log_sink.cpp
-  # Shared Track <-> Json codec (db export/import + ipc wire). It includes the
+  # Shared Track <-> Json codec (storage export/import + ipc wire). It includes the
   # header-only kanariv::types records, so no extra link dependency is added.
   src/utils/record_json.cpp
   src/utils/thread.cpp
@@ -29,4 +29,4 @@ set(KANARIV_UTILS_SOURCES
 # Glaze is scoped privately to this component: src/utils/json.cpp is the only
 # TU that includes <glaze/json.hpp> (KANARIV_JSON_PRIVATE_INCLUDE, see root CMakeLists).
 kanariv_add_component(utils SOURCES ${KANARIV_UTILS_SOURCES} MODULE_SOURCES ${KANARIV_UTILS_MODULE_SOURCES} DEPS kanariv::types Threads::Threads INCLUDES ${KANARIV_JSON_PRIVATE_INCLUDE})
-ca_set_module_warnings(utils)
+kanariv_set_module_warnings(utils)

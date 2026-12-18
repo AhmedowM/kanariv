@@ -254,7 +254,7 @@ Important cache options:
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `KANARIV_BUILD_SHARED` | `ON` | Build the combined `kanariv` shared library |
+| `KANARIV_BUILD_SHARED` | `ON` | Build the shared `kanariv` SDK library (`kanariv::sdk`) |
 | `KANARIV_BUILD_STATIC` | Depends on shared mode | Build static component libraries |
 | `KANARIV_BUILD_CLI` | `ON` | Build the `kanariv` CLI and `kanarivd` daemon executables |
 | `KANARIV_ENABLE_TESTS` | `OFF` | Build Catch2 tests |

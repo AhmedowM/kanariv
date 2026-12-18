@@ -46,7 +46,7 @@ client-daemon architecture.
 | `kanariv::library` | Library scan, fingerprinting, and ReplayGain analysis |
 | `kanariv::service` | Daemon service and in-process service host |
 | `kanariv::config` | Configuration management |
-| `kanariv::combined` | Single shared library (`kanariv.dll` / `libkanariv.so`) bundling the SDK |
+| `kanariv::sdk` | Single shared library (`kanariv.dll` / `libkanariv.so`) bundling the SDK |
 
 The `kanariv` CLI/TUI binary is a thin IPC client with zero audio, database, or
 DSP dependencies; the `kanarivd` daemon binary hosts the `Service` and links

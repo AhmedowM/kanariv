@@ -1,6 +1,6 @@
 # dsp.cmake -- kanariv::dsp (signal processing over float sample blocks).
 # KissFFT is a private implementation detail: no installed dsp header includes
-# it, so the vendor include/target stays PRIVATE.
+# it, so the third-party include/target stays PRIVATE.
 set(KANARIV_DSP_MODULE_SOURCES
   modules/kanariv/dsp.cppm
 )
@@ -11,5 +11,5 @@ set(KANARIV_DSP_SOURCES
 )
 kanariv_add_component(dsp SOURCES ${KANARIV_DSP_SOURCES} MODULE_SOURCES ${KANARIV_DSP_MODULE_SOURCES} DEPS kanariv::utils PRIVATE_DEPS kissfft cavacore)
 target_compile_options(dsp_objects PRIVATE $<$<CONFIG:MinSizeRel>:$<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2>>)
-ca_set_module_warnings(dsp)
+kanariv_set_module_warnings(dsp)
 

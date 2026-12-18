@@ -1,12 +1,12 @@
-# cli.cmake -- the kanarivd daemon executable (kanariv.exe is built by Rust kanariv-cli).
+# daemon.cmake -- the kanarivd daemon executable (kanariv.exe is built by Rust kanariv-cli).
 
 if(KANARIV_BUILD_CLI)
-function(_kanariv_configure_cli_exe tgt)
-  ca_set_warnings(${tgt})
+function(_kanariv_configure_daemon_exe tgt)
+  kanariv_set_warnings(${tgt})
   if(MSVC AND KANARIV_BUILD_SHARED)
     target_compile_options(${tgt} PRIVATE /wd4251 /wd4275)
   endif()
-  ca_set_module_warnings(${tgt})
+  kanariv_set_module_warnings(${tgt})
   kanariv_apply_extra_flags(${tgt})
   target_link_options(${tgt} PRIVATE $<$<AND:$<CXX_COMPILER_ID:GNU>,$<PLATFORM_ID:Windows>>:-Wl,--allow-multiple-definition>)
   if(MSVC)
@@ -29,7 +29,7 @@ target_include_directories(kanarivd PRIVATE
   ${CMAKE_CURRENT_BINARY_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
 if(KANARIV_BUILD_SHARED)
-  target_link_libraries(kanarivd PRIVATE kanariv::combined)
+  target_link_libraries(kanarivd PRIVATE kanariv::sdk)
 else()
   target_link_libraries(kanarivd PRIVATE kanariv::service kanariv::config kanariv::utils)
   if(KANARIV_ENABLE_DATABASE)
@@ -39,5 +39,5 @@ endif()
 if(KANARIV_ENABLE_DATABASE)
   target_compile_definitions(kanarivd PRIVATE KANARIV_ENABLE_DATABASE=1)
 endif()
-_kanariv_configure_cli_exe(kanarivd)
+_kanariv_configure_daemon_exe(kanarivd)
 endif()

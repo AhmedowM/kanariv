@@ -117,8 +117,7 @@ jobs:
           # Policy: LLVM Clang only on Apple (brew `llvm` is keg-only, so it
           # never shadows system clang -- the toolchain resolves
           # "$(brew --prefix llvm)/bin/clang" explicitly). GCC builds
-          # miniaudio with the dummy backend (no audio); AppleClang lags
-          # our C++23 baseline. Both are fatal at configure time.
+          # miniaudio with the dummy backend (no audio) and is rejected on macOS.
           brew update || echo "brew update failed, continuing with snapshot"
           brew install llvm || brew upgrade llvm
           LLVM_PREFIX="$(brew --prefix llvm)"
@@ -215,7 +214,7 @@ jobs:
       - name: macOS media-session smoke test
         if: runner.os == 'macOS'
         run: |
-          # Linkage is necessary but not sufficient: the combined
+          # Linkage is necessary but not sufficient: the sdk
           # libkanariv.dylib carries the media-session backend (with its
           # frameworks linked directly).
           # Behavioural coverage lives in test_media_session_mac (Test step),
@@ -284,7 +283,7 @@ jobs:
           list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::combined)
+          target_link_libraries(smoke PRIVATE kanariv::sdk)
           EOF
           cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
           #include <kanariv/utils.hpp>
@@ -398,7 +397,7 @@ jobs:
           list(APPEND CMAKE_PREFIX_PATH "/tmp/kanariv-install")
           find_package(kanariv CONFIG REQUIRED)
           add_executable(smoke main.cpp)
-          target_link_libraries(smoke PRIVATE kanariv::combined)
+          target_link_libraries(smoke PRIVATE kanariv::sdk)
           EOF
           cat > /tmp/kanariv-smoke/main.cpp << 'EOF'
           #include <kanariv/utils.hpp>

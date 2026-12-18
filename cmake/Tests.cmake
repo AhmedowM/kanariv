@@ -79,7 +79,7 @@ if(KANARIV_ENABLE_TESTS)
     tests/test_wasm_core.cpp
   )
   if(KANARIV_BUILD_SHARED)
-    set(_kanariv_blackbox_libs kanariv::combined)
+    set(_kanariv_blackbox_libs kanariv::sdk)
   else()
     set(_kanariv_blackbox_libs
       kanariv::engine kanariv::library kanariv::storage kanariv::player

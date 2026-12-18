@@ -96,17 +96,13 @@ jobs:
         id: cfg
         run: |
           set -o pipefail
-          EXTRA=""
-          if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="--allow-unsupported-compiler"; fi
-          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" $EXTRA 2>&1 | tee configure.log
+          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" 2>&1 | tee configure.log
           echo "build_dir=build/${{ matrix.label }}" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Build
         run: |
-          EXTRA=""
-          if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="--allow-unsupported-compiler"; fi
-          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" $EXTRA --build
+          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" --build
         shell: bash
 
       - name: Package
@@ -114,9 +110,7 @@ jobs:
           # The `package` target runs CPack with CWD in the build tree, so the
           # archives land there. A bare `cpack --config` from the repo root
           # stages them under the root instead.
-          EXTRA=""
-          if [ "${{ matrix.toolchain }}" = "apple" ]; then EXTRA="--allow-unsupported-compiler"; fi
-          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" $EXTRA --package
+          python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" --package
         shell: bash
 
       - name: List packages

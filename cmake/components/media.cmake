@@ -23,5 +23,5 @@ set(KANARIV_MEDIA_SOURCES
 # headers stay exempt from our warning policy.
 kanariv_add_component(media SOURCES ${KANARIV_MEDIA_SOURCES} MODULE_SOURCES ${KANARIV_MEDIA_MODULE_SOURCES} DEPS kanariv::utils kanariv::types PRIVATE_DEPS FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swresample blake3 INCLUDES third_party)
 target_compile_options(media_objects PRIVATE $<$<CONFIG:MinSizeRel>:$<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2>>)
-ca_set_module_warnings(media)
+kanariv_set_module_warnings(media)
 

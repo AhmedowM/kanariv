@@ -112,9 +112,9 @@ if(APPLE AND KANARIV_BUILD_CLI AND KANARIV_BUNDLE_FFMPEG_MACOS)
     endforeach()
     # Exe file name resolved at configure time: genexes are NOT evaluated
     # inside install(CODE).
-    set(_cli_out kanariv)
+    set(_daemon_bin kanarivd)
     install(CODE "
-      set(_exe \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${_cli_out}\")
+      set(_exe \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${_daemon_bin}\")
       set(_libdir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}\")
       set(_bins \"\${_exe}\")
       # install(CODE) runs before install(FILES), so copy the versioned dylibs

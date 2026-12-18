@@ -67,7 +67,7 @@ if(MSVC OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND WIN32))
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
-# Options -- FFmpeg is required primary (dr_* deleted, vendor cleaned)
+# Options -- FFmpeg is required primary (decoded via libavcodec/libavformat)
 option(KANARIV_USE_TRIMMED_FFMPEG "build against a trimmed decode-only FFmpeg (cmake/FFmpegTrimmed.cmake whitelist)" OFF)
 option(KANARIV_FETCH_FFMPEG "fetch prebuilt trimmed FFmpeg from AhmedowM/kanariv-ffmpeg if system FFmpeg is unavailable" ON)
 option(KANARIV_REBUILD_FFMPEG "bypass system/prebuilt FFmpeg and build trimmed FFmpeg from source via scripts/build-ffmpeg.py" OFF)
@@ -82,7 +82,7 @@ option(KANARIV_ENABLE_CCACHE "use ccache/sccache compiler launcher if found (opt
 # Interactive TUI (rust/kanariv-tui): built into the standalone `kanariv` CLI
 # executable (`rust/kanariv-cli`) via Cargo when KANARIV_ENABLE_TUI=ON.
 option(KANARIV_ENABLE_TUI "embed the Rust TUI (kanariv tui) into the kanariv executable" ON)
-# Shared mode builds the single `combined` (`kanariv.dll` / `libkanariv`) shared library.
+# Shared mode builds the single `sdk` (`kanariv.dll` / `libkanariv`) shared library.
 # KANARIV_BUILD_STATIC can be enabled to also export/install the static component archives.
 option(KANARIV_BUILD_SHARED "build the shared kanariv library (OFF: static)" ON)
 if(KANARIV_BUILD_SHARED)
@@ -92,7 +92,7 @@ else()
 endif()
 option(KANARIV_BUILD_STATIC "build static component libraries" ${_kanariv_build_static_default})
 unset(_kanariv_build_static_default)
-# OFF skips the whole library/executable surface (components, vendor libraries,
+# OFF skips the whole library/executable surface (components, third-party libraries,
 # CLI, install/packaging) and keeps only the documentation target. Doxygen
 # reads the sources directly, so a docs-only configure needs no FFmpeg (W12).
 # Enabling any buildable surface with this OFF is rejected below.
@@ -378,7 +378,7 @@ if(KANARIV_BUILD_DOCS)
 endif()
 
 # ---------------------------------------------------------------------------
-# Everything below builds and installs the library surface: vendor libraries,
+# Everything below builds and installs the library surface: third-party libraries,
 # fetched dependencies, components, install/packaging and examples. A docs-only
 # configure (KANARIV_BUILD_LIBRARIES=OFF) skips it wholesale -- Doxygen reads
 # the sources directly, so it needs neither FFmpeg nor the fetched deps (W12).
@@ -386,16 +386,16 @@ endif()
 if(KANARIV_BUILD_LIBRARIES)
 
 if(KANARIV_ENABLE_DATABASE)
-# Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
-# in shared mode it is linked into the single `combined` (`kanariv.dll`)
+# Third-party: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
+# in shared mode it is linked into the single `sdk` (`kanariv.dll`)
 # umbrella so the process has exactly one SQLite copy.
 add_library(sqlite3 STATIC third_party/sqlite3.c)
 add_library(kanariv::sqlite3 ALIAS sqlite3)
 target_include_directories(sqlite3 SYSTEM PRIVATE third_party)
-# BUILD_INTERFACE only: vendor headers are NOT installed (nothing installed
+# BUILD_INTERFACE only: third-party headers are NOT installed (nothing installed
 # references them), so no INSTALL_INTERFACE -- a dangling install path breaks
 # downstream configure with "non-existent path" errors.
-# SYSTEM: vendored amalgamation -- dependents (db/*.cpp include sqlite3.h)
+# SYSTEM: vendored amalgamation -- dependents (storage/*.cpp include sqlite3.h)
 # must not inherit its extension-token noise under Clang. Propagates.
 # PRIVATE (W15): these configure the amalgamation TU only. sqlite3 is installed
 # and exported, and no installed header includes sqlite3.h (fwd.hpp only
@@ -406,7 +406,7 @@ target_compile_options(sqlite3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<
 # in use (prepare/bind/step/column/finalize, exec, open_v2, WAL + foreign_keys
 # + FTS5). OMIT_LOAD_EXTENSION is also hardening. None of the omitted areas
 # (JSON1 SQL, authorizer, progress callbacks, get_table, loadable extensions,
-# deprecated spellings) is referenced anywhere in src/tests/examples/cli.
+# deprecated spellings) is referenced anywhere in src/tests/examples/daemon.
 target_compile_definitions(sqlite3 PRIVATE
   SQLITE_OMIT_LOAD_EXTENSION=1
   SQLITE_OMIT_DEPRECATED=1
@@ -423,17 +423,17 @@ target_compile_definitions(sqlite3 PRIVATE
 )
 endif() # KANARIV_ENABLE_DATABASE
 
-# Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
-# linked into `combined` (`kanariv.dll`) in C++ shared mode and into Rust.
+# Third-party: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
+# linked into `sdk` (`kanariv.dll`) in C++ shared mode and into Rust.
 add_library(blake3 STATIC third_party/blake3.c third_party/blake3_portable.c)
 target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 
 if(KANARIV_ENABLE_DSP)
-# Vendor: KissFFT kernels for kanariv::dsp. Always STATIC:
+# Third-party: KissFFT kernels for kanariv::dsp. Always STATIC:
 # it keeps no process-global state (twiddles live in each plan), so embedding it
-# in dsp and combined is harmless and avoids an extra DLL export table.
+# in dsp and sdk is harmless and avoids an extra DLL export table.
 # C_VISIBILITY_PRESET hidden keeps kiss_* symbols private.
 add_library(kissfft STATIC third_party/kissfft/kiss_fft.c third_party/kissfft/kiss_fftr.c)
 add_library(kanariv::kissfft ALIAS kissfft)
@@ -557,8 +557,8 @@ endif()
 list(APPEND KANARIV_COMPONENTS service)
 if(NOT EMSCRIPTEN)
   list(APPEND KANARIV_COMPONENTS
-    combined
-    cli
+    sdk
+    daemon
   )
 endif()
 foreach(_comp IN LISTS KANARIV_COMPONENTS)
@@ -591,8 +591,8 @@ if(KANARIV_ENABLE_MODULES)
   target_sources(kanariv_umbrella PUBLIC FILE_SET CXX_MODULES TYPE CXX_MODULES BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/modules FILES modules/kanariv.cppm)
   target_include_directories(kanariv_umbrella PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
   target_link_libraries(kanariv_umbrella PUBLIC kanariv::types kanariv::utils kanariv::contracts kanariv::config kanariv::dsp kanariv::media kanariv::player kanariv::storage kanariv::library kanariv::engine kanariv::ipc kanariv::service)
-  ca_set_warnings(kanariv_umbrella)
-  ca_set_module_warnings(kanariv_umbrella)
+  kanariv_set_warnings(kanariv_umbrella)
+  kanariv_set_module_warnings(kanariv_umbrella)
   kanariv_apply_extra_flags(kanariv_umbrella)
   if(KANARIV_ENABLE_SANITIZERS)
     kanariv_apply_sanitizers(kanariv_umbrella)
@@ -601,9 +601,9 @@ endif()
 
 include(CMakePackageConfigHelpers)
 # W5/W13: component vocabulary advertised by the installed config. Everything
-# in KANARIV_COMPONENTS is exported except cli (an executable, not a library).
+# in KANARIV_COMPONENTS is exported except daemon (an executable, not a library).
 set(KANARIV_EXPORTED_COMPONENTS ${KANARIV_COMPONENTS})
-list(REMOVE_ITEM KANARIV_EXPORTED_COMPONENTS cli)
+list(REMOVE_ITEM KANARIV_EXPORTED_COMPONENTS daemon)
 configure_package_config_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/kanarivConfig.cmake.in"
   "${CMAKE_CURRENT_BINARY_DIR}/kanarivConfig.cmake"
@@ -624,7 +624,7 @@ install(FILES
 # Install targets, exports, docs, man page, license, systemd service.
 include(cmake/Install.cmake)
 
-# Examples (C parity: mini + player_db_demo + engine_demo)
+# Examples (C parity: mini + player_storage_demo + engine_demo)
 if(KANARIV_ENABLE_EXAMPLES)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
   kanariv_add_example(kanariv_player_storage_demo examples/player_storage_demo.cpp LIBS kanariv::player kanariv::storage kanariv::utils)

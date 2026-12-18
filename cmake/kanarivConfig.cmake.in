@@ -4,14 +4,14 @@ include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 
 # Components this package exports (set at build time from KANARIV_COMPONENTS;
-# the CLI is an executable, not a component).
+# daemon is an executable, not a library).
 set(_kanariv_components "@KANARIV_EXPORTED_COMPONENTS@")
 # Components whose static flavour needs FFmpeg: media links it PRIVATE and every
 # component above media inherits the link-only dependency through the closure.
-set(_kanariv_ffmpeg_components media player library engine service app combined)
+set(_kanariv_ffmpeg_components media player library engine service sdk)
 
 # W13: FFmpeg belongs to the decode stack only. A consumer that asks for
-# another component (types/contracts/utils/config/ipc/client/db) never resolves
+# another component (types/contracts/utils/config/ipc/storage) never resolves
 # FFmpeg; an unspecified component list keeps the historical promise that every
 # capability this package offers is usable.
 set(_kanariv_needs_ffmpeg FALSE)
@@ -28,9 +28,8 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/kanarivTargets.cmake")
 
-# A shared-only package records FFmpeg inside its DLLs: pruning the link-only
-# entries from the shared flavours lets such a consumer link the decode stack
-# without FFmpeg development files installed.
+# A shared-only package records FFmpeg inside libkanariv/kanariv.dll: only static
+# consumers need FFmpeg development files installed.
 set(_kanariv_has_static FALSE)
 foreach(_kanariv_comp IN LISTS _kanariv_components)
   if(TARGET kanariv::${_kanariv_comp}_static)
@@ -39,17 +38,6 @@ foreach(_kanariv_comp IN LISTS _kanariv_components)
   endif()
 endforeach()
 if(_kanariv_needs_ffmpeg AND NOT _kanariv_has_static)
-  foreach(_kanariv_comp IN LISTS _kanariv_ffmpeg_components)
-    set(_kanariv_shared_target kanariv::${_kanariv_comp}_shared)
-    if(TARGET ${_kanariv_shared_target})
-      get_target_property(_kanariv_iface ${_kanariv_shared_target} INTERFACE_LINK_LIBRARIES)
-      if(_kanariv_iface)
-        list(FILTER _kanariv_iface EXCLUDE REGEX "\\$<LINK_ONLY:FFmpeg::")
-        set_target_properties(${_kanariv_shared_target} PROPERTIES
-          INTERFACE_LINK_LIBRARIES "${_kanariv_iface}")
-      endif()
-    endif()
-  endforeach()
   set(_kanariv_needs_ffmpeg FALSE)
 endif()
 

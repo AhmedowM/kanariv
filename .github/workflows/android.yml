@@ -25,10 +25,6 @@ name: Android (manual)
         description: "FFmpeg version to build"
         required: false
         default: "8.1.2"
-      run_cpp:
-        description: "Run C++ backend Android legs"
-        type: boolean
-        default: true
       strict:
         description: "Fail the workflow if any matrix leg fails"
         type: boolean
@@ -44,7 +40,6 @@ permissions:
 jobs:
   build:
     name: NDK ${{ matrix.ndk }} / ${{ matrix.abi }}
-    if: inputs.run_cpp
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: ${{ inputs.strict == false }}
