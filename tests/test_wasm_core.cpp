@@ -8,7 +8,7 @@
 #include <kanariv/media/reader.hpp>
 #include <kanariv/media/source.hpp>
 #include <kanariv/storage/storage.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/record.hpp>
 #include <memory>
 #include <vector>

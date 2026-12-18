@@ -5,7 +5,7 @@ set(KANARIV_TYPES_MODULE_SOURCES
   modules/kanariv/types/status.cppm
   modules/kanariv/types/format.cppm
   modules/kanariv/types/record.cppm
-  modules/kanariv/types/db.cppm
+  modules/kanariv/types/storage.cppm
   modules/kanariv/types/engine.cppm
 )
 kanariv_add_header_component(types MODULE_SOURCES ${KANARIV_TYPES_MODULE_SOURCES})

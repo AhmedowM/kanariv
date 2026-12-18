@@ -79,7 +79,7 @@
 
 namespace kanariv::ipc {
 
-// JSON vocabulary: the opaque Json (nlohmann stays in src/).
+// JSON vocabulary: the opaque Json (backend stays in src/).
 // TrackRow conversion lives in kanariv::utils (utils/record_json.hpp) -- single
 // definition, no ipc::detail duplicate.
 /** @brief Opaque JSON value used by the IPC serializers. */

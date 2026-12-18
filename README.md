@@ -73,8 +73,8 @@ supported for the canonical headers build, but not for modules.
 
 - **FFmpeg** with `libavformat`, `libavcodec`, `libavutil`, and
   `libswresample`. A compatible system installation is preferred.
-- **Rust (`lofty` 0.22.2 via `kanariv-tag-ffi`)** handles file-tag writing
-  when `KANARIV_ENABLE_TAG_WRITER=ON`.
+- **Rust (`cargo`)** builds the standalone `kanariv` CLI/TUI client
+  (`kanariv-cli`, `kanariv-tui`) when `KANARIV_BUILD_CLI=ON`.
 - A C++23 standard library providing `std::expected` and `std::print`.
   The project supplies small compatibility shims where libc++ does not yet
   provide the required C++23 facilities.
@@ -92,7 +92,7 @@ The following dependencies are fetched only when their feature is enabled:
 | --- | --- | --- |
 | Catch2 | 3.16.0 | Tests |
 | Glaze | 9.1.0 | JSON parsing & serialization (private to `utils`) |
-| lofty | 0.22.2 | File-tag writing (`kanariv-tag-ffi`) |
+| TagLib | 2.3.2 | File-tag writing (`KANARIV_ENABLE_TAG_WRITER=ON`) |
 
 The following sources are vendored in [`vendor/`](vendor/):
 
@@ -254,8 +254,7 @@ Important cache options:
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `KANARIV_BUILD_SHARED` | `ON` | Build per-component shared libraries |
-| `KANARIV_BUILD_COMBINED` | `ON` | Build the combined `kanariv` umbrella shared library (shared builds only) |
+| `KANARIV_BUILD_SHARED` | `ON` | Build the combined `kanariv` shared library |
 | `KANARIV_BUILD_STATIC` | Depends on shared mode | Build static component libraries |
 | `KANARIV_BUILD_CLI` | `ON` | Build the `kanariv` CLI and `kanarivd` daemon executables |
 | `KANARIV_ENABLE_TESTS` | `OFF` | Build Catch2 tests |
@@ -269,7 +268,7 @@ Important cache options:
 | `KANARIV_USE_TRIMMED_FFMPEG` | `OFF` | Use a decode-only trimmed FFmpeg build |
 | `KANARIV_FETCH_FFMPEG` | `ON` | Fetch prebuilt trimmed FFmpeg from `AhmedowM/kanariv-ffmpeg` if system FFmpeg is unavailable |
 | `KANARIV_REBUILD_FFMPEG` | `OFF` | Bypass system/prebuilt FFmpeg and build trimmed FFmpeg from source |
-| `KANARIV_ENABLE_TAG_WRITER` | `ON` (`OFF` on WASM) | Enable `lofty` file-tag writing (`kanariv-tag-ffi`) |
+| `KANARIV_ENABLE_TAG_WRITER` | `ON` (`OFF` on WASM) | Enable TagLib file-tag writing |
 | `KANARIV_ENABLE_IPC` | `ON` | Build socket/pipe IPC server, client, and JSON wire codecs |
 | `KANARIV_ENABLE_DATABASE` | `ON` | Build SQLite storage and library components |
 | `KANARIV_ENABLE_DSP` | `ON` | Build DSP (FFT, Cava, loudness) component |

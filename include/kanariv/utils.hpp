@@ -14,8 +14,8 @@
  * - thread: sleepFor, sleepForMs, setThreadName
  * - time: unixMillis (the wall-clock unit of persisted timestamps)
  * - print: portable print/println facade (see print.hpp)
- * - json: opaque Json/JsonRef value type (nlohmann stays behind src/ walls)
- * - record_json: TrackRow <-> Json codec shared by db and ipc
+ * - json: opaque Json/JsonRef value type (backend stays behind src/ walls)
+ * - record_json: TrackRow <-> Json codec shared by storage and ipc
  * - generator: portable Generator (libc++ lacks std::generator)
  *
  * Internal-only helpers (MpscQueue, the rotating file sink) live in

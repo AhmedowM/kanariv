@@ -225,21 +225,21 @@ refactor(cmake): SANITIZERS target-scoped, sqlite dedup
 ```
 kanariv/
   include/kanariv/        # Public API (headers are canonical)
-    kanariv.hpp alongside umbrellas: utils.hpp, player.hpp, db.hpp,
-    engine.hpp, version.hpp, ipc.hpp, client.hpp, service.hpp, config.hpp
-    db/ engine/ player/ ipc/ client/ service/  # per-area headers
-    utils/               # error/result/log/ring/queue/thread/math
+    kanariv.hpp alongside umbrellas: utils.hpp, types.hpp, contracts.hpp,
+    config.hpp, dsp.hpp, media.hpp, player.hpp, storage.hpp, library.hpp,
+    engine.hpp, ipc.hpp, service.hpp, version.hpp
+    types/ contracts/ config/ dsp/ media/ player/ storage/ library/ engine/ ipc/ service/ utils/
   src/<area>/            # Private sources (*.cpp) + private headers
-    utils/ player/ db/ engine/ ipc/ service/ client/
+    utils/ config/ dsp/ media/ player/ storage/ library/ engine/ ipc/ service/ wasm/
     service/dispatch_*.cpp  # Service::handle() per command group
-    service/service_paths.* service/service_status.* service/service_audio.*
-                         # (*.cppm mirrors sit beside sources; KANARIV_ENABLE_MODULES=ON)
-  cli/src/shell/        # Executable only: main, Shell dispatch, parse helpers
-  cmake/components/      # Per-component build files (utils/player/db/engine/cli/combined)
+    service/service_paths.* service/service_status.*
+                         # (*.cppm mirrors live under modules/; KANARIV_ENABLE_MODULES=ON)
+  cli/src/daemon/        # Daemon executable (kanarivd): main.cpp, signals.hpp
+  cmake/components/      # Per-component build files (utils/types/contracts/config/dsp/media/player/storage/library/engine/ipc/service/cli/combined)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
   examples/              # mini_cpp, player_db_demo, engine_demo
-  rust/                  # Rust CLI, TUI, IPC client, and lofty tag-writer FFI (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform, kanariv-tag, kanariv-tag-ffi)
-  vendor/                # sqlite3.c, blake3.c, miniaudio.h (sources; only static archives install, headers don't)
+  rust/                  # Rust CLI, TUI, and IPC client (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform)
+  vendor/                # sqlite3.c, blake3.c, miniaudio.h, kissfft (sources; only static archives install, headers don't)
 ```
 
 ## Reporting Issues

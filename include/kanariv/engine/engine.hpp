@@ -57,7 +57,7 @@
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <span>

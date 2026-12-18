@@ -27,7 +27,7 @@
 #include <kanariv/ipc/protocol.hpp>
 #endif
 #include <kanariv/service/service.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>

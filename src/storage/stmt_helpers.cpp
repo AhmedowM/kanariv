@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <storage/stmt_helpers.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <string>
 #include <string_view>
 

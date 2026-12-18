@@ -17,7 +17,7 @@
 #include <kanariv/media/reader.hpp>
 #include <kanariv/media/source.hpp>
 #include <kanariv/service/service.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/version.hpp>

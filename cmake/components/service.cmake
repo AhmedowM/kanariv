@@ -62,8 +62,7 @@ if(KANARIV_ENABLE_TAG_WRITER)
 endif()
 
 # INCLUDES vendor: src/service/service_status.cpp includes <blake3.h>.
-# PRIVATE_DEPS kanariv::tag_ffi: the tag writer links kanariv-tag-ffi (lofty),
-# so the shared flavour derives the same dependency instead of repeating it.
+# When KANARIV_ENABLE_TAG_WRITER=ON, the tag writer links TagLib (`tag`).
 set(_kanariv_service_deps kanariv::config kanariv::contracts)
 if(KANARIV_ENABLE_IPC)
   list(APPEND _kanariv_service_deps kanariv::ipc)

@@ -12,7 +12,7 @@
 #include <expected>
 #include <kanariv/contracts/playback_state_store.hpp>
 #include <kanariv/contracts/queue_store.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/engine.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>

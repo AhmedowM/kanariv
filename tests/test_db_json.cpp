@@ -10,7 +10,7 @@
 #include <iterator>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/storage/json.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
 #include <kanariv/utils/record_json.hpp>

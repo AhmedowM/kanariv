@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file db.hpp
+ * @file storage.hpp
  * @brief Database value types shared across kanariv components.
  * @ingroup kanariv_types
  * @details Defines database rows, filters and aggregate statistics without

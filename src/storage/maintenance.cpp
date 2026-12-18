@@ -1,7 +1,7 @@
 #include <filesystem>
 #include <kanariv/fwd.hpp>
 #include <kanariv/storage/maintenance.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/utils/log.hpp>
 #include <map>

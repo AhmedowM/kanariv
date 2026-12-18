@@ -5,5 +5,5 @@ export import :wire;
 export import :status;
 export import :format;
 export import :record;
-export import :db;
+export import :storage;
 export import :engine;

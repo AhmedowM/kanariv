@@ -5,9 +5,9 @@
  * @brief Opaque JSON value type -- the only JSON vocabulary in public API.
  * @ingroup kanariv_utils
  * @details `kanariv::utils::Json` is a small ordered JSON document/value with
- * value semantics. The backend (currently nlohmann::ordered_json) lives
- * behind the pimpl wall in `src/utils/json.cpp` and never appears in
- * installed headers, so downstream consumers need no JSON package.
+ * value semantics. The JSON backend lives behind the pimpl wall in
+ * `src/utils/json.cpp` and never appears in installed headers, so downstream
+ * consumers need no JSON package.
  *
  * Error model: `getOrThrow<T>()` and the indexing operators throw
  * `JsonError` (a `std::runtime_error`); all library parse entry points already

@@ -8,7 +8,7 @@
 #include <fstream>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/library/analyze.hpp>
-#include <kanariv/types/db.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/record.hpp>
 #include <memory>
 #include <numbers>
