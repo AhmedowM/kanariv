@@ -3,8 +3,8 @@
 #include <filesystem>
 #include <kanariv/config/config.hpp>
 #include <kanariv/ipc/client.hpp>
-#include <kanariv/ipc/command.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <memory>

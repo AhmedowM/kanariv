@@ -5,31 +5,943 @@
  * @brief CLI result types and variants for the kanariv IPC protocol.
  * @ingroup kanariv_ipc
  *
- * Defines all result structs that can be returned from the kanariv service
- * daemon to a client. Results are serialized as JSON over the IPC
- * socket/named pipe connection.
- *
- * ## IPC Protocol Structure
- *
- * Results are sent as JSON objects with a "type" field identifying the result type.
- * The full IPC message format is:
- * - 4-byte big-endian length prefix (uint32_t)
- * - JSON payload containing an IpcReply with:
- *   - `id`: uint32_t request identifier (matches request)
- *   - `ok`: boolean indicating success
- *   - `result`: Result object (if ok=true) or `error`: Error object (if ok=false)
- *
- * @see kanariv::ipc::protocol for serialization/deserialization functions
- * @see kanariv::ipc::Command for request types
+ * Defines all result structs returned by the kanariv service daemon
+ * and the `Result` variant.
  */
 
-#include <kanariv/types/result/bookmark.hpp>
-#include <kanariv/types/result/config.hpp>
-#include <kanariv/types/result/device.hpp>
-#include <kanariv/types/result/history.hpp>
-#include <kanariv/types/result/library.hpp>
-#include <kanariv/types/result/playback.hpp>
-#include <kanariv/types/result/playlist.hpp>
-#include <kanariv/types/result/queue.hpp>
-#include <kanariv/types/result/special.hpp>
-#include <kanariv/types/result/variant.hpp>
+#include <kanariv/fwd.hpp>
+#include <kanariv/types/record.hpp>
+#include <kanariv/types/wire.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+// ---- playback ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Playback Status Result
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct Status
+ * @brief Current playback status returned by StatusReq and most mutating commands.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Status", "state": "Playing", "pos": 120.5, "dur": 240.0, "vol": 0.8,
+ * "muted": false, "shuffle": true, "repeat": "Off", "track_id": 123, "title": "Song", "artist":
+ * "Artist", "path": "/music/song.mp3", "q_size": 10, "q_idx": 0}
+ *
+ * @param state Current playback state.
+ * @param pos Current playback position in seconds.
+ * @param dur Total duration of current track in seconds.
+ * @param vol Current volume level (0.0 to 1.0).
+ * @param muted Whether playback is muted.
+ * @param shuffle Whether shuffle mode is enabled.
+ * @param repeat Current repeat mode.
+ * @param track_id ID of the currently playing track (0 if none).
+ * @param title Title of the current track.
+ * @param artist Artist of the current track.
+ * @param path File path of the current track.
+ * @param q_size Number of tracks in the active queue.
+ * @param q_idx Index of the current track in the queue (0-based).
+ */
+struct Status final {
+    /**
+     * @brief Current playback state.
+     */
+    kanariv::types::PlaybackState state{kanariv::types::PlaybackState::Stopped};
+    /**
+     * @brief Current playback position in seconds.
+     */
+    double pos{0.0};
+    /**
+     * @brief Total duration of current track in seconds.
+     */
+    double dur{0.0};
+    /**
+     * @brief Current volume level (0.0 to 1.0).
+     */
+    float vol{1.0f};
+    /**
+     * @brief Whether playback is muted.
+     */
+    bool muted{false};
+    /**
+     * @brief Whether shuffle mode is enabled.
+     */
+    bool shuffle{false};
+    /**
+     * @brief Current repeat mode.
+     */
+    kanariv::types::RepeatMode repeat{kanariv::types::RepeatMode::Off};
+    /**
+     * @brief ID of the currently playing track (0 if none).
+     */
+    int64_t track_id{0};
+    /**
+     * @brief Title of the current track.
+     */
+    std::string title{};
+    /**
+     * @brief Artist of the current track.
+     */
+    std::string artist{};
+    /**
+     * @brief File path of the current track.
+     */
+    std::string path{};
+    /**
+     * @brief Number of tracks in the active queue.
+     */
+    std::size_t q_size{0};
+    /**
+     * @brief Index of the current track in the queue (0-based).
+     */
+    std::size_t q_idx{0};
+    /**
+     * @brief Daemon/library version (full git tag).
+     * @details Populated by the daemon (service_detail::buildStatus); empty
+     * when the producer did not set one.
+     */
+    std::string version;
+    /**
+     * @brief How the command that produced this status changed playback.
+     * @details `"resumed"` when playback continued in place (paused ->
+     * playing, or a restored session), `"started"` when it began from a track
+     * head, `"already_playing"` for a no-op resume. Empty for
+     * read-only replies (`StatusReq`/`StatusWait`) and transitions that need
+     * no wording, so a client never probes before acting to choose a message.
+     */
+    std::string transition;
+};
+
+// ---------------------------------------------------------------------------
+// Volume Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct VolumeInfo
+ * @brief Current volume level and mute state (returned by VolumeSet).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "VolumeInfo", "vol": 0.8, "muted": false}
+ *
+ * @param vol Current volume level (0.0 to 1.0).
+ * @param muted Whether playback is muted.
+ */
+struct VolumeInfo final {
+    /**
+     * @brief Current volume level (0.0 to 1.0).
+     */
+    float vol{1.0f};
+    /**
+     * @brief Whether playback is muted.
+     */
+    bool muted{false};
+};
+
+} // namespace kanariv::ipc
+
+// ---- queue ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Queue Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct QueueTracks
+ * @brief List of tracks in a queue (returned by QueueList, QueueAdd, QueueRemove, etc.).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "QueueTracks", "tracks": [{"id": 1, "title": "Song", ...}]}
+ *
+ * @param tracks Vector of tracks in the queue.
+ */
+struct QueueTracks final {
+    /**
+     * @brief Vector of tracks in the queue.
+     */
+    std::vector<kanariv::types::TrackRow> tracks{};
+};
+
+/**
+ * @struct QueueAddItem
+ * @brief One resolved track's outcome inside a QueueAddReport.
+ * @ingroup kanariv_ipc
+ *
+ * @param query The query as sent.
+ * @param track Resolved track (empty id when the query did not resolve).
+ * @param status "added", "duplicate" (already queued), or "failed".
+ * @param detail Failure message; empty unless the status is "failed".
+ */
+struct QueueAddItem final {
+    /**
+     * @brief The query as sent.
+     */
+    std::string query{};
+    /**
+     * @brief Resolved track (empty id when the query did not resolve).
+     */
+    kanariv::types::TrackRow track{};
+    /**
+     * @brief "added", "duplicate", or "failed".
+     */
+    std::string status{};
+    /**
+     * @brief Failure message; empty unless the status is "failed".
+     */
+    std::string detail{};
+};
+
+/**
+ * @struct QueueAddReport
+ * @brief Per-query outcome of a QueueAddBatch.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "QueueAddReport", "items": [{"query": "12", "status": "added"}]}
+ *
+ * @param items One entry per resolved track, in request order; a query that
+ * resolves to nothing yields one entry with an empty track.
+ */
+struct QueueAddReport final {
+    /**
+     * @brief One entry per resolved track, in request order; a query that
+     * resolves to nothing yields one entry with an empty track.
+     */
+    std::vector<QueueAddItem> items{};
+};
+
+/**
+ * @struct QueueRemoveItem
+ * @brief One selector's outcome inside a QueueRemoveReport.
+ * @ingroup kanariv_ipc
+ *
+ * @param selector The selector as sent.
+ * @param track Resolved track (empty id when the selector did not match).
+ * @param status "removed", "missing", or "failed".
+ * @param detail Failure message; empty unless the status is "failed".
+ */
+struct QueueRemoveItem final {
+    /**
+     * @brief The selector as sent.
+     */
+    std::string selector{};
+    /**
+     * @brief Resolved track (empty id when the selector did not match).
+     */
+    kanariv::types::TrackRow track{};
+    /**
+     * @brief "removed", "missing", or "failed".
+     */
+    std::string status{};
+    /**
+     * @brief Failure message; empty unless the status is "failed".
+     */
+    std::string detail{};
+};
+
+/**
+ * @struct QueueRemoveReport
+ * @brief Per-selector outcome of a QueueRemoveBatch.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "QueueRemoveReport", "items": [{"selector": "#pos:2", "status":
+ * "removed"}]}
+ *
+ * @param items One entry per selector, in request order.
+ */
+struct QueueRemoveReport final {
+    /**
+     * @brief One entry per selector, in request order.
+     */
+    std::vector<QueueRemoveItem> items{};
+};
+
+/**
+ * @struct QueueEntry
+ * @brief One queue in a Queues listing.
+ * @ingroup kanariv_ipc
+ *
+ * @param id Queue id.
+ * @param name Queue display name.
+ * @param tracks Number of tracks in the queue.
+ * @param active Whether this is the active queue.
+ */
+struct QueueEntry final {
+    /**
+     * @brief Queue id.
+     */
+    int64_t id{0};
+    /**
+     * @brief Queue display name.
+     */
+    std::string name{};
+    /**
+     * @brief Number of tracks in the queue.
+     */
+    std::size_t tracks{0};
+    /**
+     * @brief Whether this is the active queue.
+     */
+    bool active{false};
+    /**
+     * @brief Whether this is an ephemeral direct-play queue.
+     */
+    bool temp{false};
+};
+
+/**
+ * @struct Queues
+ * @brief List of queues (returned by QueueQueues).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Queues", "queues": [{"id": 1, "name": "q", "tracks": 3}]}
+ *
+ * @param entries Queue entries.
+ */
+struct Queues final {
+    /**
+     * @brief Queue entries.
+     */
+    std::vector<QueueEntry> entries{};
+};
+
+/**
+ * @struct QueueCreated
+ * @brief New queue id (returned by QueueCreate).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "QueueCreated", "id": 3, "name": "mix"}
+ *
+ * @param id New queue id.
+ * @param name New queue name.
+ */
+struct QueueCreated final {
+    /**
+     * @brief New queue id.
+     */
+    int64_t id{0};
+    /**
+     * @brief New queue name.
+     */
+    std::string name{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- playlist ----
+
+namespace kanariv::ipc {
+
+/**
+ * @struct PlaylistLoaded
+ * @brief Playlist load target and status (returned by PlaylistLoad).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistLoaded", "queue_id": 3, "status": {...}}
+ *
+ * @param queue_id Target queue id (new queue, or active queue with replace).
+ * @param status Playback status after loading.
+ */
+struct PlaylistLoaded final {
+    /**
+     * @brief Target queue id.
+     */
+    int64_t queue_id{0};
+    /**
+     * @brief Playback status after loading.
+     */
+    Status status{};
+};
+
+/**
+ * @struct Playlists
+ * @brief List of playlists (returned by PlaylistList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Playlists", "playlists": [{"id": 1, "name": "My Playlist", ...}]}
+ *
+ * @param playlists Vector of playlists.
+ */
+struct Playlists final {
+    /**
+     * @brief Vector of playlists.
+     */
+    std::vector<kanariv::types::Playlist> playlists{};
+};
+
+/**
+ * @struct PlaylistData
+ * @brief Playlist contents with format info (returned by PlaylistExport, PlaylistTracks).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistData", "tracks": [...], "format": "m3u"}
+ *
+ * @param tracks Tracks in the playlist.
+ * @param format Export format (e.g., "m3u").
+ */
+struct PlaylistData final {
+    /**
+     * @brief Tracks in the playlist.
+     */
+    std::vector<kanariv::types::TrackRow> tracks{};
+    /**
+     * @brief Export format (e.g., "m3u").
+     */
+    std::string format{};
+};
+
+/**
+ * @struct PlaylistCreated
+ * @brief New playlist id (returned by PlaylistCreate).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistCreated", "id": 2, "name": "mix"}
+ *
+ * @param id New playlist id.
+ * @param name New playlist name.
+ */
+struct PlaylistCreated final {
+    /**
+     * @brief New playlist id.
+     */
+    int64_t id{0};
+    /**
+     * @brief New playlist name.
+     */
+    std::string name{};
+};
+
+/**
+ * @struct PlaylistImportReport
+ * @brief Playlist import outcome (returned by PlaylistImport).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "PlaylistImportReport", "pid": 2, "matched": 9}
+ *
+ * @param pid Created playlist id.
+ * @param name Created playlist name.
+ * @param tracks Imported tracks.
+ * @param matched Lines matched to library tracks.
+ * @param skipped Lines with no library match.
+ * @param duplicates Lines already present (skipped).
+ */
+struct PlaylistImportReport final {
+    /**
+     * @brief Created playlist id.
+     */
+    int64_t pid{0};
+    /**
+     * @brief Created playlist name.
+     */
+    std::string name{};
+    /**
+     * @brief Imported tracks.
+     */
+    std::vector<kanariv::types::TrackRow> tracks{};
+    /**
+     * @brief Lines matched to library tracks.
+     */
+    std::size_t matched{0};
+    /**
+     * @brief Lines with no library match.
+     */
+    std::size_t skipped{0};
+    /**
+     * @brief Lines already present (skipped).
+     */
+    std::size_t duplicates{0};
+};
+
+} // namespace kanariv::ipc
+
+// ---- library ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Library Statistics Results
+// ---------------------------------------------------------------------------
+
+// The canonical type is `kanariv::types::LibraryStats`.
+
+// ---------------------------------------------------------------------------
+// TrackRow and Playlist Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct Tracks
+ * @brief List of tracks (returned by LibraryList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Tracks", "tracks": [{"id": 1, "title": "Song", ...}]}
+ *
+ * @param tracks Vector of tracks.
+ */
+struct Tracks final {
+    /**
+     * @brief Vector of tracks.
+     */
+    std::vector<kanariv::types::TrackRow> tracks{};
+};
+
+/**
+ * @struct SearchResults
+ * @brief Library search hits with the query (returned by LibrarySearch).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "SearchResults", "query": "beatles", "tracks": [...]}
+ *
+ * @param query Search query string (for match highlighting).
+ * @param tracks Matching tracks.
+ */
+struct SearchResults final {
+    /**
+     * @brief Search query string.
+     */
+    std::string query{};
+    /**
+     * @brief Matching tracks.
+     */
+    std::vector<kanariv::types::TrackRow> tracks{};
+};
+
+/**
+ * @struct ScanReport
+ * @brief Library scan outcome (returned by LibraryScan).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "ScanReport", "added": 12}
+ *
+ * @param added Number of newly inserted tracks.
+ */
+struct ScanReport final {
+    /**
+     * @brief Number of newly inserted tracks.
+     */
+    std::size_t added{0};
+};
+
+/**
+ * @struct AnalyzeReport
+ * @brief ReplayGain analysis outcome (returned by LibraryAnalyze).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "AnalyzeReport", "tracks": 120, "analyzed": 118, "failed": 2,
+ *   "skipped": 0}
+ *
+ * @param tracks Tracks considered in the pass.
+ * @param analyzed Tracks measured and written.
+ * @param failed Tracks that could not be measured or stored.
+ * @param skipped Tracks left alone because they already had gains.
+ */
+struct AnalyzeReport final {
+    /**
+     * @brief Tracks considered in the pass.
+     */
+    int64_t tracks{0};
+    /**
+     * @brief Tracks measured and written.
+     */
+    int64_t analyzed{0};
+    /**
+     * @brief Tracks that could not be measured or stored.
+     */
+    int64_t failed{0};
+    /**
+     * @brief Tracks left alone because they already had gains.
+     */
+    int64_t skipped{0};
+};
+
+// ---------------------------------------------------------------------------
+// TrackRow Detail Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct SingleTrack
+ * @brief Single track with full metadata (returned by TagGet, LibrarySearch single result).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "SingleTrack", "track": {"id": 1, "title": "Song", ...}}
+ *
+ * @param track TrackRow metadata.
+ * @param cover_mime MIME type of cover art (e.g., "image/jpeg"), empty when no cover.
+ * @param cover_data Base64-encoded cover art (RFC 4648), empty when no cover.
+ */
+struct SingleTrack final {
+    /**
+     * @brief TrackRow metadata.
+     */
+    kanariv::types::TrackRow track{};
+    /**
+     * @brief MIME type of cover art (e.g., "image/jpeg"), empty when no cover.
+     */
+    std::string cover_mime{};
+    /**
+     * @brief Base64-encoded cover art (RFC 4648), empty when no cover.
+     */
+    std::string cover_data{};
+    /**
+     * @brief Raw cover art bytes when binary framing is requested (not serialized in JSON).
+     */
+    std::vector<std::byte> cover_bytes{};
+};
+
+/**
+ * @struct TrackInfo
+ * @brief TrackRow with play statistics (returned by Info command).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "TrackInfo", "track": {...}, "play_count": 42, "last_played":
+ * 1699999999000}
+ *
+ * @param track TrackRow metadata.
+ * @param play_count Number of times this track has been played.
+ * @param last_played Timestamp of last play (milliseconds since epoch, 0 if never).
+ */
+struct TrackInfo final {
+    /**
+     * @brief TrackRow metadata.
+     */
+    kanariv::types::TrackRow track{};
+    /**
+     * @brief Number of times this track has been played.
+     */
+    int64_t play_count{0};
+    /**
+     * @brief Timestamp of last play (milliseconds since epoch, 0 if never).
+     */
+    int64_t last_played{0};
+};
+
+/**
+ * @struct LibraryMaintenanceReport
+ * @brief Library reconciliation report (returned by LibraryMaintenance).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "LibraryMaintenanceReport", "tracks_checked": 100,
+ *   "missing_tracks": [...], "duplicate_groups": 2, "duplicate_tracks": 3}
+ *
+ * @param tracks_checked Number of live rows examined.
+ * @param missing_tracks Tracks whose paths no longer exist on disk.
+ * @param duplicate_groups Number of path-sharing groups.
+ * @param duplicate_tracks Number of redundant rows in duplicate groups.
+ */
+struct LibraryMaintenanceReport final {
+    /**
+     * @brief Number of live rows examined.
+     */
+    std::size_t tracks_checked{};
+    /**
+     * @brief Tracks whose paths no longer exist on disk.
+     */
+    std::vector<kanariv::types::TrackRow> missing_tracks{};
+    /**
+     * @brief Number of path-sharing groups.
+     */
+    std::size_t duplicate_groups{};
+    /**
+     * @brief Number of redundant rows in duplicate groups.
+     */
+    std::size_t duplicate_tracks{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- tag ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Tag Batch-Edit Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct TagBatchEditEntryResult
+ * @brief Per-entry result of a TagBatchEdit command.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"id": 123, "field": "artist", "ok": true}
+ *
+ * @param id Resolved track id (nullopt if identification failed).
+ * @param path Path used to identify the track (if id was not given).
+ * @param field Tag field that was attempted.
+ * @param ok True when the entry was applied successfully.
+ * @param error Human-readable error message when ok is false.
+ */
+struct TagBatchEditEntryResult final {
+    std::optional<int64_t> id{};
+    std::optional<std::string> path{};
+    std::string field{};
+    bool ok{false};
+    std::string error{};
+};
+
+/**
+ * @struct TagBatchEditResult
+ * @brief Aggregate result of a TagBatchEdit command.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "TagBatchEditResult", "results": [...], "succeeded": 2, "failed": 0}
+ *
+ * @param results Per-entry success/failure details.
+ * @param succeeded Number of entries applied successfully.
+ * @param failed Number of entries that failed.
+ */
+struct TagBatchEditResult final {
+    std::vector<TagBatchEditEntryResult> results{};
+    int64_t succeeded{0};
+    int64_t failed{0};
+};
+
+} // namespace kanariv::ipc
+
+// ---- config ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Config Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct ConfigValue
+ * @brief Single configuration key-value pair (returned by ConfigGet).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "ConfigValue", "key": "volume", "value": "0.8"}
+ *
+ * @param key Configuration key.
+ * @param value Configuration value.
+ */
+struct ConfigValue final {
+    /**
+     * @brief Configuration key.
+     */
+    std::string key{};
+    /**
+     * @brief Configuration value.
+     */
+    std::string value{};
+};
+
+/**
+ * @struct ConfigValues
+ * @brief Multiple configuration key-value pairs (returned by ConfigList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "ConfigValues", "values": [{"key": "volume", "value": "0.8"}, ...]}
+ *
+ * @param values Vector of configuration values.
+ */
+struct ConfigValues final {
+    /**
+     * @brief Vector of configuration values.
+     */
+    std::vector<ConfigValue> values{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- history ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// History Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct History
+ * @brief List of playback history entries (returned by HistoryList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "History", "entries": [...]}
+ *
+ * @param entries Vector of history entries.
+ */
+struct History final {
+    /**
+     * @brief Vector of history entries.
+     */
+    std::vector<types::HistoryEntry> entries{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- bookmark ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Bookmark Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct Bookmarks
+ * @brief List of bookmarks (returned by BookmarkList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Bookmarks", "entries": [...]}
+ *
+ * @param entries Vector of bookmark entries.
+ */
+struct Bookmarks final {
+    /**
+     * @brief Vector of bookmark entries.
+     */
+    std::vector<types::Bookmark> entries{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- lyrics ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Lyrics Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct Lyrics
+ * @brief Lyrics for a single track (returned by LyricsGet).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Lyrics", "id": 1, "track_id": 123, "lrc_text": "[00:12.34]Hello world",
+ * "is_synced": true, "source": "import", "fetched_at": 1763500000000}
+ *
+ * @param id Row id (PK).
+ * @param track_id Owning track id.
+ * @param lrc_text Lyrics text (LRC format when synced).
+ * @param is_synced True when lrc_text contains time-coded lines.
+ * @param source Provenance label.
+ * @param fetched_at Epoch milliseconds when the lyrics were stored.
+ */
+struct Lyrics final {
+    /**
+     * @brief Row id (PK).
+     */
+    int64_t id{};
+    /**
+     * @brief Owning track id.
+     */
+    int64_t track_id{};
+    /**
+     * @brief Lyrics text (LRC format when synced).
+     */
+    std::string lrc_text{};
+    /**
+     * @brief True when lrc_text contains time-coded lines.
+     */
+    bool is_synced{false};
+    /**
+     * @brief Provenance label.
+     */
+    std::string source{};
+    /**
+     * @brief Epoch milliseconds when the lyrics were stored.
+     */
+    int64_t fetched_at{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- device ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Device Results
+// ---------------------------------------------------------------------------
+
+/**
+ * @struct Devices
+ * @brief List of audio output devices (returned by DeviceList).
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "Devices", "devices": [{"id": "alsa:68773a", "name": "Built-in Audio",
+ * "isDefault": true}, ...]}
+ *
+ * @param devices Vector of device information.
+ */
+struct Devices final {
+    /**
+     * @brief Vector of device information.
+     */
+    std::vector<types::DeviceInfo> devices{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- special ----
+
+namespace kanariv::ipc {
+
+// ---------------------------------------------------------------------------
+// Special Result Types
+// ---------------------------------------------------------------------------
+
+/**
+ * @brief Empty result (success with no data) - uses std::monostate.
+ * @ingroup kanariv_ipc
+ */
+using Empty = std::monostate;
+
+/**
+ * @struct Spectrum
+ * @brief Real-time frequency spectrum snapshot for the active playback stream.
+ * @ingroup kanariv_ipc
+ */
+struct Spectrum final {
+    bool active{false};
+    std::vector<std::uint8_t> bands{};
+};
+
+} // namespace kanariv::ipc
+
+// ---- variant ----
+
+namespace kanariv::ipc {
+
+/**
+ * @brief Variant type representing any successful CLI result.
+ *
+ * Used for JSON serialization/deserialization. Contains all possible
+ * result types plus Empty for successful operations with no data.
+ * @ingroup kanariv_ipc
+ *
+ * @see toJson for serialization
+ * @see resultFromJson for deserialization
+ * @see protocol.cppm for IPC framing
+ * @par Ownership
+ * The variant owns its active result payload; vectors and strings are copied
+ * or moved with the normal `std::variant` value semantics.
+ */
+using Result =
+    std::variant<Status, QueueTracks, QueueAddReport, QueueRemoveReport, Queues, QueueCreated,
+                 PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
+                 Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
+                 AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
+                 TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
+                 Spectrum>;
+
+/**
+ * @brief Expected type for replies that can fail.
+ * @ingroup kanariv_ipc
+ *
+ * `IpcReply.result` is the only error channel: a daemon-side failure is the
+ * `unexpected` side, never a `Result` alternative.
+ * @see kanariv::utils::Error
+ */
+using ExpectedReply = kanariv::utils::Expected<Result>;
+
+} // namespace kanariv::ipc

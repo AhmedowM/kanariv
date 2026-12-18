@@ -204,7 +204,7 @@ refactor(cmake): SANITIZERS target-scoped, sqlite dedup
    ```sh
    git checkout -b feat/my-feature
    ```
-2. **Implement** with tests. No logic changes to `src/` without corresponding test updates. New IPC commands need a `Command` variant in `include/kanariv/ipc/command.hpp`, a `Service::handle()` overload in `src/service/dispatch_*.cpp`, plus `tests/test_ipc.cpp` coverage.
+2. **Implement** with tests. No logic changes to `src/` without corresponding test updates. New IPC commands need a `Command` variant in `include/kanariv/types/command.hpp`, a `Service::handle()` overload in `src/service/dispatch_*.cpp`, plus `tests/test_ipc.cpp` coverage.
 3. **Configure and test** locally:
    ```sh
    cmake -B build -G Ninja -DKANARIV_ENABLE_TESTS=ON

@@ -10,8 +10,8 @@
 #include <filesystem>
 #include <kanariv/config/config.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <memory>
 #include <string>
 #include <string_view>

@@ -12,9 +12,11 @@
  * too. No dependencies.
  */
 
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/engine.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/types/record.hpp>
-#include <kanariv/types/storage.hpp>
-#include <kanariv/types/engine.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/status.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/types/wire.hpp>

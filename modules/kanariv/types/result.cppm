@@ -1,7 +1,7 @@
-module;
-#include <kanariv/ipc/result.hpp>
+﻿module;
+#include <kanariv/types/result.hpp>
 
-export module kanariv.ipc:result;
+export module kanariv.types:result;
 
 export namespace kanariv::ipc {
 using ::kanariv::ipc::AnalyzeReport;

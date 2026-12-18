@@ -18,16 +18,6 @@ const UNICODE_LOGO: &[(&str, &str, &str)] = &[
     ("╰───────╯  ", "                              ", ""),
 ];
 
-/// Pure-ASCII fallback logo for non-Unicode or narrow environments.
-const ASCII_LOGO: &[(&str, &str, &str)] = &[
-    (".-------.  ", "                              ", ""),
-    ("| |   | |  ", "|                       ", "*     "),
-    ("| | | ' |  ", "|  | .--. .--. .--. .-- | |  |", ""),
-    ("| | | . |  ", "|--. |  | |  | |  | |   | |  |", ""),
-    ("| |   | |  ", "|  | |__| |  | |__| |__ | |_/ ", ""),
-    ("'-------'  ", "                              ", ""),
-];
-
 /// Minimum width and height to render the full big-font logo.
 pub const FULL_LOGO_MIN_WIDTH: u16 = 44;
 pub const FULL_LOGO_HEIGHT: u16 = 6;
@@ -77,33 +67,6 @@ pub fn render_full(frame: &mut Frame<'_>, area: Rect, theme: Theme, subtitle: Op
 
     let para = Paragraph::new(lines).alignment(Alignment::Center);
     frame.render_widget(para, v[1]);
-}
-
-/// Renders an ASCII-only fallback version of the big-font logo.
-#[allow(dead_code)]
-pub fn render_ascii_only(frame: &mut Frame<'_>, area: Rect, theme: Theme, subtitle: Option<&str>) {
-    let mut lines: Vec<Line<'static>> = ASCII_LOGO
-        .iter()
-        .enumerate()
-        .map(|(idx, (emblem, word, tail))| {
-            let tail_style = if idx == 1 {
-                theme.accent()
-            } else {
-                theme.text().add_modifier(Modifier::BOLD)
-            };
-            Line::from(vec![
-                Span::styled(*emblem, theme.accent()),
-                Span::styled(*word, theme.text().add_modifier(Modifier::BOLD)),
-                Span::styled(*tail, tail_style),
-            ])
-        })
-        .collect();
-    if let Some(sub) = subtitle {
-        lines.push(Line::default());
-        lines.push(Line::from(Span::styled(sub.to_string(), theme.muted())));
-    }
-    let para = Paragraph::new(lines).alignment(Alignment::Center);
-    frame.render_widget(para, area);
 }
 
 fn render_compact_centered(

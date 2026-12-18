@@ -22,6 +22,7 @@
  * src/utils/ and are NOT installed.
  */
 
+#include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/generator.hpp>
 #include <kanariv/utils/json.hpp>
