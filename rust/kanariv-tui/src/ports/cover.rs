@@ -64,6 +64,15 @@ impl EncodeWorker {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PaintedCover {
+    track_id: i64,
+    mode: CoverMode,
+    target: Rect,
+    proto_gen: u64,
+    use_color: bool,
+}
+
 /// Holds the terminal image protocol picker, cached ASCII lines, and async protocol encoder.
 pub struct CoverRenderer {
     picker: Picker,
@@ -73,6 +82,7 @@ pub struct CoverRenderer {
     ascii_cache: Option<AsciiCache>,
     worker: Option<EncodeWorker>,
     proto_gen: u64,
+    last_painted: Option<PaintedCover>,
 }
 
 impl CoverRenderer {
@@ -111,6 +121,7 @@ impl CoverRenderer {
             ascii_cache: None,
             worker: None,
             proto_gen: 0,
+            last_painted: None,
         }
     }
 
@@ -125,6 +136,7 @@ impl CoverRenderer {
             ascii_cache: None,
             worker: None,
             proto_gen: 0,
+            last_painted: None,
         }
     }
 
@@ -139,12 +151,14 @@ impl CoverRenderer {
         self.cached_track_id = track_id;
         self.image = Some(img);
         self.ascii_cache = None;
+        self.last_painted = None;
         self.rebuild_protocol(mode);
     }
 
     /// Rebuilds the protocol state when [`CoverMode`] changes.
     pub fn rebuild_protocol(&mut self, mode: CoverMode) {
         self.proto_gen = self.proto_gen.wrapping_add(1);
+        self.last_painted = None;
         let Some(img) = self.image.as_ref() else {
             self.protocol = None;
             return;
@@ -175,6 +189,12 @@ impl CoverRenderer {
         self.protocol = None;
         self.cached_track_id = 0;
         self.ascii_cache = None;
+        self.last_painted = None;
+    }
+
+    /// Marks the rendered cover dirty so the next frame repaints it.
+    pub fn invalidate_paint(&mut self) {
+        self.last_painted = None;
     }
 
     /// Returns true if a decoded cover image is currently loaded.
@@ -209,6 +229,17 @@ impl CoverRenderer {
                 return;
             };
             let use_color = !matches!(theme.support, crate::theme::ColorSupport::Mono);
+            let paint_key = PaintedCover {
+                track_id: self.cached_track_id,
+                mode,
+                target,
+                proto_gen: self.proto_gen,
+                use_color,
+            };
+            if self.last_painted == Some(paint_key) {
+                skip_rect(frame, target);
+                return;
+            }
             let cache_hit = self.ascii_cache.as_ref().is_some_and(|c| {
                 c.track_id == self.cached_track_id
                     && c.width == target.width
@@ -227,21 +258,38 @@ impl CoverRenderer {
             }
             if let Some(cache) = self.ascii_cache.as_ref() {
                 frame.render_widget(Paragraph::new(cache.lines.clone()), target);
+                self.last_painted = Some(paint_key);
             }
             return;
         }
 
-        let _ = self.poll_encoded();
+        if self.poll_encoded() {
+            self.last_painted = None;
+        }
         let resize = Resize::Scale(Some(FilterType::Triangle));
         if let Some(mut proto) = self.protocol.take() {
             if let Some(req_area) = proto.needs_resize(&resize, target) {
+                self.last_painted = None;
                 if let Some(worker) = self.worker.as_ref() {
                     let _ = worker.tx.send((self.proto_gen, proto, resize, req_area));
                     return;
                 }
             }
+            let paint_key = PaintedCover {
+                track_id: self.cached_track_id,
+                mode,
+                target,
+                proto_gen: self.proto_gen,
+                use_color: false,
+            };
+            if self.last_painted == Some(paint_key) {
+                skip_rect(frame, target);
+                self.protocol = Some(proto);
+                return;
+            }
             let widget = StatefulImage::default().resize(resize);
             frame.render_stateful_widget(widget, target, &mut proto);
+            self.last_painted = Some(paint_key);
             self.protocol = Some(proto);
         }
     }
@@ -303,4 +351,56 @@ fn build_ascii_lines(area: Rect, img: &DynamicImage, use_color: bool) -> Vec<Lin
         lines.push(Line::from(spans));
     }
     lines
+}
+
+fn skip_rect(frame: &mut Frame<'_>, target: Rect) {
+    let clipped = target.intersection(frame.area());
+    let buf = frame.buffer_mut();
+    for y in clipped.y..clipped.y.saturating_add(clipped.height) {
+        for x in clipped.x..clipped.x.saturating_add(clipped.width) {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_skip(true);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ColorSupport, Theme};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn unchanged_cover_skips_redraw_until_invalidated() {
+        let mut cover = CoverRenderer::for_tests();
+        let img = Arc::new(DynamicImage::new_rgba8(16, 16));
+        cover.set_cover(42, img, CoverMode::Ascii);
+
+        let theme = Theme::for_support(ColorSupport::TrueColor);
+        let mut terminal = Terminal::new(TestBackend::new(20, 10)).expect("test backend");
+
+        terminal
+            .draw(|f| {
+                cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
+                assert!(!f.buffer_mut()[(10, 5)].skip);
+            })
+            .expect("first draw");
+
+        terminal
+            .draw(|f| {
+                cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
+                assert!(f.buffer_mut()[(10, 5)].skip);
+            })
+            .expect("second draw");
+
+        cover.invalidate_paint();
+        terminal
+            .draw(|f| {
+                cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
+                assert!(!f.buffer_mut()[(10, 5)].skip);
+            })
+            .expect("third draw");
+    }
 }
