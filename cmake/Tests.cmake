@@ -23,14 +23,18 @@ if(KANARIV_ENABLE_TESTS)
     add_compile_definitions(KANARIV_TEST_NOAUDIO_BUILD=1)
   endif()
 
-  function(kanariv_add_catch_test name src)
-    cmake_parse_arguments(PARSE_ARGV 2 ARG "WITH_TEST_DATA;WITH_ALLOW_MULTIPLE_DEFINITION" "TEST_CLI_BIN" "LIBS")
-    add_executable(${name} ${src})
+  function(kanariv_add_catch_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "WITH_TEST_DATA;WITH_ALLOW_MULTIPLE_DEFINITION;PUBLIC_ONLY" "TEST_CLI_BIN" "SRCS;LIBS")
+    add_executable(${name} ${ARG_SRCS})
     target_link_libraries(${name} PRIVATE ${ARG_LIBS} Catch2::Catch2WithMain)
-    # + src/: white-box tests cover src-internal helpers (engine detail fns)
-    # directly. Build-tree only -- src/ is never installed.
-    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_include_directories(${name} SYSTEM PRIVATE third_party)
+    if(ARG_PUBLIC_ONLY)
+      target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    else()
+      # + src/: white-box tests cover src-internal helpers (engine detail fns)
+      # directly. Build-tree only -- src/ is never installed.
+      target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
+      target_include_directories(${name} SYSTEM PRIVATE third_party)
+    endif()
     target_compile_features(${name} PRIVATE cxx_std_23)
     kanariv_apply_extra_flags(${name})
     if(ARG_WITH_TEST_DATA)
@@ -57,66 +61,73 @@ if(KANARIV_ENABLE_TESTS)
     endforeach()
   endfunction()
 
-  kanariv_add_catch_test(test_utils_result tests/test_utils_result.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_ring tests/test_utils_ring.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_queue tests/test_utils_queue.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_thread tests/test_utils_thread.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_log tests/test_utils_log.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_json tests/test_utils_json.cpp LIBS kanariv::utils)
-  kanariv_add_catch_test(test_utils_misc tests/test_utils_misc.cpp LIBS kanariv::utils)
+  set(_kanariv_blackbox_test_srcs
+    tests/test_decoder.cpp
+    tests/test_ffmpeg.cpp
+    tests/test_fft.cpp
+    tests/test_library_analyze.cpp
+    tests/test_loudness.cpp
+    tests/test_player_integration.cpp
+    tests/test_reader.cpp
+    tests/test_storage_source.cpp
+    tests/test_types_engine.cpp
+    tests/test_utils_json.cpp
+    tests/test_utils_misc.cpp
+    tests/test_utils_result.cpp
+    tests/test_utils_ring.cpp
+    tests/test_utils_thread.cpp
+    tests/test_wasm_core.cpp
+  )
+  if(KANARIV_BUILD_SHARED)
+    set(_kanariv_blackbox_libs kanariv::combined)
+  else()
+    set(_kanariv_blackbox_libs
+      kanariv::engine kanariv::library kanariv::storage kanariv::player
+      kanariv::media kanariv::dsp kanariv::config kanariv::utils kanariv::sqlite3)
+  endif()
+  kanariv_add_catch_test(kanariv_tests
+    SRCS ${_kanariv_blackbox_test_srcs}
+    LIBS ${_kanariv_blackbox_libs}
+    PUBLIC_ONLY
+    WITH_TEST_DATA
+  )
 
-  # T1: the `types` layer must be includable without any `utils` header.
-  kanariv_add_catch_test(test_types_engine tests/test_types_engine.cpp LIBS kanariv::types kanariv::utils)
-
-  kanariv_add_catch_test(test_reader tests/test_reader.cpp LIBS kanariv::player kanariv::media kanariv::utils)
-  kanariv_add_catch_test(test_decoder tests/test_decoder.cpp LIBS kanariv::player kanariv::media kanariv::utils WITH_TEST_DATA)
-  kanariv_add_catch_test(test_ffmpeg tests/test_ffmpeg.cpp LIBS kanariv::player kanariv::media kanariv::utils WITH_TEST_DATA)
-
-  kanariv_add_catch_test(test_output tests/test_output.cpp LIBS kanariv::player kanariv::utils)
-
-  # Transition decisions (pure header): the crossfade/gap/gapless precedence at
-  # near-end and at EOF, exercised without an engine or an audio device.
-  kanariv_add_catch_test(test_engine_transition_policy tests/test_engine_transition_policy.cpp LIBS kanariv::utils)
-  # Queue-lock fairness (pure header): arrival order, no barging, and a waiter
-  # that times out mid-line, without a database or an audio device.
-  kanariv_add_catch_test(test_engine_queue_lock tests/test_engine_queue_lock.cpp LIBS kanariv::utils)
-
-  kanariv_add_catch_test(test_config tests/test_config.cpp LIBS kanariv::config kanariv::utils)
-  kanariv_add_catch_test(test_media_source tests/test_media_source.cpp LIBS kanariv::media kanariv::player kanariv::utils)
-  kanariv_add_catch_test(test_fft tests/test_fft.cpp LIBS kanariv::dsp kanariv::utils)
-  kanariv_add_catch_test(test_loudness tests/test_loudness.cpp LIBS kanariv::dsp kanariv::utils)
-  kanariv_add_catch_test(test_engine_replay_gain tests/test_engine_replay_gain.cpp LIBS kanariv::types kanariv::utils)
-  # M8/M10: scan-walker skip/issue reporting and the swr spill-loop helper.
-  kanariv_add_catch_test(test_media_scan tests/test_media_scan.cpp LIBS kanariv::media kanariv::utils)
-
-  kanariv_add_catch_test(test_storage tests/test_storage.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-
-  kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_events tests/test_engine_events.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_state tests/test_engine_state.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_wasm_core tests/test_wasm_core.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::media kanariv::utils kanariv::sqlite3)
-
-  kanariv_add_catch_test(test_storage_scan tests/test_storage_scan.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-  kanariv_add_catch_test(test_storage_search tests/test_storage_search.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_storage_json tests/test_storage_json.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-
-  kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-
-  kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
-  kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
-
-  kanariv_add_catch_test(test_storage_source tests/test_storage_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::storage kanariv::utils kanariv::sqlite3)
-
-  # ReplayGain producer: real decode through the library pass, plus the
-  # playback-side mode selection (white-box header from src/engine).
-  kanariv_add_catch_test(test_library_analyze tests/test_library_analyze.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::dsp kanariv::utils kanariv::sqlite3)
+  set(_kanariv_whitebox_test_srcs
+    tests/test_client.cpp
+    tests/test_config.cpp
+    tests/test_engine_events.cpp
+    tests/test_engine_gapless.cpp
+    tests/test_engine_history.cpp
+    tests/test_engine_queue.cpp
+    tests/test_engine_queue_lock.cpp
+    tests/test_engine_replay_gain.cpp
+    tests/test_engine_state.cpp
+    tests/test_engine_transition_policy.cpp
+    tests/test_ipc.cpp
+    tests/test_media_scan.cpp
+    tests/test_media_source.cpp
+    tests/test_output.cpp
+    tests/test_service_host.cpp
+    tests/test_storage.cpp
+    tests/test_storage_json.cpp
+    tests/test_storage_scan.cpp
+    tests/test_storage_search.cpp
+    tests/test_tag_write.cpp
+    tests/test_utils_log.cpp
+    tests/test_utils_queue.cpp
+  )
+  kanariv_add_catch_test(kanariv_whitebox_tests
+    SRCS ${_kanariv_whitebox_test_srcs}
+    LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::library
+         kanariv::storage kanariv::player kanariv::media kanariv::dsp
+         kanariv::config kanariv::utils kanariv::sqlite3
+    WITH_TEST_DATA
+    WITH_ALLOW_MULTIPLE_DEFINITION
+  )
 
   if(APPLE)
-    kanariv_add_catch_test(test_media_session_mac tests/test_media_session_mac.mm
+    kanariv_add_catch_test(test_media_session_mac
+      SRCS tests/test_media_session_mac.mm
       LIBS kanariv::service kanariv::utils
            "-framework MediaPlayer" "-framework Foundation" "-framework AppKit")
   endif()
@@ -126,7 +137,11 @@ if(KANARIV_ENABLE_TESTS)
   # no-daemon errors, full daemon lifecycle). Needs the CLI binary, so it
   # only exists when KANARIV_BUILD_CLI is on.
   if(TARGET kanariv_rust_cli)
-    kanariv_add_catch_test(test_cli_golden tests/test_cli_golden.cpp LIBS Catch2::Catch2WithMain WITH_TEST_DATA TEST_CLI_BIN "${CMAKE_BINARY_DIR}/kanariv${CMAKE_EXECUTABLE_SUFFIX}")
+    kanariv_add_catch_test(test_cli_golden
+      SRCS tests/test_cli_golden.cpp
+      LIBS Catch2::Catch2WithMain
+      WITH_TEST_DATA
+      TEST_CLI_BIN "${CMAKE_BINARY_DIR}/kanariv${CMAKE_EXECUTABLE_SUFFIX}")
     add_dependencies(test_cli_golden kanariv_rust_cli)
     if(TARGET kanarivd)
       add_dependencies(test_cli_golden kanarivd)

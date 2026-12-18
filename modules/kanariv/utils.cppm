@@ -1,6 +1,6 @@
 export module kanariv.utils;
 
-export import :result;
+export import :status_format;
 export import :error;
 export import :log;
 export import :json;

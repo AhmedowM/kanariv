@@ -603,6 +603,37 @@ TEST_CASE("bookmark add/list/remove", "[db]") {
     REQUIRE(!db->bookmarks().add(*tr, -1).has_value());
 }
 
+TEST_CASE("lyrics set get and remove", "[db]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto db = std::move(dbRes.value());
+    kanariv::types::TrackRow t = makeTrack(77);
+    auto tr = db->tracks().insertTrack(t);
+    REQUIRE(tr.has_value());
+
+    auto missing = db->lyrics().get(*tr);
+    REQUIRE(!missing.has_value());
+    REQUIRE(missing.error().code == StatusCode::NotFound);
+
+    REQUIRE(db->lyrics().set(*tr, "[00:01.00]Hello", true, "lrc").has_value());
+    auto fetched = db->lyrics().get(*tr);
+    REQUIRE(fetched.has_value());
+    CHECK(fetched->track_id == *tr);
+    CHECK(fetched->lrc_text == "[00:01.00]Hello");
+    CHECK(fetched->is_synced);
+    CHECK(fetched->source == "lrc");
+
+    REQUIRE(db->lyrics().set(*tr, "Plain lyrics", false, "tag").has_value());
+    auto updated = db->lyrics().get(*tr);
+    REQUIRE(updated.has_value());
+    CHECK(updated->lrc_text == "Plain lyrics");
+    CHECK(!updated->is_synced);
+    CHECK(updated->source == "tag");
+
+    REQUIRE(db->lyrics().remove(*tr).has_value());
+    REQUIRE(!db->lyrics().get(*tr).has_value());
+}
+
 TEST_CASE("history completion_pct round-trip 0/50/100", "[db]") {
     auto dbRes = Storage::open(":memory:");
     REQUIRE(dbRes.has_value());

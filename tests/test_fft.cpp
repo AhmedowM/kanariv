@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/utils/error.hpp>
 #include <common.hpp>
@@ -221,4 +222,29 @@ TEST_CASE("fft ifftReal invalid bin count rejected", "[dsp][fft]") {
     auto res = ifftReal(bins);
     REQUIRE(!res.has_value());
     REQUIRE(res.error().code == kanariv::utils::StatusCode::InvalidArg);
+}
+
+TEST_CASE("cava analyzer silence and sine response", "[dsp][cava]") {
+    kanariv::dsp::cava::CavaAnalyzer cava(16, 48000);
+    CHECK(cava.bands() == 16);
+    CHECK(cava.sampleRate() == 48000);
+
+    std::vector<float> silence(1024, 0.0f);
+    auto quiet = cava.execute(silence);
+    REQUIRE(quiet.size() == 16);
+    for (auto v : quiet)
+        CHECK(v == 0);
+
+    std::vector<float> sine(1024);
+    for (std::size_t i = 0; i < sine.size(); ++i) {
+        sine[i] = 0.75f * std::sin(2.0f * std::numbers::pi_v<float> * 1000.0f *
+                                   static_cast<float>(i) / 48000.0f);
+    }
+    std::vector<std::uint8_t> bands;
+    for (int frame = 0; frame < 4; ++frame)
+        bands = cava.execute(sine);
+
+    REQUIRE(bands.size() == 16);
+    const auto peak = *std::max_element(bands.begin(), bands.end());
+    CHECK(peak > 0);
 }

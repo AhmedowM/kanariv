@@ -1,7 +1,7 @@
 # utils.cmake -- kanariv::utils (core utilities over kanariv::types).
 set(KANARIV_UTILS_MODULE_SOURCES
   modules/kanariv/utils.cppm
-  modules/kanariv/utils/result.cppm
+  modules/kanariv/utils/status_format.cppm
   modules/kanariv/utils/error.cppm
   modules/kanariv/utils/log.cppm
   modules/kanariv/utils/json.cppm
