@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0-rc2] - 2026-12-18
+
 ### Added
+- Multi-queue management with per-queue `QueuePlaybackState`, stable `QueueItem::id` entries, `QueueSummary`/`QueueSnapshot` inspection, `TrackPosition` (`queueActivationPolicy`), `PlayingEntryPolicy`, `ShuffleMode`, and `ShuffleCyclePolicy` (`542741e1`, `83387275`, `3855a783`, `23205e72`).
+- Global queue/shuffle policy configuration keys (`queueActivationPolicy`, `playingEntryPolicy`, `shuffleMode`, `shuffleCyclePolicy`) merged into `ConfigList` defaults (`0e4f9d75`, `b709a5e9`).
+- `kanariv queue jump <id>` and `kanariv queue tracks --queue <id>` CLI/IPC support (`0e4f9d75`, `1d372e3c`), plus `PlaylistRemove` and `PlaylistReorder` IPC commands (`ba47cc98`).
+- TUI parity features: queue/playlist reordering (`Shift+Up`/`Down`), queue clear (`C`), playlist delete & track remove (`Del`), Lyrics (`l`) and Bookmarks (`b`) modals, track rating (`Alt+0..5`), library ReplayGain analysis (`A`), audio device test (`t`), and Settings enum config cycling (`fa77e177`).
+- `EngineConfig::useNullBackend` opt-in for headless tests (`ab858b8b`), `include/kanariv/contracts.hpp` umbrella (`68dc9a7b`), and `ffmpeg-full.yml` workflow (`854b2595`).
 - Interactive terminal UI (`kanariv tui`) built with Ratatui (`rust/kanariv-tui`) and embedded into the single `kanariv` executable via `kanariv-tui-ffi` (`KANARIV_ENABLE_TUI=ON`) (`94aaf21`, `535c602`, `258970c`, `ecd5f98`, `441161a`, `a281724`, `d4dfd66`, `e4f81b7`, `4d69dfe`, `66c3ed3`):
   - **Now Playing tab:** Responsive Cover Art (Sixel / Halfblocks / ASCII / Off, upscaled & centered via `Resize::Scale`) or `logo.txt` fallback, Track Info, scrollable Up Next queue with `QueueJump` (`Enter`), queue switcher modal (`u`), and live audio spectrum visualizer (`Bars`, `Mirrored`, `Braille`) with full-body maximize (`f` / `Esc`) and cell-level progress bar contrast.
   - **Library tab:** `40/60` split with live FTS5 search (`/` / `Ctrl+f`), enqueue (`a`), and direct play (`Enter` by track ID).
@@ -24,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Containerized `docs-site` build and GHCR `ubuntu-24.04` CI container leg (`ccae95c`, `c9d17be`, `278c630`, `a777b54`, `8543e09`).
 
 ### Changed
+- Restored **TagLib v2.3.2** for file-tag writing and cover-art extraction (`8a42c227`, `987002a3`).
+- **Breaking API & layout refactoring:** composed `Engine` (`queueManager()`, `currentTrack()`, `events()`) and `Storage` (`bookmarks()`, `lyrics()`) facets, clarified `Player::playbackState()` / `Client::isDaemonReachable()` / `Session::disconnect()`, resolved non-IPC type clashes, renamed `types/db.hpp` → `types/storage.hpp` and `test_db*` → `test_storage*`, removed `ipc/{command,result}.hpp` forwarders, flattened `types/command.hpp` & `types/result.hpp`, and completed component umbrellas (`58c67215`, `23205e72`, `045a27c5`, `987002a3`, `68dc9a7b`, `a04c5a8a`).
+- Wired `test_cli_golden` to `kanariv_rust_cli` (`a04c5a8a`) and defaulted CI workflows to trimmed FFmpeg (`854b2595`).
 - **Database schema v11 & config split (`d3a9a1a`, `5bf08c5`, `7ff7482`):**
   - Migrated `mtime` to Unix epoch integers, introduced export schema versioning, and split `Config`, `EngineConfig`, and `ReplayGainMode`.
   - Replaced sentinel query limits/offsets with `std::optional` across `types` and `db`.
@@ -46,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed concurrent multi-TUI Cava distortion by sharing a fixed 128-band `CavaAnalyzer` and downsampling per client (`ec30c4b`).
 
 ### Performance
+- Added dirty-rect cover skipping (`set_skip(true)`) in `CoverRenderer` so static cover art is not re-emitted on every visualizer frame (`b709a5e9`).
 - Eliminated hot-path allocations and per-call thread spawns across `client`, `service`, `player`, `dsp`, and `db` (`f026dad`).
 - Switched `utils::Json` to `Glaze` 9.1.0 with zero-DOM track/IPC codecs, added Windows `OVERLAPPED` named-pipe IPC + worker pool + binary frames + high-resolution IPC sleep, and parallelized library scanning (`c828dae`, `56240a8`).
 - Moved preroll decoding onto the producer thread in `player` and `engine` (`8f23d7b`).
@@ -53,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optimized TUI cover decoding (`512 px` cap), cached ASCII covers, offloaded image encoding, added Sixel resize debouncing, and used release-profile `kanariv-tui-ffi` builds (`258970c`, `ecd5f98`, `5e17749`, `c828dae`).
 
 ### Fixed
+- Fixed `WireVolumeSet::deltaPct` wire deserialization, `queue shuffle`/`repeat` usage exit codes (`2`), `history list --limit` negative values, and `QueueSwitch` not-found error details (`a04c5a8a`).
+- Fixed playlist bugs (`ba47cc98`) and GCC `chdir` warning (`1bc29240`).
 - Fixed AVIO buffer leak, `scanTracks` lifetime, `SpscRing` RT wakeup, `Json` UB, and atomic config races (`7c83c94`, `76e6690`).
 - Fixed shutdown UAFs, data races, transition edge cases, queue prepend, `Scanner` lock scope, and search queries (`74a6063`, `a761a12`).
 - Fixed `StatusWait` deadlock, `MediaSession` UAFs, `CoreHost` teardown order (`Engine` destroyed before mutexes), daemon spawn, CLI parsing, CMake module `C4251`/`C4275` warnings, and WASM `EM_JS` syntax (`515d0a5`, `69f53ff`, `6c41076`, `8748c50`, `e4addbf`).
@@ -65,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed slow/dropped `next`/`prev` and `play` IPC commands, APEv2 `Disk` tag reading, WMA tag-write tests, WASM `Storage` exports, `kanariv.contracts.storage` C++20 module, macOS `artworkBytes` test, and Windows `libwinpthread-1`/`libz-1` trimmed-FFmpeg DLL staging (`b473610`, `1ae1f4c`, `de1d22f`, `a45bff4`, `59bd71f`, `b8a44ce`, `f4e37aa`).
 
 ### Removed
+- Removed experimental Rust backend crates (`c1334f79`), unused `kanariv-tag` / `kanariv-tag-ffi` crates, and dead `vendor/nlohmann` headers (`987002a3`).
 - Dropped `PlaybackStats` table/struct in schema v11 (`d3a9a1a`).
 - Removed dead C++ CLI (`cli/src/main.cpp`, `app/`, `shell/`), `CLI11` glue, `TagLib`, `nlohmann/json`, unused `SetupFFmpeg` CMake helper, and dead engine/db/utils code (`80401ab`, `ad93765`, `43125ed`, `c828dae`, `7a49a59`).
 

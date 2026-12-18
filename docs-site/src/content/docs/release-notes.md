@@ -5,7 +5,13 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.0.0-rc1 (latest)
+## v3.0.0-rc2 (latest)
+
+- **Multi-queue management & API composition:** Per-queue persisted playback state, `QueueManager` (`Engine::queueManager()`), `CurrentTrackView` (`Engine::currentTrack()`), `EngineEventBus` (`Engine::events()`), `Storage::bookmarks()`, `Storage::lyrics()`, and global queue/shuffle policy settings (`queueActivationPolicy`, `playingEntryPolicy`, `shuffleMode`, `shuffleCyclePolicy`).
+- **TagLib v2.3.2 restored & header cleanup:** Replaced `lofty` (`kanariv-tag-ffi`) with TagLib v2.3.2, removed dead `vendor/nlohmann` and `ipc/{command,result}.hpp` forwarders, flattened `types/command.hpp` and `types/result.hpp`, and renamed `types/db.hpp` → `types/storage.hpp`.
+- **CLI & TUI parity:** Added `kanariv queue jump <id>` and `queue tracks --queue <id>`; added TUI queue/playlist authoring, Lyrics & Bookmarks modals, track rating (`Alt+0..5`), ReplayGain analysis (`A`), device test (`t`), enum config cycling, and dirty-rect cover skipping to eliminate visualizer lag.
+
+## v3.0.0-rc1
 
 - **WebAssembly (`wasm32-unknown-emscripten`):** Single-threaded `.js`/`.wasm` C++ build (`kanariv_cpp`) with `IDBFS`/`WASMFS` persistence, `Engine::tick()`, `MemorySource`, `navigator.mediaSession`, and the ESM/TS wrapper (`bindings/wasm/kanariv.mjs`).
 - **Lyrics & batch tagging:** `lyrics set|get|remove` (including `--synced` and `lyrics get --live`) and `tag batch --file <path> [--dry-run] [--json]`.
