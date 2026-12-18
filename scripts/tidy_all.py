@@ -153,7 +153,7 @@ def run_headers(args: argparse.Namespace, tidy: str, db: Path) -> int:
     fallback: list[str] = []
     for e in entries:
         f = e["file"].replace("\\", "/")
-        if "_deps" in f or "/vendor/" in f:
+        if "_deps" in f or "/third_party/" in f:
             continue
         flags = db_flags(e)
         if not fallback and ("/src/" in f or "/cli/" in f):
@@ -164,7 +164,7 @@ def run_headers(args: argparse.Namespace, tidy: str, db: Path) -> int:
     if not fallback:  # last resort: first usable entry
         for e in entries:
             f = e["file"].replace("\\", "/")
-            if "_deps" not in f and "/vendor/" not in f:
+            if "_deps" not in f and "/third_party/" not in f:
                 fallback = db_flags(e)
                 break
     inc = repo_root() / "include" / "kanariv"

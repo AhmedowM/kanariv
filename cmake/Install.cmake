@@ -158,6 +158,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 endif()
 
 # Systemd user service
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/kanariv.service")
-  install(FILES packaging/kanariv.service DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/systemd/user COMPONENT runtime)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/daemon/kanariv.service")
+  install(FILES daemon/kanariv.service DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/systemd/user COMPONENT runtime)
 endif()

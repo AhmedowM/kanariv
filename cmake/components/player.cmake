@@ -12,8 +12,8 @@ set(KANARIV_PLAYER_SOURCES
   src/player/pipeline.cpp
   src/player/core.cpp
 )
-# INCLUDES vendor: src/player/output.cpp includes <miniaudio.h>.
-kanariv_add_component(player SOURCES ${KANARIV_PLAYER_SOURCES} MODULE_SOURCES ${KANARIV_PLAYER_MODULE_SOURCES} DEPS kanariv::types PRIVATE_DEPS kanariv::utils kanariv::media INCLUDES vendor)
+# INCLUDES third_party: src/player/output.cpp includes <miniaudio.h>.
+kanariv_add_component(player SOURCES ${KANARIV_PLAYER_SOURCES} MODULE_SOURCES ${KANARIV_PLAYER_MODULE_SOURCES} DEPS kanariv::types PRIVATE_DEPS kanariv::utils kanariv::media INCLUDES third_party)
 # GCC cannot parse Apple's ObjC-blocks system headers pulled in by miniaudio's
 # CoreAudio backend; Apple Clang-only.
 target_compile_definitions(player_objects PRIVATE $<$<AND:$<PLATFORM_ID:Darwin>,$<CXX_COMPILER_ID:GNU>>:MA_NO_COREAUDIO>)

@@ -22,10 +22,10 @@ endfunction()
 
 # kanarivd executable -- headless daemon hosting kanariv.dll (or static core).
 add_executable(kanarivd
-  cli/src/daemon/main.cpp
+  daemon/main.cpp
 )
 target_include_directories(kanarivd PRIVATE
-  cli/src
+  daemon
   ${CMAKE_CURRENT_BINARY_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
 if(KANARIV_BUILD_SHARED)

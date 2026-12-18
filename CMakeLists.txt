@@ -389,9 +389,9 @@ if(KANARIV_ENABLE_DATABASE)
 # Vendor: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
 # in shared mode it is linked into the single `combined` (`kanariv.dll`)
 # umbrella so the process has exactly one SQLite copy.
-add_library(sqlite3 STATIC vendor/sqlite3.c)
+add_library(sqlite3 STATIC third_party/sqlite3.c)
 add_library(kanariv::sqlite3 ALIAS sqlite3)
-target_include_directories(sqlite3 SYSTEM PRIVATE vendor)
+target_include_directories(sqlite3 SYSTEM PRIVATE third_party)
 # BUILD_INTERFACE only: vendor headers are NOT installed (nothing installed
 # references them), so no INSTALL_INTERFACE -- a dangling install path breaks
 # downstream configure with "non-existent path" errors.
@@ -425,8 +425,8 @@ endif() # KANARIV_ENABLE_DATABASE
 
 # Vendor: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
 # linked into `combined` (`kanariv.dll`) in C++ shared mode and into Rust.
-add_library(blake3 STATIC vendor/blake3.c vendor/blake3_portable.c)
-target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor>)
+add_library(blake3 STATIC third_party/blake3.c third_party/blake3_portable.c)
+target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 
@@ -435,9 +435,9 @@ if(KANARIV_ENABLE_DSP)
 # it keeps no process-global state (twiddles live in each plan), so embedding it
 # in dsp and combined is harmless and avoids an extra DLL export table.
 # C_VISIBILITY_PRESET hidden keeps kiss_* symbols private.
-add_library(kissfft STATIC vendor/kissfft/kiss_fft.c vendor/kissfft/kiss_fftr.c)
+add_library(kissfft STATIC third_party/kissfft/kiss_fft.c third_party/kissfft/kiss_fftr.c)
 add_library(kanariv::kissfft ALIAS kissfft)
-target_include_directories(kissfft SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor/kissfft>)
+target_include_directories(kissfft SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/kissfft>)
 target_compile_options(kissfft PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(kissfft PROPERTIES C_VISIBILITY_PRESET hidden)
 endif() # KANARIV_ENABLE_DSP

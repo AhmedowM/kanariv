@@ -94,7 +94,7 @@ The following dependencies are fetched only when their feature is enabled:
 | Glaze | 9.1.0 | JSON parsing & serialization (private to `utils`) |
 | TagLib | 2.3.2 | File-tag writing (`KANARIV_ENABLE_TAG_WRITER=ON`) |
 
-The following sources are vendored in [`vendor/`](vendor/):
+The following sources are vendored in [`third_party/`](third_party/):
 
 | Dependency | Version | License |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ The following sources are vendored in [`vendor/`](vendor/):
 | BLAKE3 | 1.8.7 | Apache-2.0 OR CC0-1.0 |
 | KissFFT | 131.1.0 | BSD-3-Clause |
 
-See [`vendor/README.md`](vendor/README.md) for upstream links and provenance.
+See [`third_party/README.md`](third_party/README.md) for upstream links and provenance.
 
 ## Build from source
 

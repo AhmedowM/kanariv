@@ -30,6 +30,6 @@ set(KANARIV_STORAGE_SOURCES
   src/storage/fts.cpp
   src/storage/stmt_helpers.cpp
 )
-# INCLUDES vendor: src/storage/*.cpp include <sqlite3.h> from the amalgamation.
-kanariv_add_component(storage SOURCES ${KANARIV_STORAGE_SOURCES} MODULE_SOURCES ${KANARIV_STORAGE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils PRIVATE_DEPS kanariv::sqlite3 INCLUDES vendor)
+# INCLUDES third_party: src/storage/*.cpp include <sqlite3.h> from the amalgamation.
+kanariv_add_component(storage SOURCES ${KANARIV_STORAGE_SOURCES} MODULE_SOURCES ${KANARIV_STORAGE_MODULE_SOURCES} DEPS kanariv::contracts kanariv::types kanariv::utils PRIVATE_DEPS kanariv::sqlite3 INCLUDES third_party)
 ca_set_module_warnings(storage)

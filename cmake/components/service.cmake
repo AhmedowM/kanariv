@@ -55,13 +55,13 @@ endif()
 if(KANARIV_ENABLE_DSP)
   list(APPEND _kanariv_service_private_deps kanariv::dsp)
 endif()
-set(_kanariv_service_includes vendor)
+set(_kanariv_service_includes third_party)
 if(KANARIV_ENABLE_TAG_WRITER)
   list(APPEND _kanariv_service_private_deps tag)
   list(APPEND _kanariv_service_includes ${KANARIV_TAGLIB_BUILD_INCLUDES})
 endif()
 
-# INCLUDES vendor: src/service/service_status.cpp includes <blake3.h>.
+# INCLUDES third_party: src/service/service_status.cpp includes <blake3.h>.
 # When KANARIV_ENABLE_TAG_WRITER=ON, the tag writer links TagLib (`tag`).
 set(_kanariv_service_deps kanariv::config kanariv::contracts)
 if(KANARIV_ENABLE_IPC)

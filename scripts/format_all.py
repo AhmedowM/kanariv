@@ -5,7 +5,7 @@ Usage:
     python3 scripts/format_all.py [--check] [--clang-format BIN] [paths...]
 
 Default scope is the whole tree: *.hpp, *.cpp, *.cppm, excluding build/
-and vendor/ directories. Pass explicit paths to limit the run. With
+and third_party/ directories. Pass explicit paths to limit the run. With
 --check nothing is modified; dirty files are listed and exit code is 1.
 """
 
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 EXTENSIONS = {".hpp", ".cpp", ".cppm"}
-EXCLUDE_DIRS = {"build", "vendor", ".git"}
+EXCLUDE_DIRS = {"build", "third_party", ".git"}
 
 
 def repo_root() -> Path:

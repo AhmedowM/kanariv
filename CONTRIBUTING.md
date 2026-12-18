@@ -184,7 +184,7 @@ This project uses [Conventional Commits](https://www.conventionalcommits.org/):
 
 Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`, `build`, `ci`
 
-Scopes: `cli`, `engine`, `db`, `player`, `utils`, `service`, `ipc`, `cmake`, `vendor`, `docs`
+Scopes: `cli`, `engine`, `db`, `player`, `utils`, `service`, `ipc`, `cmake`, `third_party`, `docs`
 
 Examples:
 
@@ -234,12 +234,12 @@ kanariv/
     service/dispatch_*.cpp  # Service::handle() per command group
     service/service_paths.* service/service_status.*
                          # (*.cppm mirrors live under modules/; KANARIV_ENABLE_MODULES=ON)
-  cli/src/daemon/        # Daemon executable (kanarivd): main.cpp, signals.hpp
+  daemon/                # Daemon executable (kanarivd): main.cpp, signals.hpp, kanariv.service
   cmake/components/      # Per-component build files (utils/types/contracts/config/dsp/media/player/storage/library/engine/ipc/service/cli/combined)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
   examples/              # mini_cpp, player_storage_demo, engine_demo
   rust/                  # Rust CLI, TUI, and IPC client (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform)
-  vendor/                # sqlite3.c, blake3.c, miniaudio.h, kissfft (sources; only static archives install, headers don't)
+  third_party/           # sqlite3.c, blake3.c, miniaudio.h, kissfft (sources; only static archives install, headers don't)
 ```
 
 ## Reporting Issues
