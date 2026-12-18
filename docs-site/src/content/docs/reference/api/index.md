@@ -24,11 +24,10 @@ return documentation are rendered in the same shell as the rest of this site.
 | [DSP](/reference/api/dsp) | Signal processing, FFT plans, windowing, EBU R128 loudness |
 | [Media](/reference/api/media) | Reading, decoding, metadata, library discovery, ReplayGain 2.0 |
 | [Player](/reference/api/player) | Audio output and playback primitives |
-| [Database](/reference/api/db) | SQLite storage and FTS5 search |
+| [Storage](/reference/api/storage) | SQLite storage and FTS5 search |
 | [Library](/reference/api/library) | Database-coupled library scanner and ReplayGain analysis |
 | [Engine](/reference/api/engine) | Queue, shuffle, repeat, history, playback state |
-| [IPC](/reference/api/ipc) | Daemon protocol, framing, configuration |
-| [Client](/reference/api/client) | Daemon client and output formatting |
+| [IPC](/reference/api/ipc) | Daemon protocol, framing, client (`Client`, `Session`) |
 | [Service](/reference/api/service) | Daemon service and in-process host |
 | [Config](/reference/api/config) | Configuration management |
 

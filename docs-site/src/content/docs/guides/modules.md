@@ -40,7 +40,7 @@ cmake --build build/modules --parallel 4
 | `kanariv.service` | `<kanariv/service.hpp>` |
 | `kanariv.config` | `<kanariv/config.hpp>` |
 
-Partitions such as `kanariv.storage:scan` are also available.
+Partitions such as `kanariv.media:scan` and `kanariv.library:scan` are also available.
 
 ## Using modules
 

@@ -173,6 +173,29 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
     </button>
   </div>
   <div class="mobile-drawer-body">
+    <nav class="mobile-top-nav" aria-label="Primary pages">
+      <a href={`${BASE}/`} class={`mobile-top-link ${currentPage === 'index' ? 'is-active' : ''}`}>Home</a>
+      {TOP_NAV.map((item) => {
+        const active = currentSection === item.id;
+        return (
+          <a
+            href={`${BASE}${item.href}`}
+            class={`mobile-top-link ${active ? 'is-active' : ''}`}
+            aria-current={active ? 'page' : undefined}
+          >
+            {item.label}
+          </a>
+        );
+      })}
+      <a
+        href="https://github.com/AhmedowM/kanariv"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="mobile-top-link"
+      >
+        GitHub ↗
+      </a>
+    </nav>
     <Sidebar currentPage={currentPage} />
   </div>
 </div>
@@ -419,11 +442,56 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
 
   .mobile-drawer-body {
     padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .mobile-top-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--kanariv-border);
+  }
+
+  .mobile-top-link {
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--kanariv-border);
+    border-radius: var(--radius-sm);
+    background: var(--kanariv-surface-elevated);
+    color: var(--kanariv-text-secondary);
+    font-size: 0.84rem;
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .mobile-top-link.is-active {
+    color: var(--kanariv-accent);
+    border-color: var(--kanariv-accent-border);
+    background: var(--kanariv-accent-soft);
+    font-weight: 600;
+  }
+
+  @media (max-width: 1120px) {
+    .header-left {
+      gap: 1rem;
+    }
+
+    .nav-link {
+      padding: 0.35rem 0.52rem;
+      font-size: 0.82rem;
+    }
   }
 
   @media (max-width: 1024px) {
-    .header-nav,
     .toc-toggle {
+      display: none;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .header-nav {
       display: none;
     }
 
