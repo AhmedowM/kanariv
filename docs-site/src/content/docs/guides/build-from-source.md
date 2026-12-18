@@ -161,10 +161,10 @@ int main() {
 }
 ```
 
-Runnable examples are in `examples/` â€” see the repository for the full list.
+Runnable examples are in `examples/` — see the repository for the full list.
 
 ## Next steps
 
-- [Command-Line Client](/guides/cli) â€” CLI reference
-- [Configuration](/guides/configuration) â€” runtime configuration
-- [API Reference](/reference/api/) â€” C++ library API documentation
+- [Command-Line Client](/guides/cli) — CLI reference
+- [Configuration](/guides/configuration) — runtime configuration
+- [API Reference](/reference/api/) — C++ library API documentation

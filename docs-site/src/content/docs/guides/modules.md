@@ -72,5 +72,5 @@ int main() {
 
 ## Next steps
 
-- [API Reference](/reference/api/) â€” C++ library API documentation
-- [Build from Source](/guides/build-from-source) â€” build options
+- [API Reference](/reference/api/) — C++ library API documentation
+- [Build from Source](/guides/build-from-source) — build options

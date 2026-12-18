@@ -12,7 +12,7 @@ client-daemon architecture.
 
 <figure class="architecture-diagram" aria-label="kanariv client daemon architecture">
   <div class="architecture-node"><strong>kanariv CLI</strong><small>Rust clap, Ratatui TUI, framed JSON IPC</small></div>
-  <div class="architecture-arrow" aria-hidden="true">â†“ JSON IPC Â· 4-byte big-endian framing</div>
+  <div class="architecture-arrow" aria-hidden="true">↓ JSON IPC · 4-byte big-endian framing</div>
   <div class="architecture-node">
     <strong>Daemon / Service</strong>
     <small>Coordinates the runtime components</small>
@@ -25,7 +25,7 @@ client-daemon architecture.
       <div class="architecture-node"><strong>Config</strong><small>Paths and loading</small></div>
     </div>
   </div>
-  <div class="architecture-arrow" aria-hidden="true">â†“ StatusWait Â· event-driven</div>
+  <div class="architecture-arrow" aria-hidden="true">↓ StatusWait · event-driven</div>
   <div class="architecture-node"><strong>Status snapshots</strong><small>Clients receive the next state change over IPC</small></div>
   <figcaption class="sr-only">Architecture diagram showing kanariv CLI communicating via framed JSON IPC with the Daemon/Service (Engine, Database, Player, IPC, Media, Config), which emits event-driven StatusWait snapshots.</figcaption>
 </figure>
@@ -56,11 +56,11 @@ DSP dependencies; the `kanarivd` daemon binary hosts the `Service` and links
 
 The daemon owns the `Service`, which coordinates:
 
-1. **Database** â€” SQLite with FTS5, WAL mode, `cache_size=-8000`,
+1. **Database** — SQLite with FTS5, WAL mode, `cache_size=-8000`,
    `busy_timeout=5000`
-2. **Engine** â€” Queue, shuffle, repeat, cursor, playback state
-3. **Player** â€” Decode thread, ring buffer, miniaudio output
-4. **IPC server** â€” JSON-over-socket/named-pipe with 4-byte big-endian framing;
+2. **Engine** — Queue, shuffle, repeat, cursor, playback state
+3. **Player** — Decode thread, ring buffer, miniaudio output
+4. **IPC server** — JSON-over-socket/named-pipe with 4-byte big-endian framing;
    `StatusReq`/`StatusWait` serve playback state with no second channel
 
 ## Client design

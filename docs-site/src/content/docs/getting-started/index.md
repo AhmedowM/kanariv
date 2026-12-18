@@ -7,9 +7,9 @@ description: Install kanariv, build your first project, and start playing music.
 
 Choose a path to start using kanariv:
 
-- [Overview](/getting-started/overview) â€” understand the project and its capabilities
-- [Installation](/getting-started/installation) â€” install prerequisites and build
-- [Quick Start](/getting-started/quickstart) â€” scan, queue, and play your first track
+- [Overview](/getting-started/overview) — understand the project and its capabilities
+- [Installation](/getting-started/installation) — install prerequisites and build
+- [Quick Start](/getting-started/quickstart) — scan, queue, and play your first track
 
 ## The shortest path
 
@@ -97,7 +97,7 @@ Consumers use `import kanariv.*` rather than public headers.
 
 ## Next steps
 
-- [Installation](/getting-started/installation) â€” build from source
-- [Quick Start](/getting-started/quickstart) â€” scan, queue, play
-- [API Reference](/reference/api/) â€” C++ library API documentation
-- [Download](/download) â€” release status and source availability
+- [Installation](/getting-started/installation) — build from source
+- [Quick Start](/getting-started/quickstart) — scan, queue, play
+- [API Reference](/reference/api/) — C++ library API documentation
+- [Download](/download) — release status and source availability

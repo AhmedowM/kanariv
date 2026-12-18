@@ -115,6 +115,6 @@ Each component documents its own thread-safety guarantees. In general:
 
 ## Next steps
 
-- [CLI Reference](/reference/cli) â€” command-line reference
-- [Configuration Reference](/reference/config) â€” config file reference
-- [IPC Protocol](/concepts/ipc-protocol) â€” daemon protocol details
+- [CLI Reference](/reference/cli) — command-line reference
+- [Configuration Reference](/reference/config) — config file reference
+- [IPC Protocol](/concepts/ipc-protocol) — daemon protocol details

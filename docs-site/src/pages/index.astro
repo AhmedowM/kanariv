@@ -56,8 +56,7 @@ const platforms = [
   fullBleed={true}
 >
   <div class="landing-shell" id="landing-shell">
-    <div class="landing-grid-bg" aria-hidden="true"></div>
-    <canvas class="landing-audio-field" id="landing-audio-field" aria-hidden="true"></canvas>
+    <canvas class="landing-dot-field" id="landing-dot-field" aria-hidden="true"></canvas>
     <div class="landing-grain" aria-hidden="true"></div>
 
     <!-- Hero -->
@@ -160,32 +159,13 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
     --my: 22%;
   }
 
-  .landing-grid-bg {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(to right, var(--kanariv-border) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--kanariv-border) 1px, transparent 1px);
-    background-size: 64px 64px;
-    mask-image: radial-gradient(ellipse 85% 65% at 50% 18%, #000 30%, transparent 100%);
-    opacity: 0.65;
-  }
-
-  .landing-audio-field {
+  .landing-dot-field {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.35s ease;
-  }
-
-  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    .landing-shell.is-pointer-active .landing-audio-field {
-      opacity: 1;
-    }
+    mask-image: radial-gradient(ellipse 92% 78% at 50% 24%, #000 45%, transparent 100%);
   }
 
   .landing-grain {
@@ -371,13 +351,32 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
   }
 
   .ledger-row {
+    position: relative;
     display: grid;
     grid-template-columns: 0.9fr 1.3fr;
     gap: 1rem 2rem;
-    padding: 1.35rem 0.5rem;
+    padding: 1.35rem 0.75rem;
     border-bottom: 1px solid var(--kanariv-border);
     align-items: baseline;
     transition: background-color var(--duration-fast) ease;
+  }
+
+  .ledger-row::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      320px circle at var(--gx, -999px) var(--gy, -999px),
+      var(--kanariv-accent-soft),
+      transparent 70%
+    );
+    opacity: 0;
+    transition: opacity 200ms ease;
+    pointer-events: none;
+  }
+
+  .ledger-row:hover::before {
+    opacity: 1;
   }
 
   .ledger-row:hover {
@@ -416,8 +415,33 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
   }
 
   .matrix-panel {
+    position: relative;
     min-width: 0;
     padding: clamp(1.5rem, 3vw, 2rem);
+  }
+
+  .matrix-panel::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    background: radial-gradient(
+      300px circle at var(--gx, -999px) var(--gy, -999px),
+      var(--kanariv-accent),
+      transparent 65%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 200ms ease;
+    pointer-events: none;
+  }
+
+  .matrix-panel:hover::before {
+    opacity: 0.9;
   }
 
   .matrix-panel + .matrix-panel {
@@ -520,11 +544,14 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
 
 <script>
   const shell = document.getElementById('landing-shell');
-  const canvas = document.getElementById('landing-audio-field') as HTMLCanvasElement | null;
+  const canvas = document.getElementById('landing-dot-field') as HTMLCanvasElement | null;
+  const glowTargets = Array.from(
+    document.querySelectorAll<HTMLElement>('.matrix-panel, .ledger-row, .sim-panel')
+  );
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  if (shell && canvas && finePointer.matches && !reducedMotion.matches) {
+  if (shell && canvas) {
     const ctx = canvas.getContext('2d', { alpha: true });
     if (ctx) {
       let width = 0;
@@ -533,28 +560,30 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
       let rafId = 0;
       let pointerInside = false;
 
-      let targetX = 0;
-      let targetY = 0;
-      let curX = 0;
-      let curY = 0;
-      let prevX = 0;
-      let prevY = 0;
+      let targetX = -999;
+      let targetY = -999;
+      let curX = -999;
+      let curY = -999;
+      let prevX = -999;
+      let prevY = -999;
       let energy = 0;
       let velocity = 0;
       let phase = 0;
 
-      const BAR_COUNT = 31;
-      const barHeights = new Float32Array(BAR_COUNT);
-      const ripples: Array<{ x: number; y: number; r: number; alpha: number }> = [];
-      let lastRippleTime = 0;
-
       let accentColor = '#e59a3c';
       let emeraldColor = '#4ade80';
+      let baseDotColor = 'rgba(255, 255, 255, 0.14)';
 
       const syncColors = () => {
         const styles = getComputedStyle(shell);
         accentColor = styles.getPropertyValue('--kanariv-accent').trim() || '#e59a3c';
         emeraldColor = styles.getPropertyValue('--kanariv-emerald').trim() || '#4ade80';
+        const isLight =
+          document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') === 'light' ||
+          (!document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')?.includes('dark') &&
+            window.matchMedia('(prefers-color-scheme: light)').matches);
+        baseDotColor = isLight ? 'rgba(20, 22, 26, 0.15)' : 'rgba(255, 255, 255, 0.14)';
+        if (!rafId && energy <= 0.004) drawFrame();
       };
 
       const resize = () => {
@@ -565,13 +594,93 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
         canvas.width = Math.max(1, Math.floor(width * dpr));
         canvas.height = Math.max(1, Math.floor(height * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!rafId && energy <= 0.004) drawFrame();
+      };
+
+      const drawFrame = () => {
+        rafId = 0;
+        if (document.hidden) return;
+
+        if (pointerInside) {
+          curX += (targetX - curX) * 0.2;
+          curY += (targetY - curY) * 0.2;
+        }
+        const dxMove = curX - prevX;
+        const dyMove = curY - prevY;
+        const speed = prevX < 0 ? 0 : Math.hypot(dxMove, dyMove);
+        prevX = curX;
+        prevY = curY;
+
+        velocity = velocity * 0.86 + Math.min(speed / 26, 1.35) * 0.14;
+        const targetEnergy = pointerInside ? 0.5 + Math.min(velocity * 0.75, 0.7) : 0;
+        energy += (targetEnergy - energy) * (pointerInside ? 0.18 : 0.08);
+        phase += 0.06 + velocity * 0.06;
+
+        ctx.clearRect(0, 0, width, height);
+
+        const spacing = 32;
+        const radius = 195;
+        const active = energy > 0.004 && finePointer.matches && !reducedMotion.matches;
+
+        for (let gx = spacing * 0.5; gx < width; gx += spacing) {
+          for (let gy = spacing * 0.5; gy < height; gy += spacing) {
+            let px = gx;
+            let py = gy;
+            let drawn = false;
+
+            if (active) {
+              const dx = gx - curX;
+              const dy = gy - curY;
+              const d = Math.hypot(dx, dy);
+
+              if (d < radius) {
+                const t = 1 - d / radius;
+                const ease = t * t * Math.min(energy * 1.4, 1);
+
+                // Combined 1 (Standing-Wave Wobble) + 2 (Equalizer Pill) + 4 (Beat-Synced Sonar)
+                const wave = Math.sin(d * 0.085 - phase * 1.35);
+                const ring = Math.pow(Math.max(0, Math.sin(d * 0.075 - phase * 1.65)), 3);
+                const harmonic = 0.45 + 0.55 * Math.sin(phase * 1.25 + gx * 0.07 + gy * 0.025);
+
+                py += wave * ease * (6.5 + velocity * 6.5);
+                const barW = 2.2 + ease * 1.1;
+                const barH = barW + ease * ((11 + velocity * 10) * harmonic + ring * 7);
+
+                ctx.globalAlpha = 0.25 + ease * 0.45 + ring * ease * 0.35;
+                ctx.fillStyle = ring > 0.55 || (wave > 0.4 && t > 0.45) ? emeraldColor : accentColor;
+                ctx.beginPath();
+                ctx.roundRect(px - barW * 0.5, py - barH * 0.5, barW, barH, barW * 0.5);
+                ctx.fill();
+                drawn = true;
+              }
+            }
+
+            if (!drawn) {
+              ctx.globalAlpha = 0.72;
+              ctx.fillStyle = baseDotColor;
+              ctx.beginPath();
+              ctx.arc(px, py, 1.15, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        ctx.globalAlpha = 1;
+
+        if (active && (pointerInside || energy > 0.004)) {
+          rafId = window.requestAnimationFrame(drawFrame);
+        }
+      };
+
+      const scheduleDraw = () => {
+        if (!rafId && !document.hidden) {
+          rafId = window.requestAnimationFrame(drawFrame);
+        }
       };
 
       syncColors();
       resize();
-
-      const ro = new ResizeObserver(resize);
-      ro.observe(shell);
+      new ResizeObserver(resize).observe(shell);
 
       const metaScheme = document.querySelector('meta[name="color-scheme"]');
       if (metaScheme) {
@@ -582,136 +691,41 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test
       }
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncColors);
 
-      const scheduleDraw = () => {
-        if (!rafId && !document.hidden) {
-          rafId = window.requestAnimationFrame(draw);
-        }
-      };
-
-      const draw = (now: number) => {
-        rafId = 0;
-        if (document.hidden) return;
-
-        curX += (targetX - curX) * 0.22;
-        curY += (targetY - curY) * 0.22;
-
-        const dx = curX - prevX;
-        const dy = curY - prevY;
-        const speed = Math.hypot(dx, dy);
-        prevX = curX;
-        prevY = curY;
-
-        velocity = velocity * 0.85 + Math.min(speed / 28, 1.4) * 0.15;
-        const targetEnergy = pointerInside ? 0.45 + Math.min(velocity * 0.85, 0.85) : 0;
-        energy += (targetEnergy - energy) * (pointerInside ? 0.16 : 0.08);
-        phase += 0.055 + velocity * 0.09;
-
-        ctx.clearRect(0, 0, width, height);
-
-        if (energy > 0.004 || ripples.length > 0) {
-          // 1. Subtle acoustic aura around pointer
-          const auraRadius = 210 + velocity * 70;
-          const grad = ctx.createRadialGradient(curX, curY, 0, curX, curY, auraRadius);
-          grad.addColorStop(0, `color-mix(in srgb, ${accentColor} ${Math.round(energy * 16)}%, transparent)`);
-          grad.addColorStop(0.55, `color-mix(in srgb, ${emeraldColor} ${Math.round(energy * 7)}%, transparent)`);
-          grad.addColorStop(1, 'transparent');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(curX, curY, auraRadius, 0, Math.PI * 2);
-          ctx.fill();
-
-          // 2. Reactive FFT spectrum horizon centered on cursor
-          const span = 340;
-          const step = span / (BAR_COUNT - 1);
-          const startX = curX - span * 0.5;
-          const baseY = curY + 34;
-
-          ctx.lineCap = 'round';
-          for (let i = 0; i < BAR_COUNT; i++) {
-            const norm = (i / (BAR_COUNT - 1)) * 2 - 1;
-            const envelope = Math.exp(-(norm * norm) * 2.6);
-            const harmonic =
-              0.55 +
-              0.45 * Math.sin(phase * 1.4 + i * 0.52) * Math.cos(phase * 0.7 - i * 0.28);
-            const targetH = (8 + 42 * energy) * envelope * harmonic;
-            barHeights[i] += (targetH - barHeights[i]) * 0.28;
-
-            const h = barHeights[i];
-            if (h > 0.6) {
-              const bx = startX + i * step;
-              const alpha = (0.14 + 0.34 * envelope) * Math.min(energy * 1.3, 1);
-              ctx.strokeStyle = i % 3 === 0 ? emeraldColor : accentColor;
-              ctx.globalAlpha = alpha;
-              ctx.lineWidth = 2.2;
-              ctx.beginPath();
-              ctx.moveTo(bx, baseY - h * 0.65);
-              ctx.lineTo(bx, baseY + h * 0.35);
-              ctx.stroke();
+      if (finePointer.matches && !reducedMotion.matches) {
+        shell.addEventListener(
+          'pointermove',
+          (e) => {
+            const rect = shell.getBoundingClientRect();
+            targetX = e.clientX - rect.left;
+            targetY = e.clientY - rect.top;
+            if (!pointerInside) {
+              curX = targetX;
+              curY = targetY;
+              prevX = targetX;
+              prevY = targetY;
+              pointerInside = true;
             }
-          }
-
-          // 3. Expanding soundwave ripples on movement
-          for (let i = ripples.length - 1; i >= 0; i--) {
-            const rp = ripples[i];
-            rp.r += 2.2;
-            rp.alpha *= 0.94;
-            if (rp.alpha < 0.015) {
-              ripples.splice(i, 1);
-              continue;
+            for (const el of glowTargets) {
+              const r = el.getBoundingClientRect();
+              el.style.setProperty('--gx', `${e.clientX - r.left}px`);
+              el.style.setProperty('--gy', `${e.clientY - r.top}px`);
             }
-            ctx.globalAlpha = rp.alpha;
-            ctx.strokeStyle = accentColor;
-            ctx.lineWidth = 1.25;
-            ctx.beginPath();
-            ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
-            ctx.stroke();
+            scheduleDraw();
+          },
+          { passive: true }
+        );
+
+        shell.addEventListener('pointerleave', () => {
+          pointerInside = false;
+          scheduleDraw();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && (pointerInside || energy > 0.004)) {
+            scheduleDraw();
           }
-
-          ctx.globalAlpha = 1;
-        }
-
-        if (pointerInside && speed > 5 && now - lastRippleTime > 120) {
-          lastRippleTime = now;
-          ripples.push({ x: curX, y: curY, r: 12, alpha: 0.26 });
-          if (ripples.length > 6) ripples.shift();
-        }
-
-        if (pointerInside || energy > 0.004 || ripples.length > 0) {
-          scheduleDraw();
-        } else {
-          shell.classList.remove('is-pointer-active');
-        }
-      };
-
-      shell.addEventListener(
-        'pointermove',
-        (e) => {
-          const rect = shell.getBoundingClientRect();
-          targetX = e.clientX - rect.left;
-          targetY = e.clientY - rect.top;
-          if (!pointerInside) {
-            curX = targetX;
-            curY = targetY;
-            prevX = targetX;
-            prevY = targetY;
-            pointerInside = true;
-            shell.classList.add('is-pointer-active');
-          }
-          scheduleDraw();
-        },
-        { passive: true }
-      );
-
-      shell.addEventListener('pointerleave', () => {
-        pointerInside = false;
-        scheduleDraw();
-      });
-
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && (pointerInside || energy > 0.004)) {
-          scheduleDraw();
-        }
-      });
+        });
+      }
     }
   }
 </script>

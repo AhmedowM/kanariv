@@ -16,6 +16,7 @@ export const TOP_NAV: Array<{ id: string; label: string; href: string }> = [
   { id: 'guides', label: 'Guides', href: '/guides/' },
   { id: 'reference', label: 'Reference', href: '/reference/' },
   { id: 'concepts', label: 'Concepts', href: '/concepts/' },
+  { id: 'download', label: 'Download', href: '/download/' },
 ];
 
 export const SIDEBAR_GROUPS: NavGroup[] = [
