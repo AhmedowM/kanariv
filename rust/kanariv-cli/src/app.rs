@@ -314,6 +314,11 @@ impl App {
         self.confirm(&Command::QueueClear, Some("Queue cleared".to_string()))
     }
 
+    pub fn queue_jump(&self, track_id: i64) -> Result<Outcome> {
+        self.send_play(&Command::QueueJump { track_id })
+            .map(|payload| Outcome::confirm(payload, None))
+    }
+
     /// `App::queueRemove`. The queue is snapshotted in insertion order first, because
     /// every selector is resolved client-side against positions the daemon assigned, and
     /// the batch then sends discriminators (`#id:`/`#pos:`) rather than bare numbers.

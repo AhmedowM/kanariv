@@ -125,6 +125,16 @@ struct Config {
      *  keep their old behaviour: a non-zero interTrackGapMs is read as the
      *  crossfade overlap. */
     int interTrackGapMs{0};
+    /** @brief Queue activation position policy when switching queues. Default: TrackStart. */
+    kanariv::types::TrackPosition queueActivationPolicy{kanariv::types::TrackPosition::TrackStart};
+    /** @brief Policy when removing the currently playing queue entry. Default: FinishCurrent. */
+    kanariv::types::PlayingEntryPolicy playingEntryPolicy{
+        kanariv::types::PlayingEntryPolicy::FinishCurrent};
+    /** @brief Shuffle mode applied when enabling shuffle mid-queue. Default: Upcoming. */
+    kanariv::types::ShuffleMode shuffleMode{kanariv::types::ShuffleMode::Upcoming};
+    /** @brief Repeat-cycle shuffle policy for queues. Default: Reshuffle. */
+    kanariv::types::ShuffleCyclePolicy shuffleCyclePolicy{
+        kanariv::types::ShuffleCyclePolicy::Reshuffle};
     /**
      * @brief Keys present in the config file that this build does not know.
      * @details Filled by loadConfig and never written by saveConfig. Entry
