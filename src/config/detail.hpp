@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file config_detail.hpp
+ * @file detail.hpp
  * @brief Internal path helpers for config (not public API).
  * @ingroup kanariv_config
  */

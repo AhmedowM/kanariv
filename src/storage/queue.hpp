@@ -80,7 +80,7 @@ inline constexpr int64_t appendIndex = -1;
  * intentional. Renormalizes (0, GAP, 2*GAP, ...) when midpoint space runs out.
  * The UNIQUE invariant requires exclusive lock (caller must hold dbMutex_).
  * @par Thread safety
- * Caller must hold Database::mutex().
+ * Caller must hold Storage::mutex().
  */
 kanariv::utils::Expected<void> queueEnqueueLocked(sqlite3* db, int64_t qid, int64_t tid,
                                                   int64_t index = appendIndex);
@@ -104,7 +104,7 @@ kanariv::utils::Expected<void> queueEnqueueBatchLocked(sqlite3* db, int64_t qid,
  * Remaining positions are left as-is (gaps are intentional; ordering is by
  * value).
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> queueRemoveLocked(sqlite3* db, int64_t qid, int64_t index);
 
@@ -115,7 +115,7 @@ kanariv::utils::Expected<void> queueRemoveLocked(sqlite3* db, int64_t qid, int64
  * @param qid kanariv::types::Queue id (0 -> 1).
  * @return Success or Error Internal.
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> queueClearLocked(sqlite3* db, int64_t qid);
 
@@ -126,7 +126,7 @@ kanariv::utils::Expected<void> queueClearLocked(sqlite3* db, int64_t qid);
  * @param qid kanariv::types::Queue id (0 -> 1).
  * @return Vector of QueueItems or Error Internal.
  * @par Thread safety
- * Caller must hold Database::mutex() (shared or exclusive).
+ * Caller must hold Storage::mutex() (shared or exclusive).
  */
 kanariv::utils::Expected<std::vector<kanariv::types::QueueItem>> queueListLocked(sqlite3* db,
                                                                                  int64_t qid);
@@ -140,7 +140,7 @@ kanariv::utils::Expected<std::vector<kanariv::types::QueueItem>> queueListLocked
  * @details One join statement; matches queueListLocked row for row, so a track
  * queued twice appears twice and an item with no track row is skipped.
  * @par Thread safety
- * Caller must hold Database::mutex() (shared or exclusive).
+ * Caller must hold Storage::mutex() (shared or exclusive).
  */
 kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>> queueTracksLocked(sqlite3* db,
                                                                                   int64_t qid);
@@ -159,7 +159,7 @@ kanariv::utils::Expected<std::vector<kanariv::types::TrackRow>> queueTracksLocke
  * ids and `added` timestamps survive. The caller wraps the call in a
  * transaction; UNIQUE(queue_id, position) requires exclusive lock.
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> queueMoveLocked(sqlite3* db, int64_t qid, std::size_t from,
                                                std::size_t to);
@@ -171,7 +171,7 @@ kanariv::utils::Expected<void> queueMoveLocked(sqlite3* db, int64_t qid, std::si
  * @param qid kanariv::types::Queue id (0 -> 1).
  * @return Count (0 if no db or on prepare failure).
  * @par Thread safety
- * Caller must hold Database::mutex() (shared or exclusive).
+ * Caller must hold Storage::mutex() (shared or exclusive).
  */
 kanariv::utils::Expected<size_t> queueCountLocked(sqlite3* db, int64_t qid);
 
@@ -194,7 +194,7 @@ kanariv::utils::Expected<std::optional<size_t>> queueIndexOfLocked(sqlite3* db, 
  * @param qid kanariv::types::Queue id (0 -> 1).
  * @return kanariv::types::Queue or Error NotFound/Internal.
  * @par Thread safety
- * Caller must hold Database::mutex().
+ * Caller must hold Storage::mutex().
  */
 kanariv::utils::Expected<kanariv::types::Queue> getQueueLocked(sqlite3* db, int64_t qid);
 
@@ -204,7 +204,7 @@ kanariv::utils::Expected<kanariv::types::Queue> getQueueLocked(sqlite3* db, int6
  * @param db SQLite handle.
  * @return Vector of Queues or Error.
  * @par Thread safety
- * Caller must hold Database::mutex().
+ * Caller must hold Storage::mutex().
  */
 kanariv::utils::Expected<std::vector<kanariv::types::Queue>> listQueuesLocked(sqlite3* db);
 
@@ -216,7 +216,7 @@ kanariv::utils::Expected<std::vector<kanariv::types::Queue>> listQueuesLocked(sq
  * @param library_id Owning library.
  * @return New row id or Error InvalidArg/Internal.
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<int64_t> createQueueLocked(sqlite3* db, std::string_view name,
                                                     int64_t library_id = 1);
@@ -229,7 +229,7 @@ kanariv::utils::Expected<int64_t> createQueueLocked(sqlite3* db, std::string_vie
  * @return Success or Error NotFound/Internal.
  * @details First deletes from queue (items), then from queues (container).
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> deleteQueueLocked(sqlite3* db, int64_t qid);
 
@@ -241,7 +241,7 @@ kanariv::utils::Expected<void> deleteQueueLocked(sqlite3* db, int64_t qid);
  * @param repeat_mode New mode.
  * @return Success or Error NotFound/Internal.
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> setQueueRepeatLocked(sqlite3* db, int64_t qid, int repeat_mode);
 
@@ -253,7 +253,7 @@ kanariv::utils::Expected<void> setQueueRepeatLocked(sqlite3* db, int64_t qid, in
  * @param temp New flag (temporary queues are purged on daemon shutdown).
  * @return Success or Error NotFound/Internal.
  * @par Thread safety
- * Caller must hold Database::mutex() exclusively.
+ * Caller must hold Storage::mutex() exclusively.
  */
 kanariv::utils::Expected<void> setQueueTempLocked(sqlite3* db, int64_t qid, bool temp);
 

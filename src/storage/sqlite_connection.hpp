@@ -4,7 +4,7 @@
  * @file sqlite_connection.hpp
  * @brief Internal SQLite connection, mutex, and prepared-statement cache.
  * @ingroup kanariv_storage
- * @details Separated from `Database::Impl` repo methods so connection lifecycle,
+ * @details Separated from `Storage::Impl` repo methods so connection lifecycle,
  * synchronization (`dbMutex_`), and statement caching (`stmtCache_`) live in one
  * focused unit. Member order is load-bearing: cached statements are finalized
  * before the `sqlite3*` handle is closed.

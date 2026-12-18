@@ -2,7 +2,7 @@
 
 /**
  * @file db_impl.hpp
- * @brief Shared private state of `Database::Impl` for the db TUs.
+ * @brief Shared private state of `Storage::Impl` for the storage TUs.
  * @ingroup kanariv_storage
  * @details Included by `core.cpp` (open/facade/stats), `track_repo.cpp`,
  * `playlist_repo.cpp`, `queue_repo.cpp` and `history_repo.cpp`. Splitting the

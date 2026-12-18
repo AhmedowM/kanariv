@@ -54,7 +54,7 @@ void IpcServer::shutdown() {}
 #include <utils/log_sink.hpp>
 #include <variant>
 
-#include "config_detail.hpp"
+#include "config/detail.hpp"
 #include "memory_queue.hpp"
 #include "service_impl.hpp"
 #include "service_paths.hpp"

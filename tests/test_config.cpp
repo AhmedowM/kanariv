@@ -11,7 +11,7 @@
 #include <string>
 #include <system_error>
 
-#include "../src/config_detail.hpp"
+#include "../src/config/detail.hpp"
 
 namespace {
 

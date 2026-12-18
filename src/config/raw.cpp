@@ -7,7 +7,7 @@
 #include <kanariv/utils/status_format.hpp>
 #include <string>
 
-#include "config_detail.hpp"
+#include "config/detail.hpp"
 
 namespace kanariv::config::detail {
 

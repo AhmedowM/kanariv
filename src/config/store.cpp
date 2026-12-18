@@ -36,7 +36,7 @@
 #include <unistd.h>
 #endif
 
-#include "config_detail.hpp"
+#include "config/detail.hpp"
 
 namespace {
 

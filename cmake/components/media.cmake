@@ -10,13 +10,13 @@ set(KANARIV_MEDIA_MODULE_SOURCES
 set(KANARIV_MEDIA_SOURCES
   src/media/reader.cpp
   src/media/source.cpp
-  src/media/decoders/ffmpeg.cpp
+  src/media/ffmpeg_decoder.cpp
   src/media/scan.cpp
   src/media/fingerprint.cpp
 )
 # INCLUDES vendor: src/media/scan.cpp and fingerprint.cpp include <blake3.h>.
 # PRIVATE_DEPS carries the decode backend (FFmpeg, used only by
-# src/media/decoders/ffmpeg.cpp via ffmpeg_impl.hpp) and
+# src/media/ffmpeg_decoder.cpp) and
 # BLAKE3 (scan discovery hash + sampled fingerprint). The helper forwards them
 # to the object library for compile-time includes and to both flavours for
 # linking; include dirs of imported targets are treated as SYSTEM, so FFmpeg

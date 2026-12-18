@@ -24,7 +24,7 @@ using kanariv::utils::StatusCode;
 /**
  * @brief Connection-level pragmas applied before any migration transaction.
  * @details `journal_mode` and `page_size` cannot change inside a transaction,
- * so these run once on the raw handle in `Database::open()`.
+ * so these run once on the raw handle in `Storage::open()`.
  */
 inline constexpr std::string_view connectionPragmas =
 #ifndef __EMSCRIPTEN__

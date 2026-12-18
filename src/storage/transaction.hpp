@@ -13,7 +13,7 @@
  * @ingroup kanariv_storage
  * @details DbTransaction::begin() executes BEGIN IMMEDIATE; commit() or
  * rollback() finalizes. Destructor rolls back if not committed. Lock
- * ordering: caller must hold Database::mutex() before begin().
+ * ordering: caller must hold Storage::mutex() before begin().
  * KANARIV_API: the scan component (kanariv::library) drives the same batched
  * transaction across a DLL boundary; the header itself stays src-private.
  */
@@ -40,7 +40,7 @@ class KANARIV_API DbTransaction final {
      * @return Transaction guard or Error with StatusCode::InvalidArg if db is null,
      * StatusCode::Internal if BEGIN fails.
      * @par Thread safety
-     * Caller must hold Database::mutex().
+     * Caller must hold Storage::mutex().
      */
     static kanariv::utils::Expected<DbTransaction> begin(sqlite3* db);
 

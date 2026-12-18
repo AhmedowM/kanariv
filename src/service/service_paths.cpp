@@ -49,7 +49,7 @@
 
 #include <kanariv/config/config.hpp>
 
-#include "config_detail.hpp"
+#include "config/detail.hpp"
 
 namespace kanariv::service::detail {
 namespace {

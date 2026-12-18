@@ -29,7 +29,7 @@
 #include <kanariv/config/config.hpp>
 #include <kanariv/utils/error.hpp>
 
-#include "config_detail.hpp"
+#include "config/detail.hpp"
 
 namespace kanariv::config::detail {
 

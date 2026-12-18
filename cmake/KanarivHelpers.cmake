@@ -332,14 +332,13 @@ endfunction()
 # a row. `src/utils/` is the bottom layer and is shared by design.
 function(kanariv_check_src_boundaries)
   set(_allowed
-    "config:config_detail.hpp"
     "engine:player/playback_policy.hpp"
     # P6/D1: one single-track pipeline backs both playback paths. The engine
     # supplies the Source and drives the graph; the header is exported for the
     # split-DLL build (KANARIV_API) but is not an installed contract.
     "engine:player/pipeline.hpp"
     "service:config/raw.hpp"
-    "service:config_detail.hpp"
+    "service:config/detail.hpp"
     "service:engine/engine_access.hpp")
   if("library" IN_LIST KANARIV_COMPONENTS)
     list(APPEND _allowed
