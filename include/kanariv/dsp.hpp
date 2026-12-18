@@ -15,5 +15,6 @@
  * and depends on this module when it needs analysis, not the other way round.
  */
 
+#include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/loudness.hpp>

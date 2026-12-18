@@ -12,9 +12,9 @@
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>

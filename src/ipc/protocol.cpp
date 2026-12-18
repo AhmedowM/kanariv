@@ -7,9 +7,9 @@
 #include <glaze/json.hpp>
 #include <ipc/protocol_internal.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>

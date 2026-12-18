@@ -68,9 +68,6 @@ if(UNIX)
   if(_kanariv_shared)
     set_target_properties(${_kanariv_shared} PROPERTIES INSTALL_RPATH "${_kanariv_lib_rpath}")
   endif()
-  if(TARGET kanariv_cli)
-    set_target_properties(kanariv_cli PROPERTIES INSTALL_RPATH "${_kanariv_bin_rpath}")
-  endif()
   if(TARGET kanarivd)
     set_target_properties(kanarivd PROPERTIES INSTALL_RPATH "${_kanariv_bin_rpath}")
   endif()
@@ -130,11 +127,10 @@ endif()
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/include/kanariv/version_config.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/kanariv COMPONENT dev)
 
 # Public headers -- the single install mechanism. The whole include/ tree is
-# shipped verbatim, so every header keeps its kanariv/<component>/ prefix and
-# nested directories (ipc/command/*.hpp, ipc/result/*.hpp) are present. No
+# shipped verbatim, so every header keeps its kanariv/<component>/ prefix. No
 # target sets PUBLIC_HEADER any more: that mechanism flattened every component
 # into include/ and made library/scan.hpp, media/scan.hpp, storage/json.hpp,
-# utils/json.hpp, ipc/result.hpp, utils/status_format.hpp and the <component>.hpp
+# utils/json.hpp, types/result.hpp, utils/status_format.hpp and the <component>.hpp
 # facades overwrite each other.
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT dev FILES_MATCHING PATTERN "*.hpp")
 
@@ -145,9 +141,6 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT dev
 install(FILES cmake/FindFFmpeg.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/kanariv COMPONENT dev)
 install(EXPORT kanarivTargets NAMESPACE kanariv:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/kanariv COMPONENT dev)
 
-if(KANARIV_BUILD_CLI AND TARGET kanariv_cli)
-  install(TARGETS kanariv_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
-endif()
 if(KANARIV_BUILD_CLI AND TARGET kanarivd)
   install(TARGETS kanarivd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
 endif()

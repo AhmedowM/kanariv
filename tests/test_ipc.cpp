@@ -5,9 +5,9 @@
 #include <cstddef>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/ipc/command.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/ipc/result.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/storage.hpp>

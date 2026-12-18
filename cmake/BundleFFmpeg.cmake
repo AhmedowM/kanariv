@@ -112,14 +112,7 @@ if(APPLE AND KANARIV_BUILD_CLI AND KANARIV_BUNDLE_FFMPEG_MACOS)
     endforeach()
     # Exe file name resolved at configure time: genexes are NOT evaluated
     # inside install(CODE).
-    if(TARGET kanariv_cli)
-      get_target_property(_cli_out kanariv_cli OUTPUT_NAME)
-      if(_cli_out STREQUAL "_cli_out-NOTFOUND")
-        set(_cli_out kanariv_cli)
-      endif()
-    else()
-      set(_cli_out kanariv)
-    endif()
+    set(_cli_out kanariv)
     install(CODE "
       set(_exe \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${_cli_out}\")
       set(_libdir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}\")

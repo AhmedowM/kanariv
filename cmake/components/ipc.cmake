@@ -2,8 +2,6 @@
 
 set(KANARIV_IPC_MODULE_SOURCES
   modules/kanariv/ipc.cppm
-  modules/kanariv/ipc/command.cppm
-  modules/kanariv/ipc/result.cppm
   modules/kanariv/ipc/protocol.cppm
   modules/kanariv/ipc/client.cppm
 )

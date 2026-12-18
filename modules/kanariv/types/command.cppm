@@ -1,7 +1,7 @@
-module;
-#include <kanariv/ipc/command.hpp>
+﻿module;
+#include <kanariv/types/command.hpp>
 
-export module kanariv.ipc:command;
+export module kanariv.types:command;
 
 export namespace kanariv::ipc {
 using ::kanariv::ipc::Command;
