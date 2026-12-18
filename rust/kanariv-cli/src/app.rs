@@ -273,9 +273,10 @@ impl App {
         self.confirm(&Command::QueueQueues, None)
     }
 
-    pub fn queue_tracks(&self, order: &str) -> Result<(Payload, i64)> {
+    pub fn queue_tracks(&self, order: &str, qid: Option<i64>) -> Result<(Payload, i64)> {
         let payload = self.send(&Command::QueueList {
             order: order.to_string(),
+            qid,
         })?;
         let highlight = self
             .send(&Command::StatusReq)
@@ -336,6 +337,7 @@ impl App {
         }
         let listing = self.send(&Command::QueueList {
             order: "added".to_string(),
+            qid: None,
         })?;
         let Reply::QueueTracks(tracks) = &listing.reply else {
             let mut report = BatchReport::default();

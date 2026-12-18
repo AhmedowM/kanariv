@@ -217,6 +217,8 @@ Json toJson(const Command& cmd) {
                     j["deltaPct"] = nullptr;
             } else if constexpr (std::is_same_v<T, QueueList>) {
                 j["order"] = v.order;
+                if (v.qid.has_value())
+                    j["qid"] = *v.qid;
             } else if constexpr (std::is_same_v<T, QueueQueues>) {
             } else if constexpr (std::is_same_v<T, QueueCreate>) {
                 j["name"] = v.name;
@@ -529,6 +531,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
         } else if constexpr (std::is_same_v<T, QueueList>) {
             QueueList v{};
             if (auto r = detail::requiredString(j, "order", v.order); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "qid", v.qid); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, QueueQueues>)

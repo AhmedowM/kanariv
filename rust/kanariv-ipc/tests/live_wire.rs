@@ -20,6 +20,7 @@ fn command_list() -> Vec<(&'static str, Command)> {
             "queue-tracks",
             Command::QueueList {
                 order: String::new(),
+                qid: None,
             },
         ),
         ("queues", Command::QueueQueues),

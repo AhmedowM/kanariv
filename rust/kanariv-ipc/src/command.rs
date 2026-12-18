@@ -69,10 +69,13 @@ pub enum Command {
         #[serde(rename = "deltaPct")]
         delta_pct: Option<i32>,
     },
-    /// List tracks in the active queue.
+    /// List tracks in the active (or specified) queue.
     QueueList {
-        /// Ordering mode (`""` for queue order or `"shuffle"`).
+        /// Ordering mode (`"playback"` or `"added"`).
         order: String,
+        /// Optional target queue ID (`None` = active queue).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        qid: Option<i64>,
     },
     /// List all queues.
     QueueQueues,

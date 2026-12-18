@@ -57,8 +57,16 @@ fn queue_commands_match_cpp_schema() {
     check(
         Command::QueueList {
             order: "playback".to_string(),
+            qid: None,
         },
         json!({"type": "QueueList", "order": "playback"}),
+    );
+    check(
+        Command::QueueList {
+            order: "added".to_string(),
+            qid: Some(3),
+        },
+        json!({"type": "QueueList", "order": "added", "qid": 3}),
     );
     check(Command::QueueQueues, json!({"type": "QueueQueues"}));
     check(

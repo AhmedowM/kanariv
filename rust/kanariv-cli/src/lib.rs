@@ -906,7 +906,7 @@ fn dispatch_queue(app: &App, command: QueueCommand) -> i32 {
         QueueCommand::List { json } | QueueCommand::Queues { json } => {
             render(app.queue_list(), json)
         }
-        QueueCommand::Tracks { order, json } => match app.queue_tracks(&order) {
+        QueueCommand::Tracks { order, queue, json } => match app.queue_tracks(&order, queue) {
             Err(err) => render_error(&err),
             Ok((payload, highlight)) => {
                 if json {
@@ -1121,6 +1121,7 @@ mod tests {
         assert!(!is_mutating(&Command::Queue {
             command: Some(QueueCommand::Tracks {
                 order: "playback".into(),
+                queue: None,
                 json: false,
             }),
         }));

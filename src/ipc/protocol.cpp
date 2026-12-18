@@ -65,6 +65,7 @@ struct WireVolumeSet {
 
 struct WireQueueList {
     std::string order{"playback"};
+    std::optional<int64_t> qid;
 };
 
 struct WireLibrarySearch {
@@ -197,7 +198,7 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
             } else if (ct.type == "QueueList") {
                 detail::WireQueueList w{};
                 if (detail::parseFast(cmdSv, w))
-                    return IpcRequest{id, QueueList{std::move(w.order)}};
+                    return IpcRequest{id, QueueList{std::move(w.order), w.qid}};
             } else if (ct.type == "LibrarySearch") {
                 detail::WireLibrarySearch w{};
                 if (detail::parseFast(cmdSv, w))

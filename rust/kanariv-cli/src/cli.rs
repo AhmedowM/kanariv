@@ -212,11 +212,14 @@ pub enum QueueCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List tracks in active queue
+    /// List tracks in active (or specified) queue
     Tracks {
         /// Track order: added|playback
         #[arg(long, default_value = "playback", value_parser = ["added", "playback"])]
         order: String,
+        /// Target queue id (default: active queue)
+        #[arg(long)]
+        queue: Option<i64>,
         #[arg(long)]
         json: bool,
     },
