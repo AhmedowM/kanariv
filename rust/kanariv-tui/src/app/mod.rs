@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use image::DynamicImage;
 
 use kanariv_ipc::model::{
-    ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, PlaybackState, Playlist, QueueEntry,
-    RepeatMode, Track,
+    Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, PlaybackState, Playlist,
+    QueueEntry, RepeatMode, Track,
 };
 use kanariv_ipc::reply::Status;
 
@@ -239,6 +239,8 @@ pub enum Modal {
     ErrorLog,
     SwitchQueue,
     ScanLibrary,
+    Lyrics,
+    Bookmarks,
 }
 
 /// Pre-decoded cover art payload ready for terminal protocol encoding.
@@ -273,6 +275,10 @@ pub struct AppState {
     pub queue_selected_id: Option<i64>,
     pub queues: Vec<QueueEntry>,
     pub queue_modal_selected: usize,
+    pub bookmarks: Vec<Bookmark>,
+    pub bookmark_selected: usize,
+    pub lyrics: Option<Lyrics>,
+    pub lyrics_scroll: usize,
 
     // Cover art
     pub cover_track_id: i64,
@@ -353,6 +359,10 @@ impl AppState {
             queue_selected_id: None,
             queues: Vec::new(),
             queue_modal_selected: 0,
+            bookmarks: Vec::new(),
+            bookmark_selected: 0,
+            lyrics: None,
+            lyrics_scroll: 0,
             cover_track_id: 0,
             cover_req_id: 0,
             spectrum_bands: vec![0.0; 32],
@@ -450,6 +460,11 @@ pub enum Action {
     AdjustSetting(isize),
     DeleteSelected,
     EnqueueSelected,
+    MoveSelectedEntry(isize),
+    ClearQueue,
+    RateSelectedTrack(i32),
+    AnalyzeLibrary,
+    TestSelectedDevice,
 
     // Search input
     EnterSearch,
@@ -463,6 +478,10 @@ pub enum Action {
     ToggleErrorLog,
     OpenQueueSwitcher,
     OpenScanModal,
+    OpenLyricsModal,
+    OpenBookmarksModal,
+    AddBookmark,
+    DeleteBookmark,
     ScanInput(char),
     ScanBackspace,
     ScanClear,
@@ -520,6 +539,12 @@ pub enum Action {
         req_id: u64,
         payload: Option<CoverPayload>,
     },
+    LyricsLoaded(Option<Lyrics>),
+    BookmarksLoaded(Vec<Bookmark>),
+    InfoMessage {
+        message: String,
+        now: Instant,
+    },
     SpectrumUpdated {
         active: bool,
         bands: Vec<u8>,
@@ -544,7 +569,38 @@ pub enum Effect {
     SendSetRepeat(RepeatMode),
     SendJumpQueueTrack(i64),
     SendSwitchQueue(i64),
+    SendMoveQueueEntry {
+        from: usize,
+        to: usize,
+    },
     SendRemoveQueueTrack(i64),
+    SendDeletePlaylist(i64),
+    SendRemovePlaylistTrack {
+        pid: i64,
+        track_id: i64,
+        req_id: u64,
+    },
+    SendReorderPlaylistTrack {
+        pid: i64,
+        from: i64,
+        to: i64,
+        req_id: u64,
+    },
+    SendRateTrack {
+        track_id: i64,
+        rating: i32,
+    },
+    SendAnalyzeLibrary,
+    SendTestDevice(Option<String>),
+    FetchLyrics(Option<i64>),
+    FetchBookmarks(Option<i64>),
+    SendAddBookmark {
+        position_ms: i64,
+        note: String,
+        track_id: Option<i64>,
+    },
+    SendGotoBookmark(i64),
+    SendRemoveBookmark(i64),
     SendRemoveLibraryTrack {
         track_id: i64,
         req_id: u64,
@@ -671,6 +727,11 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             if state.modal == Modal::SwitchQueue {
                 state.queue_modal_selected =
                     step_index(state.queue_modal_selected, state.queues.len(), -1);
+            } else if state.modal == Modal::Bookmarks {
+                state.bookmark_selected =
+                    step_index(state.bookmark_selected, state.bookmarks.len(), -1);
+            } else if state.modal == Modal::Lyrics {
+                state.lyrics_scroll = state.lyrics_scroll.saturating_sub(1);
             } else {
                 move_selection(state, -1, &mut effects);
             }
@@ -679,6 +740,11 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             if state.modal == Modal::SwitchQueue {
                 state.queue_modal_selected =
                     step_index(state.queue_modal_selected, state.queues.len(), 1);
+            } else if state.modal == Modal::Bookmarks {
+                state.bookmark_selected =
+                    step_index(state.bookmark_selected, state.bookmarks.len(), 1);
+            } else if state.modal == Modal::Lyrics {
+                state.lyrics_scroll = state.lyrics_scroll.saturating_add(1);
             } else {
                 move_selection(state, 1, &mut effects);
             }
@@ -759,8 +825,96 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     });
                 }
             }
+            Tab::Playlists => {
+                if state.focus == FocusPane::Primary {
+                    if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                        effects.push(Effect::SendDeletePlaylist(pl.id));
+                    }
+                } else if let (Some(pl), Some(track)) = (
+                    state.playlists.get(state.playlist_selected),
+                    state.playlist_tracks.get(state.playlist_track_selected),
+                ) {
+                    state.playlist_tracks_req_id = state.playlist_tracks_req_id.wrapping_add(1);
+                    effects.push(Effect::SendRemovePlaylistTrack {
+                        pid: pl.id,
+                        track_id: track.id,
+                        req_id: state.playlist_tracks_req_id,
+                    });
+                }
+            }
             _ => {}
         },
+        Action::MoveSelectedEntry(delta) => match state.tab {
+            Tab::NowPlaying if !state.queue.is_empty() => {
+                let from = state.queue_selected;
+                let to = step_index(from, state.queue.len(), delta);
+                if from != to {
+                    state.queue_selected = to;
+                    effects.push(Effect::SendMoveQueueEntry { from, to });
+                }
+            }
+            Tab::Playlists
+                if state.focus == FocusPane::Secondary && !state.playlist_tracks.is_empty() =>
+            {
+                let from = state.playlist_track_selected;
+                let to = step_index(from, state.playlist_tracks.len(), delta);
+                if from != to {
+                    if let Some(pl) = state.playlists.get(state.playlist_selected) {
+                        state.playlist_track_selected = to;
+                        state.playlist_tracks_req_id = state.playlist_tracks_req_id.wrapping_add(1);
+                        effects.push(Effect::SendReorderPlaylistTrack {
+                            pid: pl.id,
+                            from: from as i64,
+                            to: to as i64,
+                            req_id: state.playlist_tracks_req_id,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        },
+        Action::ClearQueue => {
+            if state.tab == Tab::NowPlaying {
+                effects.push(Effect::SendClearQueue);
+            }
+        }
+        Action::RateSelectedTrack(rating) => {
+            let track_id = match state.tab {
+                Tab::NowPlaying => state
+                    .queue
+                    .get(state.queue_selected)
+                    .map(|t| t.id)
+                    .or_else(|| (state.status.track_id != 0).then_some(state.status.track_id)),
+                Tab::Library => state
+                    .library_tracks
+                    .get(state.library_selected)
+                    .map(|t| t.id),
+                Tab::Playlists => state
+                    .playlist_tracks
+                    .get(state.playlist_track_selected)
+                    .map(|t| t.id),
+                _ => (state.status.track_id != 0).then_some(state.status.track_id),
+            };
+            if let Some(track_id) = track_id {
+                effects.push(Effect::SendRateTrack { track_id, rating });
+            }
+        }
+        Action::AnalyzeLibrary => {
+            if state.tab == Tab::Library {
+                effects.push(Effect::SendAnalyzeLibrary);
+            }
+        }
+        Action::TestSelectedDevice => {
+            if state.tab == Tab::Settings
+                && current_settings_category(state) == SettingsCategory::AudioDevices
+            {
+                let id = state
+                    .devices
+                    .get(state.settings_item_selected)
+                    .map(|d| d.id.clone());
+                effects.push(Effect::SendTestDevice(id));
+            }
+        }
         Action::EnqueueSelected => match state.tab {
             Tab::Library => {
                 if let Some(track) = state.library_tracks.get(state.library_selected) {
@@ -820,6 +974,40 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 effects.push(Effect::FetchQueues);
             }
         }
+        Action::OpenLyricsModal => {
+            toggle_modal(state, Modal::Lyrics);
+            if state.modal == Modal::Lyrics {
+                state.lyrics_scroll = 0;
+                let tid = (state.status.track_id != 0).then_some(state.status.track_id);
+                effects.push(Effect::FetchLyrics(tid));
+            }
+        }
+        Action::OpenBookmarksModal => {
+            toggle_modal(state, Modal::Bookmarks);
+            if state.modal == Modal::Bookmarks {
+                state.bookmark_selected = 0;
+                let tid = (state.status.track_id != 0).then_some(state.status.track_id);
+                effects.push(Effect::FetchBookmarks(tid));
+            }
+        }
+        Action::AddBookmark => {
+            if state.modal == Modal::Bookmarks {
+                let tid = (state.status.track_id != 0).then_some(state.status.track_id);
+                let pos_ms = (state.status.pos * 1000.0).max(0.0) as i64;
+                effects.push(Effect::SendAddBookmark {
+                    position_ms: pos_ms,
+                    note: String::new(),
+                    track_id: tid,
+                });
+            }
+        }
+        Action::DeleteBookmark => {
+            if state.modal == Modal::Bookmarks {
+                if let Some(bm) = state.bookmarks.get(state.bookmark_selected) {
+                    effects.push(Effect::SendRemoveBookmark(bm.id));
+                }
+            }
+        }
         Action::OpenScanModal => {
             state.prior_focus = state.focus;
             state.modal = Modal::ScanLibrary;
@@ -869,6 +1057,13 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     req_id: state.search_req_id,
                     query: state.search_query.clone(),
                 });
+                state.modal = Modal::None;
+                state.focus = state.prior_focus;
+            }
+            Modal::Bookmarks => {
+                if let Some(bm) = state.bookmarks.get(state.bookmark_selected) {
+                    effects.push(Effect::SendGotoBookmark(bm.id));
+                }
                 state.modal = Modal::None;
                 state.focus = state.prior_focus;
             }
@@ -1088,6 +1283,17 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         }
         Action::ErrorOccurred { message, now } => {
             state.push_error(message, now);
+        }
+        Action::LyricsLoaded(lyrics) => {
+            state.lyrics = lyrics;
+            state.lyrics_scroll = 0;
+        }
+        Action::BookmarksLoaded(bookmarks) => {
+            state.bookmarks = bookmarks;
+            state.bookmark_selected = clamp_idx(state.bookmark_selected, state.bookmarks.len());
+        }
+        Action::InfoMessage { message, now } => {
+            state.status_banner = Some((message, now));
         }
     }
 
@@ -1453,21 +1659,41 @@ fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect
         }
         SettingsCategory::EngineConfig => {
             if let Some(entry) = state.daemon_config.get(state.settings_item_selected) {
-                if entry.value.eq_ignore_ascii_case("true") {
-                    effects.push(Effect::SendSetConfig {
-                        key: entry.key.clone(),
-                        value: "false".to_string(),
-                    });
+                let next_val = if entry.value.eq_ignore_ascii_case("true") {
+                    Some("false")
                 } else if entry.value.eq_ignore_ascii_case("false") {
+                    Some("true")
+                } else {
+                    cycle_config_enum(&entry.key, &entry.value, delta)
+                };
+                if let Some(val) = next_val {
                     effects.push(Effect::SendSetConfig {
                         key: entry.key.clone(),
-                        value: "true".to_string(),
+                        value: val.to_string(),
                     });
                 }
             }
         }
         SettingsCategory::Shortcuts | SettingsCategory::About => {}
     }
+}
+
+fn cycle_config_enum(key: &str, value: &str, delta: isize) -> Option<&'static str> {
+    let options: &[&str] = match key {
+        "queueActivationPolicy" => &["track_start", "saved_position"],
+        "playingEntryPolicy" => &["finish_current", "stop_and_advance", "stop", "reject"],
+        "shuffleMode" => &["upcoming", "all", "next_cycle"],
+        "shuffleCyclePolicy" => &["reshuffle", "reuse"],
+        "replayGain" => &["off", "track", "album"],
+        "repeatDefault" => &["off", "one", "all"],
+        _ => return None,
+    };
+    let idx = options
+        .iter()
+        .position(|opt| opt.eq_ignore_ascii_case(value))
+        .unwrap_or(0);
+    let step = if delta < 0 { options.len() - 1 } else { 1 };
+    Some(options[(idx + step) % options.len()])
 }
 
 const fn set_focused_pane(state: &mut AppState, pane: PaneId) {

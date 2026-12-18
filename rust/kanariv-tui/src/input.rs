@@ -48,8 +48,28 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('?') if state.modal == Modal::Help => Some(Action::CloseModal),
             KeyCode::Char('!') if state.modal == Modal::ErrorLog => Some(Action::CloseModal),
             KeyCode::Char('u') if state.modal == Modal::SwitchQueue => Some(Action::CloseModal),
-            KeyCode::Up if state.modal == Modal::SwitchQueue => Some(Action::MoveUp),
-            KeyCode::Down if state.modal == Modal::SwitchQueue => Some(Action::MoveDown),
+            KeyCode::Char('l') if state.modal == Modal::Lyrics => Some(Action::CloseModal),
+            KeyCode::Char('b') if state.modal == Modal::Bookmarks => Some(Action::CloseModal),
+            KeyCode::Char('a') if state.modal == Modal::Bookmarks => Some(Action::AddBookmark),
+            KeyCode::Delete | KeyCode::Backspace if state.modal == Modal::Bookmarks => {
+                Some(Action::DeleteBookmark)
+            }
+            KeyCode::Up
+                if matches!(
+                    state.modal,
+                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics
+                ) =>
+            {
+                Some(Action::MoveUp)
+            }
+            KeyCode::Down
+                if matches!(
+                    state.modal,
+                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics
+                ) =>
+            {
+                Some(Action::MoveDown)
+            }
             KeyCode::Enter => Some(Action::ConfirmModal),
             KeyCode::Char('y' | 'Y') if state.modal != Modal::SwitchQueue => {
                 Some(Action::ConfirmModal)
@@ -82,7 +102,16 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
 fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
     match state.tab {
         Tab::NowPlaying => match key.code {
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                Some(Action::MoveSelectedEntry(-1))
+            }
+            KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                Some(Action::MoveSelectedEntry(1))
+            }
             KeyCode::Char('u') => Some(Action::OpenQueueSwitcher),
+            KeyCode::Char('l') => Some(Action::OpenLyricsModal),
+            KeyCode::Char('b') => Some(Action::OpenBookmarksModal),
+            KeyCode::Char('C') => Some(Action::ClearQueue),
             KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
             KeyCode::Char('v') => Some(Action::ToggleVisualizer),
             KeyCode::Char('f') => Some(Action::ToggleVisualizerMaximize),
@@ -98,19 +127,34 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('/') => Some(Action::EnterSearch),
             KeyCode::Esc if !state.search_query.is_empty() => Some(Action::SearchClear),
             KeyCode::Char('a') => Some(Action::EnqueueSelected),
+            KeyCode::Char('A') => Some(Action::AnalyzeLibrary),
             KeyCode::Char('s') => Some(Action::OpenScanModal),
             KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
             _ => None,
         },
         Tab::Playlists => match key.code {
+            KeyCode::Up
+                if key.modifiers.contains(KeyModifiers::SHIFT)
+                    && state.focused_pane == PaneId::PlaylistTracks =>
+            {
+                Some(Action::MoveSelectedEntry(-1))
+            }
+            KeyCode::Down
+                if key.modifiers.contains(KeyModifiers::SHIFT)
+                    && state.focused_pane == PaneId::PlaylistTracks =>
+            {
+                Some(Action::MoveSelectedEntry(1))
+            }
             KeyCode::Char('a') if state.focused_pane == PaneId::PlaylistTracks => {
                 Some(Action::EnqueueSelected)
             }
+            KeyCode::Delete | KeyCode::Backspace => Some(Action::DeleteSelected),
             _ => None,
         },
         Tab::Settings if state.focused_pane == PaneId::SettingsItems => match key.code {
             KeyCode::Left => Some(Action::AdjustSetting(-1)),
             KeyCode::Right => Some(Action::AdjustSetting(1)),
+            KeyCode::Char('t') => Some(Action::TestSelectedDevice),
             _ => None,
         },
         Tab::Stats | Tab::Settings => None,
@@ -126,6 +170,11 @@ fn map_global_key(key: KeyEvent) -> Option<Action> {
         // Help & error log
         KeyCode::Char('?') | KeyCode::F(1) => Some(Action::ToggleHelp),
         KeyCode::Char('!') => Some(Action::ToggleErrorLog),
+
+        // Track rating (Alt+0..5)
+        KeyCode::Char(d @ '0'..='5') if key.modifiers.contains(KeyModifiers::ALT) => {
+            Some(Action::RateSelectedTrack(i32::from(d as u8 - b'0')))
+        }
 
         // Tabs & focus
         KeyCode::Char('1') => Some(Action::SelectTab(Tab::NowPlaying)),
