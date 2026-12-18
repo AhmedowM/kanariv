@@ -60,7 +60,7 @@ struct WireSeekBy {
 struct WireVolumeSet {
     std::optional<float> level;
     std::optional<bool> mute;
-    std::optional<int> delta_pct;
+    std::optional<int> deltaPct;
 };
 
 struct WireQueueList {
@@ -193,7 +193,7 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
             } else if (ct.type == "VolumeSet") {
                 detail::WireVolumeSet w{};
                 if (detail::parseFast(cmdSv, w))
-                    return IpcRequest{id, VolumeSet{w.level, w.mute, w.delta_pct}};
+                    return IpcRequest{id, VolumeSet{w.level, w.mute, w.deltaPct}};
             } else if (ct.type == "QueueList") {
                 detail::WireQueueList w{};
                 if (detail::parseFast(cmdSv, w))

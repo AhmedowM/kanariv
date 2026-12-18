@@ -376,8 +376,14 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
     auto act =
         engine_->queueManager().activateQueue(qs.qid, kanariv::types::TrackPosition::TrackStart);
-    if (!act)
+    if (!act) {
+        if (act.error().code == kanariv::utils::StatusCode::NotFound) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::NotFound,
+                "queue not found: " + std::to_string(qs.qid))};
+        }
         return std::unexpected{act.error()};
+    }
     return statusAfterChange();
 }
 

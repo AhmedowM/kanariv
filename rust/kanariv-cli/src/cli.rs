@@ -298,6 +298,7 @@ pub enum QueueCommand {
     /// Set shuffle
     Shuffle {
         /// on|off
+        #[arg(value_parser = ["on", "off"])]
         mode: Option<String>,
         #[arg(long)]
         json: bool,
@@ -305,6 +306,7 @@ pub enum QueueCommand {
     /// Set repeat
     Repeat {
         /// off|one|all
+        #[arg(value_parser = ["off", "one", "all"])]
         mode: Option<String>,
         #[arg(long)]
         json: bool,
@@ -706,7 +708,7 @@ pub enum HistoryCommand {
     /// List playback history
     List {
         /// Limit entries
-        #[arg(long, default_value_t = 50)]
+        #[arg(long, default_value_t = 50, allow_negative_numbers = true)]
         limit: i32,
         #[arg(long)]
         json: bool,
