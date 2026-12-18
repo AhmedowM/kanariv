@@ -488,6 +488,7 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
     const target = current === 'dark' ? 'light' : 'dark';
     const system = darkQuery.matches ? 'dark' : 'light';
 
+    document.documentElement.classList.add('theme-switching');
     try {
       if (target === system) {
         localStorage.removeItem(STORAGE_KEY);
@@ -499,6 +500,11 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
     } catch {
       syncThemeMeta(target);
     }
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.documentElement.classList.remove('theme-switching');
+      });
+    });
   });
 
   darkQuery.addEventListener('change', () => {

@@ -337,6 +337,7 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test</code>
     border-radius: var(--radius-sm);
     background: var(--kanariv-accent-soft);
     color: var(--kanariv-accent);
+    white-space: nowrap;
   }
 
   .dl-spot-date {
@@ -388,12 +389,16 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test</code>
     min-height: 36px;
     padding: 0.35rem 0.8rem;
     font-size: 0.82rem;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .dl-btn-primary {
     background: var(--kanariv-accent);
     border: 1px solid var(--kanariv-accent);
     color: var(--kanariv-accent-contrast);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .dl-btn-primary:hover {
@@ -562,7 +567,7 @@ python scripts/configure.py dev --toolchain clang --jobs 4 --build --test</code>
   .dl-variant-sub {
     margin-top: 0.2rem;
     font-size: 0.76rem;
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
 
   .dl-verify-bar {
