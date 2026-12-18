@@ -262,10 +262,28 @@ const aliases = [
 ];
 
 function isPublicMember(member) {
-  return member.protection !== 'private' &&
-    member.protection !== 'protected' &&
-    !hiddenMemberKinds.has(member.kind) &&
-    Boolean(member.name);
+  if (
+    member.protection === 'private' ||
+    member.protection === 'protected' ||
+    hiddenMemberKinds.has(member.kind) ||
+    !member.name
+  ) {
+    return false;
+  }
+  const hasDoc = Boolean(member.brief || member.description);
+  if (!hasDoc) {
+    const compactArgs = (member.args || '').replace(/\s+/g, '');
+    if (
+      member.name.startsWith('~') ||
+      compactArgs.includes('=delete') ||
+      compactArgs.includes('=default') ||
+      member.name === 'operator=' ||
+      member.name === 'operator=='
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function build() {
@@ -283,7 +301,7 @@ function build() {
   }
 
   const publicCompounds = parsed
-    .filter((compound) => publicCompoundKinds.has(compound.kind))
+    .filter((compound) => publicCompoundKinds.has(compound.kind) && !compound.name.includes('::detail::'))
     .map((compound) => ({
       ...compound,
       id: `symbol-${slug(compound.name)}-${slug(compound.sourceId)}`,
@@ -300,7 +318,7 @@ function build() {
     const owningCompound = compoundByName.get(owner);
     if (owningCompound) {
       if (!owningCompound.members.some((item) => item.id === member.id)) owningCompound.members.push(member);
-    } else if (member.qualifiedName?.startsWith('kanariv::')) {
+    } else if (member.qualifiedName?.startsWith('kanariv::') && !member.qualifiedName.includes('::detail::')) {
       freeFunctions.push({
         sourceId: member.id,
         id: `symbol-${slug(member.qualifiedName)}-${slug(member.id)}`,

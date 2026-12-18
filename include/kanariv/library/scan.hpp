@@ -40,6 +40,7 @@ class KANARIV_API Scanner final {
   public:
     explicit Scanner(std::shared_ptr<kanariv::storage::Storage> storage);
 
+    /// Scans the root directory of library @p libraryId, indexing new/updated tracks into storage.
     kanariv::utils::Expected<void>
     scanLibrary(int64_t libraryId,
                 std::function<void(int64_t, int64_t, std::string_view)> progress = {},

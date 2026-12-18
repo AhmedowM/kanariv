@@ -57,7 +57,9 @@ inline constexpr double kReplayGain2ReferenceLufs = -18.0;
  * (no complete 400 ms block for the loudness, digital silence for the peak).
  */
 struct LoudnessResult {
+    /// Integrated programme loudness in LUFS.
     double integratedLufs{-std::numeric_limits<double>::infinity()};
+    /// Maximum sample-interpolated true peak in dBTP.
     double truePeakDbtp{-std::numeric_limits<double>::infinity()};
 };
 

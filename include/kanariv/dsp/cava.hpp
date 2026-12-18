@@ -23,7 +23,9 @@ class KANARIV_API CavaAnalyzer {
     CavaAnalyzer(CavaAnalyzer&&) noexcept;
     CavaAnalyzer& operator=(CavaAnalyzer&&) noexcept;
 
+    /// Returns the configured number of frequency bands.
     [[nodiscard]] std::uint16_t bands() const noexcept { return bands_; }
+    /// Returns the configured input sample rate in Hz.
     [[nodiscard]] std::uint32_t sampleRate() const noexcept { return sampleRate_; }
 
     /// Feeds mono PCM float samples (`-1.0..=1.0`) and returns `0..=255` band levels.

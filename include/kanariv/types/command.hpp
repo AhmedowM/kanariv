@@ -1116,9 +1116,13 @@ struct TagGet final {
  * @param value New value for the tag.
  */
 struct TagBatchEditEntry final {
+    /// Track ID to edit (optional if @p path is given).
     std::optional<int64_t> id{};
+    /// File path to identify the track (optional if @p id is given).
     std::optional<std::string> path{};
+    /// Tag field name (title, artist, album, album_artist, genre, year, track_number, disc_number).
     std::string field{};
+    /// New value for the tag field.
     std::string value{};
 };
 
@@ -1135,7 +1139,9 @@ struct TagBatchEditEntry final {
  * @return TagBatchEditResult with per-entry success/failure.
  */
 struct TagBatchEdit final {
+    /// One or more tag assignments to apply.
     std::vector<TagBatchEditEntry> entries{};
+    /// When true, validate and report changes without writing files or DB rows.
     bool dry_run{false};
 };
 
@@ -1576,8 +1582,11 @@ struct Preview final {
  * @return Spectrum result containing `active` flag and normalized `0..255` band levels.
  */
 struct SpectrumReq final {
+    /// Requested number of frequency bands.
     std::uint16_t bands{32};
+    /// Optional DSP backend override (e.g. `cava` or `fft`).
     std::optional<std::string> backend{};
+    /// When true, return compact binary band levels instead of JSON array.
     bool binary{false};
 };
 

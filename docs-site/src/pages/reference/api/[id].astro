@@ -66,7 +66,7 @@ if (compound) {
               <h3><code>{member.definition || member.name}{member.args || ''}</code></h3>
               {member.brief && <p>{member.brief}</p>}
               {member.descriptionParagraphs?.map((paragraph) => <p>{paragraph}</p>)}
-              {member.parameters.length > 0 && <><h4>Parameters</h4><dl>{member.parameters.map((parameter) => <><dt><code>{parameter.name}</code>{parameter.type && `: ${parameter.type}`}</dt>{parameter.description && <dd>{parameter.description}</dd>}</>)}</dl></>}
+              {member.parameters.length > 0 && <><h4>Parameters</h4><dl>{member.parameters.map((parameter) => <><dt>{parameter.name ? <><code>{parameter.name}</code>{parameter.type && `: ${parameter.type}`}</> : <code>{parameter.type}</code>}</dt>{parameter.description && <dd>{parameter.description}</dd>}</>)}</dl></>}
               {member.returnDescription && <p><strong>Returns:</strong> {member.returnDescription}</p>}
               {member.sections?.filter((section) => section.kind === 'retval').length > 0 && <><h4>Errors and special results</h4><dl>{member.sections.filter((section) => section.kind === 'retval').map((section) => <><dt><code>{section.name || 'Result'}</code></dt><dd>{section.text}</dd></>)}</dl></>}
               {member.sections?.filter((section) => section.kind === 'par' || section.kind === 'see').map((section) => <div class="api-note"><strong>{section.title || (section.kind === 'see' ? 'See also' : 'Note')}</strong><p>{section.text}</p></div>)}

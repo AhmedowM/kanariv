@@ -47,83 +47,109 @@ class KANARIV_API Storage final {
     Storage(Storage&& o) noexcept;
     Storage& operator=(Storage&& o) noexcept;
 
+    /// Opens or creates an SQLite storage database at @p path (or `:memory:`).
     static kanariv::utils::Expected<std::unique_ptr<Storage>> open(std::string_view path,
                                                                    const StorageOptions& opts = {});
 
+    /// Returns true if the SQLite database connection is open.
     bool isOpen() const noexcept;
+    /// Returns the logger attached to this storage instance, or nullptr if none.
     kanariv::utils::Logger* logger() const noexcept;
+    /// Returns the filesystem path the database was opened with (empty for `:memory:`).
     [[nodiscard]] const std::filesystem::path& path() const noexcept;
 
+    /// Returns the mutable track persistence facade.
     [[nodiscard]] TrackStore& tracks() noexcept {
         return *tracks_;
     }
+    /// Returns the const track persistence facade.
     [[nodiscard]] const TrackStore& tracks() const noexcept {
         return *tracks_;
     }
+    /// Returns the shared track store handle.
     [[nodiscard]] std::shared_ptr<TrackStore> trackStore() const noexcept {
         return tracks_;
     }
 
+    /// Returns the mutable playlist persistence facade.
     [[nodiscard]] PlaylistStore& playlists() noexcept {
         return *playlists_;
     }
+    /// Returns the const playlist persistence facade.
     [[nodiscard]] const PlaylistStore& playlists() const noexcept {
         return *playlists_;
     }
+    /// Returns the shared playlist store handle.
     [[nodiscard]] std::shared_ptr<PlaylistStore> playlistStore() const noexcept {
         return playlists_;
     }
 
+    /// Returns the mutable queue persistence facade.
     [[nodiscard]] QueueStore& queues() noexcept {
         return *queues_;
     }
+    /// Returns the const queue persistence facade.
     [[nodiscard]] const QueueStore& queues() const noexcept {
         return *queues_;
     }
+    /// Returns the shared queue store handle.
     [[nodiscard]] std::shared_ptr<QueueStore> queueStore() const noexcept {
         return queues_;
     }
 
+    /// Returns the mutable library catalogue facade.
     [[nodiscard]] LibraryStore& library() noexcept {
         return *library_;
     }
+    /// Returns the const library catalogue facade.
     [[nodiscard]] const LibraryStore& library() const noexcept {
         return *library_;
     }
+    /// Returns the shared library store handle.
     [[nodiscard]] std::shared_ptr<LibraryStore> libraryStore() const noexcept {
         return library_;
     }
 
+    /// Returns the mutable playback history facade.
     [[nodiscard]] HistoryStore& history() noexcept {
         return *history_;
     }
+    /// Returns the const playback history facade.
     [[nodiscard]] const HistoryStore& history() const noexcept {
         return *history_;
     }
+    /// Returns the shared history store handle.
     [[nodiscard]] std::shared_ptr<HistoryStore> historyStore() const noexcept {
         return history_;
     }
 
+    /// Returns the mutable bookmark persistence facade.
     [[nodiscard]] BookmarkStore& bookmarks() noexcept {
         return *bookmarks_;
     }
+    /// Returns the const bookmark persistence facade.
     [[nodiscard]] const BookmarkStore& bookmarks() const noexcept {
         return *bookmarks_;
     }
+    /// Returns the shared bookmark store handle.
     [[nodiscard]] std::shared_ptr<BookmarkStore> bookmarkStore() const noexcept {
         return bookmarks_;
     }
 
+    /// Returns the mutable lyrics persistence facade.
     [[nodiscard]] LyricsStore& lyrics() noexcept {
         return *lyrics_;
     }
+    /// Returns the const lyrics persistence facade.
     [[nodiscard]] const LyricsStore& lyrics() const noexcept {
         return *lyrics_;
     }
+    /// Returns the shared lyrics store handle.
     [[nodiscard]] std::shared_ptr<LyricsStore> lyricsStore() const noexcept {
         return lyrics_;
     }
 
+    /// Builds the backend-neutral contracts::Storage port aggregate for this instance.
     [[nodiscard]] kanariv::contracts::Storage contracts() const;
 
   private:

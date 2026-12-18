@@ -678,10 +678,15 @@ namespace kanariv::ipc {
  * @param error Human-readable error message when ok is false.
  */
 struct TagBatchEditEntryResult final {
+    /// Track ID targeted by this entry (if provided or resolved).
     std::optional<int64_t> id{};
+    /// File path targeted by this entry (if provided).
     std::optional<std::string> path{};
+    /// Tag field that was attempted.
     std::string field{};
+    /// True when the edit succeeded.
     bool ok{false};
+    /// Diagnostic error message when @p ok is false.
     std::string error{};
 };
 
@@ -697,8 +702,11 @@ struct TagBatchEditEntryResult final {
  * @param failed Number of entries that failed.
  */
 struct TagBatchEditResult final {
+    /// Per-entry outcomes in request order.
     std::vector<TagBatchEditEntryResult> results{};
+    /// Count of entries applied successfully.
     int64_t succeeded{0};
+    /// Count of entries that failed.
     int64_t failed{0};
 };
 
@@ -902,7 +910,9 @@ using Empty = std::monostate;
  * @ingroup kanariv_ipc
  */
 struct Spectrum final {
+    /// True when playback is active and spectrum data is populated.
     bool active{false};
+    /// Normalized `0..255` frequency band levels.
     std::vector<std::uint8_t> bands{};
 };
 

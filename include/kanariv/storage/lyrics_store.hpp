@@ -28,11 +28,15 @@ class KANARIV_API LyricsStore final {
     LyricsStore(const LyricsStore&) = delete;
     LyricsStore& operator=(const LyricsStore&) = delete;
 
+    /// Returns true if the underlying SQLite connection is open.
     bool isOpen() const noexcept;
 
+    /// Stores or replaces lyrics text for track @p tid, noting whether it is time-synced.
     kanariv::utils::Expected<void> set(int64_t tid, std::string_view lrcText, bool isSynced,
                                        std::string_view source);
+    /// Retrieves stored lyrics for track @p tid.
     kanariv::utils::Expected<kanariv::types::Lyrics> get(int64_t tid);
+    /// Removes stored lyrics for track @p tid.
     kanariv::utils::Expected<void> remove(int64_t tid);
 
   private:

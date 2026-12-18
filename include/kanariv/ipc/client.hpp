@@ -27,7 +27,9 @@ namespace kanariv::ipc {
  * `kanariv::config::Config`.
  */
 struct KANARIV_API ClientConfig final {
+    /// Path to the SQLite database used to derive default daemon endpoints.
     std::filesystem::path dbPath{"library.db"};
+    /// Explicit socket or named-pipe endpoint (empty derives it from @p dbPath).
     std::string socketPath{};
 
     /** @brief Uses the default `library.db` database and derived socket. */

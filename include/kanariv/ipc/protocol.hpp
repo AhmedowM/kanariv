@@ -112,6 +112,7 @@ struct IpcRequest final {
  */
 struct IpcReply final {
     uint32_t id{0}; ///< Request identifier copied from the originating request.
+    /// Result payload on success, or Error on failure.
     kanariv::utils::Expected<Result> result{std::unexpected{kanariv::utils::makeError(
         kanariv::utils::StatusCode::Internal, "reply result not populated")}};
 };
