@@ -627,7 +627,7 @@ include(cmake/Install.cmake)
 # Examples (C parity: mini + player_db_demo + engine_demo)
 if(KANARIV_ENABLE_EXAMPLES)
   kanariv_add_example(kanariv_mini examples/mini_cpp.cpp LIBS kanariv::player kanariv::utils)
-  kanariv_add_example(kanariv_player_db_demo examples/player_db_demo.cpp LIBS kanariv::player kanariv::storage kanariv::utils)
+  kanariv_add_example(kanariv_player_storage_demo examples/player_storage_demo.cpp LIBS kanariv::player kanariv::storage kanariv::utils)
   kanariv_add_example(kanariv_engine_demo examples/engine_demo.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils)
 endif()
 
@@ -643,15 +643,16 @@ if(KANARIV_ENABLE_EXAMPLES AND KANARIV_ENABLE_MODULES)
   endif()
 endif()
 
+# Rust CLI/TUI executable. Isolated under rust/ (declared before Tests.cmake so
+# test_cli_golden can depend on kanariv_rust_cli).
+if(KANARIV_BUILD_CLI AND NOT EMSCRIPTEN AND NOT ANDROID)
+  add_subdirectory(rust)
+endif()
+
 include(cmake/Tests.cmake)
 
 if(EMSCRIPTEN)
   add_subdirectory(src/wasm)
-endif()
-
-# Rust CLI/TUI executable. Isolated under rust/.
-if(KANARIV_BUILD_CLI AND NOT EMSCRIPTEN AND NOT ANDROID)
-  add_subdirectory(rust)
 endif()
 
 # Bundle FFmpeg runtime DLLs/dylibs and run Apple fixups after all install

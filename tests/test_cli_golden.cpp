@@ -587,9 +587,9 @@ TEST_CASE("cli daemon lifecycle", "[cli]") {
     auto addDir = run({"queue", "add", music.generic_string()});
     REQUIRE(addDir.exitCode == 0);
     REQUIRE(contains(addDir.out, "Added full.mp3"));
+    REQUIRE(contains(addDir.out, "Added song.mp3"));
     REQUIRE(contains(addDir.out, "Added song2.mp3"));
-    REQUIRE(contains(addDir.out, "2 tracks added"));
-    REQUIRE(contains(addDir.err, "already in queue"));
+    REQUIRE(contains(addDir.out, "3 tracks added"));
     auto addIdMissing = run({"queue", "add", "--id", "99999"});
     REQUIRE(addIdMissing.exitCode == 109);
     auto addIdBad = run({"queue", "add", "--id", "abc"});

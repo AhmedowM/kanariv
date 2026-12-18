@@ -89,7 +89,7 @@ if(KANARIV_ENABLE_TESTS)
   # M8/M10: scan-walker skip/issue reporting and the swr spill-loop helper.
   kanariv_add_catch_test(test_media_scan tests/test_media_scan.cpp LIBS kanariv::media kanariv::utils)
 
-  kanariv_add_catch_test(test_db tests/test_db.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_storage tests/test_storage.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
 
   kanariv_add_catch_test(test_engine_queue tests/test_engine_queue.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_engine_history tests/test_engine_history.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
@@ -98,17 +98,17 @@ if(KANARIV_ENABLE_TESTS)
   kanariv_add_catch_test(test_engine_gapless tests/test_engine_gapless.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_wasm_core tests/test_wasm_core.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::media kanariv::utils kanariv::sqlite3)
 
-  kanariv_add_catch_test(test_db_scan tests/test_db_scan.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_storage_scan tests/test_storage_scan.cpp LIBS kanariv::library kanariv::storage kanariv::media kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_tag_write tests/test_tag_write.cpp LIBS kanariv::service kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
-  kanariv_add_catch_test(test_db_search tests/test_db_search.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
-  kanariv_add_catch_test(test_db_json tests/test_db_json.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_storage_search tests/test_storage_search.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_storage_json tests/test_storage_json.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
 
   kanariv_add_catch_test(test_player_integration tests/test_player_integration.cpp LIBS kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_TEST_DATA)
 
   kanariv_add_catch_test(test_ipc tests/test_ipc.cpp LIBS kanariv::service kanariv::ipc kanariv::engine kanariv::storage kanariv::player kanariv::utils kanariv::sqlite3 WITH_ALLOW_MULTIPLE_DEFINITION)
   kanariv_add_catch_test(test_client tests/test_client.cpp LIBS kanariv::ipc kanariv::config kanariv::utils)
 
-  kanariv_add_catch_test(test_db_source tests/test_db_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
+  kanariv_add_catch_test(test_storage_source tests/test_storage_source.cpp LIBS kanariv::storage kanariv::utils kanariv::sqlite3)
   kanariv_add_catch_test(test_service_host tests/test_service_host.cpp LIBS kanariv::service kanariv::config kanariv::storage kanariv::utils kanariv::sqlite3)
 
   # ReplayGain producer: real decode through the library pass, plus the
@@ -125,8 +125,9 @@ if(KANARIV_ENABLE_TESTS)
   # and assert on stdout/stderr/exit codes (help texts, parse errors,
   # no-daemon errors, full daemon lifecycle). Needs the CLI binary, so it
   # only exists when KANARIV_BUILD_CLI is on.
-  if(TARGET kanariv_cli)
-    kanariv_add_catch_test(test_cli_golden tests/test_cli_golden.cpp LIBS Catch2::Catch2WithMain WITH_TEST_DATA TEST_CLI_BIN "$<TARGET_FILE:kanariv_cli>")
+  if(TARGET kanariv_rust_cli)
+    kanariv_add_catch_test(test_cli_golden tests/test_cli_golden.cpp LIBS Catch2::Catch2WithMain WITH_TEST_DATA TEST_CLI_BIN "${CMAKE_BINARY_DIR}/kanariv${CMAKE_EXECUTABLE_SUFFIX}")
+    add_dependencies(test_cli_golden kanariv_rust_cli)
     if(TARGET kanarivd)
       add_dependencies(test_cli_golden kanarivd)
     endif()

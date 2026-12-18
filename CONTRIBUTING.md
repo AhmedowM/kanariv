@@ -237,7 +237,7 @@ kanariv/
   cli/src/daemon/        # Daemon executable (kanarivd): main.cpp, signals.hpp
   cmake/components/      # Per-component build files (utils/types/contracts/config/dsp/media/player/storage/library/engine/ipc/service/cli/combined)
   tests/                 # Catch2 tests (tests/common.hpp helpers)
-  examples/              # mini_cpp, player_db_demo, engine_demo
+  examples/              # mini_cpp, player_storage_demo, engine_demo
   rust/                  # Rust CLI, TUI, and IPC client (kanariv-cli, kanariv-tui, kanariv-ipc, kanariv-platform)
   vendor/                # sqlite3.c, blake3.c, miniaudio.h, kissfft (sources; only static archives install, headers don't)
 ```
