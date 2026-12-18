@@ -102,14 +102,88 @@ std::string_view replayGainName(ReplayGainMode mode) noexcept {
     return "off";
 }
 
+kanariv::types::TrackPosition parseQueueActivationPolicy(std::string_view s) noexcept {
+    std::string lower = lowerAscii(s);
+    if (lower == "saved_position" || lower == "savedposition")
+        return kanariv::types::TrackPosition::SavedPosition;
+    return kanariv::types::TrackPosition::TrackStart;
+}
+
+std::string_view queueActivationPolicyName(kanariv::types::TrackPosition p) noexcept {
+    return p == kanariv::types::TrackPosition::SavedPosition ? "saved_position" : "track_start";
+}
+
+kanariv::types::PlayingEntryPolicy parsePlayingEntryPolicy(std::string_view s) noexcept {
+    using enum kanariv::types::PlayingEntryPolicy;
+    std::string lower = lowerAscii(s);
+    if (lower == "stop_and_advance" || lower == "stopandadvance")
+        return StopAndAdvance;
+    if (lower == "stop")
+        return Stop;
+    if (lower == "reject")
+        return Reject;
+    return FinishCurrent;
+}
+
+std::string_view playingEntryPolicyName(kanariv::types::PlayingEntryPolicy p) noexcept {
+    using enum kanariv::types::PlayingEntryPolicy;
+    switch (p) {
+    case StopAndAdvance:
+        return "stop_and_advance";
+    case Stop:
+        return "stop";
+    case Reject:
+        return "reject";
+    case FinishCurrent:
+    default:
+        return "finish_current";
+    }
+}
+
+kanariv::types::ShuffleMode parseShuffleMode(std::string_view s) noexcept {
+    using enum kanariv::types::ShuffleMode;
+    std::string lower = lowerAscii(s);
+    if (lower == "all")
+        return All;
+    if (lower == "next_cycle" || lower == "nextcycle")
+        return NextCycle;
+    return Upcoming;
+}
+
+std::string_view shuffleModeName(kanariv::types::ShuffleMode m) noexcept {
+    using enum kanariv::types::ShuffleMode;
+    switch (m) {
+    case All:
+        return "all";
+    case NextCycle:
+        return "next_cycle";
+    case Upcoming:
+    default:
+        return "upcoming";
+    }
+}
+
+kanariv::types::ShuffleCyclePolicy parseShuffleCyclePolicy(std::string_view s) noexcept {
+    std::string lower = lowerAscii(s);
+    if (lower == "reuse" || lower == "keep_order" || lower == "keeporder")
+        return kanariv::types::ShuffleCyclePolicy::Reuse;
+    return kanariv::types::ShuffleCyclePolicy::Reshuffle;
+}
+
+std::string_view shuffleCyclePolicyName(kanariv::types::ShuffleCyclePolicy p) noexcept {
+    return p == kanariv::types::ShuffleCyclePolicy::Reuse ? "reuse" : "reshuffle";
+}
+
 /// Every key loadConfig understands, including the legacy spellings.
 /// Anything else is reported through Config::unknownKeys.
 constexpr std::string_view knownConfigKeys[] = {
-    "dbPath",        "configPath",      "device",           "deviceName",
-    "logLevel",      "socketPath",      "autoResumeOnPlay", "clearStopsPlayback",
-    "repeatDefault", "autostart",       "replayGain",       "fadeInMs",
-    "fadeOutMs",     "interTrackGapMs", "crossfadeMs",      "db_path",
-    "log_level",
+    "dbPath",                "configPath",         "device",
+    "deviceName",            "logLevel",           "socketPath",
+    "autoResumeOnPlay",      "clearStopsPlayback", "repeatDefault",
+    "autostart",             "replayGain",         "fadeInMs",
+    "fadeOutMs",             "interTrackGapMs",    "crossfadeMs",
+    "queueActivationPolicy", "playingEntryPolicy", "shuffleMode",
+    "shuffleCyclePolicy",    "db_path",            "log_level",
 };
 
 /// Maps filesystem failures to the public status codes.
@@ -241,6 +315,21 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
             cfg.crossfadeMs = cfg.interTrackGapMs;
             cfg.interTrackGapMs = 0;
         }
+        if (j.contains("queueActivationPolicy") && j["queueActivationPolicy"].isString()) {
+            cfg.queueActivationPolicy =
+                parseQueueActivationPolicy(j["queueActivationPolicy"].getOrThrow<std::string>());
+        }
+        if (j.contains("playingEntryPolicy") && j["playingEntryPolicy"].isString()) {
+            cfg.playingEntryPolicy =
+                parsePlayingEntryPolicy(j["playingEntryPolicy"].getOrThrow<std::string>());
+        }
+        if (j.contains("shuffleMode") && j["shuffleMode"].isString()) {
+            cfg.shuffleMode = parseShuffleMode(j["shuffleMode"].getOrThrow<std::string>());
+        }
+        if (j.contains("shuffleCyclePolicy") && j["shuffleCyclePolicy"].isString()) {
+            cfg.shuffleCyclePolicy =
+                parseShuffleCyclePolicy(j["shuffleCyclePolicy"].getOrThrow<std::string>());
+        }
         // legacy keys: db_path, log_level (applied only when modern keys are absent)
         if (!j.contains("dbPath") && j.contains("db_path") && j["db_path"].isString()) {
             std::string s = j["db_path"].getOrThrow<std::string>();
@@ -369,6 +458,10 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["fadeOutMs"] = cfg.fadeOutMs;
         j["interTrackGapMs"] = cfg.interTrackGapMs;
         j["crossfadeMs"] = cfg.crossfadeMs;
+        j["queueActivationPolicy"] = queueActivationPolicyName(cfg.queueActivationPolicy);
+        j["playingEntryPolicy"] = playingEntryPolicyName(cfg.playingEntryPolicy);
+        j["shuffleMode"] = shuffleModeName(cfg.shuffleMode);
+        j["shuffleCyclePolicy"] = shuffleCyclePolicyName(cfg.shuffleCyclePolicy);
         if (!cfg.socketPath.empty())
             j["socketPath"] = cfg.socketPath;
         return detail::writeFileAtomic(cfg.configPath, j.dump(2));

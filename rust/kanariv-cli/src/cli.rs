@@ -290,6 +290,13 @@ pub enum QueueCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Jump to track in active queue
+    Jump {
+        /// Track ID
+        id: i64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Clear queue
     Clear {
         #[arg(long)]

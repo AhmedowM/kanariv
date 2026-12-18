@@ -322,6 +322,7 @@ fn is_mutating(command: &Command) -> bool {
                     | QueueCommand::Add { .. }
                     | QueueCommand::Remove { .. }
                     | QueueCommand::Move { .. }
+                    | QueueCommand::Jump { .. }
                     | QueueCommand::Clear { .. }
                     | QueueCommand::Shuffle { .. }
                     | QueueCommand::Repeat { .. }
@@ -942,6 +943,7 @@ fn dispatch_queue(app: &App, command: QueueCommand) -> i32 {
             Ok(report) => render_batch(&report, json),
         },
         QueueCommand::Move { from, to, json } => render(app.queue_move(from, to), json),
+        QueueCommand::Jump { id, json } => render(app.queue_jump(id), json),
         QueueCommand::Clear { json } => render(app.queue_clear(), json),
         QueueCommand::Shuffle { mode, json } => render(app.queue_shuffle(mode.as_deref()), json),
         QueueCommand::Repeat { mode, json } => render(app.queue_repeat(mode.as_deref()), json),

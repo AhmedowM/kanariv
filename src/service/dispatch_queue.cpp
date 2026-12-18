@@ -311,7 +311,8 @@ Service::Impl::handle(const kanariv::ipc::QueueCreate& qc) {
     if (qc.name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "queue create: missing name")};
-    auto id = engine_->queueManager().createQueue(qc.name, false, config_.base.repeatDefault);
+    auto id = engine_->queueManager().createQueue(
+        qc.name, false, config_.base.repeatDefault, config_.base.shuffleCyclePolicy);
     if (!id)
         return std::unexpected{id.error()};
     return Result{kanariv::ipc::QueueCreated{*id, qc.name}};
@@ -375,7 +376,7 @@ Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
     auto act =
-        engine_->queueManager().activateQueue(qs.qid, kanariv::types::TrackPosition::TrackStart);
+        engine_->queueManager().activateQueue(qs.qid, config_.base.queueActivationPolicy);
     if (!act) {
         if (act.error().code == kanariv::utils::StatusCode::NotFound) {
             return std::unexpected{kanariv::utils::makeError(
@@ -510,7 +511,8 @@ Service::Impl::handle(const kanariv::ipc::QueueRemove& qr) {
     if (entryId == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                                          "queue item not found")};
-    auto removedRes = engine_->queueManager().removeEntry(qid, entryId);
+    auto removedRes =
+        engine_->queueManager().removeEntry(qid, entryId, config_.base.playingEntryPolicy);
     if (!removedRes)
         return std::unexpected{removedRes.error()};
     auto tracks = storage_.queues->tracksForQueue(qid);
@@ -564,7 +566,8 @@ Service::Impl::handle(const kanariv::ipc::QueueRemoveBatch& qb) {
             continue;
         }
         item.track = snap->tracks[*origIdx];
-        auto removedRes = engine_->queueManager().removeEntry(qid, entryId);
+        auto removedRes =
+            engine_->queueManager().removeEntry(qid, entryId, config_.base.playingEntryPolicy);
         if (!removedRes) {
             item.track = kanariv::types::TrackRow{};
             item.status = removedRes.error().code == kanariv::utils::StatusCode::NotFound
@@ -622,7 +625,10 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueShuffle& qs) {
     const int64_t qid = engine_->queueManager().activeQueueId();
     const bool want = qs.on.value_or(!engine_->queueManager().activeShuffle());
-    auto r = engine_->queueManager().setShuffle(qid, want);
+    if (want) {
+        (void)engine_->queueManager().setShuffleCyclePolicy(qid, config_.base.shuffleCyclePolicy);
+    }
+    auto r = engine_->queueManager().setShuffle(qid, want, config_.base.shuffleMode);
     if (!r)
         return std::unexpected{r.error()};
     return statusAfterChange();

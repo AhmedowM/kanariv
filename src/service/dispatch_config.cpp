@@ -10,6 +10,7 @@
 #include <ios>
 #include <iterator>
 #include <kanariv/config/config.hpp>
+#include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/service/service.hpp>
@@ -73,6 +74,84 @@ Service::Impl::handle(const kanariv::ipc::ConfigSet& cmd) {
                             cmd.value))};
         newLevel = *lvl;
         storedValue = std::to_string(std::to_underlying(newLevel));
+    }
+    auto toLower = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s)
+            out.push_back(static_cast<char>(std::tolower(c)));
+        return out;
+    };
+    const std::string lowerVal = toLower(cmd.value);
+    if (cmd.key == "queueActivationPolicy") {
+        if (lowerVal == "track_start" || lowerVal == "trackstart") {
+            config_.base.queueActivationPolicy = kanariv::types::TrackPosition::TrackStart;
+            storedValue = "track_start";
+        } else if (lowerVal == "saved_position" || lowerVal == "savedposition") {
+            config_.base.queueActivationPolicy = kanariv::types::TrackPosition::SavedPosition;
+            storedValue = "saved_position";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid queueActivationPolicy '{}' (expected track_start|saved_position)",
+                            cmd.value))};
+        }
+    } else if (cmd.key == "playingEntryPolicy") {
+        using enum kanariv::types::PlayingEntryPolicy;
+        if (lowerVal == "finish_current" || lowerVal == "finishcurrent") {
+            config_.base.playingEntryPolicy = FinishCurrent;
+            storedValue = "finish_current";
+        } else if (lowerVal == "stop_and_advance" || lowerVal == "stopandadvance") {
+            config_.base.playingEntryPolicy = StopAndAdvance;
+            storedValue = "stop_and_advance";
+        } else if (lowerVal == "stop") {
+            config_.base.playingEntryPolicy = Stop;
+            storedValue = "stop";
+        } else if (lowerVal == "reject") {
+            config_.base.playingEntryPolicy = Reject;
+            storedValue = "reject";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid playingEntryPolicy '{}' "
+                            "(expected finish_current|stop_and_advance|stop|reject)",
+                            cmd.value))};
+        }
+    } else if (cmd.key == "shuffleMode") {
+        using enum kanariv::types::ShuffleMode;
+        if (lowerVal == "upcoming") {
+            config_.base.shuffleMode = Upcoming;
+            storedValue = "upcoming";
+        } else if (lowerVal == "all") {
+            config_.base.shuffleMode = All;
+            storedValue = "all";
+        } else if (lowerVal == "next_cycle" || lowerVal == "nextcycle") {
+            config_.base.shuffleMode = NextCycle;
+            storedValue = "next_cycle";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid shuffleMode '{}' (expected upcoming|all|next_cycle)",
+                            cmd.value))};
+        }
+    } else if (cmd.key == "shuffleCyclePolicy") {
+        using enum kanariv::types::ShuffleCyclePolicy;
+        if (lowerVal == "reshuffle") {
+            config_.base.shuffleCyclePolicy = Reshuffle;
+            storedValue = "reshuffle";
+        } else if (lowerVal == "reuse" || lowerVal == "keep_order" || lowerVal == "keeporder") {
+            config_.base.shuffleCyclePolicy = Reuse;
+            storedValue = "reuse";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid shuffleCyclePolicy '{}' (expected reshuffle|reuse)",
+                            cmd.value))};
+        }
+        if (engine_) {
+            (void)engine_->queueManager().setShuffleCyclePolicy(
+                engine_->queueManager().activeQueueId(), config_.base.shuffleCyclePolicy);
+        }
     }
     auto sRes = kanariv::config::detail::configSetRaw(p, cmd.key, storedValue);
     if (!sRes)
