@@ -18,7 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{AppState, PaneId, Tab};
+use crate::app::{AppState, Modal, PaneId, Tab};
 use crate::ports::cover::CoverRenderer;
 use crate::theme::Theme;
 
@@ -60,13 +60,28 @@ pub fn render(
 
     match state.tab {
         Tab::NowPlaying => {
+            if state.visualizer_maximized || state.modal != Modal::None || state.resize_settling {
+                cover.invalidate_paint();
+            }
             visualizer_bars =
                 now_playing::render(frame, root[1], state, cover, theme, &mut hitboxes);
         }
-        Tab::Library => library::render(frame, root[1], state, theme, &mut hitboxes),
-        Tab::Playlists => playlists::render(frame, root[1], state, theme, &mut hitboxes),
-        Tab::Stats => stats::render(frame, root[1], state, theme, &mut hitboxes),
-        Tab::Settings => settings::render(frame, root[1], state, theme, &mut hitboxes),
+        Tab::Library => {
+            cover.invalidate_paint();
+            library::render(frame, root[1], state, theme, &mut hitboxes);
+        }
+        Tab::Playlists => {
+            cover.invalidate_paint();
+            playlists::render(frame, root[1], state, theme, &mut hitboxes);
+        }
+        Tab::Stats => {
+            cover.invalidate_paint();
+            stats::render(frame, root[1], state, theme, &mut hitboxes);
+        }
+        Tab::Settings => {
+            cover.invalidate_paint();
+            settings::render(frame, root[1], state, theme, &mut hitboxes);
+        }
     }
 
     render_footer(frame, root[2], state, theme, now);

@@ -172,9 +172,85 @@ Service::Impl::handle(const kanariv::ipc::ConfigList&) {
     if (!lRes)
         return std::unexpected{lRes.error()};
     ConfigValues cvs{};
-    cvs.values.reserve(lRes->size());
+    cvs.values.reserve(lRes->size() + 14);
     for (auto& kv : *lRes)
         cvs.values.push_back(ConfigValue{kv.key, kv.value});
+    auto ensureDefault = [&](std::string_view key, std::string value) {
+        for (const auto& existing : cvs.values) {
+            if (existing.key == key)
+                return;
+        }
+        cvs.values.push_back(ConfigValue{std::string{key}, std::move(value)});
+    };
+    auto repeatStr = [](kanariv::types::RepeatMode m) {
+        switch (m) {
+        case kanariv::types::RepeatMode::One:
+            return std::string{"one"};
+        case kanariv::types::RepeatMode::All:
+            return std::string{"all"};
+        case kanariv::types::RepeatMode::Off:
+        default:
+            return std::string{"off"};
+        }
+    };
+    auto replayGainStr = [](kanariv::types::ReplayGainMode m) {
+        switch (m) {
+        case kanariv::types::ReplayGainMode::Track:
+            return std::string{"track"};
+        case kanariv::types::ReplayGainMode::Album:
+            return std::string{"album"};
+        case kanariv::types::ReplayGainMode::Off:
+        default:
+            return std::string{"off"};
+        }
+    };
+    auto activationStr = [](kanariv::types::TrackPosition p) {
+        return p == kanariv::types::TrackPosition::SavedPosition ? std::string{"saved_position"}
+                                                                 : std::string{"track_start"};
+    };
+    auto playingPolicyStr = [](kanariv::types::PlayingEntryPolicy p) {
+        switch (p) {
+        case kanariv::types::PlayingEntryPolicy::StopAndAdvance:
+            return std::string{"stop_and_advance"};
+        case kanariv::types::PlayingEntryPolicy::Stop:
+            return std::string{"stop"};
+        case kanariv::types::PlayingEntryPolicy::Reject:
+            return std::string{"reject"};
+        case kanariv::types::PlayingEntryPolicy::FinishCurrent:
+        default:
+            return std::string{"finish_current"};
+        }
+    };
+    auto shuffleModeStr = [](kanariv::types::ShuffleMode m) {
+        switch (m) {
+        case kanariv::types::ShuffleMode::All:
+            return std::string{"all"};
+        case kanariv::types::ShuffleMode::NextCycle:
+            return std::string{"next_cycle"};
+        case kanariv::types::ShuffleMode::Upcoming:
+        default:
+            return std::string{"upcoming"};
+        }
+    };
+    auto cyclePolicyStr = [](kanariv::types::ShuffleCyclePolicy p) {
+        return p == kanariv::types::ShuffleCyclePolicy::Reuse ? std::string{"reuse"}
+                                                              : std::string{"reshuffle"};
+    };
+    ensureDefault("device", config_.base.device);
+    ensureDefault("logLevel", std::to_string(config_.base.logLevel));
+    ensureDefault("autoResumeOnPlay", config_.base.autoResumeOnPlay ? "true" : "false");
+    ensureDefault("clearStopsPlayback", config_.base.clearStopsPlayback ? "true" : "false");
+    ensureDefault("repeatDefault", repeatStr(config_.base.repeatDefault));
+    ensureDefault("autostart", config_.base.autostart ? "true" : "false");
+    ensureDefault("replayGain", replayGainStr(config_.base.replayGain));
+    ensureDefault("fadeInMs", std::to_string(config_.base.fadeInMs));
+    ensureDefault("fadeOutMs", std::to_string(config_.base.fadeOutMs));
+    ensureDefault("interTrackGapMs", std::to_string(config_.base.interTrackGapMs));
+    ensureDefault("crossfadeMs", std::to_string(config_.base.crossfadeMs));
+    ensureDefault("queueActivationPolicy", activationStr(config_.base.queueActivationPolicy));
+    ensureDefault("playingEntryPolicy", playingPolicyStr(config_.base.playingEntryPolicy));
+    ensureDefault("shuffleMode", shuffleModeStr(config_.base.shuffleMode));
+    ensureDefault("shuffleCyclePolicy", cyclePolicyStr(config_.base.shuffleCyclePolicy));
     return Result{std::move(cvs)};
 }
 
