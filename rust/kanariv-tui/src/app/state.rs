@@ -7,7 +7,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, PlaybackState, Playlist,
     QueueEntry, Track,
 };
-use kanariv_ipc::reply::{AudioFeaturesData, Status};
+use kanariv_ipc::reply::Status;
 
 use crate::config::TuiConfig;
 
@@ -284,8 +284,6 @@ pub struct AppState {
     pub spectrum_active: bool,
     pub active_vis_backend: &'static str,
     pub visualizer_maximized: bool,
-    pub audio_features: AudioFeaturesData,
-    pub audio_features_active: bool,
 
     // Library & Search
     pub library_tracks: Vec<Track>,
@@ -366,8 +364,6 @@ impl AppState {
             spectrum_active: false,
             active_vis_backend: "fft",
             visualizer_maximized: false,
-            audio_features: AudioFeaturesData::default(),
-            audio_features_active: false,
             library_tracks: Vec::new(),
             library_selected: 0,
             library_selected_id: None,

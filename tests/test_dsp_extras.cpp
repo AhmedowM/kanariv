@@ -1,0 +1,94 @@
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <cstddef>
+#include <kanariv/dsp/crossfeed.hpp>
+#include <kanariv/dsp/timestretch.hpp>
+#include <kanariv/dsp/waveform.hpp>
+#include <numbers>
+#include <vector>
+
+TEST_CASE("Crossfeed Off is bit-transparent and presets bleed L into R", "[dsp][crossfeed]") {
+    using namespace kanariv::dsp::crossfeed;
+    CHECK_FALSE(Crossfeed::create(100.0).has_value());
+
+    auto offRes = Crossfeed::create(48000.0, CrossfeedPreset::Off);
+    REQUIRE(offRes.has_value());
+    auto off = std::move(*offRes);
+
+    // Hard-panned left signal (L=0.8, R=0.0).
+    std::vector<float> buf(512 * 2, 0.0f);
+    for (std::size_t i = 0; i < 512; ++i)
+        buf[i * 2] = 0.8f;
+    auto copyOff = buf;
+    off.processInterleaved(copyOff, 2);
+    CHECK(copyOff == buf);
+
+    auto bs2bRes = Crossfeed::create(48000.0, CrossfeedPreset::Default);
+    REQUIRE(bs2bRes.has_value());
+    auto bs2b = std::move(*bs2bRes);
+    auto copyOn = buf;
+    bs2b.processInterleaved(copyOn, 2);
+    // Right ear should now receive crossfed low-frequency energy from left ear.
+    CHECK(std::fabs(copyOn[500 * 2 + 1]) > 0.05f);
+    CHECK(std::fabs(copyOn[500 * 2]) <= 1.0f);
+}
+
+TEST_CASE("Waveform computeOverview computes min/max/rms and normalized peaks",
+          "[dsp][waveform]") {
+    using namespace kanariv::dsp::waveform;
+    CHECK_FALSE(computeOverview({}, 0, 16).has_value());
+    CHECK_FALSE(computeOverview({}, 2, 0).has_value());
+
+    constexpr std::size_t frames = 4096;
+    std::vector<float> stereo(frames * 2, 0.0f);
+    for (std::size_t i = 0; i < frames; ++i) {
+        const float env = (i < frames / 2) ? 0.25f : 0.9f;
+        const float s = env * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f *
+                                       static_cast<float>(i) / 48000.0f);
+        stereo[i * 2] = s;
+        stereo[i * 2 + 1] = s;
+    }
+
+    auto ov = computeOverview(stereo, 2, 32);
+    REQUIRE(ov.has_value());
+    CHECK(ov->totalFrames == frames);
+    CHECK(ov->buckets.size() == 32);
+    CHECK(ov->globalPeak == Catch::Approx(0.9f).margin(0.02f));
+
+    const auto peaks = ov->normalizedPeaks();
+    REQUIRE(peaks.size() == 32);
+    CHECK(peaks[24] > peaks[4]);
+    CHECK(peaks[24] > 230);
+}
+
+TEST_CASE("WsolaStretcher preserves passthrough at 1.0 and stretches duration at 0.5/2.0",
+          "[dsp][timestretch]") {
+    using namespace kanariv::dsp::timestretch;
+    CHECK_FALSE(WsolaStretcher::create(100.0, 2).has_value());
+    CHECK_FALSE(WsolaStretcher::create(48000.0, 0).has_value());
+
+    auto stRes = WsolaStretcher::create(48000.0, 1);
+    REQUIRE(stRes.has_value());
+    auto st = std::move(*stRes);
+
+    constexpr std::size_t n = 24000; // 0.5 s mono
+    std::vector<float> tone(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        tone[i] = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f *
+                                  static_cast<float>(i) / 48000.0f);
+    }
+
+    st.setRate(1.0);
+    auto unity = st.process(tone);
+    CHECK(unity.size() == tone.size());
+
+    st.setRate(2.0);
+    auto fast = st.process(tone);
+    CHECK(fast.size() == Catch::Approx(static_cast<double>(n / 2)).margin(200.0));
+
+    st.setRate(0.5);
+    auto slow = st.process(tone);
+    CHECK(slow.size() == Catch::Approx(static_cast<double>(n * 2)).margin(200.0));
+}
