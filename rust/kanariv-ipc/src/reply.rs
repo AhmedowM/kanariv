@@ -327,6 +327,8 @@ pub enum Reply {
     DspSettings(DspSettingsData),
     /// Saved equalizer presets list.
     EqPresets(Vec<EqPresetItem>),
+    /// Daemon C++ library and build metadata JSON.
+    BuildInfo(String),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -584,6 +586,12 @@ impl Reply {
                 |err| WireError::corrupt(format!("malformed DspSettings: {err}")),
             )?)),
             "EqPresets" => Ok(Self::EqPresets(array(j, "presets")?)),
+            "BuildInfo" => Ok(Self::BuildInfo(
+                j.get("json")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            )),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),
         }

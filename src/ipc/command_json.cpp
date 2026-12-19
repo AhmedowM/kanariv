@@ -155,6 +155,7 @@ constexpr std::array commandSchemas{
     commandSchema<EqPresetSave>("EqPresetSave"),
     commandSchema<EqPresetLoad>("EqPresetLoad"),
     commandSchema<EqPresetDelete>("EqPresetDelete"),
+    commandSchema<BuildInfoReq>("BuildInfoReq"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -474,6 +475,7 @@ Json toJson(const Command& cmd) {
                 j["rating"] = v.rating;
             } else if constexpr (std::is_same_v<T, AudioFeaturesReq>) {
             } else if constexpr (std::is_same_v<T, DspGet>) {
+            } else if constexpr (std::is_same_v<T, BuildInfoReq>) {
             } else if constexpr (std::is_same_v<T, DspSet>) {
                 j["eq_enabled"] = v.eq_enabled;
                 j["limiter_enabled"] = v.limiter_enabled;
@@ -994,6 +996,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             return AudioFeaturesReq{};
         } else if constexpr (std::is_same_v<T, DspGet>) {
             return DspGet{};
+        } else if constexpr (std::is_same_v<T, BuildInfoReq>) {
+            return BuildInfoReq{};
         } else if constexpr (std::is_same_v<T, DspSet>) {
             DspSet v{};
             if (j.contains("eq_enabled") && j["eq_enabled"].isBoolean())

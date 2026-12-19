@@ -3,7 +3,7 @@
 use crate::config::{CoverMode, VisualizerBackend};
 
 use super::actions::{Action, Effect};
-use super::state::{AppState, FocusPane, Modal, PaneId, SettingsCategory, Tab};
+use super::state::{AppState, BuildInfo, FocusPane, Modal, PaneId, SettingsCategory, Tab};
 
 /// Pure state transition function.
 #[allow(clippy::too_many_lines)]
@@ -47,19 +47,25 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
         Action::SelectTab(tab) => {
             state.tab = tab;
             state.search_focused = false;
-            set_focused_pane(state, PaneId::cycle_for_tab(tab)[0]);
+            if let Some(&first) = PaneId::cycle_for_tab(tab).first() {
+                set_focused_pane(state, first);
+            }
             effects.extend(refresh_for_tab(state));
         }
         Action::NextTab => {
             state.tab = state.tab.next();
             state.search_focused = false;
-            set_focused_pane(state, PaneId::cycle_for_tab(state.tab)[0]);
+            if let Some(&first) = PaneId::cycle_for_tab(state.tab).first() {
+                set_focused_pane(state, first);
+            }
             effects.extend(refresh_for_tab(state));
         }
         Action::PrevTab => {
             state.tab = state.tab.prev();
             state.search_focused = false;
-            set_focused_pane(state, PaneId::cycle_for_tab(state.tab)[0]);
+            if let Some(&first) = PaneId::cycle_for_tab(state.tab).first() {
+                set_focused_pane(state, first);
+            }
             effects.extend(refresh_for_tab(state));
         }
         Action::ToggleFocus => {
@@ -601,9 +607,16 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.history_selected = state.history_selected.min(state.history.len() - 1);
             }
         }
-        Action::SettingsLoaded { devices, config } => {
+        Action::SettingsLoaded {
+            devices,
+            config,
+            daemon_build_info,
+        } => {
             state.devices = devices;
             state.daemon_config = config;
+            if let Some(raw) = daemon_build_info {
+                state.daemon_build_info = Some(BuildInfo::from_json(Some(&raw)));
+            }
             clamp_selections(state);
         }
         Action::CoverLoaded { req_id, payload } => {
@@ -1022,7 +1035,20 @@ fn settings_item_len(state: &AppState) -> usize {
         SettingsCategory::AudioDevices => state.devices.len(),
         SettingsCategory::EngineConfig => state.daemon_config.len(),
         SettingsCategory::Shortcuts => SHORTCUT_ENTRIES.len(),
-        SettingsCategory::About => 11,
+        SettingsCategory::About => {
+            let mut n = 0usize;
+            if let Some(ref d) = state.daemon_build_info {
+                n += 9; // header + 8 fields
+                if !d.libs.is_empty() {
+                    n += 1;
+                }
+            }
+            n += 7; // frontend header + 6 fields
+            if !state.build_info.libs.is_empty() {
+                n += 1;
+            }
+            n + 2 // GitHub + Website
+        }
     }
 }
 
@@ -1290,5 +1316,21 @@ mod tests {
 
         update(&mut state, Action::Tick(now));
         assert!(state.spectrum_bands[0] > 0.7 && state.spectrum_bands[0] < 0.9);
+    }
+
+    #[test]
+    fn select_and_cycle_all_tabs_including_eq_without_panic() {
+        let now = Instant::now();
+        let mut state = AppState::new(TuiConfig::default(), now);
+        for tab in Tab::ALL {
+            let _ = update(&mut state, Action::SelectTab(tab));
+            assert_eq!(state.tab, tab);
+            assert!(!PaneId::cycle_for_tab(tab).is_empty());
+        }
+        let _ = update(&mut state, Action::SelectTab(Tab::NowPlaying));
+        let _ = update(&mut state, Action::PrevTab);
+        assert_eq!(state.tab, Tab::Eq);
+        let _ = update(&mut state, Action::NextTab);
+        assert_eq!(state.tab, Tab::NowPlaying);
     }
 }

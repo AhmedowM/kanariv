@@ -363,6 +363,11 @@ Json toJson(const Result& r) {
                 Json j;
                 j["type"] = "Empty";
                 return j;
+            } else if constexpr (std::is_same_v<T, BuildInfo>) {
+                Json j;
+                j["type"] = "BuildInfo";
+                j["json"] = v.json;
+                return j;
             } else if constexpr (std::is_same_v<T, DspSettings>) {
                 Json j;
                 j["type"] = "DspSettings";
@@ -1043,6 +1048,12 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         }
         if (t == "Empty") {
             return Result{Empty{}};
+        }
+        if (t == "BuildInfo") {
+            BuildInfo bi{};
+            if (j.contains("json") && j["json"].isString())
+                bi.json = j["json"].getOrThrow<std::string>();
+            return Result{bi};
         }
         if (t == "DspSettings") {
             DspSettings ds{};

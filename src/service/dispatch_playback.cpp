@@ -21,6 +21,7 @@
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <kanariv/version.hpp>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -436,6 +437,13 @@ Service::Impl::handle(const kanariv::ipc::AudioFeaturesReq&) {
     out.frame_index = f.frameIndex;
     return Result{out};
 #endif
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::BuildInfoReq&) {
+    BuildInfo bi{};
+    bi.json = kanariv_build_info_json();
+    return Result{bi};
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::DspGet&) {

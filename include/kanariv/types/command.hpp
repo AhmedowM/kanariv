@@ -1611,6 +1611,13 @@ struct AudioFeaturesReq final {};
 struct DspGet final {};
 
 /**
+ * @struct BuildInfoReq
+ * @brief Fetch the daemon's C++ library/build metadata JSON.
+ * @ingroup kanariv_ipc
+ */
+struct BuildInfoReq final {};
+
+/**
  * @struct DspSet
  * @brief Update and persist inline DSP settings.
  * @ingroup kanariv_ipc
@@ -1691,7 +1698,7 @@ using Command = std::variant<
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
     LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq,
-    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete>;
+    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq>;
 
 // helper concepts
 namespace detail {

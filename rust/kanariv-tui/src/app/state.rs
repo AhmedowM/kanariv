@@ -72,7 +72,7 @@ impl Tab {
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::NowPlaying => Self::Settings,
+            Self::NowPlaying => Self::Eq,
             Self::Library => Self::NowPlaying,
             Self::Playlists => Self::Library,
             Self::Stats => Self::Playlists,
@@ -105,6 +105,7 @@ pub enum PaneId {
     StatsHistory,
     SettingsCategories,
     SettingsItems,
+    EqControls,
 }
 
 /// Categories on the Settings tab.
@@ -152,6 +153,8 @@ pub struct BuildInfo {
     pub build: String,
     pub os: String,
     pub arch: String,
+    pub target: String,
+    pub libs: String,
 }
 
 impl Default for BuildInfo {
@@ -172,6 +175,8 @@ impl Default for BuildInfo {
             },
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
+            target: String::new(),
+            libs: String::new(),
         }
     }
 }
@@ -206,6 +211,8 @@ impl BuildInfo {
         pick("build", &mut info.build);
         pick("os", &mut info.os);
         pick("arch", &mut info.arch);
+        pick("target", &mut info.target);
+        pick("libs", &mut info.libs);
         info
     }
 }
@@ -225,7 +232,7 @@ impl PaneId {
                 Self::StatsHistory,
             ],
             Tab::Settings => &[Self::SettingsCategories, Self::SettingsItems],
-            Tab::Eq => &[],
+            Tab::Eq => &[Self::EqControls],
         }
     }
 }
@@ -326,6 +333,7 @@ pub struct AppState {
     pub devices: Vec<DeviceInfo>,
     pub daemon_config: Vec<ConfigValue>,
     pub build_info: BuildInfo,
+    pub daemon_build_info: Option<BuildInfo>,
 
     // Errors & notifications
     pub errors: Vec<String>,
@@ -400,6 +408,7 @@ impl AppState {
             devices: Vec::new(),
             daemon_config: Vec::new(),
             build_info: BuildInfo::default(),
+            daemon_build_info: None,
             errors: Vec::new(),
             error_scroll: 0,
             status_banner: None,

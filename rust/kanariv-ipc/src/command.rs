@@ -474,6 +474,8 @@ pub enum Command {
     AudioFeaturesReq,
     /// Fetch current inline DSP settings (EQ, limiter, balance, mono, crossfeed).
     DspGet,
+    /// Fetch the daemon's C++ library and build metadata JSON.
+    BuildInfoReq,
     /// Update and persist inline DSP settings.
     DspSet {
         /// Enable ISO 10-band graphic EQ.

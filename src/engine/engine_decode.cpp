@@ -521,11 +521,12 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             }
         }
     }
-    // Apply the fade-in/fade-out envelope and the crossfade mix (producer
-    // thread only, real-time safe). The preroll fill stays raw, exactly as the
-    // engine's own preroll decoded it before the shared pipeline.
-    if (playback && frames > 0 &&
-        (fadeIn > 0 || fadeOut > 0 || e.crossfadeActive_.load(std::memory_order_relaxed))) {
+    // Apply the fade-in/fade-out envelope before writing into the ring,
+    // including during preroll (otherwise the prerolled buffer plays raw at
+    // full volume and then drops to 0 when playback chunks start fading in).
+    // Crossfade mixing stays restricted to playback chunks.
+    const bool hasCrossfade = playback && e.crossfadeActive_.load(std::memory_order_relaxed);
+    if (frames > 0 && (fadeIn > 0 || fadeOut > 0 || hasCrossfade)) {
         const uint64_t fadeStart = e.fadeSample_.load(std::memory_order_relaxed);
         kanariv::engine::detail::FadeParams fade;
         fade.startFrame = fadeStart;

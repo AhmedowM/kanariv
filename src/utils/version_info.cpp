@@ -55,16 +55,30 @@ constexpr std::string_view kBuild = "release";
 constexpr std::string_view kBuild = "debug";
 #endif
 
+constexpr std::string_view formatCppStd(long val) noexcept {
+    if (val >= 202302L)
+        return "C++23";
+    if (val >= 202002L)
+        return "C++20";
+    if (val >= 201703L)
+        return "C++17";
+    if (val >= 201402L)
+        return "C++14";
+    if (val >= 201103L)
+        return "C++11";
+    return "unknown";
+}
+
 } // namespace
 
 extern "C" KANARIV_API const char* kanariv_build_info_json() noexcept {
     static const std::string kJson = [] {
         return std::format(
-            R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","backend":"{}","linkage":"{}","build":"{}","os":"{}","arch":"{}"}})",
+            R"({{"version":"{}","short":"{}","commit":"{}","compiler":"{}","std":"{}","runtime":"{}","backend":"{}","linkage":"{}","build":"{}","os":"{}","arch":"{}","libs":"{}"}})",
             kanariv::version::version(), kanariv::version::shortVersion(),
-            kanariv::version::versionCommit(), kCompilerName, __cplusplus, kRuntime,
+            kanariv::version::versionCommit(), kCompilerName, formatCppStd(__cplusplus), kRuntime,
             kanariv::version::versionBackend(), kanariv::version::versionLinkage(), kBuild,
-            kPlatform, kArch);
+            kPlatform, kArch, kanariv::version::versionLibs());
     }();
     return kJson.c_str();
 }
