@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <expected>
+#include <kanariv/dsp/eq.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -242,6 +243,44 @@ struct AudioOutput::Impl {
     /// callback never takes this mutex.
     std::mutex stateMutex;
 
+    /// Lock-free inline DSP (10-band graphic EQ + soft limiter + balance + mono).
+    struct AtomicDspParams {
+        std::atomic<bool> eqEnabled{false};
+        std::atomic<bool> limiterEnabled{true};
+        std::atomic<double> preampDb{0.0};
+        std::array<std::atomic<double>, 10> gainsDb{};
+        std::atomic<float> balance{0.0f};
+        std::atomic<bool> mono{false};
+        std::atomic<std::uint64_t> version{0};
+    } dspParams;
+    std::uint64_t appliedDspVersion{0};
+    bool appliedEqEnabled{false};
+    bool appliedLimiterEnabled{true};
+    float appliedBalance{0.0f};
+    bool appliedMono{false};
+    std::optional<kanariv::dsp::eq::GraphicEq10> graphicEq;
+    kanariv::dsp::eq::SoftLimiter softLimiter{};
+
+    void syncDspParams() noexcept {
+        const std::uint64_t ver = dspParams.version.load(std::memory_order_acquire);
+        if (ver == appliedDspVersion)
+            return;
+        appliedDspVersion = ver;
+        appliedEqEnabled = dspParams.eqEnabled.load(std::memory_order_relaxed);
+        appliedLimiterEnabled = dspParams.limiterEnabled.load(std::memory_order_relaxed);
+        appliedBalance = std::clamp(dspParams.balance.load(std::memory_order_relaxed), -1.0f, 1.0f);
+        appliedMono = dspParams.mono.load(std::memory_order_relaxed);
+        if (graphicEq.has_value()) {
+            graphicEq->setEnabled(appliedEqEnabled);
+            graphicEq->setSoftLimiterEnabled(appliedLimiterEnabled);
+            graphicEq->setPreampDb(dspParams.preampDb.load(std::memory_order_relaxed));
+            std::array<double, kanariv::dsp::eq::kGraphicEq10BandCount> gains{};
+            for (std::size_t i = 0; i < gains.size(); ++i)
+                gains[i] = dspParams.gainsDb[i].load(std::memory_order_relaxed);
+            (void)graphicEq->setGainsDb(gains);
+        }
+    }
+
     /// Lock-free mono PCM tap for spectrum visualization (written on audio thread).
     static constexpr std::size_t kTapCapacity = 8192;
     std::array<float, kTapCapacity> tapRing{};
@@ -438,6 +477,13 @@ AudioOutput::ExpectedVoid AudioOutput::init(const AudioOutputConfig& cfg) {
     impl_->cfg = cfg;
     impl_->volume.store(kanariv::utils::clampVolume(cfg.volume), std::memory_order_relaxed);
     impl_->gain.store(sanitizedGain(cfg.gain), std::memory_order_relaxed);
+    if (cfg.channels <= 8 && cfg.sampleRate >= 8000 && cfg.sampleRate <= 384000) {
+        if (auto eqRes = kanariv::dsp::eq::GraphicEq10::create(
+                static_cast<double>(cfg.sampleRate), cfg.channels)) {
+            impl_->graphicEq = std::move(*eqRes);
+            impl_->appliedDspVersion = 0; // force initial sync on first callback
+        }
+    }
 
     // Resolve the configured device (id, then name, then legacy index) on an
     // owned context bound to its backend; a reference that no longer resolves
@@ -522,13 +568,70 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     float gain = self->gain.load(std::memory_order_relaxed);
     // lock-free, no allocation: tap pre-volume PCM so muted/low-volume playback still feeds
     // visualizers
-    detail::fillFromRing(std::span<float>(output, totalSamples), self->cfg.ring, channels, 1.0f);
+    const std::span<float> samples(output, totalSamples);
+    detail::fillFromRing(samples, self->cfg.ring, channels, 1.0f);
     self->pushTap(output, frameCount, channels);
-    const float scale = vol * gain;
-    if (scale != 1.0f) {
-        for (ma_uint32 i = 0; i < totalSamples; ++i)
-            output[i] *= scale;
+
+    // Inline DSP: per-track ReplayGain -> EQ + soft limiter -> mono/balance -> user volume.
+    self->syncDspParams();
+    if (gain != 1.0f) {
+        for (float& s : samples)
+            s *= gain;
     }
+    if (self->appliedEqEnabled && self->graphicEq.has_value()) {
+        self->graphicEq->processInterleaved(samples);
+    } else if (self->appliedLimiterEnabled && gain > 1.0f) {
+        self->softLimiter.processInPlace(samples);
+    }
+    if (self->appliedMono && channels > 1) {
+        const float invCh = 1.0f / static_cast<float>(channels);
+        for (ma_uint32 f = 0; f < frameCount; ++f) {
+            const std::size_t base = static_cast<std::size_t>(f) * channels;
+            float sum = 0.0f;
+            for (ma_uint32 c = 0; c < channels; ++c)
+                sum += samples[base + c];
+            const float avg = sum * invCh;
+            for (ma_uint32 c = 0; c < channels; ++c)
+                samples[base + c] = avg;
+        }
+    }
+    if (self->appliedBalance != 0.0f && channels == 2) {
+        const float leftGain = (self->appliedBalance > 0.0f) ? (1.0f - self->appliedBalance) : 1.0f;
+        const float rightGain = (self->appliedBalance < 0.0f) ? (1.0f + self->appliedBalance) : 1.0f;
+        for (ma_uint32 f = 0; f < frameCount; ++f) {
+            const std::size_t base = static_cast<std::size_t>(f) * 2;
+            samples[base] *= leftGain;
+            samples[base + 1] *= rightGain;
+        }
+    }
+    if (vol != 1.0f) {
+        for (float& s : samples)
+            s *= vol;
+    }
+}
+
+void AudioOutput::setDspSettings(const OutputDspSettings& settings) noexcept {
+    impl_->dspParams.eqEnabled.store(settings.eqEnabled, std::memory_order_relaxed);
+    impl_->dspParams.limiterEnabled.store(settings.limiterEnabled, std::memory_order_relaxed);
+    impl_->dspParams.preampDb.store(settings.preampDb, std::memory_order_relaxed);
+    for (std::size_t i = 0; i < settings.gainsDb.size(); ++i)
+        impl_->dspParams.gainsDb[i].store(settings.gainsDb[i], std::memory_order_relaxed);
+    impl_->dspParams.balance.store(std::clamp(settings.balance, -1.0f, 1.0f),
+                                   std::memory_order_relaxed);
+    impl_->dspParams.mono.store(settings.mono, std::memory_order_relaxed);
+    impl_->dspParams.version.fetch_add(1, std::memory_order_release);
+}
+
+OutputDspSettings AudioOutput::dspSettings() const noexcept {
+    OutputDspSettings out{};
+    out.eqEnabled = impl_->dspParams.eqEnabled.load(std::memory_order_relaxed);
+    out.limiterEnabled = impl_->dspParams.limiterEnabled.load(std::memory_order_relaxed);
+    out.preampDb = impl_->dspParams.preampDb.load(std::memory_order_relaxed);
+    for (std::size_t i = 0; i < out.gainsDb.size(); ++i)
+        out.gainsDb[i] = impl_->dspParams.gainsDb[i].load(std::memory_order_relaxed);
+    out.balance = impl_->dspParams.balance.load(std::memory_order_relaxed);
+    out.mono = impl_->dspParams.mono.load(std::memory_order_relaxed);
+    return out;
 }
 
 bool AudioOutput::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept {
