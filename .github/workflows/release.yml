@@ -79,7 +79,7 @@ jobs:
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
         run: |
-          choco install ninja -y --no-progress || echo "ninja choco install failed"
+          choco install ninja nsis -y --no-progress || echo "choco install had warnings"
           cmake --version
           ninja --version
           cpack --version || cmake --version
@@ -105,6 +105,14 @@ jobs:
           python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" --build
         shell: bash
 
+      - name: Ad-hoc sign binaries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          # Apple Silicon requires at least an ad-hoc signature on Mach-O binaries
+          # and dylibs. Replace with Developer ID + notarytool when certs exist.
+          find "build/${{ matrix.label }}" -maxdepth 2 -type f \( -name "*.dylib" -o -perm -111 \) ! -name "*.sh" -exec codesign --force --sign - {} \; || true
+        shell: bash
+
       - name: Package
         run: |
           # The `package` target runs CPack with CWD in the build tree, so the
@@ -116,7 +124,7 @@ jobs:
       - name: List packages
         run: |
           echo "=== packages in build/${{ matrix.label }}/ ==="
-          ls -lh build/${{ matrix.label }}/*.${{ matrix.pkg_ext }}
+          ls -lh build/${{ matrix.label }}/*.${{ matrix.pkg_ext }} build/${{ matrix.label }}/*.deb build/${{ matrix.label }}/*.rpm build/${{ matrix.label }}/kanariv-*.exe 2>/dev/null || true
         shell: bash
 
       - name: Upload artifact - packages
@@ -125,15 +133,142 @@ jobs:
           name: kanariv-packages-${{ matrix.label }}
           path: |
             build/${{ matrix.label }}/*.${{ matrix.pkg_ext }}
-          # One format per OS (pkg_ext above). A missing package must fail
-          # loudly -- never ship a raw .exe as a "release" again.
+            build/${{ matrix.label }}/*.deb
+            build/${{ matrix.label }}/*.rpm
+            build/${{ matrix.label }}/kanariv-*.exe
+          if-no-files-found: error
+
+  build-android:
+    name: package (android-${{ matrix.abi }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    env:
+      ANDROID_API: "24"
+      FFMPEG_VERSION: "8.1.2"
+      BUILD_DIR: build/android-${{ matrix.abi }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Android NDK r30
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r30
+
+      - name: Configure apt timeouts and IPv4
+        uses: ./.github/actions/configure-apt
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build make perl nasm pkg-config zlib1g-dev
+
+      - name: Download trimmed Android FFmpeg
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}
+          asset-pattern: ffmpeg-trimmed-${{ env.FFMPEG_VERSION }}-android-${{ matrix.abi }}.tar.gz
+          required: "true"
+
+      - name: Configure and build
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          python3 scripts/configure.py android \
+            --ndk "$ANDROID_NDK_HOME" \
+            --android-abi "${{ matrix.abi }}" \
+            --android-api "$ANDROID_API" \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root }}" \
+            --build-dir "$BUILD_DIR" \
+            --jobs "$(nproc)" \
+            --build
+
+      - name: Package Android archive
+        run: |
+          VER="$(tr -d ' \n\r' < VERSION)"
+          STAGE="$BUILD_DIR/stage/kanariv-${VER}-android-${{ matrix.abi }}"
+          mkdir -p "$STAGE/lib" "$STAGE/include"
+          cp -r include/kanariv "$STAGE/include/"
+          find "$BUILD_DIR" -maxdepth 2 \( -name "libkanariv*.so" -o -name "libkanariv*.a" \) -exec cp {} "$STAGE/lib/" \;
+          tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz" "kanariv-${VER}-android-${{ matrix.abi }}"
+          ls -lh "$BUILD_DIR"/*.tar.gz
+
+      - name: Upload artifact - android
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kanariv-packages-android-${{ matrix.abi }}
+          path: ${{ env.BUILD_DIR }}/kanariv-*-android-*.tar.gz
+          if-no-files-found: error
+
+  build-wasm:
+    name: package (wasm)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BUILD_DIR: build/wasm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Configure apt timeouts and IPv4
+        uses: ./.github/actions/configure-apt
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
+
+      - name: Download trimmed FFmpeg for Emscripten
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ffmpeg-trimmed-8.1.2
+          asset-pattern: ffmpeg-trimmed-8.1.2-wasm.tar.gz
+          required: "true"
+
+      - name: Configure and build
+        run: |
+          python3 scripts/configure.py wasm \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root }}" \
+            --build-dir "$BUILD_DIR" \
+            --jobs 4 \
+            --build
+
+      - name: Package WASM archive
+        run: |
+          VER="$(tr -d ' \n\r' < VERSION)"
+          STAGE="$BUILD_DIR/stage/kanariv-${VER}-wasm"
+          mkdir -p "$STAGE/lib" "$STAGE/include"
+          cp -r include/kanariv "$STAGE/include/"
+          find "$BUILD_DIR" -maxdepth 2 \( -name "*.wasm" -o -name "*.js" -o -name "libkanariv*.a" \) -exec cp {} "$STAGE/lib/" \;
+          tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-wasm.tar.gz" "kanariv-${VER}-wasm"
+          ls -lh "$BUILD_DIR"/*.tar.gz
+
+      - name: Upload artifact - wasm
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kanariv-packages-wasm
+          path: ${{ env.BUILD_DIR }}/kanariv-*-wasm.tar.gz
           if-no-files-found: error
 
   release:
     name: release
-    needs: build-packages
+    needs: [build-packages, build-android, build-wasm]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -171,6 +306,26 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
         shell: bash
+
+      - name: GPG sign SHA256SUMS (optional)
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "No GPG_PRIVATE_KEY secret configured; skipping GPG signature."
+            exit 0
+          fi
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --batch --yes --armor --detach-sign --pinentry-mode loopback \
+            --passphrase "${GPG_PASSPHRASE:-}" \
+            -o artifacts/SHA256SUMS.asc artifacts/SHA256SUMS
+        shell: bash
+
+      - name: Attest build provenance (Sigstore)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'artifacts/*'
 
       - name: Extract release notes
         env:
