@@ -62,7 +62,9 @@ if(KANARIV_ENABLE_TESTS)
   endfunction()
 
   set(_kanariv_blackbox_test_srcs
+    tests/test_analyzer.cpp
     tests/test_decoder.cpp
+    tests/test_eq.cpp
     tests/test_ffmpeg.cpp
     tests/test_fft.cpp
     tests/test_library_analyze.cpp

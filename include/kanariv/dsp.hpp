@@ -9,12 +9,16 @@
  * Signal processing over float sample blocks, independent of where the samples
  * came from:
  * - FFT plans (real and complex) with windowing helpers
+ * - Real-time multi-feature audio analysis (bands, onsets, HPSS, descriptors, beat)
+ * - Biquad filters, 10-band graphic EQ, parametric EQ, and soft limiter
  * - EBU R128 integrated loudness and true peak (ReplayGain 2.0)
  *
  * `kanariv::media` stays the file/descriptor side (read, decode, tags, scan)
  * and depends on this module when it needs analysis, not the other way round.
  */
 
+#include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
+#include <kanariv/dsp/eq.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/loudness.hpp>
