@@ -16,6 +16,33 @@ using ::kanariv::dsp::fft::window::hamming;
 using ::kanariv::dsp::fft::window::hann;
 } // namespace kanariv::dsp::fft::window
 
+export namespace kanariv::dsp::analyzer {
+using ::kanariv::dsp::analyzer::AnalyzerConfig;
+using ::kanariv::dsp::analyzer::AudioAnalyzer;
+using ::kanariv::dsp::analyzer::AudioFeatures;
+using ::kanariv::dsp::analyzer::BandId;
+using ::kanariv::dsp::analyzer::BandValues;
+using ::kanariv::dsp::analyzer::BeatState;
+using ::kanariv::dsp::analyzer::kBandCount;
+using ::kanariv::dsp::analyzer::OnsetEvent;
+using ::kanariv::dsp::analyzer::OnsetSet;
+using ::kanariv::dsp::analyzer::SpectralDescriptors;
+} // namespace kanariv::dsp::analyzer
+
+export namespace kanariv::dsp::eq {
+using ::kanariv::dsp::eq::BiquadCoeffs;
+using ::kanariv::dsp::eq::BiquadFilter;
+using ::kanariv::dsp::eq::BiquadParams;
+using ::kanariv::dsp::eq::BiquadType;
+using ::kanariv::dsp::eq::designBiquad;
+using ::kanariv::dsp::eq::EqBand;
+using ::kanariv::dsp::eq::GraphicEq10;
+using ::kanariv::dsp::eq::kGraphicEq10BandCount;
+using ::kanariv::dsp::eq::kGraphicEq10Frequencies;
+using ::kanariv::dsp::eq::ParametricEq;
+using ::kanariv::dsp::eq::SoftLimiter;
+} // namespace kanariv::dsp::eq
+
 export namespace kanariv::dsp::loudness {
 using ::kanariv::dsp::loudness::integratedLoudness;
 using ::kanariv::dsp::loudness::kReplayGain2ReferenceLufs;

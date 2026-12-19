@@ -5,6 +5,8 @@ set(KANARIV_DSP_MODULE_SOURCES
   modules/kanariv/dsp.cppm
 )
 set(KANARIV_DSP_SOURCES
+  src/dsp/analyzer.cpp
+  src/dsp/eq.cpp
   src/dsp/fft.cpp
   src/dsp/loudness.cpp
   src/dsp/cava_spectrum.cpp
