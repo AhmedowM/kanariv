@@ -92,6 +92,7 @@ struct OutputDspSettings {
     std::array<double, 10> gainsDb{}; ///< ISO 10-band graphic EQ gains in dB [-24, +24].
     float balance{0.0f};              ///< Stereo pan balance in [-1.0 (L), +1.0 (R)].
     bool mono{false};                 ///< Downmix stereo/multi-channel output to mono.
+    std::uint8_t crossfeedPreset{0};  ///< 0=Off, 1=Default(bs2b), 2=Cmoy, 3=Jmeier.
 };
 
 /**
