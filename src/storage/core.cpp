@@ -51,7 +51,8 @@ Storage::Storage()
       queues_(std::make_shared<QueueStore>(conn_)), library_(std::make_shared<LibraryStore>(conn_)),
       history_(std::make_shared<HistoryStore>(conn_)),
       bookmarks_(std::make_shared<BookmarkStore>(conn_)),
-      lyrics_(std::make_shared<LyricsStore>(conn_)) {}
+      lyrics_(std::make_shared<LyricsStore>(conn_)),
+      eqPresets_(std::make_shared<EqPresetStore>(conn_)) {}
 
 Storage::Storage(const StorageOptions& opts) : Storage() {
     conn_->logger_ = opts.logger;

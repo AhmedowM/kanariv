@@ -10,6 +10,7 @@
  */
 
 #include <kanariv/storage/bookmark_store.hpp>
+#include <kanariv/storage/eq_preset_store.hpp>
 #include <kanariv/storage/history_store.hpp>
 #include <kanariv/storage/json.hpp>
 #include <kanariv/storage/json_state_store.hpp>
