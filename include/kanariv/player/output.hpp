@@ -29,6 +29,7 @@
  * - NoMem: Allocation failure
  */
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
@@ -78,6 +79,20 @@ KANARIV_API kanariv::types::DeviceList enumerateDevices();
  *         index), nullopt for every other spelling.
  */
 KANARIV_API std::optional<std::uint32_t> legacyDeviceIndex(std::string_view id);
+
+/**
+ * @struct OutputDspSettings
+ * @brief Real-time inline DSP settings applied in `AudioOutput` after the visualizer tap.
+ * @ingroup kanariv_player
+ */
+struct OutputDspSettings {
+    bool eqEnabled{false};
+    bool limiterEnabled{true};
+    double preampDb{0.0};
+    std::array<double, 10> gainsDb{}; ///< ISO 10-band graphic EQ gains in dB [-24, +24].
+    float balance{0.0f};              ///< Stereo pan balance in [-1.0 (L), +1.0 (R)].
+    bool mono{false};                 ///< Downmix stereo/multi-channel output to mono.
+};
 
 /**
  * @struct AudioOutputConfig
@@ -240,6 +255,19 @@ class KANARIV_API AudioOutput {
      * Thread-safe; loads the gain atomically.
      */
     float gain() const noexcept;
+
+    /**
+     * @brief Update inline EQ, soft limiter, stereo balance, and mono downmix settings.
+     * @par Thread safety
+     * Thread-safe and lock-free with respect to the audio callback. Changes apply
+     * on the next audio callback without allocating on the audio thread.
+     */
+    void setDspSettings(const OutputDspSettings& settings) noexcept;
+
+    /**
+     * @brief Read the last configured inline DSP settings.
+     */
+    [[nodiscard]] OutputDspSettings dspSettings() const noexcept;
 
     /**
      * @brief Start audio playback
