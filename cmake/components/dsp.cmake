@@ -6,9 +6,12 @@ set(KANARIV_DSP_MODULE_SOURCES
 )
 set(KANARIV_DSP_SOURCES
   src/dsp/analyzer.cpp
+  src/dsp/crossfeed.cpp
   src/dsp/eq.cpp
   src/dsp/fft.cpp
   src/dsp/loudness.cpp
+  src/dsp/timestretch.cpp
+  src/dsp/waveform.cpp
   src/dsp/cava_spectrum.cpp
 )
 kanariv_add_component(dsp SOURCES ${KANARIV_DSP_SOURCES} MODULE_SOURCES ${KANARIV_DSP_MODULE_SOURCES} DEPS kanariv::utils PRIVATE_DEPS kissfft cavacore)

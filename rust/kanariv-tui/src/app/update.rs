@@ -641,13 +641,6 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
             }
         }
-        Action::AudioFeaturesUpdated { active, features } => {
-            let is_playing = state.status.state == PlaybackState::Playing;
-            state.audio_features_active = active && is_playing;
-            if state.audio_features_active {
-                state.audio_features = *features;
-            }
-        }
         Action::ErrorOccurred { message, now } => {
             state.push_error(message, now);
         }

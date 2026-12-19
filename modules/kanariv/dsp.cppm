@@ -44,6 +44,23 @@ using ::kanariv::dsp::eq::ParametricEq;
 using ::kanariv::dsp::eq::SoftLimiter;
 } // namespace kanariv::dsp::eq
 
+export namespace kanariv::dsp::crossfeed {
+using ::kanariv::dsp::crossfeed::Crossfeed;
+using ::kanariv::dsp::crossfeed::CrossfeedConfig;
+using ::kanariv::dsp::crossfeed::CrossfeedPreset;
+using ::kanariv::dsp::crossfeed::presetConfig;
+} // namespace kanariv::dsp::crossfeed
+
+export namespace kanariv::dsp::timestretch {
+using ::kanariv::dsp::timestretch::WsolaStretcher;
+} // namespace kanariv::dsp::timestretch
+
+export namespace kanariv::dsp::waveform {
+using ::kanariv::dsp::waveform::computeOverview;
+using ::kanariv::dsp::waveform::WaveformBucket;
+using ::kanariv::dsp::waveform::WaveformOverview;
+} // namespace kanariv::dsp::waveform
+
 export namespace kanariv::dsp::loudness {
 using ::kanariv::dsp::loudness::integratedLoudness;
 using ::kanariv::dsp::loudness::kReplayGain2ReferenceLufs;

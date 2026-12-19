@@ -258,7 +258,6 @@ fn run_loop(
         let is_playing = state.status.state == PlaybackState::Playing;
         spectrum.set_active(state.tui_config.visualizer_enabled, is_playing);
         spectrum.set_backend(state.tui_config.visualizer_backend);
-        spectrum.set_features_enabled(false);
     }
 
     // Restore terminal immediately before dropping background workers.

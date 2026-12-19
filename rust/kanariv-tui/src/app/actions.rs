@@ -4,7 +4,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, Playlist, QueueEntry,
     RepeatMode, Track,
 };
-use kanariv_ipc::reply::{AudioFeaturesData, Status};
+use kanariv_ipc::reply::Status;
 
 use crate::config::TuiConfig;
 
@@ -125,10 +125,6 @@ pub enum Action {
         active: bool,
         bands: Vec<u8>,
         backend: &'static str,
-    },
-    AudioFeaturesUpdated {
-        active: bool,
-        features: Box<AudioFeaturesData>,
     },
     ErrorOccurred {
         message: String,
