@@ -211,6 +211,9 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
         return std::unexpected{engRes.error()};
     }
     std::unique_ptr<kanariv::engine::Engine> eng = std::move(engRes.value());
+    eng->setDspSettings(cfg.base.eqEnabled, cfg.base.limiterEnabled, cfg.base.eqPreampDb,
+                        cfg.base.eqBands, cfg.base.balance, cfg.base.mono,
+                        static_cast<std::uint8_t>(std::clamp(cfg.base.crossfeedPreset, 0, 3)));
     if (!storage.hasQueues() && cfg.enableMemoryQueue) {
         storage.queues = std::make_shared<detail::MemoryQueueStore>();
         if (!storage.state)

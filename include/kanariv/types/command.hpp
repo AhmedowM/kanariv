@@ -14,6 +14,7 @@
 #include <kanariv/types/wire.hpp>
 #include <chrono>
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -1602,6 +1603,63 @@ struct SpectrumReq final {
  */
 struct AudioFeaturesReq final {};
 
+/**
+ * @struct DspGet
+ * @brief Fetch current inline DSP settings (EQ, limiter, balance, mono, crossfeed).
+ * @ingroup kanariv_ipc
+ */
+struct DspGet final {};
+
+/**
+ * @struct DspSet
+ * @brief Update and persist inline DSP settings.
+ * @ingroup kanariv_ipc
+ */
+struct DspSet final {
+    bool eq_enabled{false};
+    bool limiter_enabled{true};
+    double preamp_db{0.0};
+    std::array<double, 10> gains_db{};
+    float balance{0.0f};
+    bool mono{false};
+    int crossfeed_preset{0};
+};
+
+/**
+ * @struct EqPresetList
+ * @brief List all saved named equalizer presets.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresetList final {};
+
+/**
+ * @struct EqPresetSave
+ * @brief Save or overwrite a named equalizer preset in SQLite `eq_presets`.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresetSave final {
+    std::string name;
+    std::string bands_json;
+};
+
+/**
+ * @struct EqPresetLoad
+ * @brief Load a saved preset by name, apply it live, and persist it.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresetLoad final {
+    std::string name;
+};
+
+/**
+ * @struct EqPresetDelete
+ * @brief Delete a saved equalizer preset by name.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresetDelete final {
+    std::string name;
+};
+
 } // namespace kanariv::ipc
 
 // ---- variant ----
@@ -1632,7 +1690,8 @@ using Command = std::variant<
     TagGet, ConfigGet, ConfigSet, ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList,
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
-    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq>;
+    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq,
+    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete>;
 
 // helper concepts
 namespace detail {

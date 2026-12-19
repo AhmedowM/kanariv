@@ -34,7 +34,8 @@ pub use model::{
     QueueEntry, RepeatMode, SourceRef, TagBatchEditEntryResult, TopEntity, Track,
 };
 pub use reply::{
-    parse_reply, AudioFeaturesData, Payload, QueueAddItem, QueueRemoveItem, Reply, Status,
+    parse_reply, AudioFeaturesData, DspSettingsData, EqPresetItem, Payload, QueueAddItem,
+    QueueRemoveItem, Reply, Status,
 };
 pub use serialize::{result as serialize_result, status_json, track_json};
 pub use server::{Config as ServerConfig, Dispatch, Server, Service};

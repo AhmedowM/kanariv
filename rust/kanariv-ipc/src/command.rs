@@ -472,6 +472,44 @@ pub enum Command {
     },
     /// Request real-time multi-feature audio analysis snapshot for the active stream.
     AudioFeaturesReq,
+    /// Fetch current inline DSP settings (EQ, limiter, balance, mono, crossfeed).
+    DspGet,
+    /// Update and persist inline DSP settings.
+    DspSet {
+        /// Enable ISO 10-band graphic EQ.
+        eq_enabled: bool,
+        /// Enable soft-knee peak limiter.
+        limiter_enabled: bool,
+        /// Preamp gain in dB (`-36..=24`).
+        preamp_db: f64,
+        /// 10 ISO band gains in dB (`-24..=24`).
+        gains_db: [f64; 10],
+        /// Stereo balance (`-1.0..=1.0`).
+        balance: f32,
+        /// Downmix output to mono.
+        mono: bool,
+        /// Bauer bs2b crossfeed preset (`0..=3`).
+        crossfeed_preset: i32,
+    },
+    /// List saved equalizer presets from SQLite `eq_presets`.
+    EqPresetList,
+    /// Save or overwrite a named equalizer preset.
+    EqPresetSave {
+        /// Preset name.
+        name: String,
+        /// JSON array of 10 band gain values in dB.
+        bands_json: String,
+    },
+    /// Load a saved equalizer preset by name and apply it live.
+    EqPresetLoad {
+        /// Preset name.
+        name: String,
+    },
+    /// Delete a saved equalizer preset by name.
+    EqPresetDelete {
+        /// Preset name.
+        name: String,
+    },
 }
 
 const fn default_spectrum_bands() -> u16 {

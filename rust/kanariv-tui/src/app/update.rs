@@ -163,6 +163,20 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                     activate_setting(state, 1, &mut effects);
                 }
             }
+            Tab::Eq => {
+                let d = &mut state.dsp;
+                match state.eq_selected {
+                    0..=9 => d.gains_db[state.eq_selected] = 0.0,
+                    10 => d.eq_enabled = !d.eq_enabled,
+                    11 => d.preamp_db = 0.0,
+                    12 => d.limiter_enabled = !d.limiter_enabled,
+                    13 => d.balance = 0.0,
+                    14 => d.mono = !d.mono,
+                    15 => d.crossfeed_preset = (d.crossfeed_preset + 1).rem_euclid(4),
+                    _ => {}
+                }
+                effects.push(Effect::ApplyDsp(d.clone()));
+            }
         },
         Action::AdjustSetting(delta) => {
             if state.tab == Tab::Settings && state.focused_pane == PaneId::SettingsItems {
@@ -641,6 +655,39 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
             }
         }
+        Action::DspLoaded(settings) => {
+            state.dsp = settings;
+        }
+        Action::EqSelectDelta(delta) => {
+            let next = (state.eq_selected as i32 + delta).rem_euclid(16) as usize;
+            state.eq_selected = next;
+        }
+        Action::EqAdjust(delta) => {
+            let d = &mut state.dsp;
+            match state.eq_selected {
+                0..=9 => {
+                    d.gains_db[state.eq_selected] =
+                        (d.gains_db[state.eq_selected] + f64::from(delta)).clamp(-24.0, 24.0);
+                    d.eq_enabled = true;
+                }
+                10 => d.eq_enabled = !d.eq_enabled,
+                11 => d.preamp_db = (d.preamp_db + f64::from(delta)).clamp(-36.0, 24.0),
+                12 => d.limiter_enabled = !d.limiter_enabled,
+                13 => d.balance = (d.balance + delta as f32 * 0.05).clamp(-1.0, 1.0),
+                14 => d.mono = !d.mono,
+                15 => d.crossfeed_preset = (d.crossfeed_preset + delta).rem_euclid(4),
+                _ => {}
+            }
+            effects.push(Effect::ApplyDsp(d.clone()));
+        }
+        Action::EqResetAll => {
+            state.dsp.preamp_db = 0.0;
+            state.dsp.gains_db = [0.0; 10];
+            state.dsp.balance = 0.0;
+            state.dsp.mono = false;
+            state.dsp.crossfeed_preset = 0;
+            effects.push(Effect::ApplyDsp(state.dsp.clone()));
+        }
         Action::ErrorOccurred { message, now } => {
             state.push_error(message, now);
         }
@@ -685,6 +732,7 @@ fn refresh_for_tab(state: &mut AppState) -> Vec<Effect> {
         Tab::Playlists => vec![Effect::FetchPlaylists],
         Tab::Stats => vec![Effect::FetchStatsAndHistory],
         Tab::Settings => vec![Effect::FetchSettings],
+        Tab::Eq => vec![Effect::FetchDsp],
     }
 }
 
@@ -782,6 +830,7 @@ fn move_selection(state: &mut AppState, delta: isize, effects: &mut Vec<Effect>)
                 state.settings_item_selected = step_index(state.settings_item_selected, len, delta);
             }
         }
+        Tab::Eq => {}
     }
 }
 
@@ -867,6 +916,7 @@ fn jump_selection(state: &mut AppState, top: bool, effects: &mut Vec<Effect>) {
                 state.settings_item_selected = pick(settings_item_len(state));
             }
         }
+        Tab::Eq => {}
     }
 }
 
@@ -913,7 +963,7 @@ pub const SHORTCUT_ENTRIES: &[(&str, &str, &str)] = &[
     ),
     (
         "Global",
-        "â†‘ / â†“ / PgUp / PgDn",
+        "↑ / ↓ / PgUp / PgDn",
         "Scroll focused list (or hover + mouse wheel)",
     ),
     ("Global", "Enter", "Play, jump, or toggle selected item"),
@@ -922,7 +972,7 @@ pub const SHORTCUT_ENTRIES: &[(&str, &str, &str)] = &[
         "Space / n / p",
         "Play/Pause, Next, Previous track",
     ),
-    ("Global", "â† / â†’", "Seek -5s / +5s"),
+    ("Global", "← / →", "Seek -5s / +5s"),
     ("Global", "+ / - / m", "Volume +5% / -5% / Mute"),
     ("Global", "s / r", "Toggle Shuffle / Cycle Repeat"),
     ("Global", "M / F5", "Toggle Mouse / Refresh current tab"),
@@ -953,7 +1003,7 @@ pub const SHORTCUT_ENTRIES: &[(&str, &str, &str)] = &[
     ),
     (
         "Settings",
-        "â† / â†’ / Enter",
+        "← / → / Enter",
         "Adjust or toggle selected setting",
     ),
 ];

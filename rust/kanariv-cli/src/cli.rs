@@ -188,6 +188,115 @@ pub enum Command {
         /// Target shell
         shell: clap_complete::Shell,
     },
+    /// Equalizer, limiter, balance, mono, and headphone crossfeed controls
+    Eq {
+        #[command(subcommand)]
+        command: Option<EqCommand>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EqCommand {
+    /// Show current EQ/DSP settings
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable the 10-band graphic EQ
+    On {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bypass the 10-band graphic EQ
+    Off {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set EQ preamp gain in dB (-36..+24)
+    Preamp {
+        #[arg(allow_negative_numbers = true)]
+        db: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set one EQ band gain (band 0..9, gain in dB -24..+24)
+    Band {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=9))]
+        index: u8,
+        #[arg(allow_negative_numbers = true)]
+        db: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set all 10 ISO band gains in dB (-24..+24)
+    Set {
+        #[arg(allow_negative_numbers = true, num_args = 10)]
+        gains: Vec<f64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reset all EQ bands and preamp to 0 dB
+    Reset {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Toggle soft-knee peak limiter (on|off)
+    Limiter {
+        state: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set stereo pan balance (-1.0 left .. +1.0 right)
+    Balance {
+        #[arg(allow_negative_numbers = true)]
+        value: f32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Toggle mono downmix (on|off)
+    Mono {
+        state: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set Bauer bs2b headphone crossfeed preset (off|default|cmoy|jmeier)
+    Crossfeed {
+        preset: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage saved EQ presets in SQLite
+    Preset {
+        #[command(subcommand)]
+        command: EqPresetCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EqPresetCommand {
+    /// List saved presets
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save current 10-band gains as a named preset
+    Save {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Load and apply a saved preset
+    Load {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a saved preset
+    Delete {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Args)]

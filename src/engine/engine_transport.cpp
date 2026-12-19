@@ -473,6 +473,37 @@ bool Engine::Impl::copyStereoPcmSince(std::span<float> out, std::uint32_t& sampl
     return pipeline_ && pipeline_->copyStereoPcmSince(out, sampleRateOut, cursor, framesOut);
 }
 
+void Engine::setDspSettings(bool eqEnabled, bool limiterEnabled, double preampDb,
+                            const std::array<double, 10>& gainsDb, float balance, bool mono,
+                            std::uint8_t crossfeedPreset) noexcept {
+    if (!impl_ || !impl_->pipeline_)
+        return;
+    kanariv::player::OutputDspSettings s{};
+    s.eqEnabled = eqEnabled;
+    s.limiterEnabled = limiterEnabled;
+    s.preampDb = preampDb;
+    s.gainsDb = gainsDb;
+    s.balance = balance;
+    s.mono = mono;
+    s.crossfeedPreset = crossfeedPreset;
+    impl_->pipeline_->setDspSettings(s);
+}
+
+void Engine::dspSettings(bool& eqEnabled, bool& limiterEnabled, double& preampDb,
+                         std::array<double, 10>& gainsDb, float& balance, bool& mono,
+                         std::uint8_t& crossfeedPreset) const noexcept {
+    if (!impl_ || !impl_->pipeline_)
+        return;
+    const auto s = impl_->pipeline_->dspSettings();
+    eqEnabled = s.eqEnabled;
+    limiterEnabled = s.limiterEnabled;
+    preampDb = s.preampDb;
+    gainsDb = s.gainsDb;
+    balance = s.balance;
+    mono = s.mono;
+    crossfeedPreset = s.crossfeedPreset;
+}
+
 int64_t Engine::Impl::currentTrackId() const noexcept {
     // state_.currentTrackId is the published id: doPlayTrack() and the
     // crossfade publication write it whenever currentTrack_ changes, so the

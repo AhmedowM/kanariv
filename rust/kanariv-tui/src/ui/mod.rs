@@ -1,5 +1,6 @@
 //! Top-level responsive UI layout and shared formatting helpers.
 
+pub mod eq;
 pub mod help;
 pub mod library;
 pub mod logo;
@@ -82,6 +83,10 @@ pub fn render(
             cover.invalidate_paint();
             settings::render(frame, root[1], state, theme, &mut hitboxes);
         }
+        Tab::Eq => {
+            cover.invalidate_paint();
+            eq::render(frame, root[1], state, theme);
+        }
     }
 
     render_footer(frame, root[2], state, theme, now);
@@ -112,6 +117,7 @@ fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
                 Tab::Playlists => "List",
                 Tab::Stats => "Stats",
                 Tab::Settings => "Set",
+                Tab::Eq => "EQ",
             }
         } else {
             tab.title()

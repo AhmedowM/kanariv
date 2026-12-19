@@ -7,6 +7,7 @@
  * @defgroup kanariv_config kanariv configuration
  */
 
+#include <array>
 #include <filesystem>
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/fwd.hpp>
@@ -135,6 +136,20 @@ struct Config {
     /** @brief Repeat-cycle shuffle policy for queues. Default: Reshuffle. */
     kanariv::types::ShuffleCyclePolicy shuffleCyclePolicy{
         kanariv::types::ShuffleCyclePolicy::Reshuffle};
+    /** @brief Enable the inline ISO 10-band graphic equalizer. Default: false. */
+    bool eqEnabled{false};
+    /** @brief Enable the inline soft-knee peak limiter. Default: true. */
+    bool limiterEnabled{true};
+    /** @brief Equalizer preamp gain in dB [-36, +24]. Default: 0.0. */
+    double eqPreampDb{0.0};
+    /** @brief ISO 10-band graphic EQ gains in dB [-24, +24]. Default: all 0.0. */
+    std::array<double, 10> eqBands{};
+    /** @brief Stereo pan balance [-1.0 (L), +1.0 (R)]. Default: 0.0. */
+    float balance{0.0f};
+    /** @brief Downmix output to mono. Default: false. */
+    bool mono{false};
+    /** @brief Bauer bs2b headphone crossfeed preset (0=Off, 1=Default, 2=Cmoy, 3=Jmeier). */
+    int crossfeedPreset{0};
     /**
      * @brief Keys present in the config file that this build does not know.
      * @details Filled by loadConfig and never written by saveConfig. Entry

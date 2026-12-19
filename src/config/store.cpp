@@ -183,7 +183,10 @@ constexpr std::string_view knownConfigKeys[] = {
     "autostart",             "replayGain",         "fadeInMs",
     "fadeOutMs",             "interTrackGapMs",    "crossfadeMs",
     "queueActivationPolicy", "playingEntryPolicy", "shuffleMode",
-    "shuffleCyclePolicy",    "db_path",            "log_level",
+    "shuffleCyclePolicy",    "eqEnabled",          "limiterEnabled",
+    "eqPreampDb",            "eqBands",            "balance",
+    "mono",                  "crossfeedPreset",    "db_path",
+    "log_level",
 };
 
 /// Maps filesystem failures to the public status codes.
@@ -330,6 +333,27 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
             cfg.shuffleCyclePolicy =
                 parseShuffleCyclePolicy(j["shuffleCyclePolicy"].getOrThrow<std::string>());
         }
+        if (j.contains("eqEnabled") && j["eqEnabled"].isBoolean())
+            cfg.eqEnabled = j["eqEnabled"].getOrThrow<bool>();
+        if (j.contains("limiterEnabled") && j["limiterEnabled"].isBoolean())
+            cfg.limiterEnabled = j["limiterEnabled"].getOrThrow<bool>();
+        if (j.contains("eqPreampDb") && j["eqPreampDb"].isNumber())
+            cfg.eqPreampDb = std::clamp(j["eqPreampDb"].getOrThrow<double>(), -36.0, 24.0);
+        if (j.contains("eqBands") && j["eqBands"].isArray()) {
+            const auto arr = j["eqBands"];
+            const std::size_t n = std::min<std::size_t>(arr.size(), cfg.eqBands.size());
+            for (std::size_t i = 0; i < n; ++i) {
+                if (auto e = arr.at(i); e && e->isNumber())
+                    cfg.eqBands[i] = std::clamp(e->getOrThrow<double>(), -24.0, 24.0);
+            }
+        }
+        if (j.contains("balance") && j["balance"].isNumber())
+            cfg.balance = std::clamp(static_cast<float>(j["balance"].getOrThrow<double>()), -1.0f,
+                                     1.0f);
+        if (j.contains("mono") && j["mono"].isBoolean())
+            cfg.mono = j["mono"].getOrThrow<bool>();
+        if (j.contains("crossfeedPreset") && j["crossfeedPreset"].isInteger())
+            cfg.crossfeedPreset = std::clamp(j["crossfeedPreset"].getOrThrow<int>(), 0, 3);
         // legacy keys: db_path, log_level (applied only when modern keys are absent)
         if (!j.contains("dbPath") && j.contains("db_path") && j["db_path"].isString()) {
             std::string s = j["db_path"].getOrThrow<std::string>();
@@ -462,6 +486,18 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["playingEntryPolicy"] = playingEntryPolicyName(cfg.playingEntryPolicy);
         j["shuffleMode"] = shuffleModeName(cfg.shuffleMode);
         j["shuffleCyclePolicy"] = shuffleCyclePolicyName(cfg.shuffleCyclePolicy);
+        j["eqEnabled"] = cfg.eqEnabled;
+        j["limiterEnabled"] = cfg.limiterEnabled;
+        j["eqPreampDb"] = cfg.eqPreampDb;
+        j["eqBands"] = kanariv::utils::Json::array();
+        for (const double g : cfg.eqBands) {
+            kanariv::utils::Json jg;
+            jg = g;
+            j["eqBands"].push_back(jg);
+        }
+        j["balance"] = static_cast<double>(cfg.balance);
+        j["mono"] = cfg.mono;
+        j["crossfeedPreset"] = cfg.crossfeedPreset;
         if (!cfg.socketPath.empty())
             j["socketPath"] = cfg.socketPath;
         return detail::writeFileAtomic(cfg.configPath, j.dump(2));

@@ -10,7 +10,10 @@
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #endif
+#include <kanariv/config/config.hpp>
 #include <kanariv/engine/queue_manager.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
@@ -433,6 +436,127 @@ Service::Impl::handle(const kanariv::ipc::AudioFeaturesReq&) {
     out.frame_index = f.frameIndex;
     return Result{out};
 #endif
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::DspGet&) {
+    DspSettings ds{};
+    if (engine_) {
+        std::uint8_t cf = 0;
+        engine_->dspSettings(ds.eq_enabled, ds.limiter_enabled, ds.preamp_db, ds.gains_db,
+                             ds.balance, ds.mono, cf);
+        ds.crossfeed_preset = static_cast<int>(cf);
+    } else {
+        ds.eq_enabled = config_.base.eqEnabled;
+        ds.limiter_enabled = config_.base.limiterEnabled;
+        ds.preamp_db = config_.base.eqPreampDb;
+        ds.gains_db = config_.base.eqBands;
+        ds.balance = config_.base.balance;
+        ds.mono = config_.base.mono;
+        ds.crossfeed_preset = config_.base.crossfeedPreset;
+    }
+    return Result{ds};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::DspSet& req) {
+    DspSettings ds{};
+    ds.eq_enabled = req.eq_enabled;
+    ds.limiter_enabled = req.limiter_enabled;
+    ds.preamp_db = std::clamp(req.preamp_db, -36.0, 24.0);
+    for (std::size_t i = 0; i < 10; ++i)
+        ds.gains_db[i] = std::clamp(req.gains_db[i], -24.0, 24.0);
+    ds.balance = std::clamp(req.balance, -1.0f, 1.0f);
+    ds.mono = req.mono;
+    ds.crossfeed_preset = std::clamp(req.crossfeed_preset, 0, 3);
+
+    config_.base.eqEnabled = ds.eq_enabled;
+    config_.base.limiterEnabled = ds.limiter_enabled;
+    config_.base.eqPreampDb = ds.preamp_db;
+    config_.base.eqBands = ds.gains_db;
+    config_.base.balance = ds.balance;
+    config_.base.mono = ds.mono;
+    config_.base.crossfeedPreset = ds.crossfeed_preset;
+    if (engine_) {
+        engine_->setDspSettings(ds.eq_enabled, ds.limiter_enabled, ds.preamp_db, ds.gains_db,
+                                ds.balance, ds.mono,
+                                static_cast<std::uint8_t>(ds.crossfeed_preset));
+    }
+    if (!config_.base.configPath.empty())
+        (void)kanariv::config::saveConfig(config_.base);
+    return Result{ds};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::EqPresetList&) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto r = db->eqPresets().list();
+    if (!r)
+        return std::unexpected{r.error()};
+    EqPresets out{};
+    out.presets.reserve(r->size());
+    for (auto& p : *r) {
+        out.presets.push_back(EqPresetItem{
+            .id = p.id,
+            .name = std::move(p.name),
+            .bands_json = std::move(p.bandsJson),
+        });
+    }
+    return Result{std::move(out)};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::EqPresetSave& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto saved = db->eqPresets().save(req.name, req.bands_json);
+    if (!saved)
+        return std::unexpected{saved.error()};
+    return handle(EqPresetList{});
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::EqPresetLoad& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto got = db->eqPresets().get(req.name);
+    if (!got)
+        return std::unexpected{got.error()};
+    auto parsed = kanariv::utils::Json::parse(got->bandsJson);
+    if (!parsed.isArray())
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Corrupt,
+                                                         "invalid eq preset bands_json")};
+    DspSet set{};
+    set.eq_enabled = true;
+    set.limiter_enabled = config_.base.limiterEnabled;
+    set.preamp_db = config_.base.eqPreampDb;
+    set.balance = config_.base.balance;
+    set.mono = config_.base.mono;
+    set.crossfeed_preset = config_.base.crossfeedPreset;
+    const std::size_t n = std::min<std::size_t>(parsed.size(), 10);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (auto e = parsed.at(i); e && e->isNumber())
+            set.gains_db[i] = std::clamp(e->getOrThrow<double>(), -24.0, 24.0);
+    }
+    return handle(set);
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::EqPresetDelete& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto r = db->eqPresets().remove(req.name);
+    if (!r)
+        return std::unexpected{r.error()};
+    return Result{Empty{}};
 }
 
 } // namespace kanariv::service

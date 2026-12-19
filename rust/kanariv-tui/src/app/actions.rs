@@ -4,7 +4,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, Playlist, QueueEntry,
     RepeatMode, Track,
 };
-use kanariv_ipc::reply::Status;
+use kanariv_ipc::reply::{DspSettingsData, Status};
 
 use crate::config::TuiConfig;
 
@@ -126,6 +126,10 @@ pub enum Action {
         bands: Vec<u8>,
         backend: &'static str,
     },
+    DspLoaded(DspSettingsData),
+    EqSelectDelta(i32),
+    EqAdjust(i32),
+    EqResetAll,
     ErrorOccurred {
         message: String,
         now: Instant,
@@ -205,6 +209,8 @@ pub enum Effect {
     },
     FetchStatsAndHistory,
     FetchSettings,
+    FetchDsp,
+    ApplyDsp(DspSettingsData),
     SendSetDevice(String),
     SendSetConfig {
         key: String,

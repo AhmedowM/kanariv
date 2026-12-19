@@ -157,6 +157,14 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Char('t') => Some(Action::TestSelectedDevice),
             _ => None,
         },
+        Tab::Eq => match key.code {
+            KeyCode::Left => Some(Action::EqSelectDelta(-1)),
+            KeyCode::Right => Some(Action::EqSelectDelta(1)),
+            KeyCode::Up => Some(Action::EqAdjust(1)),
+            KeyCode::Down => Some(Action::EqAdjust(-1)),
+            KeyCode::Char('0') => Some(Action::EqResetAll),
+            _ => None,
+        },
         Tab::Stats | Tab::Settings => None,
     }
 }
@@ -182,6 +190,7 @@ fn map_global_key(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('3') => Some(Action::SelectTab(Tab::Playlists)),
         KeyCode::Char('4') => Some(Action::SelectTab(Tab::Stats)),
         KeyCode::Char('5') => Some(Action::SelectTab(Tab::Settings)),
+        KeyCode::Char('6') => Some(Action::SelectTab(Tab::Eq)),
         KeyCode::Tab => Some(Action::ToggleFocus),
         KeyCode::BackTab => Some(Action::PrevTab),
 
