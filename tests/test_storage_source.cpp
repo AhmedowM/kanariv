@@ -169,3 +169,39 @@ TEST_CASE("legacy path-only migration backfills source", "[db][source]") {
     REQUIRE(found.has_value());
     REQUIRE(found->source.key == "/tmp/migrated.mp3");
 }
+
+TEST_CASE("EqPresetStore CRUD save/get/list/remove", "[storage][eq]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto db = std::move(*dbRes);
+    auto& eq = db->eqPresets();
+    CHECK(eq.isOpen());
+
+    CHECK_FALSE(eq.save("", "[]").has_value());
+    auto id1 = eq.save("Flat", "[0,0,0,0,0,0,0,0,0,0]");
+    REQUIRE(id1.has_value());
+    CHECK(*id1 > 0);
+
+    auto id2 = eq.save("Bass Boost", "[6,5,4,2,0,0,0,0,0,0]");
+    REQUIRE(id2.has_value());
+
+    // Upsert replaces bands_json while keeping the row.
+    auto idUpsert = eq.save("Flat", "[1,1,1,1,1,1,1,1,1,1]");
+    REQUIRE(idUpsert.has_value());
+    CHECK(*idUpsert == *id1);
+
+    auto got = eq.get("Flat");
+    REQUIRE(got.has_value());
+    CHECK(got->name == "Flat");
+    CHECK(got->bandsJson == "[1,1,1,1,1,1,1,1,1,1]");
+
+    auto all = eq.list();
+    REQUIRE(all.has_value());
+    REQUIRE(all->size() == 2);
+    CHECK((*all)[0].name == "Bass Boost");
+    CHECK((*all)[1].name == "Flat");
+
+    REQUIRE(eq.remove("Flat").has_value());
+    CHECK_FALSE(eq.get("Flat").has_value());
+    CHECK_FALSE(eq.remove("Flat").has_value());
+}

@@ -10,6 +10,7 @@
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/fwd.hpp>
 #include <kanariv/storage/bookmark_store.hpp>
+#include <kanariv/storage/eq_preset_store.hpp>
 #include <kanariv/storage/history_store.hpp>
 #include <kanariv/storage/library_store.hpp>
 #include <kanariv/storage/lyrics_store.hpp>
@@ -149,6 +150,19 @@ class KANARIV_API Storage final {
         return lyrics_;
     }
 
+    /// Returns the mutable equalizer preset persistence facade.
+    [[nodiscard]] EqPresetStore& eqPresets() noexcept {
+        return *eqPresets_;
+    }
+    /// Returns the const equalizer preset persistence facade.
+    [[nodiscard]] const EqPresetStore& eqPresets() const noexcept {
+        return *eqPresets_;
+    }
+    /// Returns the shared equalizer preset store handle.
+    [[nodiscard]] std::shared_ptr<EqPresetStore> eqPresetStore() const noexcept {
+        return eqPresets_;
+    }
+
     /// Builds the backend-neutral contracts::Storage port aggregate for this instance.
     [[nodiscard]] kanariv::contracts::Storage contracts() const;
 
@@ -162,6 +176,7 @@ class KANARIV_API Storage final {
     std::shared_ptr<HistoryStore> history_;
     std::shared_ptr<BookmarkStore> bookmarks_;
     std::shared_ptr<LyricsStore> lyrics_;
+    std::shared_ptr<EqPresetStore> eqPresets_;
 };
 
 /**

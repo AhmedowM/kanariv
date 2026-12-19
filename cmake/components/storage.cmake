@@ -17,6 +17,7 @@ set(KANARIV_STORAGE_SOURCES
   src/storage/playlist_repo.cpp
   src/storage/queue_repo.cpp
   src/storage/history_repo.cpp
+  src/storage/eq_preset_repo.cpp
   src/storage/engine_api.cpp
   src/storage/state_store.cpp
   src/storage/queue.cpp
