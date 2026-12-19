@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
+#include <kanariv/player/output.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/ring.hpp>
@@ -313,6 +314,8 @@ class KANARIV_API Pipeline {
     /// @brief Copies recent mono PCM samples from the active output tap.
     [[nodiscard]] bool copyRecentPcm(std::span<float> out,
                                      std::uint32_t& sampleRateOut) const noexcept;
+    void setDspSettings(const OutputDspSettings& settings) noexcept;
+    [[nodiscard]] OutputDspSettings dspSettings() const noexcept;
 
     /// @brief Copies only new mono PCM samples written since @p cursor.
     [[nodiscard]] bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
@@ -361,6 +364,7 @@ class KANARIV_API Pipeline {
     int64_t startMs_{0};
     float volume_{1.0f};
     float gain_{1.0f};
+    OutputDspSettings dspSettings_{};
     std::atomic<std::uint64_t> gen_{0};
     std::atomic<kanariv::types::PlaybackState> state_{kanariv::types::PlaybackState::Stopped};
     std::string lastErr_;

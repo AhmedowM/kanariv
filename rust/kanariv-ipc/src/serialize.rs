@@ -248,6 +248,16 @@ pub fn result(reply: &Reply) -> Option<Value> {
             }
             Some(value)
         }
+        Reply::DspSettings(settings) => {
+            let mut value = serde_json::to_value(settings).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("DspSettings"));
+            }
+            Some(value)
+        }
+        Reply::EqPresets(presets) => {
+            Some(json!({ "type": "EqPresets", "presets": presets }))
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }

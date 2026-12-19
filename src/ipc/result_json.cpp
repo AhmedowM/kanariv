@@ -363,6 +363,34 @@ Json toJson(const Result& r) {
                 Json j;
                 j["type"] = "Empty";
                 return j;
+            } else if constexpr (std::is_same_v<T, DspSettings>) {
+                Json j;
+                j["type"] = "DspSettings";
+                j["eq_enabled"] = v.eq_enabled;
+                j["limiter_enabled"] = v.limiter_enabled;
+                j["preamp_db"] = v.preamp_db;
+                j["gains_db"] = Json::array();
+                for (const double g : v.gains_db) {
+                    Json jg;
+                    jg = g;
+                    j["gains_db"].push_back(jg);
+                }
+                j["balance"] = static_cast<double>(v.balance);
+                j["mono"] = v.mono;
+                j["crossfeed_preset"] = v.crossfeed_preset;
+                return j;
+            } else if constexpr (std::is_same_v<T, EqPresets>) {
+                Json j;
+                j["type"] = "EqPresets";
+                j["presets"] = Json::array();
+                for (const auto& p : v.presets) {
+                    Json jp;
+                    jp["id"] = p.id;
+                    jp["name"] = p.name;
+                    jp["bands_json"] = p.bands_json;
+                    j["presets"].push_back(jp);
+                }
+                return j;
             } else if constexpr (std::is_same_v<T, AudioFeatures>) {
                 auto writeArr = [](Json& obj, const char* key, const std::array<float, 6>& a) {
                     obj[key] = Json::array();
@@ -1015,6 +1043,51 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         }
         if (t == "Empty") {
             return Result{Empty{}};
+        }
+        if (t == "DspSettings") {
+            DspSettings ds{};
+            if (j.contains("eq_enabled") && j["eq_enabled"].isBoolean())
+                ds.eq_enabled = j["eq_enabled"].getOrThrow<bool>();
+            if (j.contains("limiter_enabled") && j["limiter_enabled"].isBoolean())
+                ds.limiter_enabled = j["limiter_enabled"].getOrThrow<bool>();
+            if (j.contains("preamp_db") && j["preamp_db"].isNumber())
+                ds.preamp_db = j["preamp_db"].getOrThrow<double>();
+            if (j.contains("gains_db") && j["gains_db"].isArray()) {
+                const Json arr = j["gains_db"];
+                const std::size_t n = std::min<std::size_t>(arr.size(), 10);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (auto e = arr.at(i); e && e->isNumber())
+                        ds.gains_db[i] = e->getOrThrow<double>();
+                }
+            }
+            if (j.contains("balance") && j["balance"].isNumber())
+                ds.balance = static_cast<float>(j["balance"].getOrThrow<double>());
+            if (j.contains("mono") && j["mono"].isBoolean())
+                ds.mono = j["mono"].getOrThrow<bool>();
+            if (j.contains("crossfeed_preset") && j["crossfeed_preset"].isInteger())
+                ds.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
+            return Result{ds};
+        }
+        if (t == "EqPresets") {
+            EqPresets out{};
+            if (j.contains("presets") && j["presets"].isArray()) {
+                const Json arr = j["presets"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jp = arr.at(i);
+                    if (!jp || !jp->isObject())
+                        continue;
+                    const Json obj = *jp;
+                    EqPresetItem item{};
+                    if (obj.contains("id") && obj["id"].isNumber())
+                        item.id = obj["id"].getOrThrow<std::int64_t>();
+                    if (obj.contains("name") && obj["name"].isString())
+                        item.name = obj["name"].getOrThrow<std::string>();
+                    if (obj.contains("bands_json") && obj["bands_json"].isString())
+                        item.bands_json = obj["bands_json"].getOrThrow<std::string>();
+                    out.presets.push_back(std::move(item));
+                }
+            }
+            return Result{std::move(out)};
         }
         if (t == "AudioFeatures") {
             AudioFeatures af{};

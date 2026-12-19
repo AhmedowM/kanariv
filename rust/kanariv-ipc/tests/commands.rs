@@ -536,6 +536,20 @@ fn device_and_preview_commands_match_cpp_schema() {
         Command::AudioFeaturesReq,
         json!({"type": "AudioFeaturesReq"}),
     );
+    check(Command::DspGet, json!({"type": "DspGet"}));
+    check(Command::EqPresetList, json!({"type": "EqPresetList"}));
+    check(
+        Command::EqPresetLoad {
+            name: "Flat".to_string(),
+        },
+        json!({"type": "EqPresetLoad", "name": "Flat"}),
+    );
+    check(
+        Command::EqPresetDelete {
+            name: "Flat".to_string(),
+        },
+        json!({"type": "EqPresetDelete", "name": "Flat"}),
+    );
 }
 
 #[test]

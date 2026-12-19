@@ -125,6 +125,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         if (output) {
             output->setVolume(volume_);
             output->setGain(gain_);
+            output->setDspSettings(dspSettings_);
         }
         sampleRate_ = sampleRate;
         channels_ = channels;
@@ -499,6 +500,18 @@ bool Pipeline::copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRat
     if (!output_)
         return false;
     return output_->copyStereoPcmSince(out, sampleRateOut, cursor, framesOut);
+}
+
+void Pipeline::setDspSettings(const OutputDspSettings& settings) noexcept {
+    std::lock_guard<std::mutex> lk(mtx_);
+    dspSettings_ = settings;
+    if (output_)
+        output_->setDspSettings(settings);
+}
+
+OutputDspSettings Pipeline::dspSettings() const noexcept {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return dspSettings_;
 }
 
 void Pipeline::failLocked(std::string_view reason) {

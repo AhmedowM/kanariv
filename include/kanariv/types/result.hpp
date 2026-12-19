@@ -951,6 +951,41 @@ struct AudioFeatures final {
     std::uint64_t frame_index{0};
 };
 
+/**
+ * @struct DspSettings
+ * @brief Applied inline DSP settings snapshot.
+ * @ingroup kanariv_ipc
+ */
+struct DspSettings final {
+    bool eq_enabled{false};
+    bool limiter_enabled{true};
+    double preamp_db{0.0};
+    std::array<double, 10> gains_db{};
+    float balance{0.0f};
+    bool mono{false};
+    int crossfeed_preset{0};
+};
+
+/**
+ * @struct EqPresetItem
+ * @brief Stored equalizer preset entry.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresetItem final {
+    std::int64_t id{0};
+    std::string name;
+    std::string bands_json;
+};
+
+/**
+ * @struct EqPresets
+ * @brief List of saved equalizer presets.
+ * @ingroup kanariv_ipc
+ */
+struct EqPresets final {
+    std::vector<EqPresetItem> presets{};
+};
+
 } // namespace kanariv::ipc
 
 // ---- variant ----
@@ -977,7 +1012,7 @@ using Result =
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum, AudioFeatures>;
+                 Spectrum, AudioFeatures, DspSettings, EqPresets>;
 
 /**
  * @brief Expected type for replies that can fail.

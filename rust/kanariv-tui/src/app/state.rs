@@ -7,7 +7,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, PlaybackState, Playlist,
     QueueEntry, Track,
 };
-use kanariv_ipc::reply::Status;
+use kanariv_ipc::reply::{DspSettingsData, Status};
 
 use crate::config::TuiConfig;
 
@@ -20,15 +20,17 @@ pub enum Tab {
     Playlists,
     Stats,
     Settings,
+    Eq,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NowPlaying,
         Self::Library,
         Self::Playlists,
         Self::Stats,
         Self::Settings,
+        Self::Eq,
     ];
 
     #[must_use]
@@ -39,6 +41,7 @@ impl Tab {
             Self::Playlists => "Playlists",
             Self::Stats => "Stats",
             Self::Settings => "Settings",
+            Self::Eq => "EQ",
         }
     }
 
@@ -50,6 +53,7 @@ impl Tab {
             Self::Playlists => 2,
             Self::Stats => 3,
             Self::Settings => 4,
+            Self::Eq => 5,
         }
     }
 
@@ -60,7 +64,8 @@ impl Tab {
             Self::Library => Self::Playlists,
             Self::Playlists => Self::Stats,
             Self::Stats => Self::Settings,
-            Self::Settings => Self::NowPlaying,
+            Self::Settings => Self::Eq,
+            Self::Eq => Self::NowPlaying,
         }
     }
 
@@ -72,6 +77,7 @@ impl Tab {
             Self::Playlists => Self::Library,
             Self::Stats => Self::Playlists,
             Self::Settings => Self::Stats,
+            Self::Eq => Self::Settings,
         }
     }
 }
@@ -155,8 +161,8 @@ impl Default for BuildInfo {
             short: env!("CARGO_PKG_VERSION").to_string(),
             commit: "unknown".to_string(),
             compiler: "rustc".to_string(),
-            std: "â€”".to_string(),
-            runtime: "â€”".to_string(),
+            std: "—".to_string(),
+            runtime: "—".to_string(),
             backend: "rust".to_string(),
             linkage: "static".to_string(),
             build: if cfg!(debug_assertions) {
@@ -219,6 +225,7 @@ impl PaneId {
                 Self::StatsHistory,
             ],
             Tab::Settings => &[Self::SettingsCategories, Self::SettingsItems],
+            Tab::Eq => &[],
         }
     }
 }
@@ -284,6 +291,8 @@ pub struct AppState {
     pub spectrum_active: bool,
     pub active_vis_backend: &'static str,
     pub visualizer_maximized: bool,
+    pub dsp: DspSettingsData,
+    pub eq_selected: usize,
 
     // Library & Search
     pub library_tracks: Vec<Track>,
@@ -364,6 +373,8 @@ impl AppState {
             spectrum_active: false,
             active_vis_backend: "fft",
             visualizer_maximized: false,
+            dsp: DspSettingsData::default(),
+            eq_selected: 0,
             library_tracks: Vec::new(),
             library_selected: 0,
             library_selected_id: None,

@@ -323,6 +323,10 @@ pub enum Reply {
     },
     /// Real-time multi-feature audio analysis snapshot (bands, HPSS, onsets, descriptors, beat).
     AudioFeatures(AudioFeaturesData),
+    /// Current inline DSP settings snapshot.
+    DspSettings(DspSettingsData),
+    /// Saved equalizer presets list.
+    EqPresets(Vec<EqPresetItem>),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -385,6 +389,52 @@ pub struct AudioFeaturesData {
     pub beat_phase: f32,
     /// Monotonic frame index.
     pub frame_index: u64,
+}
+
+/// Inline DSP settings payload returned by `DspGet` / `DspSet` / `EqPresetLoad`.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct DspSettingsData {
+    /// Enable ISO 10-band graphic EQ.
+    pub eq_enabled: bool,
+    /// Enable soft-knee peak limiter.
+    pub limiter_enabled: bool,
+    /// Preamp gain in dB (`-36..=24`).
+    pub preamp_db: f64,
+    /// 10 ISO band gains in dB (`-24..=24`).
+    pub gains_db: [f64; 10],
+    /// Stereo balance (`-1.0..=1.0`).
+    pub balance: f32,
+    /// Downmix output to mono.
+    pub mono: bool,
+    /// Bauer bs2b crossfeed preset (`0..=3`).
+    pub crossfeed_preset: i32,
+}
+
+impl Default for DspSettingsData {
+    fn default() -> Self {
+        Self {
+            eq_enabled: false,
+            limiter_enabled: true,
+            preamp_db: 0.0,
+            gains_db: [0.0; 10],
+            balance: 0.0,
+            mono: false,
+            crossfeed_preset: 0,
+        }
+    }
+}
+
+/// Saved equalizer preset entry from SQLite `eq_presets`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct EqPresetItem {
+    /// Database row identifier.
+    pub id: i64,
+    /// Unique preset name.
+    pub name: String,
+    /// JSON array of 10 band gain values in dB.
+    pub bands_json: String,
 }
 
 /// A parsed reply plus the original result JSON.
@@ -530,6 +580,10 @@ impl Reply {
             "AudioFeatures" => Ok(Self::AudioFeatures(serde_json::from_value(j.clone()).map_err(
                 |err| WireError::corrupt(format!("malformed AudioFeatures: {err}")),
             )?)),
+            "DspSettings" => Ok(Self::DspSettings(serde_json::from_value(j.clone()).map_err(
+                |err| WireError::corrupt(format!("malformed DspSettings: {err}")),
+            )?)),
+            "EqPresets" => Ok(Self::EqPresets(array(j, "presets")?)),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),
         }

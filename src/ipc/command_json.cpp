@@ -149,6 +149,12 @@ constexpr std::array commandSchemas{
     commandSchema<SpectrumReq>("SpectrumReq"),
     commandSchema<QueueJump>("QueueJump"),
     commandSchema<AudioFeaturesReq>("AudioFeaturesReq"),
+    commandSchema<DspGet>("DspGet"),
+    commandSchema<DspSet>("DspSet"),
+    commandSchema<EqPresetList>("EqPresetList"),
+    commandSchema<EqPresetSave>("EqPresetSave"),
+    commandSchema<EqPresetLoad>("EqPresetLoad"),
+    commandSchema<EqPresetDelete>("EqPresetDelete"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -467,6 +473,28 @@ Json toJson(const Command& cmd) {
                 j["track_id"] = v.track_id;
                 j["rating"] = v.rating;
             } else if constexpr (std::is_same_v<T, AudioFeaturesReq>) {
+            } else if constexpr (std::is_same_v<T, DspGet>) {
+            } else if constexpr (std::is_same_v<T, DspSet>) {
+                j["eq_enabled"] = v.eq_enabled;
+                j["limiter_enabled"] = v.limiter_enabled;
+                j["preamp_db"] = v.preamp_db;
+                j["gains_db"] = Json::array();
+                for (const double g : v.gains_db) {
+                    Json jg;
+                    jg = g;
+                    j["gains_db"].push_back(jg);
+                }
+                j["balance"] = static_cast<double>(v.balance);
+                j["mono"] = v.mono;
+                j["crossfeed_preset"] = v.crossfeed_preset;
+            } else if constexpr (std::is_same_v<T, EqPresetList>) {
+            } else if constexpr (std::is_same_v<T, EqPresetSave>) {
+                j["name"] = v.name;
+                j["bands_json"] = v.bands_json;
+            } else if constexpr (std::is_same_v<T, EqPresetLoad>) {
+                j["name"] = v.name;
+            } else if constexpr (std::is_same_v<T, EqPresetDelete>) {
+                j["name"] = v.name;
             } else if constexpr (std::is_same_v<T, SpectrumReq>) {
                 j["bands"] = v.bands;
                 if (v.backend)
@@ -964,6 +992,50 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             return v;
         } else if constexpr (std::is_same_v<T, AudioFeaturesReq>) {
             return AudioFeaturesReq{};
+        } else if constexpr (std::is_same_v<T, DspGet>) {
+            return DspGet{};
+        } else if constexpr (std::is_same_v<T, DspSet>) {
+            DspSet v{};
+            if (j.contains("eq_enabled") && j["eq_enabled"].isBoolean())
+                v.eq_enabled = j["eq_enabled"].getOrThrow<bool>();
+            if (j.contains("limiter_enabled") && j["limiter_enabled"].isBoolean())
+                v.limiter_enabled = j["limiter_enabled"].getOrThrow<bool>();
+            if (j.contains("preamp_db") && j["preamp_db"].isNumber())
+                v.preamp_db = j["preamp_db"].getOrThrow<double>();
+            if (j.contains("gains_db") && j["gains_db"].isArray()) {
+                const Json arr = j["gains_db"];
+                const std::size_t n = std::min<std::size_t>(arr.size(), 10);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (auto e = arr.at(i); e && e->isNumber())
+                        v.gains_db[i] = e->getOrThrow<double>();
+                }
+            }
+            if (j.contains("balance") && j["balance"].isNumber())
+                v.balance = static_cast<float>(j["balance"].getOrThrow<double>());
+            if (j.contains("mono") && j["mono"].isBoolean())
+                v.mono = j["mono"].getOrThrow<bool>();
+            if (j.contains("crossfeed_preset") && j["crossfeed_preset"].isInteger())
+                v.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
+            return v;
+        } else if constexpr (std::is_same_v<T, EqPresetList>) {
+            return EqPresetList{};
+        } else if constexpr (std::is_same_v<T, EqPresetSave>) {
+            EqPresetSave v{};
+            if (auto r = detail::requiredString(j, "name", v.name); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredString(j, "bands_json", v.bands_json); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, EqPresetLoad>) {
+            EqPresetLoad v{};
+            if (auto r = detail::requiredString(j, "name", v.name); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, EqPresetDelete>) {
+            EqPresetDelete v{};
+            if (auto r = detail::requiredString(j, "name", v.name); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
         } else if constexpr (std::is_same_v<T, SpectrumReq>) {
             SpectrumReq v{};
             if (j.contains("bands") && !j["bands"].isNull()) {

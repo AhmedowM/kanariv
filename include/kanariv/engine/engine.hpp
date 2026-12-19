@@ -51,6 +51,7 @@
  */
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -325,6 +326,16 @@ class KANARIV_API Engine final {
 
     /** @brief Returns the engine's event and callback bus. @ingroup kanariv_engine */
     EngineEventBus events() noexcept;
+
+    /** @brief Update live inline DSP settings (EQ, limiter, balance, mono, crossfeed). */
+    void setDspSettings(bool eqEnabled, bool limiterEnabled, double preampDb,
+                        const std::array<double, 10>& gainsDb, float balance, bool mono,
+                        std::uint8_t crossfeedPreset) noexcept;
+
+    /** @brief Read currently applied inline DSP settings. */
+    void dspSettings(bool& eqEnabled, bool& limiterEnabled, double& preampDb,
+                     std::array<double, 10>& gainsDb, float& balance, bool& mono,
+                     std::uint8_t& crossfeedPreset) const noexcept;
 
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.

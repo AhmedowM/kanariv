@@ -61,6 +61,99 @@ impl App {
         self.confirm(&Command::Info, None)
     }
 
+    pub fn dsp_get_raw(&self) -> Result<(Payload, kanariv_ipc::DspSettingsData)> {
+        let payload = self.send(&Command::DspGet)?;
+        let settings = match payload.reply {
+            Reply::DspSettings(ref s) => s.clone(),
+            _ => kanariv_ipc::DspSettingsData::default(),
+        };
+        Ok((payload, settings))
+    }
+
+    pub fn dsp_set(&self, s: kanariv_ipc::DspSettingsData) -> Result<Outcome> {
+        let cmd = Command::DspSet {
+            eq_enabled: s.eq_enabled,
+            limiter_enabled: s.limiter_enabled,
+            preamp_db: s.preamp_db,
+            gains_db: s.gains_db,
+            balance: s.balance,
+            mono: s.mono,
+            crossfeed_preset: s.crossfeed_preset,
+        };
+        let payload = self.send(&cmd)?;
+        Ok(Outcome::confirm(payload, Some(format_dsp_line(&s))))
+    }
+
+    pub fn eq_preset_list(&self) -> Result<Outcome> {
+        let payload = self.send(&Command::EqPresetList)?;
+        let line = match &payload.reply {
+            Reply::EqPresets(list) if list.is_empty() => "(no presets saved)".to_string(),
+            Reply::EqPresets(list) => list
+                .iter()
+                .map(|p| format!("{}\t{}", p.name, p.bands_json))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        };
+        Ok(Outcome::confirm(payload, Some(line)))
+    }
+
+    pub fn eq_preset_save(&self, name: &str) -> Result<Outcome> {
+        let (_, cur) = self.dsp_get_raw()?;
+        let bands_json = serde_json::to_string(&cur.gains_db).unwrap_or_else(|_| "[]".to_string());
+        let payload = self.send(&Command::EqPresetSave {
+            name: name.to_string(),
+            bands_json,
+        })?;
+        Ok(Outcome::confirm(payload, Some(format!("saved preset '{name}'"))))
+    }
+
+    pub fn eq_preset_load(&self, name: &str) -> Result<Outcome> {
+        let payload = self.send(&Command::EqPresetLoad {
+            name: name.to_string(),
+        })?;
+        let line = match &payload.reply {
+            Reply::DspSettings(s) => format_dsp_line(s),
+            _ => format!("loaded preset '{name}'"),
+        };
+        Ok(Outcome::confirm(payload, Some(line)))
+    }
+
+    pub fn eq_preset_delete(&self, name: &str) -> Result<Outcome> {
+        let payload = self.send(&Command::EqPresetDelete {
+            name: name.to_string(),
+        })?;
+        Ok(Outcome::confirm(payload, Some(format!("deleted preset '{name}'"))))
+    }
+}
+
+pub fn format_dsp_line(s: &kanariv_ipc::DspSettingsData) -> String {
+    let cf = match s.crossfeed_preset {
+        1 => "default",
+        2 => "cmoy",
+        3 => "jmeier",
+        _ => "off",
+    };
+    let bands = s
+        .gains_db
+        .iter()
+        .map(|g| format!("{g:+.1}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "eq={} limiter={} preamp={:+.1}dB balance={:+.2} mono={} crossfeed={} bands=[{}]",
+        if s.eq_enabled { "on" } else { "off" },
+        if s.limiter_enabled { "on" } else { "off" },
+        s.preamp_db,
+        s.balance,
+        if s.mono { "on" } else { "off" },
+        cf,
+        bands
+    )
+}
+
+impl App {
+
     pub fn preview(&self, file: &str) -> Result<Outcome> {
         let _ = self.send_play(&Command::Preview {
             file: file.to_string(),

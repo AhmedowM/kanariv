@@ -382,6 +382,7 @@ impl DaemonBridge {
             | Effect::FetchPlaylistTracks { .. }
             | Effect::FetchStatsAndHistory
             | Effect::FetchSettings
+            | Effect::FetchDsp
             | Effect::SendRemoveLibraryTrack { .. }
             | Effect::SendScanLibrary { .. }
             | Effect::SendSetDevice(_)
@@ -1073,6 +1074,32 @@ fn execute_effect(
                     let _ = action_tx.send(Action::StatsLoaded { stats, history });
                 }
                 (Err(e), _) | (_, Err(e)) => report_err(e),
+            }
+        }
+        Effect::FetchDsp => {
+            if let Ok(p) = send_persistent(conn, socket_path, &Command::DspGet, DEFAULT_TIMEOUT) {
+                if let Reply::DspSettings(settings) = p.reply {
+                    let _ = action_tx.send(Action::DspLoaded(settings));
+                }
+            }
+        }
+        Effect::ApplyDsp(settings) => {
+            let cmd = Command::DspSet {
+                eq_enabled: settings.eq_enabled,
+                limiter_enabled: settings.limiter_enabled,
+                preamp_db: settings.preamp_db,
+                gains_db: settings.gains_db,
+                balance: settings.balance,
+                mono: settings.mono,
+                crossfeed_preset: settings.crossfeed_preset,
+            };
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(p) => {
+                    if let Reply::DspSettings(applied) = p.reply {
+                        let _ = action_tx.send(Action::DspLoaded(applied));
+                    }
+                }
+                Err(err) => report_err(err),
             }
         }
         Effect::FetchSettings => {
