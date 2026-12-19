@@ -235,6 +235,15 @@ def find_bash(explicit: str | None) -> str:
             print(f"[ERROR] --bash not found: {explicit}", file=sys.stderr)
             sys.exit(1)
         return explicit
+    # Prefer the bash sitting next to make/nasm on PATH so bash and MSYS2 tools
+    # share the exact same runtime and /tmp mount (avoids Git Bash vs MSYS2
+    # clashes where nasm fails on /tmp/ffconf.* paths).
+    for tool in ("make", "nasm"):
+        tool_path = shutil.which(tool)
+        if tool_path:
+            sibling = Path(tool_path).parent / "bash.exe"
+            if sibling.is_file():
+                return str(sibling)
     for root in (os.environ.get("MSYS2_ROOT", ""),
                  r"C:\msys64", r"C:\tools\msys64", r"C:\cygwin64"):
         cand = Path(root) / "usr" / "bin" / "bash.exe" if root else None
@@ -456,7 +465,14 @@ def main() -> None:
             # its spaces intact -- no shell splitting.
             configure.append(f"--cc={cc_env}")
         if platform.system() == "Windows":
-            configure = [bash or find_bash(args.bash), *configure]
+            bash_bin = bash or find_bash(args.bash)
+            if not os.environ.get("MSYSTEM"):
+                msys_root = Path(bash_bin).resolve().parent.parent.parent
+                ucrt_bin = msys_root / "ucrt64" / "bin"
+                if ucrt_bin.is_dir():
+                    os.environ["MSYSTEM"] = "UCRT64"
+                    os.environ["PATH"] = str(ucrt_bin) + os.pathsep + os.environ.get("PATH", "")
+            configure = [bash_bin, *configure]
         # ffbuild/config.log carries the real compiler error when configure
         # fails; the temp dir (and the log) is deleted afterwards, so print
         # the tail now or the evidence is gone.
