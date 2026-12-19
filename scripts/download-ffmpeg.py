@@ -18,7 +18,7 @@ import urllib.request
 FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full-shared.7z"
 
 
-def download(url, output):
+def download(url: str, output: str) -> None:
     max_attempts = 4
     for attempt in range(1, max_attempts + 1):
         print(
@@ -40,7 +40,7 @@ def download(url, output):
             time.sleep(delay)
 
 
-def extract(archive, dest):
+def extract(archive: str, dest: str) -> None:
     print(f"Extracting {archive} to {dest} ...", file=sys.stderr)
     os.makedirs(dest, exist_ok=True)
     seven_zip = shutil.which("7z") or r"C:\Program Files\7-Zip\7z.exe"
@@ -49,6 +49,7 @@ def extract(archive, dest):
         sys.exit(1)
     result = subprocess.run(
         [seven_zip, "x", archive, f"-o{dest}", "-y"],
+        check=False,
         capture_output=True,
         text=True,
     )
@@ -58,7 +59,7 @@ def extract(archive, dest):
     print(f"Extracted to {dest}", file=sys.stderr)
 
 
-def ffmpeg_root():
+def ffmpeg_root() -> str | None:
     """Return the FFmpeg install prefix under ./ffmpeg, or None."""
     dest = os.path.join(os.getcwd(), "ffmpeg")
     if not os.path.isdir(dest):
@@ -71,7 +72,7 @@ def ffmpeg_root():
     return None
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(
         description="Download and extract FFmpeg prebuilt for Windows CI"
     )

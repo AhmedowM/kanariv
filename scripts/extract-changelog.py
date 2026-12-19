@@ -1,39 +1,47 @@
-import os, sys
+import os
+import sys
 from pathlib import Path
 
-raw_tag = os.environ.get("TAG_NAME", "")
-if not raw_tag:
-    print("[ERROR] TAG_NAME is not set", file=sys.stderr)
-    sys.exit(1)
 
-# CHANGELOG headers keep the `v` (`## [v1.0.0-rc3] - DATE`) while tags may or
-# may not carry it -- accept both spellings.
-num = raw_tag[1:] if raw_tag.startswith("v") else raw_tag
-target_prefixes = (f"## [{num}]", f"## [v{num}]")
-changelog = Path("CHANGELOG.md")
+def main() -> int:
+    raw_tag = os.environ.get("TAG_NAME", "")
+    if not raw_tag:
+        print("[ERROR] TAG_NAME is not set", file=sys.stderr)
+        return 1
 
-if not changelog.exists():
-    print("[ERROR] CHANGELOG.md not found", file=sys.stderr)
-    sys.exit(1)
+    # CHANGELOG headers keep the `v` (`## [v3.0.0-rc2] - DATE`) while tags may or
+    # may not carry it -- accept both spellings.
+    num = raw_tag.removeprefix("v")
+    target_prefixes = (f"## [{num}]", f"## [v{num}]")
+    changelog = Path("CHANGELOG.md")
 
-content = changelog.read_text(encoding="utf-8").splitlines()
+    if not changelog.exists():
+        print("[ERROR] CHANGELOG.md not found", file=sys.stderr)
+        return 1
 
-notes = []
-grabbing = False
+    content = changelog.read_text(encoding="utf-8").splitlines()
 
-for line in content:
-    if line.startswith(target_prefixes):
-        grabbing = True
-        continue  # Skip the header line itself
-    if grabbing and line.startswith("## "):
-        break
-    if grabbing:
-        notes.append(line)
+    notes: list[str] = []
+    grabbing = False
 
-result = "\n".join(notes).strip()
+    for line in content:
+        if line.startswith(target_prefixes):
+            grabbing = True
+            continue  # Skip the header line itself
+        if grabbing and line.startswith("## "):
+            break
+        if grabbing:
+            notes.append(line)
 
-if not result:
-    print(f"[ERROR] No CHANGELOG section found for version {raw_tag}", file=sys.stderr)
-    sys.exit(1)
+    result = "\n".join(notes).strip()
 
-Path("release-notes.md").write_text(result + "\n", encoding="utf-8")
+    if not result:
+        print(f"[ERROR] No CHANGELOG section found for version {raw_tag}", file=sys.stderr)
+        return 1
+
+    Path("release-notes.md").write_text(result + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

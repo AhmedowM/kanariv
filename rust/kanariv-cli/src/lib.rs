@@ -91,9 +91,14 @@ pub fn run() -> i32 {
         return EXIT_USAGE;
     }
 
-    // `version` runs before config loading so it works from any directory.
+    // `version` and `completions` run before config loading so they work from any directory.
     if let Some(Command::Version { json }) = command {
         return version::render(json);
+    }
+    if let Some(Command::Completions { shell }) = command {
+        let mut cmd = Cli::command();
+        clap_complete::generate(shell, &mut cmd, "kanariv", &mut std::io::stdout());
+        return 0;
     }
     // `--daemon` carries no subcommand, so it must be excused from the bare-invocation
     // help rather than answered by it.
@@ -174,7 +179,7 @@ fn run_tui(cfg: &config::Config) -> i32 {
 
 fn dispatch(app: &App, command: Command) -> i32 {
     match command {
-        Command::Version { .. } => 0,
+        Command::Version { .. } | Command::Completions { .. } => 0,
         Command::Start { foreground } => render(daemon::start(app.config(), foreground), false),
         Command::Shutdown => render_outcome(&daemon::shutdown(app.config()), false),
         Command::Tui => run_tui(app.config()),

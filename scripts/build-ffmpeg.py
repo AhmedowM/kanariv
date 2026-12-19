@@ -10,12 +10,11 @@ the build is skipped unless --force is specified. The script defaults to
 building the trimmed FFmpeg (always) unless the prefix directory exists,
 in which case it falls back to the default system FFmpeg provider.
 
-Configure flags and the pinned version are parsed from
-cmake/FFmpegTrimmed.cmake (single source of truth -- the module's list
-items contain no spaces, so token extraction is exact). Produces a shared-
-only install tree (<prefix>/bin, include, lib) suitable for
-KANARIV_TRIMMED_ROOT. Host-arch only by default; Android cross-compiles are
-supported with --android-ndk, --android-abi, and --android-api.
+The pinned version is parsed from cmake/FFmpegTrimmed.cmake and configure
+flags are read from cmake/ffmpeg_trimmed_flags.txt (single sources of truth).
+Produces a shared-only install tree (<prefix>/bin, include, lib) suitable for
+KANARIV_TRIMMED_ROOT. Host-arch only by default; Android and Emscripten
+cross-compiles are supported.
 
 --pack tars the prefix for deps-private upload. The asset name encodes the
 host OS/arch (ffmpeg-trimmed-<ver>-<os>-<arch>.tar.gz); name it honestly --
@@ -35,6 +34,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -78,15 +78,27 @@ def read_trim_flags() -> list[str]:
     return flags
 
 
-def asset_name(version: str, android_abi: str | None = None) -> str:
+def asset_name(version: str, android_abi: str | None = None, emscripten: bool = False) -> str:
     if android_abi:
         return f"ffmpeg-trimmed-{version}-android-{android_abi}.tar.gz"
+    if emscripten:
+        return f"ffmpeg-trimmed-{version}-wasm.tar.gz"
     os_name = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         platform.system(), platform.system().lower())
     machine = platform.machine().lower()
     arch = {"x86_64": "x86_64", "amd64": "x86_64",
             "aarch64": "arm64", "arm64": "arm64"}.get(machine, machine)
     return f"ffmpeg-trimmed-{version}-{os_name}-{arch}.tar.gz"
+
+
+def macos_dylib_soname(name: str) -> str:
+    """Reduce a versioned macOS dylib name to its major-version SONAME.
+
+    libavcodec.63.1.102.dylib -> libavcodec.63.dylib
+    libavcodec.62.dylib       -> libavcodec.62.dylib
+    """
+    m = re.match(r"^([^.]+\.[0-9]+)(?:\.[0-9]+)*\.dylib$", name)
+    return f"{m.group(1)}.dylib" if m else name
 
 
 ANDROID_ABIS = {
@@ -207,7 +219,7 @@ def _bash_has(bash: str, prog: str) -> bool:
     that the build shell finds perfectly well.
     """
     r = subprocess.run([bash, "-c", f"command -v {prog}"],
-                       capture_output=True, text=True)
+                       check=False, capture_output=True, text=True)
     return r.returncode == 0 and bool(r.stdout.strip())
 
 
@@ -249,7 +261,7 @@ def run(cmd: list[str], cwd: Path, dry_run: bool, log_tail: Path | None = None) 
     print(f"+ {' '.join(cmd)}  (in {cwd})")
     if dry_run:
         return
-    r = subprocess.run(cmd, cwd=cwd)
+    r = subprocess.run(cmd, check=False, cwd=cwd)
     if r.returncode != 0:
         if log_tail is not None and log_tail.exists():
             print(f"--- last 40 lines of {log_tail} ---")
@@ -265,7 +277,7 @@ def fetch_tarball(url: str, dest: Path, dry_run: bool) -> None:
         return
     try:
         urllib.request.urlretrieve(url, dest)
-    except Exception as e:
+    except (urllib.error.URLError, OSError) as e:
         print(f"[ERROR] download failed: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"  {dest.stat().st_size} bytes")
@@ -328,18 +340,18 @@ def main() -> None:
     android = android_ndk is not None
     if (android or emscripten) and args.toolchain:
         ap.error("--toolchain cannot be combined with Android or Emscripten options")
-    if android:
+    android_flags: list[str] = []
+    android_cc = ""
+    em_flags: list[str] = []
+    em_cc = ""
+    em_env: dict[str, str] = {}
+    if android_ndk is not None:
         android_flags, android_cc = android_tools(
             android_ndk.resolve(), args.android_abi, args.android_api)
-        em_flags, em_cc, em_env = [], "", {}
     elif emscripten:
-        android_flags, android_cc = [], ""
         em_flags, em_cc, em_env = emscripten_tools(args.emsdk.resolve() if args.emsdk else None)
         for k, v in em_env.items():
             os.environ[k] = v
-    else:
-        android_flags, android_cc = [], ""
-        em_flags, em_cc, em_env = [], "", {}
 
     text = cmake_module().read_text(encoding="utf-8")
     pinned_version = parse_trim_version(text)
@@ -365,9 +377,10 @@ def main() -> None:
     # Skip rebuild if directory exists and --force is not specified
     if args.prefix.exists() and not args.force:
         print(f"[INFO] prefix directory {args.prefix} already exists. Skipping rebuild.")
-        print(f"[INFO] Use --force to rebuild even if the prefix directory exists.")
+        print("[INFO] Use --force to rebuild even if the prefix directory exists.")
         return
 
+    bash: str | None = None
     if not args.dry_run:
         # Dry runs print commands without touching the machine, so tool
         # presence is checked only for real builds.
@@ -408,8 +421,8 @@ def main() -> None:
             if not args.dry_run:
                 try:
                     with tarfile.open(archive) as tf:
-                        tf.extractall(tmpdir)
-                except Exception as e:
+                        tf.extractall(tmpdir, filter="data")
+                except (tarfile.TarError, OSError) as e:
                     print(f"[ERROR] extract failed: {e}", file=sys.stderr)
                     sys.exit(1)
                 tops = [p for p in tmpdir.iterdir() if p.is_dir()]
@@ -443,7 +456,7 @@ def main() -> None:
             # its spaces intact -- no shell splitting.
             configure.append(f"--cc={cc_env}")
         if platform.system() == "Windows":
-            configure = [find_bash(args.bash), *configure]
+            configure = [bash or find_bash(args.bash), *configure]
         # ffbuild/config.log carries the real compiler error when configure
         # fails; the temp dir (and the log) is deleted afterwards, so print
         # the tail now or the evidence is gone.
@@ -455,23 +468,15 @@ def main() -> None:
             # Make the trimmed FFmpeg archive relocatable: rewrite each dylib's
             # install_name from the absolute build-machine path to
             # @rpath/<soname> so consumers are not tied to wherever FFmpeg was
-            # built (e.g. /Users/runner/work/caudio/caudio vs
-            # /Users/runner/work/kanariv/kanariv). Re-sign afterwards because
-            # install_name_tool invalidates code signatures on macOS.
+            # built (e.g. /Users/runner/work/kanariv/kanariv). Re-sign
+            # afterwards because install_name_tool invalidates code signatures.
             libdir = prefix / "lib"
             ffmpeg_prefixes = ("libavcodec", "libavformat", "libavutil",
                                "libswresample")
             for dylib in sorted(libdir.glob("*.dylib")):
                 if dylib.is_symlink():
                     continue
-                name = dylib.name
-                # SONAME: libavcodec.63.1.102.dylib -> libavcodec.63.dylib
-                #         libavcodec.62.dylib   -> libavcodec.62.dylib  (single component)
-                m = re.match(r"^(.+)\.[0-9]+(\.[0-9]+)*\.dylib$", name)
-                if m:
-                    soname = f"{m.group(1)}.dylib"
-                else:
-                    soname = name
+                soname = macos_dylib_soname(dylib.name)
                 if not soname.startswith(ffmpeg_prefixes):
                     continue
                 subprocess.run(
@@ -486,11 +491,7 @@ def main() -> None:
                     old = line.split()[0]
                     if old.startswith("/"):
                         target = Path(old).name
-                        m2 = re.match(r"^(.+)\.[0-9]+(\.[0-9]+)*\.dylib$", target)
-                        if m2:
-                            tsoname = f"{m2.group(1)}.dylib"
-                        else:
-                            tsoname = target
+                        tsoname = macos_dylib_soname(target)
                         if target.startswith(ffmpeg_prefixes):
                             subprocess.run(
                                 ["install_name_tool", "-change", old,
@@ -512,8 +513,18 @@ def main() -> None:
     print(f"trimmed FFmpeg {version} installed to {prefix}")
     print(f"configure with: -DKANARIV_TRIMMED_ROOT={prefix}")
     if args.pack:
-        out = (args.pack if args.pack != "auto" else
-               str(prefix.parent / asset_name(version, args.android_abi if android else None)))
+        out = (
+            args.pack
+            if args.pack != "auto"
+            else str(
+                prefix.parent
+                / asset_name(
+                    version,
+                    args.android_abi if android else None,
+                    emscripten=emscripten,
+                )
+            )
+        )
         print(f"+ pack {prefix} -> {out}")
         if not args.dry_run:
             # Contents at the tar root (same layout as `tar -C prefix .`),

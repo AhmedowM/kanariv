@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 ctrlc = "3.5.3"
 libc = "0.2"
 serde = { version = "1.0", features = ["derive"] }

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 ctrlc.workspace = true
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-platform = { path = "../kanariv-platform" }

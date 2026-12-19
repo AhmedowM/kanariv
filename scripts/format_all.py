@@ -10,6 +10,7 @@ and third_party/ directories. Pass explicit paths to limit the run. With
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -33,13 +34,13 @@ def collect(paths: list[str]) -> list[Path]:
         if root.is_file():
             files.append(root)
             continue
-        for p in sorted(root.rglob("*")):
-            if not p.is_file() or p.suffix not in EXTENSIONS:
-                continue
-            rel = p.relative_to(repo_root()) if p.is_relative_to(repo_root()) else p
-            if any(part in EXCLUDE_DIRS for part in rel.parts):
-                continue
-            files.append(p)
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDE_DIRS)
+            dp = Path(dirpath)
+            for name in sorted(filenames):
+                p = dp / name
+                if p.suffix in EXTENSIONS:
+                    files.append(p)
     return files
 
 
@@ -71,15 +72,20 @@ def main() -> int:
     for f in files:
         if args.check:
             r = subprocess.run([binary, "--style=file", "--dry-run", "--Werror", str(f)],
-                               capture_output=True)
+                               check=False, capture_output=True)
             if r.returncode != 0:
                 dirty.append(f)
         else:
             before = f.read_bytes()
-            r = subprocess.run([binary, "--style=file", "-i", str(f)], capture_output=True)
+            r = subprocess.run([binary, "--style=file", "-i", str(f)],
+                               check=False, capture_output=True)
             if r.returncode != 0:
                 failed.append(f)
-                print(f"[ERROR] clang-format failed on {f}\n{r.stderr.decode()}", file=sys.stderr)
+                print(
+                    f"[ERROR] clang-format failed on {f}\n"
+                    f"{r.stderr.decode(errors='replace')}",
+                    file=sys.stderr,
+                )
             elif f.read_bytes() != before:
                 dirty.append(f)
 

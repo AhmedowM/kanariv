@@ -30,6 +30,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 SAFE_FIX_CHECKS = ("modernize-use-nullptr,modernize-use-override,"
                      "modernize-use-equals-default,modernize-use-equals-delete,"
@@ -38,7 +39,7 @@ DEFAULT_BUILD_DIR = "build/dev"
 # run-clang-tidy matches file args with re.search against DB paths. Default
 # allowlist keeps repo sources only: fetched third-party TUs (_deps) would
 # otherwise dominate the run (108 of 191 TUs in build/dev).
-DEFAULT_SOURCE_FILTER = r"^(?!.*_deps.*).*[\\/](src|include|cli|tests|examples)[\\/]"
+DEFAULT_SOURCE_FILTER = r"^(?!.*_deps.*).*[\\/](src|include|tests|examples)[\\/]"
 
 
 def repo_root() -> Path:
@@ -51,10 +52,11 @@ def find_runner(explicit: str | None) -> list[str]:
     on_path = shutil.which("run-clang-tidy")
     if on_path:
         return [sys.executable, on_path]
-    llvm_bin = Path(shutil.which("clang-tidy") or "")
-    sibling = llvm_bin.parent / "run-clang-tidy" if llvm_bin else None
-    if sibling is not None and sibling.exists():
-        return [sys.executable, str(sibling)]
+    tidy_path = shutil.which("clang-tidy")
+    if tidy_path:
+        sibling = Path(tidy_path).parent / "run-clang-tidy"
+        if sibling.exists():
+            return [sys.executable, str(sibling)]
     print("[ERROR] run-clang-tidy not found (pass --runner PATH)", file=sys.stderr)
     sys.exit(2)
 
@@ -114,11 +116,11 @@ def main() -> int:
     cmd += args.files if args.files else [DEFAULT_SOURCE_FILTER]
 
     print("+", " ".join(cmd), flush=True)
-    r = subprocess.run(cmd, cwd=repo_root())
+    r = subprocess.run(cmd, check=False, cwd=repo_root())
     return r.returncode
 
 
-def db_flags(entry: dict) -> list[str]:
+def db_flags(entry: dict[str, Any]) -> list[str]:
     if "arguments" in entry:
         toks = list(entry["arguments"])
     else:
@@ -156,11 +158,13 @@ def run_headers(args: argparse.Namespace, tidy: str, db: Path) -> int:
         if "_deps" in f or "/third_party/" in f:
             continue
         flags = db_flags(e)
-        if not fallback and ("/src/" in f or "/cli/" in f):
+        if not fallback and "/src/" in f:
             fallback = flags
         parts = Path(f).parts
         if "src" in parts:
-            by_comp.setdefault(parts[parts.index("src") + 1], flags)
+            idx = parts.index("src")
+            if idx + 1 < len(parts):
+                by_comp.setdefault(parts[idx + 1], flags)
     if not fallback:  # last resort: first usable entry
         for e in entries:
             f = e["file"].replace("\\", "/")
@@ -178,12 +182,11 @@ def run_headers(args: argparse.Namespace, tidy: str, db: Path) -> int:
         comp = rel.parts[0] if len(rel.parts) > 1 else ""
         flags = by_comp.get(comp, fallback)
         cmd = [tidy, str(header), "-checks=" + checks]
-        yaml = None
         if args.export_fixes:
             yaml = str(Path(args.export_fixes) / (rel.with_suffix("").as_posix().replace("/", "-") + ".yaml"))
             cmd += ["--export-fixes=" + yaml]
         cmd += ["--"] + flags
-        r = subprocess.run(cmd, cwd=repo_root(), capture_output=True, text=True)
+        r = subprocess.run(cmd, check=False, cwd=repo_root(), capture_output=True, text=True)
         if not args.export_fixes and (r.stdout or r.stderr):
             print(r.stdout, end="")
             print(r.stderr, end="", file=sys.stderr)

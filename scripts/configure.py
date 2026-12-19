@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Intent-driven configure/build/test helper for kanariv.
+r"""Intent-driven configure/build/test helper for kanariv.
 
 Replaces the compiler x generator x variant preset fan-out with one intent
 plus explicit environment options. The script only resolves the command line
@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 TOOLCHAINS = ("auto", "gcc", "clang", "msvc", "apple", "android", "emscripten")
 GENERATORS = ("ninja", "vs")
@@ -180,7 +181,7 @@ def resolve_toolchain(requested: str, generator: str) -> str:
     return "gcc"
 
 
-def fail(message: str, code: int = 2) -> None:
+def fail(message: str, code: int = 2) -> NoReturn:
     print(f"configure.py: error: {message}", file=sys.stderr)
     raise SystemExit(code)
 
@@ -304,8 +305,8 @@ def discover_vcvars(explicit: str | None,
         if candidate is not None:
             return candidate, "vswhere", vcvars_args
 
-    for root in vs7_roots():
-        candidate = vcvars_from_root(root, name)
+    for vs_root in vs7_roots():
+        candidate = vcvars_from_root(vs_root, name)
         if candidate is not None:
             return candidate, "VS7 registry", vcvars_args
 
@@ -408,15 +409,14 @@ def shell_command(cmd: list[str]) -> str:
 def run(cmd: list[str], env: dict[str, str]) -> int:
     print(f"+ {shell_command(cmd)}", flush=True)
     try:
-        result = subprocess.run(cmd, env=env)
+        result = subprocess.run(cmd, check=False, env=env)
     except OSError as exc:
         print(f"configure.py: failed to run {cmd[0]}: {exc}", file=sys.stderr)
         return 1
     return result.returncode
 
 
-def build_cache(args: argparse.Namespace, intent: str,
-                toolchain: str) -> dict[str, str]:
+def build_cache(args: argparse.Namespace, intent: str) -> dict[str, str]:
     cache = dict(DEFAULT_CACHE)
     cache.update(INTENT_CACHE[intent])
 
@@ -440,7 +440,7 @@ def build_cache(args: argparse.Namespace, intent: str,
         cache["KANARIV_REBUILD_FFMPEG"] = "ON"
     if args.no_fetch_ffmpeg:
         cache["KANARIV_FETCH_FFMPEG"] = "OFF"
-    if args.intent == "wasm":
+    if intent == "wasm":
         cache["KANARIV_BUILD_SHARED"] = "OFF"
         cache["KANARIV_BUILD_STATIC"] = "ON"
     else:
@@ -486,7 +486,7 @@ def configure_command(args: argparse.Namespace, toolchain: str,
             em_tc = Path(emsdk_root) / "upstream" / "emscripten" / "cmake" / "Modules" / "Platform" / "Emscripten.cmake"
         else:
             emcc = shutil.which("emcc")
-            if not emcc:
+            if emcc is None:
                 fail("Emscripten not found; pass --emsdk <path> or activate emsdk", 2)
             em_tc = Path(emcc).resolve().parent / "cmake" / "Modules" / "Platform" / "Emscripten.cmake"
         if not em_tc.is_file():
@@ -512,13 +512,9 @@ def configure_command(args: argparse.Namespace, toolchain: str,
         cmd.append(f"-D{define}")
     if platform.system() == "Darwin":
         cmd.append(f"-DCMAKE_OSX_ARCHITECTURES={MAC_ARCH.get(arch, arch)}")
-    if needs_vcvars(toolchain, generator):
+    if needs_vcvars(toolchain, generator) and ninja is not None:
         cmd.append(f"-DCMAKE_MAKE_PROGRAM={ninja}")
     return cmd
-
-
-def build_type(cache: dict[str, str]) -> str:
-    return cache["CMAKE_BUILD_TYPE"]
 
 
 def action_commands(args: argparse.Namespace, build_dir: Path,
@@ -749,8 +745,8 @@ def main(argv: list[str] | None = None) -> int:
             "docs" if args.intent == "docs" else "-".join(name_parts))
     build_dir = build_dir.resolve()
 
-    cache = build_cache(args, args.intent, toolchain)
-    config = build_type(cache)
+    cache = build_cache(args, args.intent)
+    config = cache["CMAKE_BUILD_TYPE"]
     command = configure_command(
         args, toolchain, args.generator, arch, build_dir,
         cache, generator_name, ninja)

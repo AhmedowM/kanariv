@@ -2,7 +2,8 @@
 """Regenerate decode-whitelist fixtures from tests/fixtures/sample.wav.
 
 Covers the FFmpeg trim whitelist guard in tests/test_ffmpeg.cpp:
-mp3, flac, m4a (aac), opus, wma (wmav2), plus the pre-existing ogg/wav.
+mp3, flac, m4a (aac), opus, wma (wmav2), aiff, tta, wv, plus the
+pre-existing ogg/wav.
 
 Usage:
     py -3 scripts/generate_fixtures.py [--check]
@@ -31,14 +32,14 @@ TARGETS = [
 ]
 
 
-def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
+def run(cmd: list[str]) -> None:
+    r = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if r.returncode != 0:
         print(f"failed: {' '.join(cmd)}\n{r.stderr[-2000:]}", file=sys.stderr)
         sys.exit(1)
 
 
-def decodable(path):
+def decodable(path: Path) -> bool:
     r = subprocess.run(
         [
             "ffprobe",
@@ -50,13 +51,14 @@ def decodable(path):
             "csv=p=0",
             str(path),
         ],
+        check=False,
         capture_output=True,
         text=True,
     )
     return r.returncode == 0 and bool(r.stdout.strip())
 
 
-def main():
+def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
@@ -64,9 +66,9 @@ def main():
     src = FIXTURES / "sample.wav"
     if not src.exists():
         print(f"source missing: {src}", file=sys.stderr)
-        sys.exit(2)
+        return 2
 
-    failed = []
+    failed: list[str] = []
     for name, enc in TARGETS:
         out = FIXTURES / name
         if not args.check:
@@ -86,8 +88,9 @@ def main():
 
     if failed:
         print(f"missing/broken: {', '.join(failed)}", file=sys.stderr)
-        sys.exit(1)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

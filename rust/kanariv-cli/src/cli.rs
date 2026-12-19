@@ -183,6 +183,11 @@ pub enum Command {
         #[arg(long)]
         keep_playing: bool,
     },
+    /// Generate shell completion script to stdout
+    Completions {
+        /// Target shell
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Debug, Args)]
