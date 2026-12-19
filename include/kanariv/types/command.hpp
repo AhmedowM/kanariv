@@ -1590,6 +1590,18 @@ struct SpectrumReq final {
     bool binary{false};
 };
 
+/**
+ * @struct AudioFeaturesReq
+ * @brief Request real-time multi-feature audio analysis snapshot for the active stream.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "AudioFeaturesReq"}
+ *
+ * @return AudioFeatures result containing bands, envelopes, HPSS split, onsets,
+ * spectral descriptors, and beat/BPM estimate.
+ */
+struct AudioFeaturesReq final {};
+
 } // namespace kanariv::ipc
 
 // ---- variant ----
@@ -1620,7 +1632,7 @@ using Command = std::variant<
     TagGet, ConfigGet, ConfigSet, ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList,
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
-    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump>;
+    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq>;
 
 // helper concepts
 namespace detail {

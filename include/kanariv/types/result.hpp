@@ -13,6 +13,7 @@
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -916,6 +917,40 @@ struct Spectrum final {
     std::vector<std::uint8_t> bands{};
 };
 
+/**
+ * @struct AudioFeatures
+ * @brief Real-time multi-feature audio analysis snapshot for the active playback stream.
+ * @ingroup kanariv_ipc
+ */
+struct AudioFeatures final {
+    bool active{false};
+    std::array<float, 6> bands{};
+    std::array<float, 6> envelopes{};
+    std::array<float, 6> harmonic_bands{};
+    std::array<float, 6> percussive_bands{};
+    float harmonic_energy{0.0f};
+    float percussive_energy{0.0f};
+    float harmonic_ratio{0.5f};
+    float kick_strength{0.0f};
+    bool kick_triggered{false};
+    float snare_strength{0.0f};
+    bool snare_triggered{false};
+    float hat_strength{0.0f};
+    bool hat_triggered{false};
+    float overall_strength{0.0f};
+    bool overall_triggered{false};
+    float centroid_hz{0.0f};
+    float flatness{0.0f};
+    float rolloff_hz{0.0f};
+    float rms{0.0f};
+    float peak{0.0f};
+    float crest_factor{0.0f};
+    float bpm{0.0f};
+    float beat_confidence{0.0f};
+    float beat_phase{0.0f};
+    std::uint64_t frame_index{0};
+};
+
 } // namespace kanariv::ipc
 
 // ---- variant ----
@@ -942,7 +977,7 @@ using Result =
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum>;
+                 Spectrum, AudioFeatures>;
 
 /**
  * @brief Expected type for replies that can fail.

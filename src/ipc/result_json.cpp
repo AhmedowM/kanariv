@@ -363,6 +363,44 @@ Json toJson(const Result& r) {
                 Json j;
                 j["type"] = "Empty";
                 return j;
+            } else if constexpr (std::is_same_v<T, AudioFeatures>) {
+                auto writeArr = [](Json& obj, const char* key, const std::array<float, 6>& a) {
+                    obj[key] = Json::array();
+                    for (const float x : a) {
+                        Json jx;
+                        jx = static_cast<double>(x);
+                        obj[key].push_back(jx);
+                    }
+                };
+                Json j;
+                j["type"] = "AudioFeatures";
+                j["active"] = v.active;
+                writeArr(j, "bands", v.bands);
+                writeArr(j, "envelopes", v.envelopes);
+                writeArr(j, "harmonic_bands", v.harmonic_bands);
+                writeArr(j, "percussive_bands", v.percussive_bands);
+                j["harmonic_energy"] = static_cast<double>(v.harmonic_energy);
+                j["percussive_energy"] = static_cast<double>(v.percussive_energy);
+                j["harmonic_ratio"] = static_cast<double>(v.harmonic_ratio);
+                j["kick_strength"] = static_cast<double>(v.kick_strength);
+                j["kick_triggered"] = v.kick_triggered;
+                j["snare_strength"] = static_cast<double>(v.snare_strength);
+                j["snare_triggered"] = v.snare_triggered;
+                j["hat_strength"] = static_cast<double>(v.hat_strength);
+                j["hat_triggered"] = v.hat_triggered;
+                j["overall_strength"] = static_cast<double>(v.overall_strength);
+                j["overall_triggered"] = v.overall_triggered;
+                j["centroid_hz"] = static_cast<double>(v.centroid_hz);
+                j["flatness"] = static_cast<double>(v.flatness);
+                j["rolloff_hz"] = static_cast<double>(v.rolloff_hz);
+                j["rms"] = static_cast<double>(v.rms);
+                j["peak"] = static_cast<double>(v.peak);
+                j["crest_factor"] = static_cast<double>(v.crest_factor);
+                j["bpm"] = static_cast<double>(v.bpm);
+                j["beat_confidence"] = static_cast<double>(v.beat_confidence);
+                j["beat_phase"] = static_cast<double>(v.beat_phase);
+                j["frame_index"] = static_cast<std::int64_t>(v.frame_index);
+                return j;
             } else if constexpr (std::is_same_v<T, Spectrum>) {
                 Json j;
                 j["type"] = "Spectrum";
@@ -977,6 +1015,55 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
         }
         if (t == "Empty") {
             return Result{Empty{}};
+        }
+        if (t == "AudioFeatures") {
+            AudioFeatures af{};
+            auto readArr = [&](const char* key, std::array<float, 6>& dst) {
+                if (!j.contains(key) || !j[key].isArray())
+                    return;
+                const Json arr = j[key];
+                const std::size_t n = std::min<std::size_t>(arr.size(), 6);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (auto e = arr.at(i); e && e->isNumber())
+                        dst[i] = static_cast<float>(e->getOrThrow<double>());
+                }
+            };
+            auto readF = [&](const char* key, float& dst) {
+                if (j.contains(key) && j[key].isNumber())
+                    dst = static_cast<float>(j[key].getOrThrow<double>());
+            };
+            auto readB = [&](const char* key, bool& dst) {
+                if (j.contains(key) && j[key].isBoolean())
+                    dst = j[key].getOrThrow<bool>();
+            };
+            readB("active", af.active);
+            readArr("bands", af.bands);
+            readArr("envelopes", af.envelopes);
+            readArr("harmonic_bands", af.harmonic_bands);
+            readArr("percussive_bands", af.percussive_bands);
+            readF("harmonic_energy", af.harmonic_energy);
+            readF("percussive_energy", af.percussive_energy);
+            readF("harmonic_ratio", af.harmonic_ratio);
+            readF("kick_strength", af.kick_strength);
+            readB("kick_triggered", af.kick_triggered);
+            readF("snare_strength", af.snare_strength);
+            readB("snare_triggered", af.snare_triggered);
+            readF("hat_strength", af.hat_strength);
+            readB("hat_triggered", af.hat_triggered);
+            readF("overall_strength", af.overall_strength);
+            readB("overall_triggered", af.overall_triggered);
+            readF("centroid_hz", af.centroid_hz);
+            readF("flatness", af.flatness);
+            readF("rolloff_hz", af.rolloff_hz);
+            readF("rms", af.rms);
+            readF("peak", af.peak);
+            readF("crest_factor", af.crest_factor);
+            readF("bpm", af.bpm);
+            readF("beat_confidence", af.beat_confidence);
+            readF("beat_phase", af.beat_phase);
+            if (j.contains("frame_index") && j["frame_index"].isNumber())
+                af.frame_index = static_cast<std::uint64_t>(j["frame_index"].getOrThrow<std::int64_t>());
+            return Result{af};
         }
         if (t == "Spectrum") {
             Spectrum sp{};

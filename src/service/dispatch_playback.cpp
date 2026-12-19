@@ -6,6 +6,7 @@
 #include <engine/engine_access.hpp>
 #include <expected>
 #ifdef KANARIV_ENABLE_DSP
+#include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #endif
@@ -296,44 +297,58 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
     }
-    const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
-    if (useCava) {
-        constexpr std::size_t kCavaInternalBands = 128;
+    const bool useSmart = req.backend && *req.backend == "smart";
+    if (useSmart) {
         std::array<float, 4096> pcm{};
         std::uint32_t sampleRate = 48000;
         std::size_t newSamples = 0;
+        std::scoped_lock lock(smartMtx_);
+        if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, smartCursor_, newSamples)) {
+            lastSmartBands_.clear();
+            sp.active = false;
+            sp.bands.assign(bandCount, 0);
+            return Result{std::move(sp)};
+        }
+        if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
+            smart_->sampleRate() != sampleRate) {
+            smart_ = std::make_unique<kanariv::dsp::analyzer::SmartSpectrumAnalyzer>(
+                static_cast<std::uint16_t>(bandCount), sampleRate);
+            lastSmartBands_.clear();
+        }
+        if (newSamples > 0 || lastSmartBands_.empty()) {
+            lastSmartBands_ = smart_->execute(std::span<const float>(pcm.data(), newSamples));
+        }
+        sp.active = true;
+        sp.bands = lastSmartBands_;
+        return Result{std::move(sp)};
+    }
+    const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
+    if (useCava) {
+        // Interleaved stereo (L, R) frames matching official cava's default stereo
+        // center-mirrored layout (cava.c:1038, 1517-1531).
+        std::array<float, 8192> pcm{};
+        std::uint32_t sampleRate = 48000;
+        std::size_t newFrames = 0;
         std::scoped_lock lock(cavaMtx_);
-        if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, cavaCursor_, newSamples)) {
+        if (!engine_->currentTrack().copyStereoPcmSince(pcm, sampleRate, cavaCursor_, newFrames)) {
             lastCavaBands_.clear();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
-        if (!cava_ || cava_->sampleRate() != sampleRate) {
+        const bool wantStereo = bandCount >= 2;
+        if (!cava_ || cava_->bands() != static_cast<std::uint16_t>(bandCount) ||
+            cava_->sampleRate() != sampleRate || cava_->isStereo() != wantStereo) {
             cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
-                static_cast<std::uint16_t>(kCavaInternalBands), sampleRate);
+                static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
             lastCavaBands_.clear();
         }
-        if (newSamples > 0 || lastCavaBands_.empty()) {
-            lastCavaBands_ = cava_->execute(std::span<const float>(pcm.data(), newSamples));
+        if (newFrames > 0 || lastCavaBands_.empty()) {
+            lastCavaBands_ =
+                cava_->executeStereo(std::span<const float>(pcm.data(), newFrames * 2));
         }
         sp.active = true;
-        if (bandCount == lastCavaBands_.size()) {
-            sp.bands = lastCavaBands_;
-        } else if (lastCavaBands_.empty()) {
-            sp.bands.assign(bandCount, 0);
-        } else {
-            sp.bands.resize(bandCount);
-            const std::size_t srcN = lastCavaBands_.size();
-            for (std::size_t i = 0; i < bandCount; ++i) {
-                const std::size_t lo = (i * srcN) / bandCount;
-                const std::size_t hi = std::max(lo + 1, ((i + 1) * srcN) / bandCount);
-                std::uint8_t peak = 0;
-                for (std::size_t j = lo; j < hi && j < srcN; ++j)
-                    peak = std::max(peak, lastCavaBands_[j]);
-                sp.bands[i] = peak;
-            }
-        }
+        sp.bands = lastCavaBands_;
         return Result{std::move(sp)};
     }
     std::array<float, 2048> pcm{};
@@ -356,6 +371,67 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     sp.active = true;
     sp.bands = std::move(*bands);
     return Result{std::move(sp)};
+#endif
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::AudioFeaturesReq&) {
+#ifndef KANARIV_ENABLE_DSP
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
+    AudioFeatures out{};
+    if (!engine_)
+        return Result{out};
+    std::array<float, 4096> pcm{};
+    std::uint32_t sampleRate = 48000;
+    std::size_t newSamples = 0;
+    std::scoped_lock lock(analyzerMtx_);
+    if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, analyzerCursor_, newSamples)) {
+        out.active = false;
+        return Result{out};
+    }
+    if (!analyzer_ ||
+        std::fabs(analyzer_->config().sampleRate - static_cast<float>(sampleRate)) > 1.0f) {
+        kanariv::dsp::analyzer::AnalyzerConfig cfg{};
+        cfg.sampleRate = static_cast<float>(sampleRate);
+        cfg.fftSize = 1024;
+        cfg.hopSize = 256;
+        auto created = kanariv::dsp::analyzer::AudioAnalyzer::create(cfg);
+        if (!created)
+            return std::unexpected{created.error()};
+        analyzer_ = std::move(*created);
+    }
+    if (newSamples > 0)
+        (void)analyzer_->push(std::span<const float>(pcm.data(), newSamples));
+    const auto f = analyzer_->latest();
+    out.active = true;
+    out.bands = f.bands.asArray();
+    out.envelopes = f.envelopes.asArray();
+    out.harmonic_bands = f.harmonicBands.asArray();
+    out.percussive_bands = f.percussiveBands.asArray();
+    out.harmonic_energy = f.harmonicEnergy;
+    out.percussive_energy = f.percussiveEnergy;
+    out.harmonic_ratio = f.harmonicRatio;
+    out.kick_strength = f.onsets.kick.strength;
+    out.kick_triggered = f.onsets.kick.triggered;
+    out.snare_strength = f.onsets.snare.strength;
+    out.snare_triggered = f.onsets.snare.triggered;
+    out.hat_strength = f.onsets.hat.strength;
+    out.hat_triggered = f.onsets.hat.triggered;
+    out.overall_strength = f.onsets.overall.strength;
+    out.overall_triggered = f.onsets.overall.triggered;
+    out.centroid_hz = f.spectral.centroidHz;
+    out.flatness = f.spectral.flatness;
+    out.rolloff_hz = f.spectral.rolloffHz;
+    out.rms = f.spectral.rms;
+    out.peak = f.spectral.peak;
+    out.crest_factor = f.spectral.crestFactor;
+    out.bpm = f.beat.bpm;
+    out.beat_confidence = f.beat.confidence;
+    out.beat_phase = f.beat.phase;
+    out.frame_index = f.frameIndex;
+    return Result{out};
 #endif
 }
 

@@ -524,7 +524,7 @@ target_include_directories(cavacore
 target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
-message(STATUS "cavacore fetched (0.10.4): native Cava DSP enabled")
+message(STATUS "cavacore fetched (1.0.0-28-g505cbf6): native Cava DSP enabled")
 endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers

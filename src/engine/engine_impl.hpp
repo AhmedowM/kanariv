@@ -297,6 +297,8 @@ struct Engine::Impl {
     bool copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateOut) const noexcept;
     bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
                       std::size_t& countOut) const noexcept;
+    bool copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                            std::uint64_t& cursor, std::size_t& framesOut) const noexcept;
     int64_t currentTrackId() const noexcept;
     /**
      * @brief Position estimate from the transport state.

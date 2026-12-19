@@ -39,9 +39,9 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
     }
 
     let title = if state.visualizer_maximized {
-        " Visualizer [f/Esc: exit] ".to_string()
+        " Visualizer [f/Esc: exit] "
     } else {
-        " Visualizer ".to_string()
+        " Visualizer "
     };
 
     let block = Block::default()

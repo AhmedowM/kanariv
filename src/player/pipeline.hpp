@@ -317,6 +317,9 @@ class KANARIV_API Pipeline {
     /// @brief Copies only new mono PCM samples written since @p cursor.
     [[nodiscard]] bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
                                     std::uint64_t& cursor, std::size_t& countOut) const noexcept;
+    [[nodiscard]] bool copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                          std::uint64_t& cursor,
+                                          std::size_t& framesOut) const noexcept;
 
     /**
      * @brief Synchronously decodes up to @p maxChunks into the ring buffer.

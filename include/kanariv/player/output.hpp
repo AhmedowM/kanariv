@@ -367,6 +367,14 @@ class KANARIV_API AudioOutput {
     bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
                       std::size_t& countOut) const noexcept;
 
+    /**
+     * @brief Copies only new interleaved stereo (L, R) PCM frames written since @p cursor.
+     * @details Updates @p cursor to the latest tap frame position and sets @p framesOut
+     * to the number of stereo frames written (`2 * framesOut` floats in @p out).
+     */
+    bool copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                            std::uint64_t& cursor, std::size_t& framesOut) const noexcept;
+
   private:
     /// Opaque audio backend (miniaudio device) and mutable state, defined in output.cpp.
     struct Impl;

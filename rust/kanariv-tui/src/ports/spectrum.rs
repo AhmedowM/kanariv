@@ -6,6 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kanariv_ipc::command::Command;
+use kanariv_ipc::encode_request;
 use kanariv_ipc::encode_request_binary;
 use kanariv_ipc::frame::encode;
 use kanariv_ipc::reply::{parse_frame_with_cover, Payload, Reply};
@@ -19,18 +20,21 @@ const DEFAULT_BANDS: u16 = 32;
 const BACKEND_AUTO: u8 = 0;
 const BACKEND_FFT: u8 = 1;
 const BACKEND_CAVA: u8 = 2;
+const BACKEND_SMART: u8 = 3;
 
 const fn encode_backend(b: VisualizerBackend) -> u8 {
     match b {
         VisualizerBackend::Auto => BACKEND_AUTO,
         VisualizerBackend::DaemonFft => BACKEND_FFT,
         VisualizerBackend::Cava => BACKEND_CAVA,
+        VisualizerBackend::Smart => BACKEND_SMART,
     }
 }
 
 const fn decode_backend(raw: u8) -> (Option<&'static str>, &'static str) {
     match raw {
         BACKEND_FFT => (None, "fft"),
+        BACKEND_SMART => (Some("smart"), "smart"),
         _ => (Some("cava"), "cava"),
     }
 }
@@ -41,6 +45,12 @@ fn encode_spectrum_req(bands: u16, backend: Option<&str>) -> Result<Vec<u8>, Str
         backend: backend.map(str::to_string),
     };
     let req = encode_request_binary(1, &cmd).map_err(|err| err.message)?;
+    let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
+    encode(&bytes).map_err(|err| err.message)
+}
+
+fn encode_audio_features_req() -> Result<Vec<u8>, String> {
+    let req = encode_request(2, &Command::AudioFeaturesReq).map_err(|err| err.message)?;
     let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
     encode(&bytes).map_err(|err| err.message)
 }
@@ -77,6 +87,7 @@ pub struct SpectrumWorker {
     playing: Arc<AtomicBool>,
     backend: Arc<AtomicU8>,
     bars: Arc<AtomicU16>,
+    features_enabled: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -95,22 +106,46 @@ impl SpectrumWorker {
         let playing = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(AtomicU8::new(encode_backend(initial_backend)));
         let bars = Arc::new(AtomicU16::new(DEFAULT_BANDS));
+        let features_enabled = Arc::new(AtomicBool::new(false));
 
         let w_stop = Arc::clone(&stop);
         let w_enabled = Arc::clone(&enabled);
         let w_playing = Arc::clone(&playing);
         let w_backend = Arc::clone(&backend);
         let w_bars = Arc::clone(&bars);
+        let w_features = Arc::clone(&features_enabled);
 
         let handle = thread::spawn(move || {
             let interval = Duration::from_millis(1000 / u64::from(fps.clamp(5, 60)));
             let mut conn: Option<Connection> = None;
             let mut cached_primary: Option<(u16, Option<&'static str>, Vec<u8>)> = None;
+            let features_bytes = encode_audio_features_req().ok();
 
             while !w_stop.load(Ordering::Acquire) {
                 if !w_enabled.load(Ordering::Acquire) || !w_playing.load(Ordering::Acquire) {
                     conn = None;
                     thread::sleep(Duration::from_millis(80));
+                    continue;
+                }
+
+                if w_features.load(Ordering::Acquire) {
+                    if let Some(ref fbytes) = features_bytes {
+                        match query_persistent(&mut conn, &socket_path, fbytes) {
+                            Ok(fp) => {
+                                if let Reply::AudioFeatures(features) = fp.reply {
+                                    let _ = action_tx.send(Action::AudioFeaturesUpdated {
+                                        active: features.active,
+                                        features: Box::new(features),
+                                    });
+                                }
+                            }
+                            Err(_) => {
+                                conn = None;
+                                thread::sleep(Duration::from_millis(150));
+                            }
+                        }
+                    }
+                    thread::sleep(interval);
                     continue;
                 }
 
@@ -166,6 +201,7 @@ impl SpectrumWorker {
             playing,
             backend,
             bars,
+            features_enabled,
             handle: Some(handle),
         }
     }
@@ -185,6 +221,11 @@ impl SpectrumWorker {
     /// Updates the requested bar count to match the visualizer panel width.
     pub fn set_bar_count(&self, bars: u16) {
         self.bars.store(bars.clamp(1, 128), Ordering::Release);
+    }
+
+    /// Switches between `SpectrumReq` (bars/mirror/braille) and `AudioFeaturesReq` (components).
+    pub fn set_features_enabled(&self, enabled: bool) {
+        self.features_enabled.store(enabled, Ordering::Release);
     }
 }
 

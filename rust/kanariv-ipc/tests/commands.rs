@@ -532,6 +532,10 @@ fn device_and_preview_commands_match_cpp_schema() {
         },
         json!({"type": "SpectrumReq", "bands": 48}),
     );
+    check(
+        Command::AudioFeaturesReq,
+        json!({"type": "AudioFeaturesReq"}),
+    );
 }
 
 #[test]

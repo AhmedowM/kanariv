@@ -68,6 +68,8 @@ pub enum VisualizerBackend {
     DaemonFft,
     /// External `cava` subprocess in raw binary mode.
     Cava,
+    /// Smart decomposed spectrum (HPSS + spectral-flux onset + role-aware envelopes).
+    Smart,
 }
 
 impl VisualizerBackend {
@@ -78,6 +80,7 @@ impl VisualizerBackend {
             Self::Auto => "auto",
             Self::DaemonFft => "fft",
             Self::Cava => "cava",
+            Self::Smart => "smart",
         }
     }
 }

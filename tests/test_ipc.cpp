@@ -1044,6 +1044,36 @@ TEST_CASE("SpectrumReq and Spectrum JSON round-trip", "[ipc]") {
     CHECK(sp->bands == std::vector<std::uint8_t>{0, 128, 255});
 }
 
+TEST_CASE("AudioFeaturesReq and AudioFeatures JSON round-trip", "[ipc]") {
+    const Command cmd = AudioFeaturesReq{};
+    const auto cmdJson = toJson(cmd);
+    CHECK(cmdJson["type"].getOrThrow<std::string>() == "AudioFeaturesReq");
+
+    auto parsedCmd = commandFromJson(cmdJson);
+    REQUIRE(parsedCmd.has_value());
+    CHECK(std::holds_alternative<AudioFeaturesReq>(*parsedCmd));
+
+    AudioFeatures af{};
+    af.active = true;
+    af.bands = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+    af.harmonic_ratio = 0.75f;
+    af.kick_triggered = true;
+    af.bpm = 120.0f;
+    af.frame_index = 42;
+    const Result res = af;
+    const auto resJson = toJson(res);
+    CHECK(resJson["type"].getOrThrow<std::string>() == "AudioFeatures");
+
+    auto parsedRes = resultFromJson(resJson);
+    REQUIRE(parsedRes.has_value());
+    const auto* got = std::get_if<AudioFeatures>(&*parsedRes);
+    REQUIRE(got != nullptr);
+    CHECK(got->active);
+    CHECK(got->kick_triggered);
+    CHECK(got->frame_index == 42);
+    CHECK(got->bpm == 120.0f);
+}
+
 TEST_CASE("PlaylistRemove and PlaylistReorder JSON round-trip", "[ipc]") {
     {
         const Command cmd = PlaylistRemove{.pid = 3, .track_id = 42};

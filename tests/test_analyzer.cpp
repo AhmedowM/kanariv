@@ -188,3 +188,26 @@ TEST_CASE("analyzer validates analyzeFrame size and reset clears state", "[dsp][
     CHECK(a->latest().frameIndex == 0);
     CHECK(a->latest().spectral.rms == 0.0f);
 }
+
+TEST_CASE("SmartSpectrumAnalyzer responds to silence and sine bursts", "[dsp][analyzer]") {
+    SmartSpectrumAnalyzer smart(48, 48000);
+    CHECK(smart.bands() == 48);
+    CHECK(smart.sampleRate() == 48000);
+
+    const std::vector<float> silence(2048, 0.0f);
+    const auto silOut = smart.execute(silence);
+    REQUIRE(silOut.size() == 48);
+    for (const auto v : silOut)
+        CHECK(v == 0);
+
+    const auto tone = makeSine(4096, 48000.0f, 1000.0f, 0.7f);
+    const auto toneOut = smart.execute(tone);
+    REQUIRE(toneOut.size() == 48);
+    const auto peakVal = *std::max_element(toneOut.begin(), toneOut.end());
+    CHECK(peakVal > 80);
+
+    smart.reset();
+    const auto afterReset = smart.execute(std::span<const float>{});
+    REQUIRE(afterReset.size() == 48);
+    CHECK(*std::max_element(afterReset.begin(), afterReset.end()) == 0);
+}

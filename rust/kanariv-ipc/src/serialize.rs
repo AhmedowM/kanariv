@@ -241,6 +241,13 @@ pub fn result(reply: &Reply) -> Option<Value> {
             body.insert("bands".to_string(), json!(bands));
             Some(Value::Object(body))
         }
+        Reply::AudioFeatures(features) => {
+            let mut value = serde_json::to_value(features).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("AudioFeatures"));
+            }
+            Some(value)
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }
