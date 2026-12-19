@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cavacore.h>
 #include <cmath>
+#include <cstdlib>
 #include <deque>
 #include <kanariv/dsp/cava.hpp>
 #include <vector>
@@ -20,6 +21,7 @@ struct CavaAnalyzer::Impl {
         plan = cava_init(nBars, rate, 1, 1, 0.55, 50, 10000, CAVA_SCALING_LINEAR);
         if (plan && plan->status != 0) {
             cava_destroy(plan);
+            std::free(plan);
             plan = nullptr;
         }
         out.resize(static_cast<std::size_t>(nBars), 0.0);
@@ -28,6 +30,7 @@ struct CavaAnalyzer::Impl {
     ~Impl() {
         if (plan) {
             cava_destroy(plan);
+            std::free(plan);
             plan = nullptr;
         }
     }
