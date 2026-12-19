@@ -412,6 +412,8 @@ class KANARIV_API CurrentTrackView final {
     /** @brief Copies only new mono PCM samples written since @p cursor. */
     bool copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOut, std::uint64_t& cursor,
                       std::size_t& countOut) const noexcept;
+    bool copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                            std::uint64_t& cursor, std::size_t& framesOut) const noexcept;
 
   private:
     friend class Engine;

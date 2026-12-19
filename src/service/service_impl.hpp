@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
 #ifdef KANARIV_ENABLE_DSP
+#include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
 #endif
 #include <kanariv/engine/engine.hpp>
@@ -176,6 +177,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SeekBy& s);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Shutdown&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SpectrumReq& req);
+    kanariv::utils::Expected<kanariv::ipc::Result>
+    handle(const kanariv::ipc::AudioFeaturesReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusReq&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusWait&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Stop&);
@@ -244,6 +247,15 @@ struct Service::Impl {
     std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
     std::uint64_t cavaCursor_{0};
     std::vector<std::uint8_t> lastCavaBands_;
+
+    std::mutex analyzerMtx_;
+    std::unique_ptr<kanariv::dsp::analyzer::AudioAnalyzer> analyzer_;
+    std::uint64_t analyzerCursor_{0};
+
+    std::mutex smartMtx_;
+    std::unique_ptr<kanariv::dsp::analyzer::SmartSpectrumAnalyzer> smart_;
+    std::uint64_t smartCursor_{0};
+    std::vector<std::uint8_t> lastSmartBands_;
 #endif
 };
 

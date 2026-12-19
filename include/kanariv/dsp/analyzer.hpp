@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace kanariv::dsp::analyzer {
 
@@ -234,6 +235,41 @@ class KANARIV_API AudioAnalyzer {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     explicit AudioAnalyzer(std::unique_ptr<Impl> impl) noexcept;
+};
+
+/**
+ * @brief Single-frame role-aware spectrum analyzer outputting `0..255` bars.
+ * @ingroup kanariv_dsp_analyzer
+ * @details Combines log-spaced FFT magnitudes, Fitzgerald sliding-median HPSS
+ * soft masking (harmonic vs percussive), log-compressed half-wave rectified
+ * spectral-flux onset boost, role-aware asymmetric attack/decay envelopes, and
+ * adaptive peak normalization into a single compact `0..255` bar array suitable
+ * for direct `SpectrumReq` streaming with zero extra IPC round-trips.
+ */
+class KANARIV_API SmartSpectrumAnalyzer {
+  public:
+    SmartSpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate);
+    ~SmartSpectrumAnalyzer();
+
+    SmartSpectrumAnalyzer(const SmartSpectrumAnalyzer&) = delete;
+    SmartSpectrumAnalyzer& operator=(const SmartSpectrumAnalyzer&) = delete;
+    SmartSpectrumAnalyzer(SmartSpectrumAnalyzer&&) noexcept;
+    SmartSpectrumAnalyzer& operator=(SmartSpectrumAnalyzer&&) noexcept;
+
+    [[nodiscard]] std::uint16_t bands() const noexcept { return bands_; }
+    [[nodiscard]] std::uint32_t sampleRate() const noexcept { return sampleRate_; }
+
+    /// Feeds newly captured mono PCM float samples and returns `0..=255` smart bar levels.
+    std::vector<std::uint8_t> execute(std::span<const float> pcm);
+
+    /// Resets rolling history, HPSS spectrogram, envelopes, and adaptive peak tracking.
+    void reset() noexcept;
+
+  private:
+    struct Impl;
+    std::uint16_t bands_{64};
+    std::uint32_t sampleRate_{48000};
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace kanariv::dsp::analyzer

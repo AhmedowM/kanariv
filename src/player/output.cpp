@@ -281,9 +281,9 @@ struct AudioOutput::Impl {
         }
     }
 
-    /// Lock-free mono PCM tap for spectrum visualization (written on audio thread).
+    /// Lock-free interleaved stereo (L, R) PCM tap for spectrum visualization (written on audio thread).
     static constexpr std::size_t kTapCapacity = 8192;
-    std::array<float, kTapCapacity> tapRing{};
+    std::array<float, kTapCapacity * 2> tapRing{};
     std::atomic<std::uint64_t> tapSeq{0};
     std::atomic<std::uint64_t> tapWritePos{0};
 
@@ -292,13 +292,33 @@ struct AudioOutput::Impl {
             return;
         tapSeq.fetch_add(1, std::memory_order_release);
         std::uint64_t pos = tapWritePos.load(std::memory_order_relaxed);
-        const float invCh = 1.0f / static_cast<float>(channels);
+        constexpr float kInvSqrt2 = 0.70710678f;
         for (ma_uint32 f = 0; f < frameCount; ++f) {
-            float sum = 0.0f;
             const std::size_t base = static_cast<std::size_t>(f) * channels;
-            for (ma_uint32 c = 0; c < channels; ++c)
-                sum += interleaved[base + c];
-            tapRing[pos & (kTapCapacity - 1)] = sum * invCh;
+            float left = 0.0f;
+            float right = 0.0f;
+            if (channels == 1) {
+                left = interleaved[base];
+                right = left;
+            } else if (channels == 2) {
+                left = interleaved[base];
+                right = interleaved[base + 1];
+            } else {
+                // Fold multi-channel (e.g. 5.1 / 7.1) cleanly into stereo L/R.
+                left = interleaved[base];
+                right = interleaved[base + 1];
+                const float center = interleaved[base + 2] * kInvSqrt2;
+                left += center;
+                right += center;
+                // Skip LFE at index 3 when present; fold surround pairs into L/R.
+                for (ma_uint32 c = 4; c + 1 < channels; c += 2) {
+                    left += interleaved[base + c] * kInvSqrt2;
+                    right += interleaved[base + c + 1] * kInvSqrt2;
+                }
+            }
+            const std::size_t slot = static_cast<std::size_t>(pos & (kTapCapacity - 1)) * 2;
+            tapRing[slot] = left;
+            tapRing[slot + 1] = right;
             ++pos;
         }
         tapWritePos.store(pos, std::memory_order_relaxed);
@@ -650,8 +670,11 @@ bool AudioOutput::copyRecentPcm(std::span<float> out, std::uint32_t& sampleRateO
         const std::size_t pad = count - static_cast<std::size_t>(avail);
         for (std::size_t i = 0; i < pad; ++i)
             out[i] = 0.0f;
-        for (std::size_t i = 0; i < static_cast<std::size_t>(avail); ++i)
-            out[pad + i] = impl_->tapRing[(start + i) & (Impl::kTapCapacity - 1)];
+        for (std::size_t i = 0; i < static_cast<std::size_t>(avail); ++i) {
+            const std::size_t slot =
+                static_cast<std::size_t>((start + i) & (Impl::kTapCapacity - 1)) * 2;
+            out[pad + i] = 0.5f * (impl_->tapRing[slot] + impl_->tapRing[slot + 1]);
+        }
         std::atomic_thread_fence(std::memory_order_acquire);
         const std::uint64_t s2 = impl_->tapSeq.load(std::memory_order_acquire);
         if (s1 == s2) {
@@ -679,13 +702,52 @@ bool AudioOutput::copyPcmSince(std::span<float> out, std::uint32_t& sampleRateOu
         const std::size_t avail = static_cast<std::size_t>(
             (std::min)(end - start, static_cast<std::uint64_t>(out.size())));
         const std::uint64_t readStart = end - avail;
-        for (std::size_t i = 0; i < avail; ++i)
-            out[i] = impl_->tapRing[(readStart + i) & (Impl::kTapCapacity - 1)];
+        for (std::size_t i = 0; i < avail; ++i) {
+            const std::size_t slot =
+                static_cast<std::size_t>((readStart + i) & (Impl::kTapCapacity - 1)) * 2;
+            out[i] = 0.5f * (impl_->tapRing[slot] + impl_->tapRing[slot + 1]);
+        }
         std::atomic_thread_fence(std::memory_order_acquire);
         const std::uint64_t s2 = impl_->tapSeq.load(std::memory_order_acquire);
         if (s1 == s2) {
             cursor = end;
             countOut = avail;
+            sampleRateOut = impl_->cfg.sampleRate;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AudioOutput::copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                     std::uint64_t& cursor, std::size_t& framesOut) const noexcept {
+    framesOut = 0;
+    const std::size_t maxFrames = out.size() / 2;
+    if (maxFrames == 0 || !impl_->running.load(std::memory_order_acquire))
+        return false;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const std::uint64_t s1 = impl_->tapSeq.load(std::memory_order_acquire);
+        if ((s1 & 1u) != 0)
+            continue;
+        const std::uint64_t end = impl_->tapWritePos.load(std::memory_order_relaxed);
+        if (end == 0)
+            return false;
+        const std::uint64_t oldest = end > Impl::kTapCapacity ? end - Impl::kTapCapacity : 0;
+        const std::uint64_t start = (cursor > end || cursor < oldest) ? oldest : cursor;
+        const std::size_t avail = static_cast<std::size_t>(
+            (std::min)(end - start, static_cast<std::uint64_t>(maxFrames)));
+        const std::uint64_t readStart = end - avail;
+        for (std::size_t i = 0; i < avail; ++i) {
+            const std::size_t slot =
+                static_cast<std::size_t>((readStart + i) & (Impl::kTapCapacity - 1)) * 2;
+            out[i * 2] = impl_->tapRing[slot];
+            out[i * 2 + 1] = impl_->tapRing[slot + 1];
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const std::uint64_t s2 = impl_->tapSeq.load(std::memory_order_acquire);
+        if (s1 == s2) {
+            cursor = end;
+            framesOut = avail;
             sampleRateOut = impl_->cfg.sampleRate;
             return true;
         }

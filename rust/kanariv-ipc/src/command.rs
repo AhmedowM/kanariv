@@ -470,6 +470,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
     },
+    /// Request real-time multi-feature audio analysis snapshot for the active stream.
+    AudioFeaturesReq,
 }
 
 const fn default_spectrum_bands() -> u16 {

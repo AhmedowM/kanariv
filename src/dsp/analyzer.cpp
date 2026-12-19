@@ -588,4 +588,236 @@ AudioFeatures AudioAnalyzer::latest() const noexcept { return impl_->latest; }
 const AnalyzerConfig& AudioAnalyzer::config() const noexcept { return impl_->cfg; }
 void AudioAnalyzer::reset() noexcept { impl_->reset(); }
 
+struct SmartSpectrumAnalyzer::Impl {
+    static constexpr std::size_t kFftSize = 2048;
+    static constexpr std::size_t kHopSize = 512;
+    static constexpr std::size_t kHpssTimeFrames = 9;
+    static constexpr std::size_t kFreqHalfWindow = 3;
+
+    std::size_t bands{64};
+    float sampleRate{48000.0f};
+    std::unique_ptr<fft::FftPlan> plan;
+    std::vector<float> window;
+    float windowGain{1.0f};
+    std::size_t numBins{0};
+    float binHz{0.0f};
+
+    std::vector<float> inputRing;
+    std::size_t ringWrite{0};
+    std::size_t samplesSinceHop{0};
+    std::vector<float> frameBuf;
+    std::vector<std::complex<float>> spectrum;
+    std::vector<float> magBuf;
+
+    struct BandRange {
+        std::size_t lo{1};
+        std::size_t hi{2};
+        float normPos{0.0f}; // 0..1 from low -> high
+        float tilt{1.0f};
+    };
+    std::vector<BandRange> ranges;
+
+    // Circular HPSS buffer [time][band]
+    std::vector<float> hpssRing;
+    std::size_t hpssWrite{0};
+    std::size_t hpssFilled{0};
+
+    std::vector<float> prevLogMag;
+    std::vector<float> env;
+    std::vector<std::uint8_t> output;
+    float adaptivePeak{0.08f};
+
+    Impl(std::uint16_t bandCount, std::uint32_t sr)
+        : bands(std::clamp<std::size_t>(bandCount == 0 ? 64 : bandCount, 1, 128)),
+          sampleRate(static_cast<float>(std::clamp<std::uint32_t>(sr == 0 ? 48000 : sr, 8000, 384000))) {
+        auto created = fft::FftPlan::createR2C(kFftSize);
+        if (created)
+            plan = std::move(*created);
+        window = fft::window::hann(kFftSize);
+        const float wSum = std::accumulate(window.begin(), window.end(), 0.0f);
+        windowGain = (wSum > 0.0f) ? (2.0f / wSum) : 1.0f;
+
+        numBins = plan ? plan->outputBins() : (kFftSize / 2 + 1);
+        binHz = sampleRate / static_cast<float>(kFftSize);
+
+        inputRing.assign(kFftSize, 0.0f);
+        frameBuf.assign(kFftSize, 0.0f);
+        spectrum.assign(numBins, std::complex<float>{0.0f, 0.0f});
+        magBuf.assign(numBins, 0.0f);
+
+        ranges.resize(bands);
+        const float minHz = 28.0f;
+        const float maxHz = std::min(16500.0f, sampleRate * 0.48f);
+        const float logMin = std::log(minHz);
+        const float logSpan = std::log(std::max(maxHz, minHz + 1.0f)) - logMin;
+        for (std::size_t i = 0; i < bands; ++i) {
+            const float f0 =
+                std::exp(logMin + logSpan * static_cast<float>(i) / static_cast<float>(bands));
+            const float f1 =
+                std::exp(logMin + logSpan * static_cast<float>(i + 1) / static_cast<float>(bands));
+            auto lo = static_cast<std::size_t>(std::floor(f0 / binHz));
+            auto hi = static_cast<std::size_t>(std::ceil(f1 / binHz));
+            lo = std::clamp<std::size_t>(lo, 1, numBins - 1);
+            hi = std::clamp<std::size_t>(std::max(hi, lo + 1), lo + 1, numBins);
+            const float u = (bands > 1) ? (static_cast<float>(i) / static_cast<float>(bands - 1)) : 0.0f;
+            // Psychoacoustic tilt: lift upper presence & hats gently without blowing up sub.
+            const float tilt = 1.0f + u * 2.4f;
+            ranges[i] = BandRange{.lo = lo, .hi = hi, .normPos = u, .tilt = tilt};
+        }
+
+        hpssRing.assign(kHpssTimeFrames * bands, 0.0f);
+        prevLogMag.assign(bands, 0.0f);
+        env.assign(bands, 0.0f);
+        output.assign(bands, 0);
+    }
+
+    void reset() noexcept {
+        std::ranges::fill(inputRing, 0.0f);
+        ringWrite = 0;
+        samplesSinceHop = 0;
+        std::ranges::fill(hpssRing, 0.0f);
+        hpssWrite = 0;
+        hpssFilled = 0;
+        std::ranges::fill(prevLogMag, 0.0f);
+        std::ranges::fill(env, 0.0f);
+        std::ranges::fill(output, std::uint8_t{0});
+        adaptivePeak = 0.08f;
+    }
+
+    void processHop() noexcept {
+        if (!plan)
+            return;
+        // Linearize circular ring (oldest -> newest) and apply Hann window.
+        for (std::size_t i = 0; i < kFftSize; ++i)
+            frameBuf[i] = inputRing[(ringWrite + i) % kFftSize] * window[i];
+
+        (void)plan->executeR2C(frameBuf, spectrum);
+        for (std::size_t k = 0; k < numBins; ++k) {
+            const float re = spectrum[k].real();
+            const float im = spectrum[k].imag();
+            magBuf[k] = std::sqrt(re * re + im * im) * windowGain;
+        }
+
+        // Compute log-band raw magnitudes & push into HPSS circular buffer.
+        const std::size_t row = hpssWrite * bands;
+        float frameMax = 0.0f;
+        for (std::size_t b = 0; b < bands; ++b) {
+            const auto& r = ranges[b];
+            float sum = 0.0f;
+            for (std::size_t k = r.lo; k < r.hi; ++k)
+                sum += magBuf[k];
+            const float raw = std::sqrt(sum / static_cast<float>(r.hi - r.lo)) * r.tilt;
+            hpssRing[row + b] = raw;
+            frameMax = std::max(frameMax, raw);
+        }
+
+        const std::size_t centerSlot =
+            (hpssWrite + kHpssTimeFrames - (kHpssTimeFrames / 2)) % kHpssTimeFrames;
+        hpssWrite = (hpssWrite + 1) % kHpssTimeFrames;
+        if (hpssFilled < kHpssTimeFrames)
+            ++hpssFilled;
+
+        // Smooth adaptive peak scaling (steady global scale; avoids frame-to-frame pumping).
+        if (frameMax > adaptivePeak)
+            adaptivePeak = adaptivePeak * 0.94f + frameMax * 0.06f;
+        else
+            adaptivePeak = std::max(0.06f, adaptivePeak * 0.997f);
+        const float scale = 0.92f / adaptivePeak;
+
+        std::array<float, kHpssTimeFrames> scratchTime{};
+        std::array<float, kFreqHalfWindow * 2 + 1> scratchFreq{};
+        std::array<float, 128> rawTargets{};
+        std::array<float, 128> pMasks{};
+
+        for (std::size_t b = 0; b < bands; ++b) {
+            const float curRaw = hpssRing[row + b];
+            const float centerRaw = hpssRing[centerSlot * bands + b];
+
+            // Harmonic estimate: median across time frames for band b.
+            for (std::size_t t = 0; t < hpssFilled; ++t) {
+                const std::size_t slot =
+                    (hpssWrite + kHpssTimeFrames - hpssFilled + t) % kHpssTimeFrames;
+                scratchTime[t] = hpssRing[slot * bands + b];
+            }
+            const float hMed = medianInPlace(std::span<float>{scratchTime.data(), hpssFilled});
+
+            // Percussive estimate: median across neighboring bands at centerSlot.
+            std::size_t fCount = 0;
+            const std::size_t fStart = (b > kFreqHalfWindow) ? (b - kFreqHalfWindow) : 0;
+            const std::size_t fEnd = std::min(bands, b + kFreqHalfWindow + 1);
+            for (std::size_t fb = fStart; fb < fEnd; ++fb)
+                scratchFreq[fCount++] = hpssRing[centerSlot * bands + fb];
+            const float pMed = medianInPlace(std::span<float>{scratchFreq.data(), fCount});
+
+            // True Wiener soft masks (p = 2).
+            const float h2 = hMed * hMed;
+            const float p2 = pMed * pMed;
+            const float denom = h2 + p2 + kEps;
+            const float hMask = h2 / denom;
+            const float pMask = p2 / denom;
+            pMasks[b] = pMask;
+
+            // Properly scaled half-wave rectified log-compressed spectral flux with noise deadband.
+            const float logMag = std::log1p(8.0f * curRaw * scale);
+            const float rawFlux = std::max(0.0f, logMag - prevLogMag[b]);
+            prevLogMag[b] = prevLogMag[b] * 0.35f + logMag * 0.65f;
+            const float flux = std::clamp(rawFlux - 0.08f, 0.0f, 0.75f);
+
+            // Role-aware blend:
+            //  - Low bands (<0.22): controlled kick/sub transient punch
+            //  - Mid bands (0.22..0.68): smooth harmonic/synth glide
+            //  - High bands (>0.68): crisp percussive snare/hi-hat shimmer without static flicker
+            const float u = ranges[b].normPos;
+            const float rolePunch = (u < 0.22f) ? 0.26f : ((u > 0.68f) ? 0.24f : 0.14f);
+            const float maskedBase =
+                (curRaw * (0.35f + 0.35f * pMask) + centerRaw * (0.30f + 0.35f * hMask)) * scale *
+                0.78f;
+            rawTargets[b] = std::clamp(
+                maskedBase + flux * rolePunch * (0.35f + 0.65f * pMask), 0.0f, 1.0f);
+        }
+
+        // Light 3-tap spatial smoothing so neighboring bars glide cohesively without jitter.
+        for (std::size_t b = 0; b < bands; ++b) {
+            const float left = rawTargets[b > 0 ? b - 1 : 0];
+            const float mid = rawTargets[b];
+            const float right = rawTargets[b + 1 < bands ? b + 1 : bands - 1];
+            const float target = 0.16f * left + 0.68f * mid + 0.16f * right;
+
+            // Smooth role-aware envelopes: percussive hits stay snappier without flickering.
+            const float pMask = pMasks[b];
+            const float attack = std::clamp(0.18f + 0.22f * pMask, 0.16f, 0.42f);
+            const float decay = std::clamp(0.94f - 0.05f * pMask, 0.88f, 0.95f);
+            const float prevEnv = env[b];
+            const float next = (target >= prevEnv) ? (prevEnv + (target - prevEnv) * attack)
+                                                   : std::max(target, prevEnv * decay);
+            env[b] = next;
+            output[b] = static_cast<std::uint8_t>(std::clamp(std::lround(next * 255.0f), 0L, 255L));
+        }
+    }
+};
+
+SmartSpectrumAnalyzer::SmartSpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate)
+    : bands_(static_cast<std::uint16_t>(std::clamp<std::uint16_t>(bands == 0 ? 64 : bands, 1, 128))),
+      sampleRate_(std::clamp<std::uint32_t>(sampleRate == 0 ? 48000 : sampleRate, 8000, 384000)),
+      impl_(std::make_unique<Impl>(bands_, sampleRate_)) {}
+
+SmartSpectrumAnalyzer::~SmartSpectrumAnalyzer() = default;
+SmartSpectrumAnalyzer::SmartSpectrumAnalyzer(SmartSpectrumAnalyzer&&) noexcept = default;
+SmartSpectrumAnalyzer&
+SmartSpectrumAnalyzer::operator=(SmartSpectrumAnalyzer&&) noexcept = default;
+
+std::vector<std::uint8_t> SmartSpectrumAnalyzer::execute(std::span<const float> pcm) {
+    for (const float s : pcm) {
+        impl_->inputRing[impl_->ringWrite] = s;
+        impl_->ringWrite = (impl_->ringWrite + 1) % Impl::kFftSize;
+        if (++impl_->samplesSinceHop >= Impl::kHopSize) {
+            impl_->samplesSinceHop = 0;
+            impl_->processHop();
+        }
+    }
+    return impl_->output;
+}
+
+void SmartSpectrumAnalyzer::reset() noexcept { impl_->reset(); }
+
 } // namespace kanariv::dsp::analyzer

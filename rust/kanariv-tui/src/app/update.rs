@@ -619,7 +619,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.spectrum_bands.resize(bands.len(), 0.0);
                 state.spectrum_peaks.resize(bands.len(), 0.0);
             }
-            let direct = state.tui_config.reduced_motion || backend == "cava";
+            let direct = state.tui_config.reduced_motion || backend == "cava" || backend == "smart";
             let attack = if direct { 1.0 } else { 0.35 };
             let decay = if direct { 0.0 } else { 0.90 };
             for (idx, &raw) in bands.iter().enumerate() {
@@ -639,6 +639,13 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 };
                 state.spectrum_bands[idx] = next;
                 state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
+            }
+        }
+        Action::AudioFeaturesUpdated { active, features } => {
+            let is_playing = state.status.state == PlaybackState::Playing;
+            state.audio_features_active = active && is_playing;
+            if state.audio_features_active {
+                state.audio_features = *features;
             }
         }
         Action::ErrorOccurred { message, now } => {
@@ -995,7 +1002,8 @@ fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect
                     {
                         VisualizerBackend::Auto => VisualizerBackend::DaemonFft,
                         VisualizerBackend::DaemonFft => VisualizerBackend::Cava,
-                        VisualizerBackend::Cava => VisualizerBackend::Auto,
+                        VisualizerBackend::Cava => VisualizerBackend::Smart,
+                        VisualizerBackend::Smart => VisualizerBackend::Auto,
                     };
                 }
                 4 => {

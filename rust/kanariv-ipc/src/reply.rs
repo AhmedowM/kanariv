@@ -321,10 +321,70 @@ pub enum Reply {
         /// Normalized `0..=255` band levels.
         bands: Vec<u8>,
     },
+    /// Real-time multi-feature audio analysis snapshot (bands, HPSS, onsets, descriptors, beat).
+    AudioFeatures(AudioFeaturesData),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
     Other,
+}
+
+/// Real-time multi-feature audio analysis payload returned by `AudioFeaturesReq`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct AudioFeaturesData {
+    /// Whether playback is actively producing audio.
+    pub active: bool,
+    /// Instantaneous 6 musical band energies (`subBass..air`).
+    pub bands: [f32; 6],
+    /// Asymmetric attack/release envelopes for the 6 bands.
+    pub envelopes: [f32; 6],
+    /// HPSS harmonic-masked band energies (synths/vocals/pads).
+    pub harmonic_bands: [f32; 6],
+    /// HPSS percussive-masked band energies (drums/transients).
+    pub percussive_bands: [f32; 6],
+    /// Total HPSS harmonic energy.
+    pub harmonic_energy: f32,
+    /// Total HPSS percussive energy.
+    pub percussive_energy: f32,
+    /// Ratio of harmonic to total energy (`0..=1`).
+    pub harmonic_ratio: f32,
+    /// Kick onset strength.
+    pub kick_strength: f32,
+    /// Kick onset trigger flag.
+    pub kick_triggered: bool,
+    /// Snare onset strength.
+    pub snare_strength: f32,
+    /// Snare onset trigger flag.
+    pub snare_triggered: bool,
+    /// Hi-hat onset strength.
+    pub hat_strength: f32,
+    /// Hi-hat onset trigger flag.
+    pub hat_triggered: bool,
+    /// Overall spectral flux onset strength.
+    pub overall_strength: f32,
+    /// Overall onset trigger flag.
+    pub overall_triggered: bool,
+    /// Spectral centroid in Hz (brightness).
+    pub centroid_hz: f32,
+    /// Spectral flatness (`0..=1`, tonal vs noisy).
+    pub flatness: f32,
+    /// 85% spectral rolloff frequency in Hz.
+    pub rolloff_hz: f32,
+    /// Time-domain RMS amplitude.
+    pub rms: f32,
+    /// Time-domain peak amplitude.
+    pub peak: f32,
+    /// Peak-to-RMS crest factor.
+    pub crest_factor: f32,
+    /// Estimated tempo in BPM (`0` when undetermined).
+    pub bpm: f32,
+    /// Beat tracker confidence (`0..=1`).
+    pub beat_confidence: f32,
+    /// Beat cycle phase (`0..1`).
+    pub beat_phase: f32,
+    /// Monotonic frame index.
+    pub frame_index: u64,
 }
 
 /// A parsed reply plus the original result JSON.
@@ -467,6 +527,9 @@ impl Reply {
                 active: bool_field(j, "active").unwrap_or(false),
                 bands: array(j, "bands")?,
             }),
+            "AudioFeatures" => Ok(Self::AudioFeatures(serde_json::from_value(j.clone()).map_err(
+                |err| WireError::corrupt(format!("malformed AudioFeatures: {err}")),
+            )?)),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),
         }

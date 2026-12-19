@@ -148,6 +148,7 @@ constexpr std::array commandSchemas{
     commandSchema<TagBatchEdit>("TagBatchEdit", TransportPolicy::Batch),
     commandSchema<SpectrumReq>("SpectrumReq"),
     commandSchema<QueueJump>("QueueJump"),
+    commandSchema<AudioFeaturesReq>("AudioFeaturesReq"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -465,6 +466,7 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, TrackRate>) {
                 j["track_id"] = v.track_id;
                 j["rating"] = v.rating;
+            } else if constexpr (std::is_same_v<T, AudioFeaturesReq>) {
             } else if constexpr (std::is_same_v<T, SpectrumReq>) {
                 j["bands"] = v.bands;
                 if (v.backend)
@@ -960,6 +962,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::requiredNumber(j, "rating", v.rating); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
+        } else if constexpr (std::is_same_v<T, AudioFeaturesReq>) {
+            return AudioFeaturesReq{};
         } else if constexpr (std::is_same_v<T, SpectrumReq>) {
             SpectrumReq v{};
             if (j.contains("bands") && !j["bands"].isNull()) {

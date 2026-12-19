@@ -131,6 +131,12 @@ bool CurrentTrackView::copyPcmSince(std::span<float> out, std::uint32_t& sampleR
     return engine_.impl_->copyPcmSince(out, sampleRateOut, cursor, countOut);
 }
 
+bool CurrentTrackView::copyStereoPcmSince(std::span<float> out, std::uint32_t& sampleRateOut,
+                                          std::uint64_t& cursor,
+                                          std::size_t& framesOut) const noexcept {
+    return engine_.impl_->copyStereoPcmSince(out, sampleRateOut, cursor, framesOut);
+}
+
 Engine::ExpectedVoid EngineEventBus::setCallbacks(const kanariv::engine::EngineCallbacks& cbs) {
     return engine_.impl_->setCallbacks(cbs);
 }

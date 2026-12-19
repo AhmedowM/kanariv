@@ -26,6 +26,7 @@ using ::kanariv::dsp::analyzer::BeatState;
 using ::kanariv::dsp::analyzer::kBandCount;
 using ::kanariv::dsp::analyzer::OnsetEvent;
 using ::kanariv::dsp::analyzer::OnsetSet;
+using ::kanariv::dsp::analyzer::SmartSpectrumAnalyzer;
 using ::kanariv::dsp::analyzer::SpectralDescriptors;
 } // namespace kanariv::dsp::analyzer
 
