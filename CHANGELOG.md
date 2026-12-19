@@ -8,8 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **DSP & inline audio processing (`feat/dsp`):**
+  - Real-time `AudioAnalyzer` and `SmartSpectrumAnalyzer` with smoothed attack/decay, flux deadband, spatial smoothing, and adaptive peak tracking, plus `Smart` visualizer backend in `kanariv-tui`.
+  - RBJ 10-band `GraphicEq10`, `ParametricEq`, and `SoftLimiter`, wired lock-free into `AudioOutput` alongside balance, mono downmix, and bs2b `Crossfeed` (`Off`/`Default`/`Cmoy`/`Jmeier`).
+  - `waveform` overview/normalized peaks generator and pure C++ WSOLA `timestretch` (`0.5x..2.0x`).
+  - `EqPresetStore` CRUD (`Storage::eqPresets()`), DSP settings config persistence (`eqEnabled`, `limiterEnabled`, `eqPreampDb`, `eqBands`, `balance`, `mono`, `crossfeedPreset`), `DspGet`/`DspSet`/`EqPreset*` IPC, `kanariv eq` CLI subcommands, and `[6] EQ` tab in `kanariv-tui`.
+  - Interleaved stereo PCM tap (`copyStereoPcmSince`) and `CavaAnalyzer` parity with official `cava` `1.0.0` (noise reduction `0.77`, steady chunks, exact band count, center-mirrored stereo output).
+- **Build provenance (`BuildInfoReq` / `BuildInfo`):**
+  - Baked C++ library versions (`FFmpeg`, `SQLite`, `miniaudio`, `BLAKE3`, `TagLib`, `Glaze`, `KissFFT`, `cava`) and human-readable C++ standard (`C++23`/`C++20`/…) into `kanariv_build_info_json()`.
+  - Added `BuildInfoReq` / `BuildInfo` IPC so both `kanariv-rs version` and the TUI `Settings → About / Build` panel display **`Engine (C++)`** (`kanarivd + kanariv.dll`) first alongside **`Frontend (Rust)`** (`kanariv-rs` CLI/TUI with resolved `Cargo.lock` versions and target triple).
 - Unit tests for `CavaAnalyzer` and `LyricsStore` (`d4c7e3a3`).
 - `Download` link in the docs-site top navigation bar, responsive mobile/tablet navigation, and an interactive dot-matrix + border-glow canvas on the landing page (`68a7b008`, `09d2a7c0`, `4eda4bae`).
+
+### Fixed
+- **TUI `[6] EQ` tab panic:** Added `PaneId::EqControls`, wrapped `Tab::NowPlaying::prev()` to `Tab::Eq`, and guarded `.first()` lookups in `SelectTab`/`NextTab`/`PrevTab`.
+- **Playback-start volume spike:** Applied the fade-in/fade-out envelope during `ProduceMode::Preroll` as well (while keeping crossfade mixing restricted to `ProduceMode::Playback`), eliminating raw full-volume preroll hits before fade-in began.
+- **TUI mojibake:** Replaced corrupted UTF-8 glyphs (`—`, `↑`, `↓`, `←`, `→`) in `state.rs` and `update.rs`.
+- **Windows FFmpeg rebuild script:** Auto-detected MSYS2 `bash.exe` and `MSYSTEM=UCRT64` in `scripts/build-ffmpeg.py` (`6bc76564`).
 
 ### Changed
 - **CMake & workflow cleanup:**

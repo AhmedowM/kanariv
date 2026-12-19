@@ -1006,13 +1006,17 @@ namespace kanariv::ipc {
  * The variant owns its active result payload; vectors and strings are copied
  * or moved with the normal `std::variant` value semantics.
  */
+struct BuildInfo final {
+    std::string json;
+};
+
 using Result =
     std::variant<Status, QueueTracks, QueueAddReport, QueueRemoveReport, Queues, QueueCreated,
                  PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum, AudioFeatures, DspSettings, EqPresets>;
+                 Spectrum, AudioFeatures, DspSettings, EqPresets, BuildInfo>;
 
 /**
  * @brief Expected type for replies that can fail.

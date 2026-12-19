@@ -110,6 +110,7 @@ pub enum Action {
     SettingsLoaded {
         devices: Vec<DeviceInfo>,
         config: Vec<ConfigValue>,
+        daemon_build_info: Option<String>,
     },
     CoverLoaded {
         req_id: u64,

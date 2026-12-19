@@ -104,4 +104,12 @@ inline std::string_view versionLinkage() noexcept {
     return kanariv::detail::versionLinkage;
 }
 
+/**
+ * @brief Comma-separated list of linked C++ libraries and versions.
+ * @ingroup kanariv_version
+ */
+inline std::string_view versionLibs() noexcept {
+    return kanariv::detail::versionLibs;
+}
+
 } // namespace kanariv::version

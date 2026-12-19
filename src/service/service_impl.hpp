@@ -180,6 +180,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result>
     handle(const kanariv::ipc::AudioFeaturesReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspGet& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::BuildInfoReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspSet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetList& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetSave& req);

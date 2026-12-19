@@ -1125,7 +1125,18 @@ fn execute_effect(
                     Vec::new()
                 }
             };
-            let _ = action_tx.send(Action::SettingsLoaded { devices, config });
+            let daemon_build_info =
+                send_persistent(conn, socket_path, &Command::BuildInfoReq, DEFAULT_TIMEOUT)
+                    .ok()
+                    .and_then(|p| match p.reply {
+                        Reply::BuildInfo(j) if !j.is_empty() => Some(j),
+                        _ => None,
+                    });
+            let _ = action_tx.send(Action::SettingsLoaded {
+                devices,
+                config,
+                daemon_build_info,
+            });
         }
         Effect::SendSetDevice(id) => {
             match send_persistent(

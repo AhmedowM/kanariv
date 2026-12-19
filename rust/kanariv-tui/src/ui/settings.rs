@@ -173,26 +173,57 @@ fn shortcut_rows(theme: Theme) -> Vec<ListItem<'static>> {
 }
 
 fn about_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
-    let b = &state.build_info;
-    let rows = [
-        ("Version", b.version.clone()),
-        ("Commit", b.commit.clone()),
-        ("Compiler", b.compiler.clone()),
-        ("C++ Standard", b.std.clone()),
-        ("C++ Runtime", b.runtime.clone()),
-        ("Backend", b.backend.clone()),
-        ("Linkage", b.linkage.clone()),
-        ("Build Profile", b.build.clone()),
-        ("Platform", format!("{} / {}", b.os, b.arch)),
-        ("GitHub", "https://github.com/AhmedowM/kanariv".to_string()),
-        ("Website", "https://ahmedowm.github.io/kanariv".to_string()),
-    ];
+    let f = &state.build_info;
+    let mut rows: Vec<(String, String, bool)> = Vec::new();
+
+    if let Some(ref d) = state.daemon_build_info {
+        rows.push(("Engine (C++)".to_string(), "kanarivd + kanariv.dll".to_string(), true));
+        rows.push(("  Version".to_string(), d.version.clone(), false));
+        rows.push(("  Commit".to_string(), d.commit.clone(), false));
+        rows.push(("  Compiler".to_string(), d.compiler.clone(), false));
+        rows.push(("  C++ Standard".to_string(), d.std.clone(), false));
+        rows.push(("  C++ Runtime".to_string(), d.runtime.clone(), false));
+        rows.push(("  Linkage".to_string(), d.linkage.clone(), false));
+        rows.push(("  Build Profile".to_string(), d.build.clone(), false));
+        rows.push(("  Platform".to_string(), format!("{} / {}", d.os, d.arch), false));
+        if !d.libs.is_empty() {
+            rows.push(("  Libraries".to_string(), d.libs.clone(), false));
+        }
+    }
+
+    rows.push(("Frontend (Rust)".to_string(), "kanariv-rs (CLI / TUI)".to_string(), true));
+    rows.push(("  Version".to_string(), f.version.clone(), false));
+    rows.push(("  Commit".to_string(), f.commit.clone(), false));
+    rows.push(("  Compiler".to_string(), f.compiler.clone(), false));
+    rows.push(("  Edition".to_string(), f.std.clone(), false));
+    rows.push(("  Linkage".to_string(), f.linkage.clone(), false));
+    rows.push(("  Build Profile".to_string(), f.build.clone(), false));
+    let platform = if f.target.is_empty() {
+        format!("{} / {}", f.os, f.arch)
+    } else {
+        format!("{} / {} ({})", f.os, f.arch, f.target)
+    };
+    rows.push(("  Target".to_string(), platform, false));
+    if !f.libs.is_empty() {
+        rows.push(("  Libraries".to_string(), f.libs.clone(), false));
+    }
+
+    rows.push(("GitHub".to_string(), "https://github.com/AhmedowM/kanariv".to_string(), false));
+    rows.push(("Website".to_string(), "https://ahmedowm.github.io/kanariv".to_string(), false));
+
     rows.into_iter()
-        .map(|(k, v)| {
-            ListItem::new(Line::from(vec![
-                Span::styled(format!("{k:<16} "), theme.muted()),
-                Span::styled(v, theme.text()),
-            ]))
+        .map(|(k, v, header)| {
+            if header {
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{k:<18} "), theme.accent()),
+                    Span::styled(v, theme.muted()),
+                ]))
+            } else {
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{k:<18} "), theme.muted()),
+                    Span::styled(v, theme.text()),
+                ]))
+            }
         })
         .collect()
 }

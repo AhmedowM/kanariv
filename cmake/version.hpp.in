@@ -42,6 +42,11 @@ inline constexpr std::string_view versionBackend = "@KANARIV_BUILD_BACKEND@";
  * @ingroup kanariv
  */
 inline constexpr std::string_view versionLinkage = "@KANARIV_BUILD_LINKAGE@";
+/**
+ * @brief Comma-separated list of bundled/linked C++ libraries and versions.
+ * @ingroup kanariv
+ */
+inline constexpr std::string_view versionLibs = "@KANARIV_CXX_LIBS@";
 inline constexpr int versionMajor = @PROJECT_VERSION_MAJOR@;
 inline constexpr int versionMinor = @PROJECT_VERSION_MINOR@;
 inline constexpr int versionPatch = @PROJECT_VERSION_PATCH@;

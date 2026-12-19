@@ -94,7 +94,21 @@ pub fn run() -> i32 {
 
     // `version` and `completions` run before config loading so they work from any directory.
     if let Some(Command::Version { json }) = command {
-        return version::render(json);
+        let daemon_json = config::resolve(config.as_deref(), log_level.as_deref(), device.as_deref())
+            .ok()
+            .and_then(|cfg| {
+                client::send(
+                    &cfg.socket_path,
+                    &ipc::Command::BuildInfoReq,
+                    std::time::Duration::from_millis(300),
+                )
+                .ok()
+            })
+            .and_then(|p| match p.reply {
+                ipc::Reply::BuildInfo(j) if !j.is_empty() => Some(j),
+                _ => None,
+            });
+        return version::render_with_daemon(json, daemon_json.as_deref());
     }
     if let Some(Command::Completions { shell }) = command {
         let mut cmd = Cli::command();
@@ -162,7 +176,7 @@ fn run_tui(cfg: &config::Config) -> i32 {
             config_path: Some(cfg.config_path.clone()),
             socket_path: Some(cfg.socket_path.clone()),
             daemon_bin: None,
-            build_info_json: None,
+            build_info_json: Some(build_info_json()),
         };
         if let Err(err) = kanariv_tui::run(opts) {
             eprintln!("kanariv tui: {err}");
