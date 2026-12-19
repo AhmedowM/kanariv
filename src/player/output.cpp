@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <expected>
+#include <kanariv/dsp/crossfeed.hpp>
 #include <kanariv/dsp/eq.hpp>
 #include <kanariv/player/output.hpp>
 #include <kanariv/utils/error.hpp>
@@ -251,6 +252,7 @@ struct AudioOutput::Impl {
         std::array<std::atomic<double>, 10> gainsDb{};
         std::atomic<float> balance{0.0f};
         std::atomic<bool> mono{false};
+        std::atomic<std::uint8_t> crossfeedPreset{0};
         std::atomic<std::uint64_t> version{0};
     } dspParams;
     std::uint64_t appliedDspVersion{0};
@@ -258,8 +260,13 @@ struct AudioOutput::Impl {
     bool appliedLimiterEnabled{true};
     float appliedBalance{0.0f};
     bool appliedMono{false};
+    std::uint8_t appliedCrossfeedPreset{0};
     std::optional<kanariv::dsp::eq::GraphicEq10> graphicEq;
     kanariv::dsp::eq::SoftLimiter softLimiter{};
+    kanariv::dsp::crossfeed::Crossfeed crossfeed{};
+    // Micro fade-in (8 ms) triggered on device start to prevent click/pop transients.
+    std::atomic<std::uint32_t> fadeInTotalFrames{0};
+    std::atomic<std::uint32_t> fadeInPos{0};
 
     void syncDspParams() noexcept {
         const std::uint64_t ver = dspParams.version.load(std::memory_order_acquire);
@@ -270,6 +277,15 @@ struct AudioOutput::Impl {
         appliedLimiterEnabled = dspParams.limiterEnabled.load(std::memory_order_relaxed);
         appliedBalance = std::clamp(dspParams.balance.load(std::memory_order_relaxed), -1.0f, 1.0f);
         appliedMono = dspParams.mono.load(std::memory_order_relaxed);
+        appliedCrossfeedPreset = dspParams.crossfeedPreset.load(std::memory_order_relaxed);
+        {
+            using kanariv::dsp::crossfeed::CrossfeedPreset;
+            const auto preset = (appliedCrossfeedPreset == 1)   ? CrossfeedPreset::Default
+                                : (appliedCrossfeedPreset == 2) ? CrossfeedPreset::Cmoy
+                                : (appliedCrossfeedPreset == 3) ? CrossfeedPreset::Jmeier
+                                                                : CrossfeedPreset::Off;
+            crossfeed.setPreset(preset);
+        }
         if (graphicEq.has_value()) {
             graphicEq->setEnabled(appliedEqEnabled);
             graphicEq->setSoftLimiterEnabled(appliedLimiterEnabled);
@@ -419,6 +435,12 @@ AudioOutput::ExpectedVoid AudioOutput::start() {
     }
     // Backend first: the flag is committed only after the device actually
     // starts, so a failure cannot leave a stale "playing" state (P3).
+    // Arm 8 ms micro fade-in ramp before starting the backend callback.
+    const auto fadeFrames = static_cast<std::uint32_t>(
+        std::clamp<std::uint32_t>(impl_->cfg.sampleRate / 125U, 64U, 4096U));
+    impl_->fadeInPos.store(0, std::memory_order_relaxed);
+    impl_->fadeInTotalFrames.store(fadeFrames, std::memory_order_release);
+
     const ma_result res = ma_device_start(&impl_->device);
     if (res != MA_SUCCESS) {
         impl_->running.store(false, std::memory_order_release);
@@ -502,6 +524,10 @@ AudioOutput::ExpectedVoid AudioOutput::init(const AudioOutputConfig& cfg) {
                 static_cast<double>(cfg.sampleRate), cfg.channels)) {
             impl_->graphicEq = std::move(*eqRes);
             impl_->appliedDspVersion = 0; // force initial sync on first callback
+        }
+        if (auto cfRes = kanariv::dsp::crossfeed::Crossfeed::create(
+                static_cast<double>(cfg.sampleRate), kanariv::dsp::crossfeed::CrossfeedPreset::Off)) {
+            impl_->crossfeed = std::move(*cfRes);
         }
     }
 
@@ -603,6 +629,9 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     } else if (self->appliedLimiterEnabled && gain > 1.0f) {
         self->softLimiter.processInPlace(samples);
     }
+    if (self->appliedCrossfeedPreset != 0 && channels == 2 && !self->appliedMono) {
+        self->crossfeed.processInterleaved(samples, channels);
+    }
     if (self->appliedMono && channels > 1) {
         const float invCh = 1.0f / static_cast<float>(channels);
         for (ma_uint32 f = 0; f < frameCount; ++f) {
@@ -628,6 +657,18 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
         for (float& s : samples)
             s *= vol;
     }
+    // Micro fade-in ramp on start/resume to eliminate click transients.
+    const std::uint32_t fadeTotal = self->fadeInTotalFrames.load(std::memory_order_acquire);
+    std::uint32_t fadePos = self->fadeInPos.load(std::memory_order_relaxed);
+    if (fadePos < fadeTotal && fadeTotal > 0) {
+        for (ma_uint32 f = 0; f < frameCount && fadePos < fadeTotal; ++f, ++fadePos) {
+            const float ramp = static_cast<float>(fadePos) / static_cast<float>(fadeTotal);
+            const std::size_t base = static_cast<std::size_t>(f) * channels;
+            for (ma_uint32 c = 0; c < channels; ++c)
+                samples[base + c] *= ramp;
+        }
+        self->fadeInPos.store(fadePos, std::memory_order_relaxed);
+    }
 }
 
 void AudioOutput::setDspSettings(const OutputDspSettings& settings) noexcept {
@@ -639,6 +680,7 @@ void AudioOutput::setDspSettings(const OutputDspSettings& settings) noexcept {
     impl_->dspParams.balance.store(std::clamp(settings.balance, -1.0f, 1.0f),
                                    std::memory_order_relaxed);
     impl_->dspParams.mono.store(settings.mono, std::memory_order_relaxed);
+    impl_->dspParams.crossfeedPreset.store(settings.crossfeedPreset, std::memory_order_relaxed);
     impl_->dspParams.version.fetch_add(1, std::memory_order_release);
 }
 
@@ -651,6 +693,7 @@ OutputDspSettings AudioOutput::dspSettings() const noexcept {
         out.gainsDb[i] = impl_->dspParams.gainsDb[i].load(std::memory_order_relaxed);
     out.balance = impl_->dspParams.balance.load(std::memory_order_relaxed);
     out.mono = impl_->dspParams.mono.load(std::memory_order_relaxed);
+    out.crossfeedPreset = impl_->dspParams.crossfeedPreset.load(std::memory_order_relaxed);
     return out;
 }
 
