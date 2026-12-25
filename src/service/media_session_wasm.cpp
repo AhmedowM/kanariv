@@ -41,8 +41,8 @@ EM_JS(void, kanariv_ms_set_active, (int active), {
                         arg = details.seekTime;
                     else if (details && typeof details.seekOffset === 'number')
                         arg = details.seekOffset;
-                    if (typeof _kanariv_cpp_ms_on_action === 'function')
-                        _kanariv_cpp_ms_on_action(code, arg);
+                    if (typeof _kanariv_ms_on_action === 'function')
+                        _kanariv_ms_on_action(code, arg);
                 });
             } else {
                 ms.setActionHandler(name, null);
@@ -134,7 +134,7 @@ class WasmImpl final : public Impl {
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE void kanariv_cpp_ms_on_action(int code, double arg) {
+EMSCRIPTEN_KEEPALIVE void kanariv_ms_on_action(int code, double arg) {
     WasmImpl* inst = g_activeInstance.load(std::memory_order_acquire);
     if (!inst)
         return;

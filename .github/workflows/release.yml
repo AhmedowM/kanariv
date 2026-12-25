@@ -333,14 +333,14 @@ jobs:
           if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
             cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
           fi
-          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv_cpp.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
+          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
           if [ -d bindings/wasm ]; then
             cp bindings/wasm/* "$STAGE/bindings/"
           fi
           echo "=== staged WASM lib/ and bindings/ ==="
           ls -lh "$STAGE/lib/" "$STAGE/bindings/"
-          test -s "$STAGE/lib/kanariv_cpp.wasm" || (echo "ERROR: missing lib/kanariv_cpp.wasm in WASM archive!" && exit 1)
-          test -s "$STAGE/lib/kanariv_cpp.js" || (echo "ERROR: missing lib/kanariv_cpp.js in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv.wasm" || (echo "ERROR: missing lib/kanariv.wasm in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv.js" || (echo "ERROR: missing lib/kanariv.js in WASM archive!" && exit 1)
           test -s "$STAGE/bindings/kanariv.mjs" || (echo "ERROR: missing bindings/kanariv.mjs in WASM archive!" && exit 1)
           test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in WASM archive!" && exit 1)
           tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-wasm.tar.gz" "kanariv-${VER}-wasm"

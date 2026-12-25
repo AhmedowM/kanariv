@@ -58,7 +58,17 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
   set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 endif()
 
+# Preserve pre-release suffixes (e.g. -rc3 -> ~rc3) so dpkg and rpm sort
+# pre-releases strictly before the final X.Y.Z release.
+set(_kanariv_pkg_version "${PROJECT_VERSION}")
+if(KANARIV_VERSION_SUFFIX)
+  string(REGEX REPLACE "^-" "~" _kanariv_tilde_suffix "${KANARIV_VERSION_SUFFIX}")
+  set(_kanariv_pkg_version "${PROJECT_VERSION}${_kanariv_tilde_suffix}")
+  unset(_kanariv_tilde_suffix)
+endif()
+
 # Debian / Ubuntu (.deb)
+set(CPACK_DEBIAN_PACKAGE_VERSION "${_kanariv_pkg_version}")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AhmedowM <kanariv-devel@github.com>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "sound")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
@@ -68,11 +78,13 @@ set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
 # Fedora / RHEL / openSUSE (.rpm)
+set(CPACK_RPM_PACKAGE_VERSION "${_kanariv_pkg_version}")
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Multimedia")
 # Off for the same reason as SHLIBDEPS above (bundled trimmed FFmpeg .so files).
 set(CPACK_RPM_PACKAGE_AUTOREQ OFF)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+unset(_kanariv_pkg_version)
 
 # Windows installer (NSIS)
 set(CPACK_NSIS_DISPLAY_NAME "kanariv ${PROJECT_VERSION}${KANARIV_VERSION_SUFFIX}")

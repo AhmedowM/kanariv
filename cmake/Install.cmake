@@ -141,13 +141,17 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/docs/man/kanariv.1")
     DESTINATION "${CMAKE_INSTALL_MANDIR}/man1" COMPONENT runtime)
 endif()
 
-# License at the archive top level (CPACK_RESOURCE_FILE_LICENSE is not
-# bundled into plain TGZ/ZIP archives).
+# License: on Linux install under share/doc/kanariv so .deb/.rpm do not drop
+# /usr/LICENSE; on macOS/Windows keep it at the archive top level.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
-  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT runtime)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION ${CMAKE_INSTALL_DOCDIR} COMPONENT runtime)
+  else()
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT runtime)
+  endif()
 endif()
 
-# Systemd user service
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/daemon/kanariv.service")
+# Systemd user service (Linux only)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/daemon/kanariv.service")
   install(FILES daemon/kanariv.service DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/systemd/user COMPONENT runtime)
 endif()

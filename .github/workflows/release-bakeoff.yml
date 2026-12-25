@@ -182,12 +182,14 @@ jobs:
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
           test -n "$RT" || (echo "missing runtime .tar.gz" && exit 1)
           test -n "$DEV" || (echo "missing dev .tar.gz" && exit 1)
-          tar -tzf "$RT" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
-          tar -tzf "$RT" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
-          tar -tzf "$RT" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
-          tar -tzf "$DEV" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
-          tar -tzf "$DEV" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
-          tar -tzf "$DEV" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
+          RT_LIST="$(tar -tzf "$RT")"
+          DEV_LIST="$(tar -tzf "$DEV")"
+          printf '%s\n' "$RT_LIST" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
+          printf '%s\n' "$RT_LIST" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
+          printf '%s\n' "$RT_LIST" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -f%z "$RT")"; else echo "pkg_bytes=0"; fi
           if [ -n "$DEV" ]; then echo "dev_bytes=$(stat -f%z "$DEV")"; else echo "dev_bytes=0"; fi
 
@@ -326,12 +328,14 @@ jobs:
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
           test -n "$RT" || (echo "missing runtime .tar.gz" && exit 1)
           test -n "$DEV" || (echo "missing dev .tar.gz" && exit 1)
-          tar -tzf "$RT" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
-          tar -tzf "$RT" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
-          tar -tzf "$RT" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
-          tar -tzf "$DEV" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
-          tar -tzf "$DEV" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
-          tar -tzf "$DEV" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
+          RT_LIST="$(tar -tzf "$RT")"
+          DEV_LIST="$(tar -tzf "$DEV")"
+          printf '%s\n' "$RT_LIST" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
+          printf '%s\n' "$RT_LIST" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
+          printf '%s\n' "$RT_LIST" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
+          printf '%s\n' "$DEV_LIST" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
           if [ -n "$DEV" ]; then echo "dev_bytes=$(stat -c%s "$DEV")"; else echo "dev_bytes=0"; fi
           if [ "$SMOKE_RC" -ne 0 ]; then exit "$SMOKE_RC"; fi
@@ -576,8 +580,9 @@ jobs:
           tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz" "kanariv-${VER}-android-${{ matrix.abi }}"
           PKG="$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz"
           echo "pkg_bytes=$(stat -c%s "$PKG")"
-          tar -tzf "$PKG" | grep -q "lib/libkanariv\.so$" || (echo "archive missing lib/libkanariv.so" && exit 1)
-          tar -tzf "$PKG" | grep -q "include/kanariv/version_config.hpp$" || (echo "archive missing version_config.hpp" && exit 1)
+          PKG_LIST="$(tar -tzf "$PKG")"
+          printf '%s\n' "$PKG_LIST" | grep -q "lib/libkanariv\.so$" || (echo "archive missing lib/libkanariv.so" && exit 1)
+          printf '%s\n' "$PKG_LIST" | grep -q "include/kanariv/version_config.hpp$" || (echo "archive missing version_config.hpp" && exit 1)
           ls -lh "$PKG"
 
   bake-wasm:
@@ -633,22 +638,23 @@ jobs:
           if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
             cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
           fi
-          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv_cpp.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
+          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
           if [ -d bindings/wasm ]; then
             cp bindings/wasm/* "$STAGE/bindings/"
           fi
           echo "=== staged WASM lib/ and bindings/ ==="
           ls -lh "$STAGE/lib/" "$STAGE/bindings/"
-          test -s "$STAGE/lib/kanariv_cpp.wasm" || (echo "ERROR: missing lib/kanariv_cpp.wasm in WASM archive!" && exit 1)
-          test -s "$STAGE/lib/kanariv_cpp.js" || (echo "ERROR: missing lib/kanariv_cpp.js in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv.wasm" || (echo "ERROR: missing lib/kanariv.wasm in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv.js" || (echo "ERROR: missing lib/kanariv.js in WASM archive!" && exit 1)
           test -s "$STAGE/bindings/kanariv.mjs" || (echo "ERROR: missing bindings/kanariv.mjs in WASM archive!" && exit 1)
           test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in WASM archive!" && exit 1)
           tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-wasm.tar.gz" "kanariv-${VER}-wasm"
           PKG="$BUILD_DIR/kanariv-${VER}-wasm.tar.gz"
           echo "pkg_bytes=$(stat -c%s "$PKG")"
-          tar -tzf "$PKG" | grep -q "lib/kanariv_cpp\.wasm$" || (echo "archive missing lib/kanariv_cpp.wasm" && exit 1)
-          tar -tzf "$PKG" | grep -q "lib/kanariv_cpp\.js$" || (echo "archive missing lib/kanariv_cpp.js" && exit 1)
-          tar -tzf "$PKG" | grep -q "bindings/kanariv\.mjs$" || (echo "archive missing bindings/kanariv.mjs" && exit 1)
+          PKG_LIST="$(tar -tzf "$PKG")"
+          printf '%s\n' "$PKG_LIST" | grep -q "lib/kanariv\.wasm$" || (echo "archive missing lib/kanariv.wasm" && exit 1)
+          printf '%s\n' "$PKG_LIST" | grep -q "lib/kanariv\.js$" || (echo "archive missing lib/kanariv.js" && exit 1)
+          printf '%s\n' "$PKG_LIST" | grep -q "bindings/kanariv\.mjs$" || (echo "archive missing bindings/kanariv.mjs" && exit 1)
           ls -lh "$PKG"
 
   report:

@@ -1,5 +1,5 @@
 /**
- * ESM wrapper over the C++ (`createKanarivCppModule`) WebAssembly build of kanariv.
+ * ESM wrapper over the (`createKanarivModule`) WebAssembly build of kanariv.
  */
 export class KanarivClient {
   /** @param {any} mod @param {string|null} idbfsMount */

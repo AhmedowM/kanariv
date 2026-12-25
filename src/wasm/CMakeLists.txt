@@ -1,6 +1,6 @@
 add_executable(kanariv_wasm exports.cpp)
 set_target_properties(kanariv_wasm PROPERTIES
-  OUTPUT_NAME "kanariv_cpp"
+  OUTPUT_NAME "kanariv"
   SUFFIX ".js"
 )
 target_link_libraries(kanariv_wasm PRIVATE
@@ -35,7 +35,7 @@ string(JOIN "," _kanariv_wasm_exports_csv ${_kanariv_wasm_exports})
 target_link_options(kanariv_wasm PRIVATE
   "-lidbfs.js"
   "-sMODULARIZE=1"
-  "-sEXPORT_NAME=createKanarivCppModule"
+  "-sEXPORT_NAME=createKanarivModule"
   "-sALLOW_MEMORY_GROWTH=1"
   "-sEXIT_RUNTIME=0"
   "-sEXPORTED_FUNCTIONS=[${_kanariv_wasm_exports_csv}]"
