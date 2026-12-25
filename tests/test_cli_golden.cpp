@@ -239,15 +239,16 @@ TEST_CASE("cli version prints", "[cli]") {
 TEST_CASE("cli version subcommand prints details", "[cli]") {
     auto r = runCli({"version"});
     REQUIRE(r.exitCode == 0);
-    for (const char* tok : {"kanariv ", "short:", "commit:", "compiler:", "std:", "runtime:",
-                            "build:", "os:", "arch:"}) {
+    for (const char* tok : {"kanariv ", "short:", "commit:", "compiler:", "edition:", "linkage:",
+                            "build:", "target:", "libs:"}) {
         INFO("missing token: " << tok);
         REQUIRE(contains(r.out, tok));
     }
     auto j = runCli({"version", "--json"});
     REQUIRE(j.exitCode == 0);
     for (const char* key :
-         {"\"version\":", "\"commit\":", "\"compiler\":", "\"os\":", "\"arch\":"}) {
+         {"\"version\":", "\"commit\":", "\"compiler\":", "\"os\":", "\"arch\":", "\"target\":",
+          "\"libs\":"}) {
         INFO("missing key: " << key);
         REQUIRE(contains(j.out, key));
     }
