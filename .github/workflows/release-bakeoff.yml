@@ -166,7 +166,8 @@ jobs:
             echo "=== portability check skipped (brew-LLVM leg is build-only) ==="
           fi
           echo "bin_bytes=$(stat -f%z "$BIN")"
-          (cd "$BUILD_DIR" && cpack -G TGZ) 2>&1 | tail -n 3 || echo "cpack failed"
+          find "$BUILD_DIR" -maxdepth 2 -type f \( -name "*.dylib" -o -perm -111 \) ! -name "*.sh" -exec codesign --force --sign - {} \; || true
+          (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 10
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -f%z "$RT")"; else echo "pkg_bytes=0"; fi
@@ -217,7 +218,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libdbus-1-dev
+          sudo apt-get install -y ninja-build rpm file dpkg-dev pkg-config libdbus-1-dev
           cmake --version
           ninja --version
 
@@ -286,7 +287,8 @@ jobs:
           fi
           echo "bin_bytes=$(stat -c%s "$BIN")"
           size -A "$BIN" 2>/dev/null | sort -k2 -n -r | head -n 8 || true
-          (cd "$BUILD_DIR" && cpack -G TGZ) 2>&1 | tail -n 3 || echo "cpack failed"
+          (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 15
+          ls -lh "$BUILD_DIR"/*.tar.gz "$BUILD_DIR"/*.deb "$BUILD_DIR"/*.rpm 2>/dev/null || true
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
@@ -339,7 +341,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          choco install ninja -y --no-progress || echo "ninja choco install failed"
+          choco install ninja nsis -y --no-progress || echo "choco install had warnings"
           cmake --version
           ninja --version
         shell: bash
@@ -388,7 +390,8 @@ jobs:
           test -x "$BIN" || (echo "staged binary missing" && exit 1)
           "$BIN" --version
           echo "bin_bytes=$(stat -c%s "$BIN")"
-          (cd "$BUILD_DIR" && cpack -G ZIP) 2>&1 | tail -n 3 || echo "cpack failed"
+          (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 15
+          ls -lh "$BUILD_DIR"/*.zip "$BUILD_DIR"/kanariv-*.exe 2>/dev/null || true
           RT=$(ls "$BUILD_DIR"/*-runtime.zip 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.zip 2>/dev/null | head -n 1 || true)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
