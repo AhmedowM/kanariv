@@ -30,6 +30,16 @@ name: Release bake-off (manual)
         description: 'Run Windows legs (LLVM vs MSVC)'
         type: boolean
         default: true
+      run_android:
+        required: false
+        description: 'Run Android packaging legs (arm64-v8a, armeabi-v7a, x86_64)'
+        type: boolean
+        default: true
+      run_wasm:
+        required: false
+        description: 'Run WebAssembly packaging leg'
+        type: boolean
+        default: true
       strict:
         required: false
         description: 'Fail the run on any finding (shipping-candidate mode)'
@@ -170,6 +180,14 @@ jobs:
           (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 10
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
+          test -n "$RT" || (echo "missing runtime .tar.gz" && exit 1)
+          test -n "$DEV" || (echo "missing dev .tar.gz" && exit 1)
+          tar -tzf "$RT" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
+          tar -tzf "$RT" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
+          tar -tzf "$RT" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
+          tar -tzf "$DEV" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
+          tar -tzf "$DEV" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
+          tar -tzf "$DEV" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -f%z "$RT")"; else echo "pkg_bytes=0"; fi
           if [ -n "$DEV" ]; then echo "dev_bytes=$(stat -f%z "$DEV")"; else echo "dev_bytes=0"; fi
 
@@ -306,6 +324,14 @@ jobs:
           rpm -qpl "$RT_RPM" | grep -q "libkanariv.so" || (echo "rpm missing libkanariv.so" && exit 1)
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
+          test -n "$RT" || (echo "missing runtime .tar.gz" && exit 1)
+          test -n "$DEV" || (echo "missing dev .tar.gz" && exit 1)
+          tar -tzf "$RT" | grep -q "bin/kanariv$" || (echo "runtime tar missing bin/kanariv" && exit 1)
+          tar -tzf "$RT" | grep -q "bin/kanarivd$" || (echo "runtime tar missing bin/kanarivd" && exit 1)
+          tar -tzf "$RT" | grep -q "lib/libkanariv\." || (echo "runtime tar missing libkanariv" && exit 1)
+          tar -tzf "$DEV" | grep -q "include/kanariv.hpp$" || (echo "dev tar missing include/kanariv.hpp" && exit 1)
+          tar -tzf "$DEV" | grep -q "include/kanariv/version_config.hpp$" || (echo "dev tar missing version_config.hpp" && exit 1)
+          tar -tzf "$DEV" | grep -q "lib/cmake/kanariv/kanarivConfig.cmake$" || (echo "dev tar missing kanarivConfig.cmake" && exit 1)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
           if [ -n "$DEV" ]; then echo "dev_bytes=$(stat -c%s "$DEV")"; else echo "dev_bytes=0"; fi
           if [ "$SMOKE_RC" -ne 0 ]; then exit "$SMOKE_RC"; fi
@@ -436,6 +462,20 @@ jobs:
           fi
           RT=$(ls "$BUILD_DIR"/*-runtime.zip 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.zip 2>/dev/null | head -n 1 || true)
+          test -n "$RT" || (echo "missing runtime .zip" && exit 1)
+          test -n "$DEV" || (echo "missing dev .zip" && exit 1)
+          python3 - "$RT" "$DEV" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              rt = {n.replace("\\", "/") for n in zf.namelist()}
+          with zipfile.ZipFile(sys.argv[2]) as zf:
+              dev = {n.replace("\\", "/") for n in zf.namelist()}
+          for needle in ("bin/kanariv.exe", "bin/kanarivd.exe", "bin/kanariv.dll", "avcodec", "avformat", "avutil", "swresample"):
+              assert any(needle in n for n in rt), f"runtime zip missing {needle}"
+          for needle in ("lib/kanariv.lib", "include/kanariv.hpp", "include/kanariv/version_config.hpp", "lib/cmake/kanariv/kanarivConfig.cmake"):
+              assert any(needle in n for n in dev), f"dev zip missing {needle}"
+          print("Windows zip content verification passed.")
+          PY
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
           if [ -n "$DEV" ]; then echo "dev_bytes=$(stat -c%s "$DEV")"; else echo "dev_bytes=0"; fi
         shell: bash
@@ -451,9 +491,169 @@ jobs:
             install.log
           if-no-files-found: warn
 
+  bake-android:
+    name: android (${{ matrix.abi }})
+    if: inputs.run_android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: ${{ inputs.strict == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    env:
+      ANDROID_API: "24"
+      FFMPEG_VERSION: "8.1.2"
+      BUILD_DIR: build/android-${{ matrix.abi }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Android NDK r30
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r30
+
+      - name: Configure apt timeouts and IPv4
+        uses: ./.github/actions/configure-apt
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build make perl nasm pkg-config zlib1g-dev
+
+      - name: Download trimmed Android FFmpeg
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ inputs.deps_tag }}
+          asset-pattern: ffmpeg-trimmed-*-android-${{ matrix.abi }}.tar.gz
+          required: "true"
+
+      - name: Configure and build
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          python3 scripts/configure.py android \
+            --ndk "$ANDROID_NDK_HOME" \
+            --android-abi "${{ matrix.abi }}" \
+            --android-api "$ANDROID_API" \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root }}" \
+            --build-dir "$BUILD_DIR" \
+            --jobs "$(nproc)" \
+            --build
+
+      - name: Package and verify Android archive
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          VER="$(tr -d ' \n\r' < VERSION)"
+          VER="${VER#v}"
+          STAGE="$BUILD_DIR/stage/kanariv-${VER}-android-${{ matrix.abi }}"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/lib" "$STAGE/include"
+          cp -r include/kanariv "$STAGE/include/"
+          cp include/kanariv.hpp "$STAGE/include/"
+          if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
+            cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
+          fi
+          find "$BUILD_DIR" -maxdepth 4 \( -name "libkanariv*.so" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -exec cp {} "$STAGE/lib/" \;
+          STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$STRIP" ]; then
+            for so in "$STAGE"/lib/libkanariv*.so; do
+              [ -f "$so" ] || continue
+              echo "Stripping $so with $STRIP"
+              "$STRIP" --strip-unneeded "$so"
+            done
+          else
+            echo "::warning::llvm-strip not found under $ANDROID_NDK_HOME"
+          fi
+          test -n "$(ls -A "$STAGE/lib"/libkanariv*.so 2>/dev/null || true)" || (echo "ERROR: $STAGE/lib has no libkanariv*.so!" && exit 1)
+          test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in Android archive!" && exit 1)
+          echo "=== staged Android lib/ ==="
+          ls -lh "$STAGE/lib/"
+          tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz" "kanariv-${VER}-android-${{ matrix.abi }}"
+          PKG="$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz"
+          echo "pkg_bytes=$(stat -c%s "$PKG")"
+          tar -tzf "$PKG" | grep -q "lib/libkanariv\.so$" || (echo "archive missing lib/libkanariv.so" && exit 1)
+          tar -tzf "$PKG" | grep -q "include/kanariv/version_config.hpp$" || (echo "archive missing version_config.hpp" && exit 1)
+          ls -lh "$PKG"
+
+  bake-wasm:
+    name: wasm
+    if: inputs.run_wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    continue-on-error: ${{ inputs.strict == false }}
+    env:
+      BUILD_DIR: build/wasm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Configure apt timeouts and IPv4
+        uses: ./.github/actions/configure-apt
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
+
+      - name: Download trimmed FFmpeg for Emscripten
+        id: trimdl
+        uses: ./.github/actions/setup-ffmpeg-trimmed
+        with:
+          deps-tag: ${{ inputs.deps_tag }}
+          asset-pattern: ffmpeg-trimmed-*-wasm.tar.gz
+          required: "true"
+
+      - name: Configure and build
+        run: |
+          python3 scripts/configure.py wasm \
+            --ffmpeg-root "${{ steps.trimdl.outputs.trim-root }}" \
+            --build-dir "$BUILD_DIR" \
+            --jobs 4 \
+            --build
+
+      - name: Package and verify WASM archive
+        run: |
+          VER="$(tr -d ' \n\r' < VERSION)"
+          VER="${VER#v}"
+          STAGE="$BUILD_DIR/stage/kanariv-${VER}-wasm"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/lib" "$STAGE/include" "$STAGE/bindings"
+          cp -r include/kanariv "$STAGE/include/"
+          cp include/kanariv.hpp "$STAGE/include/"
+          if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
+            cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
+          fi
+          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv_cpp.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
+          if [ -d bindings/wasm ]; then
+            cp bindings/wasm/* "$STAGE/bindings/"
+          fi
+          echo "=== staged WASM lib/ and bindings/ ==="
+          ls -lh "$STAGE/lib/" "$STAGE/bindings/"
+          test -s "$STAGE/lib/kanariv_cpp.wasm" || (echo "ERROR: missing lib/kanariv_cpp.wasm in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv_cpp.js" || (echo "ERROR: missing lib/kanariv_cpp.js in WASM archive!" && exit 1)
+          test -s "$STAGE/bindings/kanariv.mjs" || (echo "ERROR: missing bindings/kanariv.mjs in WASM archive!" && exit 1)
+          test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in WASM archive!" && exit 1)
+          tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-wasm.tar.gz" "kanariv-${VER}-wasm"
+          PKG="$BUILD_DIR/kanariv-${VER}-wasm.tar.gz"
+          echo "pkg_bytes=$(stat -c%s "$PKG")"
+          tar -tzf "$PKG" | grep -q "lib/kanariv_cpp\.wasm$" || (echo "archive missing lib/kanariv_cpp.wasm" && exit 1)
+          tar -tzf "$PKG" | grep -q "lib/kanariv_cpp\.js$" || (echo "archive missing lib/kanariv_cpp.js" && exit 1)
+          tar -tzf "$PKG" | grep -q "bindings/kanariv\.mjs$" || (echo "archive missing bindings/kanariv.mjs" && exit 1)
+          ls -lh "$PKG"
+
   report:
     name: bake-off report
-    needs: [bake-macos, bake-linux, bake-windows]
+    needs: [bake-macos, bake-linux, bake-windows, bake-android, bake-wasm]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -468,6 +668,8 @@ jobs:
             echo "| macos | ${{ needs.bake-macos.result }} |"
             echo "| linux | ${{ needs.bake-linux.result }} |"
             echo "| windows | ${{ needs.bake-windows.result }} |"
+            echo "| android | ${{ needs.bake-android.result }} |"
+            echo "| wasm | ${{ needs.bake-wasm.result }} |"
             echo ""
             echo "Per-leg artifacts (bakeoff-<os>-<compiler>-<family>) hold"
             echo "configure/build/install logs. Numbers live in the job logs:"

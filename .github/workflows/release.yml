@@ -125,10 +125,60 @@ jobs:
           python scripts/configure.py minsize --toolchain ${{ matrix.toolchain }} --arch ${{ matrix.arch }} --trimmed-ffmpeg --ffmpeg-root "$KANARIV_TRIMMED_ROOT" --require-git-version --build-dir "build/${{ matrix.label }}" --package
         shell: bash
 
-      - name: List packages
+      - name: List and verify packages
         run: |
           echo "=== packages in build/${{ matrix.label }}/ ==="
           ls -lh build/${{ matrix.label }}/*.${{ matrix.pkg_ext }} build/${{ matrix.label }}/*.deb build/${{ matrix.label }}/*.rpm build/${{ matrix.label }}/kanariv-*.exe 2>/dev/null || true
+          python3 - <<'PY'
+          import glob, os, sys, tarfile, zipfile
+
+          build_dir = "build/${{ matrix.label }}"
+          pkg_ext = "${{ matrix.pkg_ext }}"
+          rt_matches = glob.glob(f"{build_dir}/*-runtime.{pkg_ext}")
+          dev_matches = glob.glob(f"{build_dir}/*-dev.{pkg_ext}")
+          assert rt_matches, f"missing runtime archive in {build_dir}"
+          assert dev_matches, f"missing dev archive in {build_dir}"
+
+          def list_archive(path):
+              if path.endswith(".zip"):
+                  with zipfile.ZipFile(path) as zf:
+                      return {i.filename.replace("\\", "/"): i.file_size for i in zf.infolist() if not i.is_dir()}
+              with tarfile.open(path, "r:gz") as tf:
+                  return {m.name.replace("\\", "/"): m.size for m in tf.getmembers() if m.isfile() or m.issym()}
+
+          rt = list_archive(rt_matches[0])
+          dev = list_archive(dev_matches[0])
+          print(f"runtime files: {len(rt)}, dev files: {len(dev)}")
+
+          def require_any(files, needle, label):
+              hits = [k for k in files if needle in k]
+              assert hits, f"{label}: missing entry matching '{needle}'"
+
+          require_any(rt, "bin/kanariv", "runtime")
+          require_any(rt, "bin/kanarivd", "runtime")
+          require_any(rt, "avcodec", "runtime")
+          require_any(rt, "avformat", "runtime")
+          require_any(rt, "avutil", "runtime")
+          require_any(rt, "swresample", "runtime")
+          if pkg_ext == "zip":
+              require_any(rt, "bin/kanariv.dll", "runtime")
+              require_any(dev, "lib/kanariv.lib", "dev")
+          else:
+              require_any(rt, "lib/libkanariv.", "runtime")
+              require_any(dev, "lib/libkanariv.", "dev")
+          require_any(dev, "include/kanariv.hpp", "dev")
+          require_any(dev, "include/kanariv/version_config.hpp", "dev")
+          require_any(dev, "lib/cmake/kanariv/kanarivConfig.cmake", "dev")
+
+          if sys.platform.startswith("linux"):
+              assert glob.glob(f"{build_dir}/kanariv-runtime*.deb"), "missing runtime .deb"
+              assert glob.glob(f"{build_dir}/kanariv-dev*.deb"), "missing dev .deb"
+              assert glob.glob(f"{build_dir}/kanariv-runtime*.rpm"), "missing runtime .rpm"
+              assert glob.glob(f"{build_dir}/kanariv-dev*.rpm"), "missing dev .rpm"
+          elif sys.platform == "win32":
+              assert glob.glob(f"{build_dir}/kanariv-*.exe"), "missing NSIS installer .exe"
+          print("Package content verification passed.")
+          PY
         shell: bash
 
       - name: Upload artifact - packages
@@ -194,12 +244,34 @@ jobs:
             --build
 
       - name: Package Android archive
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           VER="$(tr -d ' \n\r' < VERSION)"
+          VER="${VER#v}"
           STAGE="$BUILD_DIR/stage/kanariv-${VER}-android-${{ matrix.abi }}"
+          rm -rf "$STAGE"
           mkdir -p "$STAGE/lib" "$STAGE/include"
           cp -r include/kanariv "$STAGE/include/"
-          find "$BUILD_DIR" -maxdepth 2 \( -name "libkanariv*.so" -o -name "libkanariv*.a" \) -exec cp {} "$STAGE/lib/" \;
+          cp include/kanariv.hpp "$STAGE/include/"
+          if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
+            cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
+          fi
+          find "$BUILD_DIR" -maxdepth 4 \( -name "libkanariv*.so" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -exec cp {} "$STAGE/lib/" \;
+          STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$STRIP" ]; then
+            for so in "$STAGE"/lib/libkanariv*.so; do
+              [ -f "$so" ] || continue
+              echo "Stripping $so with $STRIP"
+              "$STRIP" --strip-unneeded "$so"
+            done
+          else
+            echo "::warning::llvm-strip not found under $ANDROID_NDK_HOME"
+          fi
+          test -n "$(ls -A "$STAGE/lib"/libkanariv*.so 2>/dev/null || true)" || (echo "ERROR: $STAGE/lib has no libkanariv*.so!" && exit 1)
+          test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in Android archive!" && exit 1)
+          echo "=== staged Android lib/ ==="
+          ls -lh "$STAGE/lib/"
           tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-android-${{ matrix.abi }}.tar.gz" "kanariv-${VER}-android-${{ matrix.abi }}"
           ls -lh "$BUILD_DIR"/*.tar.gz
 
@@ -252,10 +324,25 @@ jobs:
       - name: Package WASM archive
         run: |
           VER="$(tr -d ' \n\r' < VERSION)"
+          VER="${VER#v}"
           STAGE="$BUILD_DIR/stage/kanariv-${VER}-wasm"
-          mkdir -p "$STAGE/lib" "$STAGE/include"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/lib" "$STAGE/include" "$STAGE/bindings"
           cp -r include/kanariv "$STAGE/include/"
-          find "$BUILD_DIR" -maxdepth 2 \( -name "*.wasm" -o -name "*.js" -o -name "libkanariv*.a" \) -exec cp {} "$STAGE/lib/" \;
+          cp include/kanariv.hpp "$STAGE/include/"
+          if [ -f "$BUILD_DIR/include/kanariv/version_config.hpp" ]; then
+            cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
+          fi
+          find "$BUILD_DIR" -maxdepth 4 \( -name "*.wasm" -o -name "kanariv_cpp.js" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -not -path "*/_deps/*" -exec cp {} "$STAGE/lib/" \;
+          if [ -d bindings/wasm ]; then
+            cp bindings/wasm/* "$STAGE/bindings/"
+          fi
+          echo "=== staged WASM lib/ and bindings/ ==="
+          ls -lh "$STAGE/lib/" "$STAGE/bindings/"
+          test -s "$STAGE/lib/kanariv_cpp.wasm" || (echo "ERROR: missing lib/kanariv_cpp.wasm in WASM archive!" && exit 1)
+          test -s "$STAGE/lib/kanariv_cpp.js" || (echo "ERROR: missing lib/kanariv_cpp.js in WASM archive!" && exit 1)
+          test -s "$STAGE/bindings/kanariv.mjs" || (echo "ERROR: missing bindings/kanariv.mjs in WASM archive!" && exit 1)
+          test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in WASM archive!" && exit 1)
           tar -C "$BUILD_DIR/stage" -czf "$BUILD_DIR/kanariv-${VER}-wasm.tar.gz" "kanariv-${VER}-wasm"
           ls -lh "$BUILD_DIR"/*.tar.gz
 
