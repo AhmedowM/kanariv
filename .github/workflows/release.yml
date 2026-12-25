@@ -258,16 +258,16 @@ jobs:
             cp "$BUILD_DIR/include/kanariv/version_config.hpp" "$STAGE/include/kanariv/"
           fi
           find "$BUILD_DIR" -maxdepth 4 \( -name "libkanariv*.so" -o -name "libkanariv*.a" \) -not -path "*/stage/*" -exec cp {} "$STAGE/lib/" \;
-          STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip -type f 2>/dev/null | head -n 1 || true)"
-          if [ -n "$STRIP" ]; then
-            for so in "$STAGE"/lib/libkanariv*.so; do
-              [ -f "$so" ] || continue
-              echo "Stripping $so with $STRIP"
-              "$STRIP" --strip-unneeded "$so"
-            done
-          else
-            echo "::warning::llvm-strip not found under $ANDROID_NDK_HOME"
+          STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip \( -type f -o -type l \) 2>/dev/null | head -n 1 || true)"
+          if [ -z "$STRIP" ]; then
+            STRIP="$(command -v llvm-strip || true)"
           fi
+          test -n "$STRIP" || (echo "ERROR: llvm-strip not found under $ANDROID_NDK_HOME" && exit 1)
+          for so in "$STAGE"/lib/libkanariv*.so; do
+            [ -f "$so" ] || continue
+            echo "Stripping $so with $STRIP"
+            "$STRIP" --strip-unneeded "$so"
+          done
           test -n "$(ls -A "$STAGE/lib"/libkanariv*.so 2>/dev/null || true)" || (echo "ERROR: $STAGE/lib has no libkanariv*.so!" && exit 1)
           test -s "$STAGE/include/kanariv/version_config.hpp" || (echo "ERROR: missing version_config.hpp in Android archive!" && exit 1)
           echo "=== staged Android lib/ ==="
