@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Build provenance (`BuildInfoReq` / `BuildInfo`):**
   - Baked C++ library versions (`FFmpeg`, `SQLite`, `miniaudio`, `BLAKE3`, `TagLib`, `Glaze`, `KissFFT`, `cava`) and human-readable C++ standard (`C++23`/`C++20`/…) into `kanariv_build_info_json()`.
   - Added `BuildInfoReq` / `BuildInfo` IPC so both `kanariv-rs version` and the TUI `Settings → About / Build` panel display **`Engine (C++)`** (`kanarivd + kanariv.dll`) first alongside **`Frontend (Rust)`** (`kanariv-rs` CLI/TUI with resolved `Cargo.lock` versions and target triple).
+- **Packaging, signing & release matrix:**
+  - Enabled CPack `DEB` and `RPM` generators on Linux and `NSIS` installer on Windows (when `makensis` is available, with `PATH` modification) alongside `TGZ`/`ZIP` (`cmake/Packaging.cmake`).
+  - Added `build-android` (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and `build-wasm` archive jobs, ad-hoc macOS `codesign`, optional GPG signing of `SHA256SUMS`, and Sigstore build provenance attestations (`actions/attest-build-provenance@v2`) in `.github/workflows/release.yml` (`e9fc6c9c`).
 - Unit tests for `CavaAnalyzer` and `LyricsStore` (`d4c7e3a3`).
 - `Download` link in the docs-site top navigation bar, responsive mobile/tablet navigation, and an interactive dot-matrix + border-glow canvas on the landing page (`68a7b008`, `09d2a7c0`, `4eda4bae`).
 
