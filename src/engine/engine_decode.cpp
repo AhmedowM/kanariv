@@ -630,6 +630,44 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         if (token.current())
             (void)e.tryPublishCrossfade();
     }
+#ifdef KANARIV_ENABLE_DSP
+    if (playback && ch > 0 && sampleRate >= 8000 && sampleRate <= 384000) {
+        const double speed = e.playbackSpeed_.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lk(e.decodeMtx_);
+        if (std::abs(speed - 1.0) > 1e-4) {
+            if (!e.stretcher_.has_value() || e.stretcher_->channels() != ch ||
+                std::abs(e.stretcher_->sampleRate() - static_cast<double>(sampleRate)) > 0.5) {
+                if (auto st = kanariv::dsp::timestretch::WsolaStretcher::create(
+                        static_cast<double>(sampleRate), ch)) {
+                    e.stretcher_ = std::move(*st);
+                }
+            }
+            if (e.stretcher_.has_value()) {
+                e.stretcher_->setRate(speed);
+                auto stretched = e.stretcher_->process(out.first(frames * ch));
+                if (!e.stretchOverflow_.empty()) {
+                    e.stretchOverflow_.insert(e.stretchOverflow_.end(), stretched.begin(),
+                                              stretched.end());
+                    const std::size_t take = (std::min)(e.stretchOverflow_.size(), out.size());
+                    std::copy_n(e.stretchOverflow_.begin(), take, out.begin());
+                    e.stretchOverflow_.erase(e.stretchOverflow_.begin(),
+                                             e.stretchOverflow_.begin() +
+                                                 static_cast<std::ptrdiff_t>(take));
+                    return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
+                }
+                const std::size_t take = (std::min)(stretched.size(), out.size());
+                std::copy_n(stretched.begin(), take, out.begin());
+                if (stretched.size() > take) {
+                    e.stretchOverflow_.assign(
+                        stretched.begin() + static_cast<std::ptrdiff_t>(take), stretched.end());
+                }
+                return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
+            }
+        } else if (!e.stretchOverflow_.empty()) {
+            e.stretchOverflow_.clear();
+        }
+    }
+#endif
     return {out.first(frames * ch), kanariv::player::detail::PipelineStatus::Continue};
 }
 

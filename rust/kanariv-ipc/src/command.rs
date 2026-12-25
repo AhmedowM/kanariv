@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::RepeatMode;
+use crate::reply::ParametricBand;
 
 /// One `TagBatchEdit` assignment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,6 +493,23 @@ pub enum Command {
         mono: bool,
         /// Bauer bs2b crossfeed preset (`0..=3`).
         crossfeed_preset: i32,
+        /// WSOLA pitch-preserving playback speed (`0.5..=2.0`).
+        #[serde(default = "default_speed")]
+        speed: f64,
+        /// Enable series parametric EQ stage.
+        #[serde(default)]
+        parametric_enabled: bool,
+        /// Optional series parametric EQ biquad bands.
+        #[serde(default)]
+        parametric_bands: Vec<ParametricBand>,
+    },
+    /// Compute (or fetch cached) downsampled waveform overview peaks.
+    WaveformGet {
+        /// Optional explicit file path; defaults to the currently playing track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// Number of output buckets (`8..=512`).
+        buckets: i32,
     },
     /// List saved equalizer presets from SQLite `eq_presets`.
     EqPresetList,
@@ -516,4 +534,8 @@ pub enum Command {
 
 const fn default_spectrum_bands() -> u16 {
     32
+}
+
+const fn default_speed() -> f64 {
+    1.0
 }

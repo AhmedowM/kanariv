@@ -18,6 +18,9 @@
 #include <engine/queue_next.hpp>
 #include <expected>
 #include <kanariv/contracts/storage.hpp>
+#ifdef KANARIV_ENABLE_DSP
+#include <kanariv/dsp/timestretch.hpp>
+#endif
 #include <kanariv/engine/config.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
@@ -557,6 +560,11 @@ struct Engine::Impl {
     // re-arming `crossfadePending_` inside the window and this latch makes each
     // retry cheap instead of reopening the next decoder every tick.
     bool crossfadeRefused_{false}; ///< decodeMtx_ only.
+    std::atomic<double> playbackSpeed_{1.0};
+#ifdef KANARIV_ENABLE_DSP
+    std::optional<kanariv::dsp::timestretch::WsolaStretcher> stretcher_; ///< decodeMtx_ only.
+    std::vector<float> stretchOverflow_; ///< decodeMtx_ only: leftover stretched samples.
+#endif
     mutable detail::QueueLock queueMutex_;
 };
 

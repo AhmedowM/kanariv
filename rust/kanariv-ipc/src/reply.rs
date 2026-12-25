@@ -329,6 +329,8 @@ pub enum Reply {
     EqPresets(Vec<EqPresetItem>),
     /// Daemon C++ library and build metadata JSON.
     BuildInfo(String),
+    /// Downsampled waveform overview peaks (`0..=255`).
+    WaveformData(WaveformOverviewData),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -394,9 +396,53 @@ pub struct AudioFeaturesData {
     pub frame_index: u64,
 }
 
+/// Parametric EQ band descriptor carried by `DspSet` / `DspSettings`.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct ParametricBand {
+    /// Filter shape: `peaking|lowshelf|highshelf|lowpass|highpass|bandpass|notch`.
+    #[serde(rename = "type")]
+    pub filter_type: String,
+    /// Center/cutoff frequency in Hz (`20..=20000`).
+    pub frequency_hz: f64,
+    /// Quality factor (`0.1..=20.0`).
+    pub q: f64,
+    /// Gain in dB (`-24..=24`).
+    pub gain_db: f64,
+    /// Whether this band is active.
+    pub enabled: bool,
+}
+
+impl Default for ParametricBand {
+    fn default() -> Self {
+        Self {
+            filter_type: "peaking".to_string(),
+            frequency_hz: 1000.0,
+            q: std::f64::consts::FRAC_1_SQRT_2,
+            gain_db: 0.0,
+            enabled: true,
+        }
+    }
+}
+
+/// Downsampled normalized waveform overview payload returned by `WaveformGet`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct WaveformOverviewData {
+    /// Track file path.
+    pub path: String,
+    /// Total decoded PCM frames.
+    pub total_frames: u64,
+    /// Peak sample amplitude across the track.
+    pub global_peak: f32,
+    /// Normalized `0..=255` peak buckets.
+    pub peaks: Vec<u8>,
+}
+
 /// Inline DSP settings payload returned by `DspGet` / `DspSet` / `EqPresetLoad`.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct DspSettingsData {
     /// Enable ISO 10-band graphic EQ.
     pub eq_enabled: bool,
@@ -412,6 +458,12 @@ pub struct DspSettingsData {
     pub mono: bool,
     /// Bauer bs2b crossfeed preset (`0..=3`).
     pub crossfeed_preset: i32,
+    /// WSOLA pitch-preserving playback speed (`0.5..=2.0`).
+    pub speed: f64,
+    /// Enable series parametric EQ stage.
+    pub parametric_enabled: bool,
+    /// Series parametric EQ bands.
+    pub parametric_bands: Vec<ParametricBand>,
 }
 
 impl Default for DspSettingsData {
@@ -424,6 +476,9 @@ impl Default for DspSettingsData {
             balance: 0.0,
             mono: false,
             crossfeed_preset: 0,
+            speed: 1.0,
+            parametric_enabled: false,
+            parametric_bands: Vec::new(),
         }
     }
 }
@@ -594,6 +649,10 @@ impl Reply {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string(),
+            )),
+            "WaveformData" => Ok(Self::WaveformData(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed WaveformData: {err}")))?,
             )),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),

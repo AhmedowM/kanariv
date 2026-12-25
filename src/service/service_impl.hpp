@@ -181,6 +181,7 @@ struct Service::Impl {
     handle(const kanariv::ipc::AudioFeaturesReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspGet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::BuildInfoReq& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::WaveformGet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspSet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetList& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetSave& req);
@@ -263,6 +264,9 @@ struct Service::Impl {
     std::unique_ptr<kanariv::dsp::analyzer::SmartSpectrumAnalyzer> smart_;
     std::uint64_t smartCursor_{0};
     std::vector<std::uint8_t> lastSmartBands_;
+
+    std::mutex waveformMtx_;
+    std::vector<std::pair<std::pair<std::string, int>, kanariv::ipc::WaveformData>> waveformCache_;
 #endif
 };
 

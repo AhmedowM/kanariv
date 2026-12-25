@@ -504,6 +504,57 @@ void Engine::dspSettings(bool& eqEnabled, bool& limiterEnabled, double& preampDb
     crossfeedPreset = s.crossfeedPreset;
 }
 
+void Engine::setPlaybackSpeed(double speed) noexcept {
+    if (!impl_)
+        return;
+    const double clamped = std::clamp(speed, 0.5, 2.0);
+    impl_->playbackSpeed_.store(clamped, std::memory_order_release);
+}
+
+double Engine::playbackSpeed() const noexcept {
+    if (!impl_)
+        return 1.0;
+    return impl_->playbackSpeed_.load(std::memory_order_acquire);
+}
+
+void Engine::setParametricEq(bool enabled, std::span<const ParametricBand> bands) {
+    if (!impl_ || !impl_->pipeline_)
+        return;
+    auto s = impl_->pipeline_->dspSettings();
+    s.parametricEnabled = enabled;
+    s.parametricBands.clear();
+    s.parametricBands.reserve(bands.size());
+    for (const auto& b : bands) {
+        s.parametricBands.push_back(kanariv::player::OutputParametricBand{
+            .type = b.type,
+            .frequencyHz = b.frequencyHz,
+            .q = b.q,
+            .gainDb = b.gainDb,
+            .enabled = b.enabled,
+        });
+    }
+    impl_->pipeline_->setDspSettings(s);
+}
+
+void Engine::parametricEq(bool& enabled, std::vector<ParametricBand>& bands) const {
+    enabled = false;
+    bands.clear();
+    if (!impl_ || !impl_->pipeline_)
+        return;
+    const auto s = impl_->pipeline_->dspSettings();
+    enabled = s.parametricEnabled;
+    bands.reserve(s.parametricBands.size());
+    for (const auto& b : s.parametricBands) {
+        bands.push_back(ParametricBand{
+            .type = b.type,
+            .frequencyHz = b.frequencyHz,
+            .q = b.q,
+            .gainDb = b.gainDb,
+            .enabled = b.enabled,
+        });
+    }
+}
+
 int64_t Engine::Impl::currentTrackId() const noexcept {
     // state_.currentTrackId is the published id: doPlayTrack() and the
     // crossfade publication write it whenever currentTrack_ changes, so the

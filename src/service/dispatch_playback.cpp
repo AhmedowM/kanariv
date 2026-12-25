@@ -9,7 +9,11 @@
 #include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
+#include <kanariv/dsp/waveform.hpp>
 #endif
+#include <kanariv/media/decoder.hpp>
+#include <kanariv/media/reader.hpp>
+#include <filesystem>
 #include <kanariv/config/config.hpp>
 #include <kanariv/engine/queue_manager.hpp>
 #include <kanariv/storage/storage.hpp>
@@ -453,6 +457,19 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
         engine_->dspSettings(ds.eq_enabled, ds.limiter_enabled, ds.preamp_db, ds.gains_db,
                              ds.balance, ds.mono, cf);
         ds.crossfeed_preset = static_cast<int>(cf);
+        ds.speed = engine_->playbackSpeed();
+        std::vector<kanariv::engine::Engine::ParametricBand> pb;
+        engine_->parametricEq(ds.parametric_enabled, pb);
+        ds.parametric_bands.reserve(pb.size());
+        for (const auto& b : pb) {
+            ds.parametric_bands.push_back(ParametricBandResult{
+                .type = b.type,
+                .frequency_hz = b.frequencyHz,
+                .q = b.q,
+                .gain_db = b.gainDb,
+                .enabled = b.enabled,
+            });
+        }
     } else {
         ds.eq_enabled = config_.base.eqEnabled;
         ds.limiter_enabled = config_.base.limiterEnabled;
@@ -476,6 +493,30 @@ Service::Impl::handle(const kanariv::ipc::DspSet& req) {
     ds.balance = std::clamp(req.balance, -1.0f, 1.0f);
     ds.mono = req.mono;
     ds.crossfeed_preset = std::clamp(req.crossfeed_preset, 0, 3);
+    ds.speed = std::clamp(req.speed, 0.5, 2.0);
+    ds.parametric_enabled = req.parametric_enabled;
+    ds.parametric_bands.reserve(req.parametric_bands.size());
+    std::vector<kanariv::engine::Engine::ParametricBand> engineBands;
+    engineBands.reserve(req.parametric_bands.size());
+    for (const auto& b : req.parametric_bands) {
+        const double freq = std::clamp(b.frequency_hz, 20.0, 20000.0);
+        const double q = std::clamp(b.q, 0.1, 20.0);
+        const double gainDb = std::clamp(b.gain_db, -24.0, 24.0);
+        ds.parametric_bands.push_back(ParametricBandResult{
+            .type = b.type,
+            .frequency_hz = freq,
+            .q = q,
+            .gain_db = gainDb,
+            .enabled = b.enabled,
+        });
+        engineBands.push_back(kanariv::engine::Engine::ParametricBand{
+            .type = b.type,
+            .frequencyHz = freq,
+            .q = q,
+            .gainDb = gainDb,
+            .enabled = b.enabled,
+        });
+    }
 
     config_.base.eqEnabled = ds.eq_enabled;
     config_.base.limiterEnabled = ds.limiter_enabled;
@@ -488,6 +529,8 @@ Service::Impl::handle(const kanariv::ipc::DspSet& req) {
         engine_->setDspSettings(ds.eq_enabled, ds.limiter_enabled, ds.preamp_db, ds.gains_db,
                                 ds.balance, ds.mono,
                                 static_cast<std::uint8_t>(ds.crossfeed_preset));
+        engine_->setPlaybackSpeed(ds.speed);
+        engine_->setParametricEq(ds.parametric_enabled, engineBands);
     }
     if (!config_.base.configPath.empty())
         (void)kanariv::config::saveConfig(config_.base);
@@ -565,6 +608,104 @@ Service::Impl::handle(const kanariv::ipc::EqPresetDelete& req) {
     if (!r)
         return std::unexpected{r.error()};
     return Result{Empty{}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::WaveformGet& req) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)req;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
+    const int buckets = std::clamp(req.buckets, 8, 512);
+    std::string path;
+    if (req.path && !req.path->empty()) {
+        path = *req.path;
+    } else if (engine_) {
+        const std::int64_t tid = engine_->currentTrack().id();
+        auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+        if (tid > 0 && db) {
+            if (auto t = db->tracks().getTrack(tid); t) {
+                path = t->path;
+            }
+        }
+    }
+    if (path.empty()) {
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                                         "no track path for waveform")};
+    }
+
+    const auto key = std::make_pair(path, buckets);
+    {
+        std::lock_guard<std::mutex> lk(waveformMtx_);
+        for (const auto& entry : waveformCache_) {
+            if (entry.first == key) {
+                return Result{entry.second};
+            }
+        }
+    }
+
+    auto readerRes = kanariv::media::FileReader::open(std::filesystem::path{path});
+    if (!readerRes)
+        return std::unexpected{readerRes.error()};
+    auto decRes = kanariv::media::Decoder::open(**readerRes);
+    if (!decRes)
+        return std::unexpected{decRes.error()};
+    auto& decoder = *decRes.value();
+    const std::size_t ch = decoder.channels() ? decoder.channels() : 2;
+
+    // Decode into compact block peaks (one mono peak per 1024-frame block) so even
+    // multi-hour lossless tracks use tiny RAM, then run computeOverview().
+    constexpr std::size_t kChunkFrames = 4096;
+    constexpr std::size_t kSubBlockFrames = 1024;
+    std::vector<float> pcm(kChunkFrames * ch);
+    std::vector<float> monoEnvelope;
+    std::uint64_t totalFrames = 0;
+
+    while (true) {
+        const std::size_t got = decoder.decode(std::span<float>(pcm.data(), pcm.size()));
+        if (got == 0)
+            break;
+        totalFrames += got;
+        for (std::size_t off = 0; off < got; off += kSubBlockFrames) {
+            const std::size_t end = (std::min)(off + kSubBlockFrames, got);
+            float blkPeak = 0.0f;
+            for (std::size_t f = off; f < end; ++f) {
+                const std::size_t base = f * ch;
+                for (std::size_t c = 0; c < ch; ++c) {
+                    const float a = std::abs(pcm[base + c]);
+                    if (a > blkPeak)
+                        blkPeak = a;
+                }
+            }
+            monoEnvelope.push_back(blkPeak);
+        }
+    }
+
+    WaveformData out{};
+    out.path = path;
+    out.total_frames = totalFrames;
+    if (!monoEnvelope.empty()) {
+        auto ov = kanariv::dsp::waveform::computeOverview(
+            std::span<const float>(monoEnvelope.data(), monoEnvelope.size()), 1,
+            static_cast<std::size_t>(buckets));
+        if (!ov)
+            return std::unexpected{ov.error()};
+        out.global_peak = ov->globalPeak;
+        out.peaks = ov->normalizedPeaks();
+    } else {
+        out.peaks.assign(static_cast<std::size_t>(buckets), 0);
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(waveformMtx_);
+        constexpr std::size_t kMaxCachedWaveforms = 32;
+        if (waveformCache_.size() >= kMaxCachedWaveforms)
+            waveformCache_.erase(waveformCache_.begin());
+        waveformCache_.emplace_back(key, out);
+    }
+    return Result{std::move(out)};
+#endif
 }
 
 } // namespace kanariv::service

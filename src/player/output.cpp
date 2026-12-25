@@ -262,6 +262,10 @@ struct AudioOutput::Impl {
     bool appliedMono{false};
     std::uint8_t appliedCrossfeedPreset{0};
     std::optional<kanariv::dsp::eq::GraphicEq10> graphicEq;
+    std::mutex paramEqMutex;
+    std::optional<kanariv::dsp::eq::ParametricEq> paramEq;
+    bool paramEqEnabled{false};
+    std::vector<kanariv::player::OutputParametricBand> paramEqBands;
     kanariv::dsp::eq::SoftLimiter softLimiter{};
     kanariv::dsp::crossfeed::Crossfeed crossfeed{};
     // Micro fade-in (8 ms) triggered on device start to prevent click/pop transients.
@@ -629,6 +633,11 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     } else if (self->appliedLimiterEnabled && gain > 1.0f) {
         self->softLimiter.processInPlace(samples);
     }
+    if (std::unique_lock<std::mutex> lk(self->paramEqMutex, std::try_to_lock); lk.owns_lock()) {
+        if (self->paramEqEnabled && self->paramEq.has_value()) {
+            self->paramEq->processInterleaved(samples);
+        }
+    }
     if (self->appliedCrossfeedPreset != 0 && channels == 2 && !self->appliedMono) {
         self->crossfeed.processInterleaved(samples, channels);
     }
@@ -682,6 +691,49 @@ void AudioOutput::setDspSettings(const OutputDspSettings& settings) noexcept {
     impl_->dspParams.mono.store(settings.mono, std::memory_order_relaxed);
     impl_->dspParams.crossfeedPreset.store(settings.crossfeedPreset, std::memory_order_relaxed);
     impl_->dspParams.version.fetch_add(1, std::memory_order_release);
+
+    // Rebuild series ParametricEq on the control thread (never allocates on RT callback).
+    auto parseType = [](std::string_view name) {
+        using kanariv::dsp::eq::BiquadType;
+        if (name == "lowpass")
+            return BiquadType::LowPass;
+        if (name == "highpass")
+            return BiquadType::HighPass;
+        if (name == "bandpass")
+            return BiquadType::BandPass;
+        if (name == "notch")
+            return BiquadType::Notch;
+        if (name == "lowshelf")
+            return BiquadType::LowShelf;
+        if (name == "highshelf")
+            return BiquadType::HighShelf;
+        return BiquadType::Peaking;
+    };
+    std::lock_guard<std::mutex> lk(impl_->paramEqMutex);
+    impl_->paramEqEnabled = settings.parametricEnabled;
+    impl_->paramEqBands = settings.parametricBands;
+    if (settings.parametricEnabled && !settings.parametricBands.empty() &&
+        impl_->cfg.channels >= 1 && impl_->cfg.channels <= 8 && impl_->cfg.sampleRate >= 8000 &&
+        impl_->cfg.sampleRate <= 384000) {
+        std::vector<kanariv::dsp::eq::EqBand> bands;
+        bands.reserve(settings.parametricBands.size());
+        for (const auto& b : settings.parametricBands) {
+            bands.push_back(kanariv::dsp::eq::EqBand{
+                .params = {.type = parseType(b.type),
+                           .frequencyHz = b.frequencyHz,
+                           .q = b.q,
+                           .gainDb = b.gainDb},
+                .enabled = b.enabled,
+            });
+        }
+        if (auto peq = kanariv::dsp::eq::ParametricEq::create(
+                static_cast<double>(impl_->cfg.sampleRate), impl_->cfg.channels, bands)) {
+            peq->setSoftLimiterEnabled(settings.limiterEnabled);
+            impl_->paramEq = std::move(*peq);
+        }
+    } else {
+        impl_->paramEq.reset();
+    }
 }
 
 OutputDspSettings AudioOutput::dspSettings() const noexcept {
@@ -694,6 +746,9 @@ OutputDspSettings AudioOutput::dspSettings() const noexcept {
     out.balance = impl_->dspParams.balance.load(std::memory_order_relaxed);
     out.mono = impl_->dspParams.mono.load(std::memory_order_relaxed);
     out.crossfeedPreset = impl_->dspParams.crossfeedPreset.load(std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(impl_->paramEqMutex));
+    out.parametricEnabled = impl_->paramEqEnabled;
+    out.parametricBands = impl_->paramEqBands;
     return out;
 }
 

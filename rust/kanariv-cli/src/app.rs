@@ -79,9 +79,35 @@ impl App {
             balance: s.balance,
             mono: s.mono,
             crossfeed_preset: s.crossfeed_preset,
+            speed: s.speed,
+            parametric_enabled: s.parametric_enabled,
+            parametric_bands: s.parametric_bands.clone(),
         };
         let payload = self.send(&cmd)?;
         Ok(Outcome::confirm(payload, Some(format_dsp_line(s))))
+    }
+
+    pub fn waveform(&self, path: Option<String>, buckets: i32) -> Result<Outcome> {
+        let payload = self.send(&Command::WaveformGet { path, buckets })?;
+        let line = match &payload.reply {
+            Reply::WaveformData(wf) => {
+                const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+                let spark: String = wf
+                    .peaks
+                    .iter()
+                    .map(|&p| {
+                        let idx = ((usize::from(p) * 7) / 255).min(7);
+                        BLOCKS[idx]
+                    })
+                    .collect();
+                format!(
+                    "{}\n{}  (frames={} peak={:.3})",
+                    wf.path, spark, wf.total_frames, wf.global_peak
+                )
+            }
+            _ => String::new(),
+        };
+        Ok(Outcome::confirm(payload, Some(line)))
     }
 
     pub fn eq_preset_list(&self) -> Result<Outcome> {
@@ -147,13 +173,16 @@ pub fn format_dsp_line(s: &kanariv_ipc::DspSettingsData) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "eq={} limiter={} preamp={:+.1}dB balance={:+.2} mono={} crossfeed={} bands=[{}]",
+        "eq={} limiter={} preamp={:+.1}dB balance={:+.2} mono={} crossfeed={} speed={:.2}x param={}({}) bands=[{}]",
         if s.eq_enabled { "on" } else { "off" },
         if s.limiter_enabled { "on" } else { "off" },
         s.preamp_db,
         s.balance,
         if s.mono { "on" } else { "off" },
         cf,
+        s.speed,
+        if s.parametric_enabled { "on" } else { "off" },
+        s.parametric_bands.len(),
         bands
     )
 }

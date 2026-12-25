@@ -337,6 +337,25 @@ class KANARIV_API Engine final {
                      std::array<double, 10>& gainsDb, float& balance, bool& mono,
                      std::uint8_t& crossfeedPreset) const noexcept;
 
+    /** @brief Set WSOLA pitch-preserving playback speed in `[0.5, 2.0]`. */
+    void setPlaybackSpeed(double speed) noexcept;
+
+    /** @brief Read current WSOLA playback speed (`1.0` = neutral passthrough). */
+    [[nodiscard]] double playbackSpeed() const noexcept;
+
+    /** @brief Replace the series parametric EQ stage settings. */
+    struct ParametricBand {
+        std::string type{"peaking"};
+        double frequencyHz{1000.0};
+        double q{0.7071067811865476};
+        double gainDb{0.0};
+        bool enabled{true};
+    };
+    void setParametricEq(bool enabled, std::span<const ParametricBand> bands);
+
+    /** @brief Read the series parametric EQ enabled flag and bands. */
+    void parametricEq(bool& enabled, std::vector<ParametricBand>& bands) const;
+
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.
      * @ingroup kanariv_engine

@@ -383,6 +383,31 @@ Json toJson(const Result& r) {
                 j["balance"] = static_cast<double>(v.balance);
                 j["mono"] = v.mono;
                 j["crossfeed_preset"] = v.crossfeed_preset;
+                j["speed"] = v.speed;
+                j["parametric_enabled"] = v.parametric_enabled;
+                j["parametric_bands"] = Json::array();
+                for (const auto& b : v.parametric_bands) {
+                    Json jb;
+                    jb["type"] = b.type;
+                    jb["frequency_hz"] = b.frequency_hz;
+                    jb["q"] = b.q;
+                    jb["gain_db"] = b.gain_db;
+                    jb["enabled"] = b.enabled;
+                    j["parametric_bands"].push_back(jb);
+                }
+                return j;
+            } else if constexpr (std::is_same_v<T, WaveformData>) {
+                Json j;
+                j["type"] = "WaveformData";
+                j["path"] = v.path;
+                j["total_frames"] = v.total_frames;
+                j["global_peak"] = static_cast<double>(v.global_peak);
+                j["peaks"] = Json::array();
+                for (const std::uint8_t pk : v.peaks) {
+                    Json jp;
+                    jp = static_cast<std::int64_t>(pk);
+                    j["peaks"].push_back(jp);
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, EqPresets>) {
                 Json j;
@@ -1077,7 +1102,50 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 ds.mono = j["mono"].getOrThrow<bool>();
             if (j.contains("crossfeed_preset") && j["crossfeed_preset"].isInteger())
                 ds.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
+            if (j.contains("speed") && j["speed"].isNumber())
+                ds.speed = j["speed"].getOrThrow<double>();
+            if (j.contains("parametric_enabled") && j["parametric_enabled"].isBoolean())
+                ds.parametric_enabled = j["parametric_enabled"].getOrThrow<bool>();
+            if (j.contains("parametric_bands") && j["parametric_bands"].isArray()) {
+                const Json arr = j["parametric_bands"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jbOpt = arr.at(i);
+                    if (!jbOpt || !jbOpt->isObject())
+                        continue;
+                    const Json jb = *jbOpt;
+                    ParametricBandResult b{};
+                    if (jb.contains("type") && jb["type"].isString())
+                        b.type = jb["type"].getOrThrow<std::string>();
+                    if (jb.contains("frequency_hz") && jb["frequency_hz"].isNumber())
+                        b.frequency_hz = jb["frequency_hz"].getOrThrow<double>();
+                    if (jb.contains("q") && jb["q"].isNumber())
+                        b.q = jb["q"].getOrThrow<double>();
+                    if (jb.contains("gain_db") && jb["gain_db"].isNumber())
+                        b.gain_db = jb["gain_db"].getOrThrow<double>();
+                    if (jb.contains("enabled") && jb["enabled"].isBoolean())
+                        b.enabled = jb["enabled"].getOrThrow<bool>();
+                    ds.parametric_bands.push_back(std::move(b));
+                }
+            }
             return Result{ds};
+        }
+        if (t == "WaveformData") {
+            WaveformData wf{};
+            if (j.contains("path") && j["path"].isString())
+                wf.path = j["path"].getOrThrow<std::string>();
+            if (j.contains("total_frames") && j["total_frames"].isInteger())
+                wf.total_frames = static_cast<std::uint64_t>(j["total_frames"].getOrThrow<std::int64_t>());
+            if (j.contains("global_peak") && j["global_peak"].isNumber())
+                wf.global_peak = static_cast<float>(j["global_peak"].getOrThrow<double>());
+            if (j.contains("peaks") && j["peaks"].isArray()) {
+                const Json arr = j["peaks"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    if (auto e = arr.at(i); e && e->isInteger())
+                        wf.peaks.push_back(static_cast<std::uint8_t>(
+                            std::clamp<std::int64_t>(e->getOrThrow<std::int64_t>(), 0, 255)));
+                }
+            }
+            return Result{wf};
         }
         if (t == "EqPresets") {
             EqPresets out{};

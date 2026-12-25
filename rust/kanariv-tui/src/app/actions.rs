@@ -4,7 +4,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, Playlist, QueueEntry,
     RepeatMode, Track,
 };
-use kanariv_ipc::reply::{DspSettingsData, Status};
+use kanariv_ipc::reply::{DspSettingsData, EqPresetItem, Status};
 
 use crate::config::TuiConfig;
 
@@ -131,6 +131,17 @@ pub enum Action {
     EqSelectDelta(i32),
     EqAdjust(i32),
     EqResetAll,
+    OpenEqPresetsModal,
+    EqPresetsLoaded(Vec<EqPresetItem>),
+    EqPresetStartSave,
+    EqPresetCancelSave,
+    EqPresetSaveInput(char),
+    EqPresetSaveBackspace,
+    EqPresetDelete,
+    WaveformLoaded {
+        track_id: i64,
+        peaks: Vec<u8>,
+    },
     ErrorOccurred {
         message: String,
         now: Instant,
@@ -212,6 +223,17 @@ pub enum Effect {
     FetchSettings,
     FetchDsp,
     ApplyDsp(DspSettingsData),
+    FetchEqPresets,
+    SendEqPresetSave {
+        name: String,
+        settings: DspSettingsData,
+    },
+    SendEqPresetLoad(String),
+    SendEqPresetDelete(String),
+    FetchWaveform {
+        track_id: i64,
+        buckets: i32,
+    },
     SendSetDevice(String),
     SendSetConfig {
         key: String,

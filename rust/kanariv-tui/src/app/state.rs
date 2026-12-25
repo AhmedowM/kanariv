@@ -7,7 +7,7 @@ use kanariv_ipc::model::{
     Bookmark, ConfigValue, DeviceInfo, HistoryEntry, LibraryStats, Lyrics, PlaybackState, Playlist,
     QueueEntry, Track,
 };
-use kanariv_ipc::reply::{DspSettingsData, Status};
+use kanariv_ipc::reply::{DspSettingsData, EqPresetItem, Status};
 
 use crate::config::TuiConfig;
 
@@ -249,6 +249,7 @@ pub enum Modal {
     ScanLibrary,
     Lyrics,
     Bookmarks,
+    EqPresets,
 }
 
 /// Pre-decoded cover art payload ready for terminal protocol encoding.
@@ -300,6 +301,12 @@ pub struct AppState {
     pub visualizer_maximized: bool,
     pub dsp: DspSettingsData,
     pub eq_selected: usize,
+    pub eq_presets: Vec<EqPresetItem>,
+    pub eq_preset_selected: usize,
+    pub eq_preset_saving: bool,
+    pub eq_preset_name_input: String,
+    pub waveform_track_id: i64,
+    pub waveform_peaks: Vec<u8>,
 
     // Library & Search
     pub library_tracks: Vec<Track>,
@@ -383,6 +390,12 @@ impl AppState {
             visualizer_maximized: false,
             dsp: DspSettingsData::default(),
             eq_selected: 0,
+            eq_presets: Vec::new(),
+            eq_preset_selected: 0,
+            eq_preset_saving: false,
+            eq_preset_name_input: String::new(),
+            waveform_track_id: 0,
+            waveform_peaks: Vec::new(),
             library_tracks: Vec::new(),
             library_selected: 0,
             library_selected_id: None,

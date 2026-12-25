@@ -28,7 +28,7 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         .borders(Borders::ALL)
         .border_style(theme.border(true))
         .title(Span::styled(
-            " Equalizer & DSP [←/→:select  ↑/↓:adjust  Enter:toggle/zero  0:reset] ",
+            " Equalizer & DSP [←/→:select  ↑/↓:adjust  p:presets  0:reset] ",
             theme.accent(),
         ));
     let inner = block.inner(area);
@@ -116,7 +116,7 @@ fn render_bands(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Them
 
 fn render_controls(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     let d = &state.dsp;
-    let items: [(&str, String); 6] = [
+    let items: [(&str, String); 8] = [
         (
             "EQ",
             if d.eq_enabled {
@@ -144,6 +144,15 @@ fn render_controls(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: T
             },
         ),
         ("Crossfeed", crossfeed_label(d.crossfeed_preset).to_string()),
+        ("Speed", format!("{:.2}x", d.speed)),
+        (
+            "Param",
+            format!(
+                "{}({})",
+                if d.parametric_enabled { "ON" } else { "OFF" },
+                d.parametric_bands.len()
+            ),
+        ),
     ];
 
     let mut spans = Vec::with_capacity(items.len() * 3);

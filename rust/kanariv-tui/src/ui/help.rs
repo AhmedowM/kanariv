@@ -20,6 +20,7 @@ pub fn render_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
         Modal::ScanLibrary => render_scan_library(frame, area, state, theme),
         Modal::Lyrics => render_lyrics(frame, area, state, theme),
         Modal::Bookmarks => render_bookmarks(frame, area, state, theme),
+        Modal::EqPresets => render_eq_presets(frame, area, state, theme),
     }
 }
 
@@ -306,6 +307,53 @@ fn render_bookmarks(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: 
         })
         .collect();
     let mut ls = ListState::default().with_selected(Some(state.bookmark_selected));
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(theme.selection()),
+        inner,
+        &mut ls,
+    );
+}
+
+fn render_eq_presets(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let popup = fixed_or_pct_rect(area, 64, 16, 68, 70);
+    frame.render_widget(Clear, popup);
+
+    let title = if state.eq_preset_saving {
+        " Save EQ Preset (Enter save · Esc cancel) "
+    } else {
+        " EQ Presets (Enter load · s save · Del remove · Esc close) "
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(theme.border(true))
+        .title(Span::styled(title, theme.accent()));
+    let inner = block.inner(popup);
+    frame.render_widget(block, popup);
+
+    if state.eq_preset_saving {
+        let prompt = Line::from(vec![
+            Span::styled("Name: ", theme.accent()),
+            Span::styled(format!("{}_", state.eq_preset_name_input), theme.text()),
+        ]);
+        frame.render_widget(Paragraph::new(prompt), inner);
+        return;
+    }
+
+    if state.eq_presets.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No EQ presets saved yet. Press 's' to save current settings.")
+                .style(theme.muted()),
+            inner,
+        );
+        return;
+    }
+
+    let items: Vec<ListItem<'_>> = state
+        .eq_presets
+        .iter()
+        .map(|preset| ListItem::new(Line::from(Span::styled(&preset.name, theme.text()))))
+        .collect();
+    let mut ls = ListState::default().with_selected(Some(state.eq_preset_selected));
     frame.render_stateful_widget(
         List::new(items).highlight_style(theme.selection()),
         inner,

@@ -96,6 +96,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             } else if state.modal == Modal::Bookmarks {
                 state.bookmark_selected =
                     step_index(state.bookmark_selected, state.bookmarks.len(), -1);
+            } else if state.modal == Modal::EqPresets {
+                state.eq_preset_selected =
+                    step_index(state.eq_preset_selected, state.eq_presets.len(), -1);
             } else if state.modal == Modal::Lyrics {
                 state.lyrics_scroll = state.lyrics_scroll.saturating_sub(1);
             } else {
@@ -109,6 +112,9 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             } else if state.modal == Modal::Bookmarks {
                 state.bookmark_selected =
                     step_index(state.bookmark_selected, state.bookmarks.len(), 1);
+            } else if state.modal == Modal::EqPresets {
+                state.eq_preset_selected =
+                    step_index(state.eq_preset_selected, state.eq_presets.len(), 1);
             } else if state.modal == Modal::Lyrics {
                 state.lyrics_scroll = state.lyrics_scroll.saturating_add(1);
             } else {
@@ -447,6 +453,23 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 state.modal = Modal::None;
                 state.focus = state.prior_focus;
             }
+            Modal::EqPresets => {
+                if state.eq_preset_saving {
+                    let name = state.eq_preset_name_input.trim().to_string();
+                    state.eq_preset_saving = false;
+                    state.eq_preset_name_input.clear();
+                    if !name.is_empty() {
+                        effects.push(Effect::SendEqPresetSave {
+                            name,
+                            settings: state.dsp.clone(),
+                        });
+                    }
+                } else if let Some(preset) = state.eq_presets.get(state.eq_preset_selected) {
+                    effects.push(Effect::SendEqPresetLoad(preset.name.clone()));
+                    state.modal = Modal::None;
+                    state.focus = state.prior_focus;
+                }
+            }
             _ => {
                 state.modal = Modal::None;
                 state.focus = state.prior_focus;
@@ -539,6 +562,15 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 } else {
                     state.cover_track_id = 0;
                     effects.push(Effect::ClearCover);
+                }
+                if state.status.track_id > 0 {
+                    effects.push(Effect::FetchWaveform {
+                        track_id: state.status.track_id,
+                        buckets: 128,
+                    });
+                } else {
+                    state.waveform_track_id = 0;
+                    state.waveform_peaks.clear();
                 }
             }
             if state.status.q_size != prev_q_size || state.status.q_idx != prev_q_idx {
@@ -672,7 +704,7 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.dsp = settings;
         }
         Action::EqSelectDelta(delta) => {
-            let next = (state.eq_selected as i32 + delta).rem_euclid(16) as usize;
+            let next = (state.eq_selected as i32 + delta).rem_euclid(18) as usize;
             state.eq_selected = next;
         }
         Action::EqAdjust(delta) => {
@@ -689,6 +721,8 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
                 13 => d.balance = (d.balance + delta as f32 * 0.05).clamp(-1.0, 1.0),
                 14 => d.mono = !d.mono,
                 15 => d.crossfeed_preset = (d.crossfeed_preset + delta).rem_euclid(4),
+                16 => d.speed = (d.speed + f64::from(delta) * 0.05).clamp(0.5, 2.0),
+                17 => d.parametric_enabled = !d.parametric_enabled,
                 _ => {}
             }
             effects.push(Effect::ApplyDsp(d.clone()));
@@ -699,7 +733,56 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             state.dsp.balance = 0.0;
             state.dsp.mono = false;
             state.dsp.crossfeed_preset = 0;
+            state.dsp.speed = 1.0;
             effects.push(Effect::ApplyDsp(state.dsp.clone()));
+        }
+        Action::WaveformLoaded { track_id, peaks } => {
+            if state.status.track_id == track_id {
+                state.waveform_track_id = track_id;
+                state.waveform_peaks = peaks;
+            }
+        }
+        Action::OpenEqPresetsModal => {
+            toggle_modal(state, Modal::EqPresets);
+            if state.modal == Modal::EqPresets {
+                state.eq_preset_selected = 0;
+                state.eq_preset_saving = false;
+                state.eq_preset_name_input.clear();
+                effects.push(Effect::FetchEqPresets);
+            }
+        }
+        Action::EqPresetsLoaded(presets) => {
+            state.eq_presets = presets;
+            if state.eq_preset_selected >= state.eq_presets.len() {
+                state.eq_preset_selected = state.eq_presets.len().saturating_sub(1);
+            }
+        }
+        Action::EqPresetStartSave => {
+            if state.modal == Modal::EqPresets {
+                state.eq_preset_saving = true;
+                state.eq_preset_name_input.clear();
+            }
+        }
+        Action::EqPresetCancelSave => {
+            state.eq_preset_saving = false;
+            state.eq_preset_name_input.clear();
+        }
+        Action::EqPresetSaveInput(ch) => {
+            if state.eq_preset_saving && state.eq_preset_name_input.len() < 64 {
+                state.eq_preset_name_input.push(ch);
+            }
+        }
+        Action::EqPresetSaveBackspace => {
+            if state.eq_preset_saving {
+                state.eq_preset_name_input.pop();
+            }
+        }
+        Action::EqPresetDelete => {
+            if state.modal == Modal::EqPresets && !state.eq_preset_saving {
+                if let Some(preset) = state.eq_presets.get(state.eq_preset_selected) {
+                    effects.push(Effect::SendEqPresetDelete(preset.name.clone()));
+                }
+            }
         }
         Action::ErrorOccurred { message, now } => {
             state.push_error(message, now);

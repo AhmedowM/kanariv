@@ -383,6 +383,11 @@ impl DaemonBridge {
             | Effect::FetchStatsAndHistory
             | Effect::FetchSettings
             | Effect::FetchDsp
+            | Effect::FetchEqPresets
+            | Effect::SendEqPresetSave { .. }
+            | Effect::SendEqPresetLoad(_)
+            | Effect::SendEqPresetDelete(_)
+            | Effect::FetchWaveform { .. }
             | Effect::SendRemoveLibraryTrack { .. }
             | Effect::SendScanLibrary { .. }
             | Effect::SendSetDevice(_)
@@ -1092,11 +1097,85 @@ fn execute_effect(
                 balance: settings.balance,
                 mono: settings.mono,
                 crossfeed_preset: settings.crossfeed_preset,
+                speed: settings.speed,
+                parametric_enabled: settings.parametric_enabled,
+                parametric_bands: settings.parametric_bands,
             };
             match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
                 Ok(p) => {
                     if let Reply::DspSettings(applied) = p.reply {
                         let _ = action_tx.send(Action::DspLoaded(applied));
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::FetchWaveform { track_id, buckets } => {
+            if let Ok(p) = send_persistent(
+                conn,
+                socket_path,
+                &Command::WaveformGet {
+                    path: None,
+                    buckets,
+                },
+                DEFAULT_TIMEOUT,
+            ) {
+                if let Reply::WaveformData(wf) = p.reply {
+                    let _ = action_tx.send(Action::WaveformLoaded {
+                        track_id,
+                        peaks: wf.peaks,
+                    });
+                }
+            }
+        }
+        Effect::FetchEqPresets => {
+            match send_persistent(conn, socket_path, &Command::EqPresetList, DEFAULT_TIMEOUT) {
+                Ok(p) => {
+                    if let Reply::EqPresets(list) = p.reply {
+                        let _ = action_tx.send(Action::EqPresetsLoaded(list));
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendEqPresetSave { name, settings } => {
+            let bands_json =
+                serde_json::to_string(&settings.gains_db).unwrap_or_else(|_| "[]".to_string());
+            let cmd = Command::EqPresetSave { name, bands_json };
+            match send_persistent(conn, socket_path, &cmd, DEFAULT_TIMEOUT) {
+                Ok(p) => {
+                    if let Reply::EqPresets(list) = p.reply {
+                        let _ = action_tx.send(Action::EqPresetsLoaded(list));
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendEqPresetLoad(name) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::EqPresetLoad { name },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(p) => {
+                    if let Reply::DspSettings(applied) = p.reply {
+                        let _ = action_tx.send(Action::DspLoaded(applied));
+                    }
+                }
+                Err(err) => report_err(err),
+            }
+        }
+        Effect::SendEqPresetDelete(name) => {
+            match send_persistent(
+                conn,
+                socket_path,
+                &Command::EqPresetDelete { name },
+                DEFAULT_TIMEOUT,
+            ) {
+                Ok(p) => {
+                    if let Reply::EqPresets(list) = p.reply {
+                        let _ = action_tx.send(Action::EqPresetsLoaded(list));
                     }
                 }
                 Err(err) => report_err(err),

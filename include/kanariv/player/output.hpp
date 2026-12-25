@@ -33,6 +33,8 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
+#include <string>
+#include <vector>
 #include <kanariv/types/record.hpp>
 #include <memory>
 #include <optional>
@@ -81,6 +83,19 @@ KANARIV_API kanariv::types::DeviceList enumerateDevices();
 KANARIV_API std::optional<std::uint32_t> legacyDeviceIndex(std::string_view id);
 
 /**
+ * @struct OutputParametricBand
+ * @brief Single biquad band descriptor applied in series after `GraphicEq10`.
+ * @ingroup kanariv_player
+ */
+struct OutputParametricBand {
+    std::string type{"peaking"}; ///< peaking|lowshelf|highshelf|lowpass|highpass|bandpass|notch
+    double frequencyHz{1000.0};
+    double q{0.7071067811865476};
+    double gainDb{0.0};
+    bool enabled{true};
+};
+
+/**
  * @struct OutputDspSettings
  * @brief Real-time inline DSP settings applied in `AudioOutput` after the visualizer tap.
  * @ingroup kanariv_player
@@ -93,6 +108,9 @@ struct OutputDspSettings {
     float balance{0.0f};              ///< Stereo pan balance in [-1.0 (L), +1.0 (R)].
     bool mono{false};                 ///< Downmix stereo/multi-channel output to mono.
     std::uint8_t crossfeedPreset{0};  ///< 0=Off, 1=Default(bs2b), 2=Cmoy, 3=Jmeier.
+    double speed{1.0};                ///< WSOLA pitch-preserving playback speed [0.5, 2.0].
+    bool parametricEnabled{false};    ///< Enable series parametric EQ stage.
+    std::vector<OutputParametricBand> parametricBands{};
 };
 
 /**

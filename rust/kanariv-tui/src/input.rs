@@ -44,20 +44,38 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
                 _ => None,
             };
         }
+        if state.modal == Modal::EqPresets && state.eq_preset_saving {
+            return match key.code {
+                KeyCode::Esc => Some(Action::EqPresetCancelSave),
+                KeyCode::Enter => Some(Action::ConfirmModal),
+                KeyCode::Backspace => Some(Action::EqPresetSaveBackspace),
+                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    Some(Action::EqPresetSaveInput(c))
+                }
+                _ => None,
+            };
+        }
         return match key.code {
             KeyCode::Char('?') if state.modal == Modal::Help => Some(Action::CloseModal),
             KeyCode::Char('!') if state.modal == Modal::ErrorLog => Some(Action::CloseModal),
             KeyCode::Char('u') if state.modal == Modal::SwitchQueue => Some(Action::CloseModal),
             KeyCode::Char('l') if state.modal == Modal::Lyrics => Some(Action::CloseModal),
             KeyCode::Char('b') if state.modal == Modal::Bookmarks => Some(Action::CloseModal),
+            KeyCode::Char('p') if state.modal == Modal::EqPresets => Some(Action::CloseModal),
             KeyCode::Char('a') if state.modal == Modal::Bookmarks => Some(Action::AddBookmark),
+            KeyCode::Char('s') if state.modal == Modal::EqPresets => {
+                Some(Action::EqPresetStartSave)
+            }
             KeyCode::Delete | KeyCode::Backspace if state.modal == Modal::Bookmarks => {
                 Some(Action::DeleteBookmark)
+            }
+            KeyCode::Delete | KeyCode::Backspace if state.modal == Modal::EqPresets => {
+                Some(Action::EqPresetDelete)
             }
             KeyCode::Up
                 if matches!(
                     state.modal,
-                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics
+                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics | Modal::EqPresets
                 ) =>
             {
                 Some(Action::MoveUp)
@@ -65,7 +83,7 @@ fn map_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Down
                 if matches!(
                     state.modal,
-                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics
+                    Modal::SwitchQueue | Modal::Bookmarks | Modal::Lyrics | Modal::EqPresets
                 ) =>
             {
                 Some(Action::MoveDown)
@@ -163,6 +181,7 @@ fn map_tab_key(key: KeyEvent, state: &AppState) -> Option<Action> {
             KeyCode::Up => Some(Action::EqAdjust(1)),
             KeyCode::Down => Some(Action::EqAdjust(-1)),
             KeyCode::Char('0') => Some(Action::EqResetAll),
+            KeyCode::Char('p') => Some(Action::OpenEqPresetsModal),
             _ => None,
         },
         Tab::Stats | Tab::Settings => None,

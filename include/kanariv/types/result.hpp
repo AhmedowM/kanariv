@@ -952,6 +952,19 @@ struct AudioFeatures final {
 };
 
 /**
+ * @struct ParametricBandResult
+ * @brief Applied parametric EQ filter band descriptor.
+ * @ingroup kanariv_ipc
+ */
+struct ParametricBandResult final {
+    std::string type{"peaking"};
+    double frequency_hz{1000.0};
+    double q{0.7071067811865476};
+    double gain_db{0.0};
+    bool enabled{true};
+};
+
+/**
  * @struct DspSettings
  * @brief Applied inline DSP settings snapshot.
  * @ingroup kanariv_ipc
@@ -964,6 +977,21 @@ struct DspSettings final {
     float balance{0.0f};
     bool mono{false};
     int crossfeed_preset{0};
+    double speed{1.0};
+    bool parametric_enabled{false};
+    std::vector<ParametricBandResult> parametric_bands{};
+};
+
+/**
+ * @struct WaveformData
+ * @brief Downsampled normalized waveform overview (`0..255` peaks) for seekbars/CLI.
+ * @ingroup kanariv_ipc
+ */
+struct WaveformData final {
+    std::string path;
+    std::uint64_t total_frames{0};
+    float global_peak{0.0f};
+    std::vector<std::uint8_t> peaks{};
 };
 
 /**
@@ -1016,7 +1044,7 @@ using Result =
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum, AudioFeatures, DspSettings, EqPresets, BuildInfo>;
+                 Spectrum, AudioFeatures, DspSettings, EqPresets, BuildInfo, WaveformData>;
 
 /**
  * @brief Expected type for replies that can fail.

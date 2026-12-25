@@ -32,8 +32,8 @@ use crate::app::App;
 use crate::batch::BatchReport;
 use crate::cli::{
     BookmarkCommand, Cli, Command, ConfigCommand, DeviceCommand, EqCommand, EqPresetCommand,
-    HistoryCommand, LibraryCommand, LyricsCommand, PlaylistCommand, QueueCommand, StatusArgs,
-    TagCommand, TrackCommand,
+    HistoryCommand, LibraryCommand, LyricsCommand, ParamEqCommand, PlaylistCommand, QueueCommand,
+    StatusArgs, TagCommand, TrackCommand,
 };
 use crate::error::{Error, Result};
 use crate::ipc::Reply;
@@ -278,6 +278,12 @@ fn dispatch(app: &App, command: Command) -> i32 {
             Some(command) => dispatch_eq(app, command),
             None => print_group_help("eq"),
         },
+        Command::Speed { rate, json } => dispatch_speed(app, rate, json),
+        Command::Waveform {
+            file,
+            buckets,
+            json,
+        } => render(app.waveform(file, buckets), json),
         Command::Preview { file, keep_playing } => run_preview(app, &file, keep_playing),
     }
 }
@@ -604,12 +610,104 @@ fn dispatch_eq(app: &App, command: EqCommand) -> i32 {
             s.crossfeed_preset = id;
             render(app.dsp_set(&s), json)
         }
+        EqCommand::Speed { rate, json } => {
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
+            s.speed = rate.clamp(0.5, 2.0);
+            render(app.dsp_set(&s), json)
+        }
+        EqCommand::Param { command } => dispatch_param_eq(app, command),
         EqCommand::Preset { command } => match command {
             EqPresetCommand::List { json } => render(app.eq_preset_list(), json),
             EqPresetCommand::Save { name, json } => render(app.eq_preset_save(&name), json),
             EqPresetCommand::Load { name, json } => render(app.eq_preset_load(&name), json),
             EqPresetCommand::Delete { name, json } => render(app.eq_preset_delete(&name), json),
         },
+    }
+}
+
+fn dispatch_speed(app: &App, rate: Option<f64>, json: bool) -> i32 {
+    let Ok((payload, mut s)) = app.dsp_get_raw() else {
+        return 1;
+    };
+    match rate {
+        Some(r) => {
+            s.speed = r.clamp(0.5, 2.0);
+            render(app.dsp_set(&s), json)
+        }
+        None => render(
+            Ok(Outcome::confirm(payload, Some(format!("{:.2}x", s.speed)))),
+            json,
+        ),
+    }
+}
+
+fn dispatch_param_eq(app: &App, command: ParamEqCommand) -> i32 {
+    let Ok((payload, mut s)) = app.dsp_get_raw() else {
+        return 1;
+    };
+    match command {
+        ParamEqCommand::List { json } => {
+            let text = if s.parametric_bands.is_empty() {
+                format!(
+                    "parametric={} (no bands)",
+                    if s.parametric_enabled { "on" } else { "off" }
+                )
+            } else {
+                let mut lines = vec![format!(
+                    "parametric={} ({} bands)",
+                    if s.parametric_enabled { "on" } else { "off" },
+                    s.parametric_bands.len()
+                )];
+                for (i, b) in s.parametric_bands.iter().enumerate() {
+                    lines.push(format!(
+                        "  [{i}] type={} freq={:.1}Hz gain={:+.1}dB q={:.3} enabled={}",
+                        b.filter_type, b.frequency_hz, b.gain_db, b.q, b.enabled
+                    ));
+                }
+                lines.join("\n")
+            };
+            render(Ok(Outcome::confirm(payload, Some(text))), json)
+        }
+        ParamEqCommand::On { json } => {
+            s.parametric_enabled = true;
+            render(app.dsp_set(&s), json)
+        }
+        ParamEqCommand::Off { json } => {
+            s.parametric_enabled = false;
+            render(app.dsp_set(&s), json)
+        }
+        ParamEqCommand::Add {
+            filter_type,
+            freq,
+            gain_db,
+            q,
+            json,
+        } => {
+            s.parametric_bands.push(kanariv_ipc::ParametricBand {
+                filter_type,
+                frequency_hz: freq.clamp(20.0, 20000.0),
+                q: q.clamp(0.1, 20.0),
+                gain_db: gain_db.clamp(-24.0, 24.0),
+                enabled: true,
+            });
+            s.parametric_enabled = true;
+            render(app.dsp_set(&s), json)
+        }
+        ParamEqCommand::Remove { index, json } => {
+            if index >= s.parametric_bands.len() {
+                eprintln!("eq param remove: index {index} out of range");
+                return EXIT_USAGE;
+            }
+            s.parametric_bands.remove(index);
+            render(app.dsp_set(&s), json)
+        }
+        ParamEqCommand::Clear { json } => {
+            s.parametric_bands.clear();
+            s.parametric_enabled = false;
+            render(app.dsp_set(&s), json)
+        }
     }
 }
 

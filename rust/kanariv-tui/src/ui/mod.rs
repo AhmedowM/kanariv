@@ -235,7 +235,10 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
     );
 
     let label = format!("{} / {}", format_duration(pos), format_duration(dur));
-    render_progress_bar(frame, rows[1], ratio, &label, theme);
+    let peaks = (state.waveform_track_id == state.status.track_id
+        && !state.waveform_peaks.is_empty())
+    .then_some(state.waveform_peaks.as_slice());
+    render_progress_bar(frame, rows[1], ratio, &label, peaks, theme);
 
     let hint_line = if let Some((msg, _)) = &state.status_banner {
         Line::from(Span::styled(
@@ -244,14 +247,22 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: The
         ))
     } else {
         Line::from(Span::styled(
-            "[1-5] Tabs  ↑/↓:Scroll  Enter:Select  Space:Play/Pause  ?:Help  q:Quit",
+            "[1-6] Tabs  ↑/↓:Scroll  Enter:Select  Space:Play/Pause  ?:Help  q:Quit",
             theme.muted(),
         ))
     };
     frame.render_widget(Paragraph::new(hint_line), rows[2]);
 }
 
-fn render_progress_bar(frame: &mut Frame<'_>, area: Rect, ratio: f64, label: &str, theme: Theme) {
+fn render_progress_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    ratio: f64,
+    label: &str,
+    peaks: Option<&[u8]>,
+    theme: Theme,
+) {
+    const WAVE_BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -272,6 +283,10 @@ fn render_progress_bar(frame: &mut Frame<'_>, area: Rect, ratio: f64, label: &st
         let is_filled = col < filled_cols;
         let ch = if col >= label_start && col < label_start + label_len {
             chars[usize::from(col - label_start)]
+        } else if let Some(pk) = peaks {
+            let idx = (usize::from(col) * pk.len()) / usize::from(area.width.max(1));
+            let level = (usize::from(pk[idx.min(pk.len() - 1)]) * 7) / 255;
+            WAVE_BLOCKS[level.min(7)]
         } else {
             ' '
         };

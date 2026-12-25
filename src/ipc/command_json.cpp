@@ -156,6 +156,7 @@ constexpr std::array commandSchemas{
     commandSchema<EqPresetLoad>("EqPresetLoad"),
     commandSchema<EqPresetDelete>("EqPresetDelete"),
     commandSchema<BuildInfoReq>("BuildInfoReq"),
+    commandSchema<WaveformGet>("WaveformGet"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -489,6 +490,22 @@ Json toJson(const Command& cmd) {
                 j["balance"] = static_cast<double>(v.balance);
                 j["mono"] = v.mono;
                 j["crossfeed_preset"] = v.crossfeed_preset;
+                j["speed"] = v.speed;
+                j["parametric_enabled"] = v.parametric_enabled;
+                j["parametric_bands"] = Json::array();
+                for (const auto& b : v.parametric_bands) {
+                    Json jb;
+                    jb["type"] = b.type;
+                    jb["frequency_hz"] = b.frequency_hz;
+                    jb["q"] = b.q;
+                    jb["gain_db"] = b.gain_db;
+                    jb["enabled"] = b.enabled;
+                    j["parametric_bands"].push_back(jb);
+                }
+            } else if constexpr (std::is_same_v<T, WaveformGet>) {
+                if (v.path)
+                    j["path"] = *v.path;
+                j["buckets"] = v.buckets;
             } else if constexpr (std::is_same_v<T, EqPresetList>) {
             } else if constexpr (std::is_same_v<T, EqPresetSave>) {
                 j["name"] = v.name;
@@ -1020,6 +1037,38 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.mono = j["mono"].getOrThrow<bool>();
             if (j.contains("crossfeed_preset") && j["crossfeed_preset"].isInteger())
                 v.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
+            if (j.contains("speed") && j["speed"].isNumber())
+                v.speed = j["speed"].getOrThrow<double>();
+            if (j.contains("parametric_enabled") && j["parametric_enabled"].isBoolean())
+                v.parametric_enabled = j["parametric_enabled"].getOrThrow<bool>();
+            if (j.contains("parametric_bands") && j["parametric_bands"].isArray()) {
+                const Json arr = j["parametric_bands"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jbOpt = arr.at(i);
+                    if (!jbOpt || !jbOpt->isObject())
+                        continue;
+                    const Json jb = *jbOpt;
+                    ParametricBandSpec b{};
+                    if (jb.contains("type") && jb["type"].isString())
+                        b.type = jb["type"].getOrThrow<std::string>();
+                    if (jb.contains("frequency_hz") && jb["frequency_hz"].isNumber())
+                        b.frequency_hz = jb["frequency_hz"].getOrThrow<double>();
+                    if (jb.contains("q") && jb["q"].isNumber())
+                        b.q = jb["q"].getOrThrow<double>();
+                    if (jb.contains("gain_db") && jb["gain_db"].isNumber())
+                        b.gain_db = jb["gain_db"].getOrThrow<double>();
+                    if (jb.contains("enabled") && jb["enabled"].isBoolean())
+                        b.enabled = jb["enabled"].getOrThrow<bool>();
+                    v.parametric_bands.push_back(std::move(b));
+                }
+            }
+            return v;
+        } else if constexpr (std::is_same_v<T, WaveformGet>) {
+            WaveformGet v{};
+            if (j.contains("path") && j["path"].isString())
+                v.path = j["path"].getOrThrow<std::string>();
+            if (j.contains("buckets") && j["buckets"].isInteger())
+                v.buckets = j["buckets"].getOrThrow<int>();
             return v;
         } else if constexpr (std::is_same_v<T, EqPresetList>) {
             return EqPresetList{};

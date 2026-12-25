@@ -1618,6 +1618,19 @@ struct DspGet final {};
 struct BuildInfoReq final {};
 
 /**
+ * @struct ParametricBandSpec
+ * @brief Wire descriptor for a single parametric EQ filter band.
+ * @ingroup kanariv_ipc
+ */
+struct ParametricBandSpec final {
+    std::string type{"peaking"};
+    double frequency_hz{1000.0};
+    double q{0.7071067811865476};
+    double gain_db{0.0};
+    bool enabled{true};
+};
+
+/**
  * @struct DspSet
  * @brief Update and persist inline DSP settings.
  * @ingroup kanariv_ipc
@@ -1630,6 +1643,19 @@ struct DspSet final {
     float balance{0.0f};
     bool mono{false};
     int crossfeed_preset{0};
+    double speed{1.0};
+    bool parametric_enabled{false};
+    std::vector<ParametricBandSpec> parametric_bands{};
+};
+
+/**
+ * @struct WaveformGet
+ * @brief Compute (or fetch cached) downsampled waveform overview peaks for a track path.
+ * @ingroup kanariv_ipc
+ */
+struct WaveformGet final {
+    std::optional<std::string> path{};
+    int buckets{64};
 };
 
 /**
@@ -1698,7 +1724,8 @@ using Command = std::variant<
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
     LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq,
-    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq>;
+    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq,
+    WaveformGet>;
 
 // helper concepts
 namespace detail {

@@ -257,6 +257,13 @@ pub fn result(reply: &Reply) -> Option<Value> {
         }
         Reply::EqPresets(presets) => Some(json!({ "type": "EqPresets", "presets": presets })),
         Reply::BuildInfo(json) => Some(json!({ "type": "BuildInfo", "json": json })),
+        Reply::WaveformData(wf) => {
+            let mut value = serde_json::to_value(wf).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("WaveformData"));
+            }
+            Some(value)
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }

@@ -188,10 +188,27 @@ pub enum Command {
         /// Target shell
         shell: clap_complete::Shell,
     },
-    /// Equalizer, limiter, balance, mono, and headphone crossfeed controls
+    /// Equalizer, limiter, balance, mono, speed, parametric EQ, and crossfeed controls
     Eq {
         #[command(subcommand)]
         command: Option<EqCommand>,
+    },
+    /// Set or inspect WSOLA pitch-preserving playback speed (0.5..=2.0)
+    Speed {
+        /// Playback speed multiplier (omit to print current speed)
+        rate: Option<f64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compute and print a downsampled waveform overview for a track (or current track)
+    Waveform {
+        /// Optional audio file path (defaults to currently playing track)
+        file: Option<String>,
+        /// Number of output buckets (8..=512)
+        #[arg(long, default_value_t = 64)]
+        buckets: i32,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -265,10 +282,67 @@ pub enum EqCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Set WSOLA pitch-preserving playback speed (0.5..=2.0)
+    Speed {
+        rate: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage series parametric EQ bands
+    Param {
+        #[command(subcommand)]
+        command: ParamEqCommand,
+    },
     /// Manage saved EQ presets in SQLite
     Preset {
         #[command(subcommand)]
         command: EqPresetCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ParamEqCommand {
+    /// List configured parametric EQ bands
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable the series parametric EQ stage
+    On {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disable the series parametric EQ stage
+    Off {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append a parametric EQ biquad band
+    Add {
+        /// peaking|lowshelf|highshelf|lowpass|highpass|bandpass|notch
+        #[arg(long = "type", default_value = "peaking")]
+        filter_type: String,
+        /// Center/cutoff frequency in Hz (20..=20000)
+        freq: f64,
+        /// Gain in dB (-24..=24)
+        #[arg(allow_negative_numbers = true, default_value_t = 0.0)]
+        gain_db: f64,
+        /// Quality factor (0.1..=20.0)
+        #[arg(long, default_value_t = 0.707)]
+        q: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a parametric EQ band by 0-based index
+    Remove {
+        index: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Clear all parametric EQ bands
+    Clear {
+        #[arg(long)]
+        json: bool,
     },
 }
 
