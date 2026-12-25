@@ -1,4 +1,4 @@
-#Changelog
+# Changelog
 
 All notable changes to this project will be documented in this file.
 
@@ -7,32 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0-rc3] - 2026-12-25
+
 ### Added
 - **DSP & inline audio processing (`feat/dsp`):**
-  - Real-time `AudioAnalyzer` and `SmartSpectrumAnalyzer` with smoothed attack/decay, flux deadband, spatial smoothing, and adaptive peak tracking, plus `Smart` visualizer backend in `kanariv-tui`.
-  - RBJ 10-band `GraphicEq10`, `ParametricEq`, and `SoftLimiter`, wired lock-free into `AudioOutput` alongside balance, mono downmix, and bs2b `Crossfeed` (`Off`/`Default`/`Cmoy`/`Jmeier`).
-  - `waveform` overview/normalized peaks generator and pure C++ WSOLA `timestretch` (`0.5x..2.0x`).
-  - `EqPresetStore` CRUD (`Storage::eqPresets()`), DSP settings config persistence (`eqEnabled`, `limiterEnabled`, `eqPreampDb`, `eqBands`, `balance`, `mono`, `crossfeedPreset`), `DspGet`/`DspSet`/`EqPreset*` IPC, `kanariv eq` CLI subcommands, and `[6] EQ` tab in `kanariv-tui`.
-  - Interleaved stereo PCM tap (`copyStereoPcmSince`) and `CavaAnalyzer` parity with official `cava` `1.0.0` (noise reduction `0.77`, steady chunks, exact band count, center-mirrored stereo output).
+  - Real-time `AudioAnalyzer` and `SmartSpectrumAnalyzer` with smoothed attack/decay, flux deadband, spatial smoothing, and adaptive peak tracking, plus `Smart` visualizer backend in `kanariv-tui` (`60477f76`, `2b795914`).
+  - RBJ 10-band `GraphicEq10`, `ParametricEq`, and `SoftLimiter`, wired lock-free into `AudioOutput` alongside balance, mono downmix, and bs2b `Crossfeed` (`Off`/`Default`/`Cmoy`/`Jmeier`) plus an 8 ms start micro-fade-in ramp (`60477f76`, `ed69710c`, `b3100337`).
+  - `waveform` overview/normalized peaks generator and pure C++ WSOLA `timestretch` (`0.5x..2.0x`) (`52c18cf8`).
+  - `EqPresetStore` CRUD (`Storage::eqPresets()`), DSP settings config persistence (`eqEnabled`, `limiterEnabled`, `eqPreampDb`, `eqBands`, `balance`, `mono`, `crossfeedPreset`), `DspGet`/`DspSet`/`EqPreset*` IPC, `kanariv eq` CLI subcommands, and `[6] EQ` tab in `kanariv-tui` (`fcd11da3`, `1624ac93`).
+  - Interleaved stereo PCM tap (`copyStereoPcmSince`) and `CavaAnalyzer` parity with official `cava` `1.0.0` (noise reduction `0.77`, steady chunks, exact band count, center-mirrored stereo output) (`2b795914`).
 - **Build provenance (`BuildInfoReq` / `BuildInfo`):**
   - Baked C++ library versions (`FFmpeg`, `SQLite`, `miniaudio`, `BLAKE3`, `TagLib`, `Glaze`, `KissFFT`, `cava`) and human-readable C++ standard (`C++23`/`C++20`/…) into `kanariv_build_info_json()`.
-  - Added `BuildInfoReq` / `BuildInfo` IPC so both `kanariv-rs version` and the TUI `Settings → About / Build` panel display **`Engine (C++)`** (`kanarivd + kanariv.dll`) first alongside **`Frontend (Rust)`** (`kanariv-rs` CLI/TUI with resolved `Cargo.lock` versions and target triple).
+  - Added `BuildInfoReq` / `BuildInfo` IPC so both `kanariv-rs version` and the TUI `Settings → About / Build` panel display **`Engine (C++)`** (`kanarivd + kanariv.dll`) first alongside **`Frontend (Rust)`** (`kanariv-rs` CLI/TUI with resolved `Cargo.lock` versions and target triple) (`f31a48b1`).
 - **Packaging, signing & release matrix:**
-  - Enabled CPack `DEB` and `RPM` generators on Linux and `NSIS` installer on Windows (when `makensis` is available, with `PATH` modification) alongside `TGZ`/`ZIP` (`cmake/Packaging.cmake`).
-  - Added `build-android` (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and `build-wasm` archive jobs, ad-hoc macOS `codesign`, optional GPG signing of `SHA256SUMS`, and Sigstore build provenance attestations (`actions/attest-build-provenance@v2`) in `.github/workflows/release.yml` (`e9fc6c9c`).
+  - Enabled CPack `DEB` and `RPM` generators on Linux (guarded behind tool availability, with `SHLIBDEPS`/`AUTOREQ` disabled for bundled trimmed FFmpeg `.so` libs) and `NSIS` installer on Windows (with `HINTS` for standard NSIS install paths and `PATH` modification) alongside `TGZ`/`ZIP` (`cmake/Packaging.cmake`) (`5a551e43`, `23589535`, `f47f8f33`, `d71f1680`).
+  - Added `build-android` (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and `build-wasm` archive jobs, ad-hoc macOS `codesign`, optional GPG signing of `SHA256SUMS`, and Sigstore build provenance attestations (`actions/attest-build-provenance@v2`) in `.github/workflows/release.yml` (`5a551e43`).
+  - Aligned `.github/workflows/release-bakeoff.yml` with full release packaging and added install/inspect smoke tests for `.deb`, `.rpm`, and Windows NSIS `.exe` (`1e1da582`, `89799665`, `0303a084`).
 - Unit tests for `CavaAnalyzer` and `LyricsStore` (`d4c7e3a3`).
 - `Download` link in the docs-site top navigation bar, responsive mobile/tablet navigation, and an interactive dot-matrix + border-glow canvas on the landing page (`68a7b008`, `09d2a7c0`, `4eda4bae`).
 
 ### Fixed
-- **TUI `[6] EQ` tab panic:** Added `PaneId::EqControls`, wrapped `Tab::NowPlaying::prev()` to `Tab::Eq`, and guarded `.first()` lookups in `SelectTab`/`NextTab`/`PrevTab`.
-- **Playback-start volume spike:** Applied the fade-in/fade-out envelope during `ProduceMode::Preroll` as well (while keeping crossfade mixing restricted to `ProduceMode::Playback`), eliminating raw full-volume preroll hits before fade-in began.
-- **TUI mojibake:** Replaced corrupted UTF-8 glyphs (`—`, `↑`, `↓`, `←`, `→`) in `state.rs` and `update.rs`.
-- **Windows FFmpeg rebuild script:** Auto-detected MSYS2 `bash.exe` and `MSYSTEM=UCRT64` in `scripts/build-ffmpeg.py` (`6bc76564`).
+- **TUI `[6] EQ` tab panic:** Added `PaneId::EqControls`, wrapped `Tab::NowPlaying::prev()` to `Tab::Eq`, and guarded `.first()` lookups in `SelectTab`/`NextTab`/`PrevTab` (`f31a48b1`).
+- **Playback-start volume spike:** Applied the fade-in/fade-out envelope during `ProduceMode::Preroll` as well (while keeping crossfade mixing restricted to `ProduceMode::Playback`), eliminating raw full-volume preroll hits before fade-in began (`f31a48b1`).
+- **TUI mojibake:** Replaced corrupted UTF-8 glyphs (`—`, `↑`, `↓`, `←`, `→`) in `state.rs` and `update.rs` (`1624ac93`).
+- **Memory & module fixes:** Freed `cava_plan` after `cava_destroy` and included `<compare>` in the `engine` module (`3d1a4ef2`).
+- **Windows FFmpeg rebuild script:** Auto-detected MSYS2 `bash.exe` and `MSYSTEM=UCRT64` in `scripts/build-ffmpeg.py` (`c17ed968`).
+- **Rust CI & golden test:** Updated `tests/test_cli_golden.cpp` for the new `Engine`/`Frontend` `version` output (`34d5aa80`), ran `cargo fmt`, resolved Clippy 1.101 lints, and removed the unused `thiserror` workspace dependency (`a562dc04`, `da4496c1`, `0341099f`).
 
 ### Changed
+- **Scripts & completions:** Fixed script lint/typing/bug issues across `scripts/` and switched shell completions generation to `clap_complete` (`2b7402ad`).
 - **CMake & workflow cleanup:**
-  - Renamed `combined` (`kanariv::combined`) to `sdk` (`kanariv::sdk`, `cmake/components/sdk.cmake`), `cmake/components/cli.cmake` to `daemon.cmake`, and `ca_set_*` warning helpers to `kanariv_set_*`.
-  - Removed dead CMake branches (`GCC < 15` module warnings, third-party `SHARED_LIBRARY` install branch, per-component `*_shared` config pruning) and stale workflow flags (`run_cpp`, `run_linux_arm`, `--allow-unsupported-compiler`).
+  - Renamed `combined` (`kanariv::combined`) to `sdk` (`kanariv::sdk`, `cmake/components/sdk.cmake`), `cmake/components/cli.cmake` to `daemon.cmake`, and `ca_set_*` warning helpers to `kanariv_set_*` (`9a57cceb`).
+  - Removed dead CMake branches (`GCC < 15` module warnings, third-party `SHARED_LIBRARY` install branch, per-component `*_shared` config pruning) and stale workflow flags (`run_cpp`, `run_linux_arm`, `--allow-unsupported-compiler`) (`9a57cceb`).
   - Updated `shared-abi.yml` to verify the single `libkanariv` (`kanariv::sdk`) shared library and `kanarivd`.
 - **Tests & modules:** Consolidated Catch2 test binaries into `kanariv_tests` (linked against `kanariv::sdk`) and `kanariv_whitebox_tests`, and renamed `modules/kanariv/utils/result.cppm` to `status_format.cppm` (`d4c7e3a3`).
 - **Repository & source layout:** Flattened `daemon/` and `src/media/ffmpeg_decoder.cpp`, moved `src/config/detail.hpp`, renamed `vendor/` to `third_party/` and `examples/downstream/database.cpp` to `storage.cpp`, flattened `rust/kanariv-cli/src/ipc.rs`, and split `rust/kanariv-tui/src/app/` (`70d0374b`, `1d2a8f65`).

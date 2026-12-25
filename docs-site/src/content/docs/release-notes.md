@@ -5,7 +5,15 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.0.0-rc2 (latest)
+## v3.0.0-rc3 (latest)
+
+- **DSP & inline audio processing:** Added real-time `AudioAnalyzer` and `SmartSpectrumAnalyzer` (`Smart` visualizer backend), RBJ 10-band `GraphicEq10`, `ParametricEq`, `SoftLimiter`, Bauer `bs2b` headphone `Crossfeed`, balance/mono downmix, 8 ms start micro-fade-in, `waveform` overview generator, pure C++ WSOLA `timestretch`, `EqPresetStore` CRUD, `kanariv eq` CLI subcommands, and `[6] EQ` TUI tab.
+- **Stereo tap & `cava` 1.0.0 parity:** Interleaved stereo PCM tap (`copyStereoPcmSince`) and `CavaAnalyzer` aligned with official `cava` `1.0.0` (noise reduction `0.77`, steady chunks, exact band count, center-mirrored stereo output).
+- **C++ Build provenance (`BuildInfoReq`/`BuildInfo`):** `kanariv-rs version` and `Settings → About / Build` now show **`Engine (C++)`** (`kanarivd + kanariv.dll`) with baked library versions and C++ standard alongside **`Frontend (Rust)`**.
+- **Packaging & signing:** Added Linux `DEB`/`RPM`, Windows `NSIS` installer, Android (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and WASM release archives, ad-hoc macOS `codesign`, optional GPG signing of `SHA256SUMS`, Sigstore build provenance attestations, and bake-off install/smoke verification.
+- **Bug fixes & cleanup:** Fixed `[6] EQ` tab panic, preroll fade-in playback-start volume spike, TUI UTF-8 mojibake, `cava_plan` free order, `scripts/build-ffmpeg.py` MSYS2 detection, and switched shell completions to `clap_complete`.
+
+## v3.0.0-rc2
 
 - **Multi-queue management & API composition:** Per-queue persisted playback state, `QueueManager` (`Engine::queueManager()`), `CurrentTrackView` (`Engine::currentTrack()`), `EngineEventBus` (`Engine::events()`), `Storage::bookmarks()`, `Storage::lyrics()`, and global queue/shuffle policy settings (`queueActivationPolicy`, `playingEntryPolicy`, `shuffleMode`, `shuffleCyclePolicy`).
 - **TagLib v2.3.2 restored & header cleanup:** Replaced `lofty` (`kanariv-tag-ffi`) with TagLib v2.3.2, removed dead `vendor/nlohmann` and `ipc/{command,result}.hpp` forwarders, flattened `types/command.hpp` and `types/result.hpp`, and renamed `types/db.hpp` → `types/storage.hpp`.

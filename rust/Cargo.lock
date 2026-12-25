@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-cli"
-version = "3.0.0-rc2"
+version = "3.0.0-rc3"
 dependencies = [
  "chrono",
  "clap",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-ipc"
-version = "3.0.0-rc2"
+version = "3.0.0-rc3"
 dependencies = [
  "kanariv-platform",
  "serde",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-platform"
-version = "3.0.0-rc2"
+version = "3.0.0-rc3"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "kanariv-tui"
-version = "3.0.0-rc2"
+version = "3.0.0-rc3"
 dependencies = [
  "base64 0.22.1",
  "crossterm",
