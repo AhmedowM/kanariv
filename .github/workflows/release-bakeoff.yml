@@ -289,6 +289,21 @@ jobs:
           size -A "$BIN" 2>/dev/null | sort -k2 -n -r | head -n 8 || true
           (cd "$BUILD_DIR" && cpack) 2>&1
           ls -lh "$BUILD_DIR"/*.tar.gz "$BUILD_DIR"/*.deb "$BUILD_DIR"/*.rpm 2>/dev/null || true
+          echo "=== DEB smoke test ==="
+          RT_DEB=$(ls "$BUILD_DIR"/*-runtime.deb 2>/dev/null | head -n 1 || true)
+          test -n "$RT_DEB" || (echo "missing runtime .deb" && exit 1)
+          dpkg-deb -I "$RT_DEB"
+          dpkg-deb -c "$RT_DEB" | head -n 40
+          sudo dpkg -i "$RT_DEB"
+          /usr/bin/kanariv --version
+          sudo dpkg -r kanariv-runtime 2>/dev/null || sudo dpkg -r kanariv 2>/dev/null || true
+          echo "=== RPM smoke test ==="
+          RT_RPM=$(ls "$BUILD_DIR"/*-runtime.rpm 2>/dev/null | head -n 1 || true)
+          test -n "$RT_RPM" || (echo "missing runtime .rpm" && exit 1)
+          rpm -qpi "$RT_RPM"
+          rpm -qpl "$RT_RPM" | head -n 40
+          rpm -qpl "$RT_RPM" | grep -q "bin/kanariv$" || (echo "rpm missing bin/kanariv" && exit 1)
+          rpm -qpl "$RT_RPM" | grep -q "libkanariv.so" || (echo "rpm missing libkanariv.so" && exit 1)
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
@@ -392,6 +407,20 @@ jobs:
           echo "bin_bytes=$(stat -c%s "$BIN")"
           (cd "$BUILD_DIR" && cpack) 2>&1
           ls -lh "$BUILD_DIR"/*.zip "$BUILD_DIR"/kanariv-*.exe 2>/dev/null || true
+          echo "=== NSIS installer smoke test ==="
+          INST=$(ls "$BUILD_DIR"/kanariv-*.exe 2>/dev/null | head -n 1 || true)
+          test -n "$INST" || (echo "missing NSIS installer .exe" && exit 1)
+          DEST="$RUNNER_TEMP/nsis-install"
+          rm -rf "$DEST"
+          WIN_DEST=$(cygpath -w "$DEST")
+          "$INST" /S "/D=$WIN_DEST"
+          test -f "$DEST/bin/kanariv.exe" || (echo "NSIS install missing bin/kanariv.exe" && exit 1)
+          test -f "$DEST/bin/kanarivd.exe" || (echo "NSIS install missing bin/kanarivd.exe" && exit 1)
+          test -f "$DEST/bin/kanariv.dll" || (echo "NSIS install missing bin/kanariv.dll" && exit 1)
+          "$DEST/bin/kanariv.exe" --version
+          if [ -f "$DEST/Uninstall.exe" ]; then
+            "$DEST/Uninstall.exe" /S
+          fi
           RT=$(ls "$BUILD_DIR"/*-runtime.zip 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.zip 2>/dev/null | head -n 1 || true)
           if [ -n "$RT" ]; then echo "pkg_bytes=$(stat -c%s "$RT")"; else echo "pkg_bytes=0"; fi
