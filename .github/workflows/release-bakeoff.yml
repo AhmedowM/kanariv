@@ -287,7 +287,7 @@ jobs:
           fi
           echo "bin_bytes=$(stat -c%s "$BIN")"
           size -A "$BIN" 2>/dev/null | sort -k2 -n -r | head -n 8 || true
-          (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 15
+          (cd "$BUILD_DIR" && cpack) 2>&1
           ls -lh "$BUILD_DIR"/*.tar.gz "$BUILD_DIR"/*.deb "$BUILD_DIR"/*.rpm 2>/dev/null || true
           RT=$(ls "$BUILD_DIR"/*-runtime.tar.gz 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.tar.gz 2>/dev/null | head -n 1 || true)
@@ -390,7 +390,7 @@ jobs:
           test -x "$BIN" || (echo "staged binary missing" && exit 1)
           "$BIN" --version
           echo "bin_bytes=$(stat -c%s "$BIN")"
-          (cd "$BUILD_DIR" && cpack) 2>&1 | tail -n 15
+          (cd "$BUILD_DIR" && cpack) 2>&1
           ls -lh "$BUILD_DIR"/*.zip "$BUILD_DIR"/kanariv-*.exe 2>/dev/null || true
           RT=$(ls "$BUILD_DIR"/*-runtime.zip 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.zip 2>/dev/null | head -n 1 || true)
