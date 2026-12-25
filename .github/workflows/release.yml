@@ -80,9 +80,13 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           choco install ninja nsis -y --no-progress || echo "choco install had warnings"
+          for d in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+            if [ -d "$d" ]; then echo "$(cygpath -w "$d")" >> "$GITHUB_PATH"; fi
+          done
           cmake --version
           ninja --version
           cpack --version || cmake --version
+        shell: bash
 
       - name: Download trimmed FFmpeg
         id: trimdl

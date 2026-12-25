@@ -18,7 +18,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
   set(CPACK_GENERATOR "${_kanariv_linux_gens}")
 elseif(WIN32)
-  find_program(KANARIV_MAKENSIS_EXECUTABLE makensis)
+  find_program(KANARIV_MAKENSIS_EXECUTABLE makensis
+    HINTS
+      "C:/Program Files (x86)/NSIS"
+      "C:/Program Files/NSIS"
+  )
   if(KANARIV_MAKENSIS_EXECUTABLE)
     set(CPACK_GENERATOR "ZIP;NSIS")
   else()

@@ -290,7 +290,7 @@ jobs:
           (cd "$BUILD_DIR" && cpack) 2>&1
           ls -lh "$BUILD_DIR"/*.tar.gz "$BUILD_DIR"/*.deb "$BUILD_DIR"/*.rpm 2>/dev/null || true
           echo "=== DEB smoke test ==="
-          RT_DEB=$(ls "$BUILD_DIR"/*-runtime.deb 2>/dev/null | head -n 1 || true)
+          RT_DEB=$(ls "$BUILD_DIR"/kanariv-runtime*.deb 2>/dev/null | head -n 1 || true)
           test -n "$RT_DEB" || (echo "missing runtime .deb" && exit 1)
           dpkg-deb -I "$RT_DEB"
           dpkg-deb -c "$RT_DEB" | head -n 40
@@ -298,7 +298,7 @@ jobs:
           /usr/bin/kanariv --version
           sudo dpkg -r kanariv-runtime 2>/dev/null || sudo dpkg -r kanariv 2>/dev/null || true
           echo "=== RPM smoke test ==="
-          RT_RPM=$(ls "$BUILD_DIR"/*-runtime.rpm 2>/dev/null | head -n 1 || true)
+          RT_RPM=$(ls "$BUILD_DIR"/kanariv-runtime*.rpm 2>/dev/null | head -n 1 || true)
           test -n "$RT_RPM" || (echo "missing runtime .rpm" && exit 1)
           rpm -qpi "$RT_RPM"
           rpm -qpl "$RT_RPM" | head -n 40
@@ -357,6 +357,9 @@ jobs:
       - name: Install dependencies
         run: |
           choco install ninja nsis -y --no-progress || echo "choco install had warnings"
+          for d in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+            if [ -d "$d" ]; then echo "$(cygpath -w "$d")" >> "$GITHUB_PATH"; fi
+          done
           cmake --version
           ninja --version
         shell: bash
