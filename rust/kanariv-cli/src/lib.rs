@@ -94,20 +94,21 @@ pub fn run() -> i32 {
 
     // `version` and `completions` run before config loading so they work from any directory.
     if let Some(Command::Version { json }) = command {
-        let daemon_json = config::resolve(config.as_deref(), log_level.as_deref(), device.as_deref())
-            .ok()
-            .and_then(|cfg| {
-                client::send(
-                    &cfg.socket_path,
-                    &ipc::Command::BuildInfoReq,
-                    std::time::Duration::from_millis(300),
-                )
+        let daemon_json =
+            config::resolve(config.as_deref(), log_level.as_deref(), device.as_deref())
                 .ok()
-            })
-            .and_then(|p| match p.reply {
-                ipc::Reply::BuildInfo(j) if !j.is_empty() => Some(j),
-                _ => None,
-            });
+                .and_then(|cfg| {
+                    client::send(
+                        &cfg.socket_path,
+                        &ipc::Command::BuildInfoReq,
+                        std::time::Duration::from_millis(300),
+                    )
+                    .ok()
+                })
+                .and_then(|p| match p.reply {
+                    ipc::Reply::BuildInfo(j) if !j.is_empty() => Some(j),
+                    _ => None,
+                });
         return version::render_with_daemon(json, daemon_json.as_deref());
     }
     if let Some(Command::Completions { shell }) = command {
@@ -407,7 +408,15 @@ fn is_mutating(command: &Command) -> bool {
             command,
             Some(LyricsCommand::Set { .. } | LyricsCommand::Remove { .. })
         ),
-        Command::Eq { command } => !matches!(command, None | Some(EqCommand::Status { .. } | EqCommand::Preset { command: EqPresetCommand::List { .. } })),
+        Command::Eq { command } => !matches!(
+            command,
+            None | Some(
+                EqCommand::Status { .. }
+                    | EqCommand::Preset {
+                        command: EqPresetCommand::List { .. }
+                    }
+            )
+        ),
         _ => false,
     }
 }
@@ -496,85 +505,109 @@ fn parse_crossfeed(raw: &str) -> Option<i32> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn dispatch_eq(app: &App, command: EqCommand) -> i32 {
     match command {
         EqCommand::Status { json } => match app.dsp_get_raw() {
-            Ok((payload, s)) => render_outcome(&Outcome::confirm(payload, Some(app::format_dsp_line(&s))), json),
+            Ok((payload, s)) => render_outcome(
+                &Outcome::confirm(payload, Some(app::format_dsp_line(&s))),
+                json,
+            ),
             Err(err) => render_error(&err),
         },
         EqCommand::On { json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.eq_enabled = true;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Off { json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.eq_enabled = false;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Preamp { db, json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.preamp_db = db.clamp(-36.0, 24.0);
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Band { index, db, json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.gains_db[index as usize] = db.clamp(-24.0, 24.0);
             s.eq_enabled = true;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Set { gains, json } => {
             if gains.len() != 10 {
                 eprintln!("eq set: expected 10 band gain values in dB");
                 return EXIT_USAGE;
             }
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             for (dst, src) in s.gains_db.iter_mut().zip(gains) {
                 *dst = src.clamp(-24.0, 24.0);
             }
             s.eq_enabled = true;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Reset { json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.preamp_db = 0.0;
             s.gains_db = [0.0; 10];
             s.balance = 0.0;
             s.mono = false;
             s.crossfeed_preset = 0;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Limiter { state, json } => {
             let Some(on) = parse_on_off(&state) else {
                 eprintln!("eq limiter: expected on|off, got '{state}'");
                 return EXIT_USAGE;
             };
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.limiter_enabled = on;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Balance { value, json } => {
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.balance = value.clamp(-1.0, 1.0);
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Mono { state, json } => {
             let Some(on) = parse_on_off(&state) else {
                 eprintln!("eq mono: expected on|off, got '{state}'");
                 return EXIT_USAGE;
             };
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.mono = on;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Crossfeed { preset, json } => {
             let Some(id) = parse_crossfeed(&preset) else {
                 eprintln!("eq crossfeed: expected off|default|cmoy|jmeier, got '{preset}'");
                 return EXIT_USAGE;
             };
-            let Ok((_, mut s)) = app.dsp_get_raw() else { return 1; };
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
             s.crossfeed_preset = id;
-            render(app.dsp_set(s), json)
+            render(app.dsp_set(&s), json)
         }
         EqCommand::Preset { command } => match command {
             EqPresetCommand::List { json } => render(app.eq_preset_list(), json),

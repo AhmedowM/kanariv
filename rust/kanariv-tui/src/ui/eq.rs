@@ -66,7 +66,8 @@ fn render_bands(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Them
         let selected = state.eq_selected == i;
         let gain = d.gains_db[i].clamp(-24.0, 24.0);
         let norm = (gain / 24.0) as f32; // -1..+1
-        let target_row = ((1.0 - norm) * 0.5 * (slider_h.saturating_sub(1)) as f32).round() as usize;
+        let target_row =
+            ((1.0 - norm) * 0.5 * (slider_h.saturating_sub(1)) as f32).round() as usize;
 
         let cx = x0 + (band_w as u16) / 2;
         for r in 0..slider_h {
@@ -103,18 +104,45 @@ fn render_bands(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Them
             theme.muted()
         };
         buf.set_stringn(x0, area.y + slider_h as u16, &db_str, band_w.min(6), st_lbl);
-        buf.set_stringn(x0, area.y + slider_h as u16 + 1, freq, band_w.min(6), st_lbl);
+        buf.set_stringn(
+            x0,
+            area.y + slider_h as u16 + 1,
+            freq,
+            band_w.min(6),
+            st_lbl,
+        );
     }
 }
 
 fn render_controls(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
     let d = &state.dsp;
     let items: [(&str, String); 6] = [
-        ("EQ", if d.eq_enabled { "ON".to_string() } else { "OFF".to_string() }),
+        (
+            "EQ",
+            if d.eq_enabled {
+                "ON".to_string()
+            } else {
+                "OFF".to_string()
+            },
+        ),
         ("Preamp", format!("{:+.1} dB", d.preamp_db)),
-        ("Limiter", if d.limiter_enabled { "ON".to_string() } else { "OFF".to_string() }),
+        (
+            "Limiter",
+            if d.limiter_enabled {
+                "ON".to_string()
+            } else {
+                "OFF".to_string()
+            },
+        ),
         ("Balance", format!("{:+.2}", d.balance)),
-        ("Mono", if d.mono { "ON".to_string() } else { "OFF".to_string() }),
+        (
+            "Mono",
+            if d.mono {
+                "ON".to_string()
+            } else {
+                "OFF".to_string()
+            },
+        ),
         ("Crossfeed", crossfeed_label(d.crossfeed_preset).to_string()),
     ];
 
@@ -123,7 +151,9 @@ fn render_controls(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: T
         let selected = state.eq_selected == 10 + idx;
         let text = format!(" {label}: {val} ");
         let st = if selected {
-            Style::default().fg(theme.selection_fg).bg(theme.selection_bg)
+            Style::default()
+                .fg(theme.selection_fg)
+                .bg(theme.selection_bg)
         } else {
             theme.text()
         };

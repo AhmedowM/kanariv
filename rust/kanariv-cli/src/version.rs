@@ -110,10 +110,6 @@ pub fn build_info_json() -> String {
     .to_string()
 }
 
-pub fn render(as_json: bool) -> i32 {
-    render_with_daemon(as_json, None)
-}
-
 pub fn render_with_daemon(as_json: bool, daemon_json: Option<&str>) -> i32 {
     let daemon: Option<serde_json::Value> =
         daemon_json.and_then(|raw| serde_json::from_str(raw).ok());
@@ -137,7 +133,11 @@ pub fn render_with_daemon(as_json: bool, daemon_json: Option<&str>) -> i32 {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "kanariv {FULL}");
     if let Some(ref d) = daemon {
-        let get = |k: &str| d.get(k).and_then(serde_json::Value::as_str).unwrap_or("unknown");
+        let get = |k: &str| {
+            d.get(k)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown")
+        };
         let _ = writeln!(out, "Engine (C++ / kanarivd + kanariv.dll):");
         let _ = writeln!(out, "  version:  {}", get("version"));
         let _ = writeln!(out, "  commit:   {}", get("commit"));

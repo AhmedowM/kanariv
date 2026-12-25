@@ -70,7 +70,7 @@ impl App {
         Ok((payload, settings))
     }
 
-    pub fn dsp_set(&self, s: kanariv_ipc::DspSettingsData) -> Result<Outcome> {
+    pub fn dsp_set(&self, s: &kanariv_ipc::DspSettingsData) -> Result<Outcome> {
         let cmd = Command::DspSet {
             eq_enabled: s.eq_enabled,
             limiter_enabled: s.limiter_enabled,
@@ -81,7 +81,7 @@ impl App {
             crossfeed_preset: s.crossfeed_preset,
         };
         let payload = self.send(&cmd)?;
-        Ok(Outcome::confirm(payload, Some(format_dsp_line(&s))))
+        Ok(Outcome::confirm(payload, Some(format_dsp_line(s))))
     }
 
     pub fn eq_preset_list(&self) -> Result<Outcome> {
@@ -105,7 +105,10 @@ impl App {
             name: name.to_string(),
             bands_json,
         })?;
-        Ok(Outcome::confirm(payload, Some(format!("saved preset '{name}'"))))
+        Ok(Outcome::confirm(
+            payload,
+            Some(format!("saved preset '{name}'")),
+        ))
     }
 
     pub fn eq_preset_load(&self, name: &str) -> Result<Outcome> {
@@ -123,7 +126,10 @@ impl App {
         let payload = self.send(&Command::EqPresetDelete {
             name: name.to_string(),
         })?;
-        Ok(Outcome::confirm(payload, Some(format!("deleted preset '{name}'"))))
+        Ok(Outcome::confirm(
+            payload,
+            Some(format!("deleted preset '{name}'")),
+        ))
     }
 }
 
@@ -153,7 +159,6 @@ pub fn format_dsp_line(s: &kanariv_ipc::DspSettingsData) -> String {
 }
 
 impl App {
-
     pub fn preview(&self, file: &str) -> Result<Outcome> {
         let _ = self.send_play(&Command::Preview {
             file: file.to_string(),

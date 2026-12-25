@@ -338,6 +338,7 @@ pub enum Reply {
 /// Real-time multi-feature audio analysis payload returned by `AudioFeaturesReq`.
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AudioFeaturesData {
     /// Whether playback is actively producing audio.
     pub active: bool,
@@ -579,12 +580,14 @@ impl Reply {
                 active: bool_field(j, "active").unwrap_or(false),
                 bands: array(j, "bands")?,
             }),
-            "AudioFeatures" => Ok(Self::AudioFeatures(serde_json::from_value(j.clone()).map_err(
-                |err| WireError::corrupt(format!("malformed AudioFeatures: {err}")),
-            )?)),
-            "DspSettings" => Ok(Self::DspSettings(serde_json::from_value(j.clone()).map_err(
-                |err| WireError::corrupt(format!("malformed DspSettings: {err}")),
-            )?)),
+            "AudioFeatures" => Ok(Self::AudioFeatures(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed AudioFeatures: {err}")))?,
+            )),
+            "DspSettings" => Ok(Self::DspSettings(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed DspSettings: {err}")))?,
+            )),
             "EqPresets" => Ok(Self::EqPresets(array(j, "presets")?)),
             "BuildInfo" => Ok(Self::BuildInfo(
                 j.get("json")

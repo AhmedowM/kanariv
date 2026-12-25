@@ -81,7 +81,12 @@ fn read_lock_versions(lock_path: &PathBuf, wanted: &[&str]) -> String {
     }
     wanted
         .iter()
-        .filter_map(|&w| found.iter().find(|(k, _)| *k == w).map(|(k, v)| format!("{k} {v}")))
+        .filter_map(|&w| {
+            found
+                .iter()
+                .find(|(k, _)| *k == w)
+                .map(|(k, v)| format!("{k} {v}"))
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
