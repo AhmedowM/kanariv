@@ -415,14 +415,24 @@ jobs:
           test -n "$INST" || (echo "missing NSIS installer .exe" && exit 1)
           DEST="$RUNNER_TEMP/nsis-install"
           rm -rf "$DEST"
+          WIN_INST=$(cygpath -w "$INST")
           WIN_DEST=$(cygpath -w "$DEST")
-          "$INST" /S "/D=$WIN_DEST"
+          # Use pwsh so Git Bash / MSYS2 does not rewrite /S or /D=... into paths.
+          pwsh -NoProfile -Command "
+            \$p = Start-Process -FilePath '$WIN_INST' -ArgumentList '/S /D=$WIN_DEST' -PassThru;
+            if (-not \$p.WaitForExit(60000)) { \$p.Kill(); Write-Error 'NSIS silent install timed out'; exit 1 };
+            if (\$p.ExitCode -ne 0) { Write-Error \"NSIS exited \$(\$p.ExitCode)\"; exit \$p.ExitCode }
+          "
           test -f "$DEST/bin/kanariv.exe" || (echo "NSIS install missing bin/kanariv.exe" && exit 1)
           test -f "$DEST/bin/kanarivd.exe" || (echo "NSIS install missing bin/kanarivd.exe" && exit 1)
           test -f "$DEST/bin/kanariv.dll" || (echo "NSIS install missing bin/kanariv.dll" && exit 1)
           "$DEST/bin/kanariv.exe" --version
           if [ -f "$DEST/Uninstall.exe" ]; then
-            "$DEST/Uninstall.exe" /S
+            WIN_UNINST=$(cygpath -w "$DEST/Uninstall.exe")
+            pwsh -NoProfile -Command "
+              \$p = Start-Process -FilePath '$WIN_UNINST' -ArgumentList '/S' -PassThru;
+              if (-not \$p.WaitForExit(30000)) { \$p.Kill(); Write-Warning 'Uninstall timed out' }
+            "
           fi
           RT=$(ls "$BUILD_DIR"/*-runtime.zip 2>/dev/null | head -n 1 || true)
           DEV=$(ls "$BUILD_DIR"/*-dev.zip 2>/dev/null | head -n 1 || true)
