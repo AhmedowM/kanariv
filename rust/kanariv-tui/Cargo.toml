@@ -11,8 +11,8 @@ name = "kanariv-tui"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
-crossterm = "0.28"
+base64 = "0.23"
+crossterm = "0.29"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 kanariv-ipc = { path = "../kanariv-ipc" }
 kanariv-platform = { path = "../kanariv-platform" }
