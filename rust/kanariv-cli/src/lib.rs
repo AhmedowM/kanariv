@@ -300,13 +300,8 @@ fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
         payload.status().map(|st| st.state)
     };
 
-    let ducked = if keep_playing {
-        false
-    } else if daemon_state() == Some(ipc::PlaybackState::Playing) {
-        app.pause().is_ok()
-    } else {
-        false
-    };
+    let ducked =
+        !keep_playing && daemon_state() == Some(ipc::PlaybackState::Playing) && app.pause().is_ok();
 
     let res = app.preview(file);
 
