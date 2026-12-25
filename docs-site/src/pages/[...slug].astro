@@ -5,9 +5,9 @@ import Layout from '../layouts/Layout.astro';
 export async function getStaticPaths() {
   const docs = await getCollection('docs');
   return docs
-    .filter((doc) => doc.slug !== 'index')
+    .filter((doc) => doc.id !== 'index')
     .map((doc) => ({
-      params: { slug: doc.slug },
+      params: { slug: doc.id },
       props: { doc },
     }));
 }
@@ -15,17 +15,17 @@ export async function getStaticPaths() {
 const { slug } = Astro.params;
 const { doc } = Astro.props;
 
-if (!doc || doc.slug !== slug) {
+if (!doc || doc.id !== slug) {
   return Astro.redirect(import.meta.env.BASE_URL);
 }
 
 const { Content, headings } = await render(doc);
-const section = doc.slug.split('/')[0];
+const section = doc.id.split('/')[0];
 ---
 
 <Layout
   currentSection={section}
-  currentPage={doc.slug}
+  currentPage={doc.id}
   title={doc.data.title}
   description={doc.data.description}
   headings={headings}

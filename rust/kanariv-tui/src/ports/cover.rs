@@ -5,15 +5,16 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView, Rgba};
-use ratatui::layout::Rect;
+use image::{DynamicImage, GenericImageView};
+use ratatui::buffer::CellDiffOption;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
-use ratatui_image::{Resize, StatefulImage};
+use ratatui_image::{Resize, ResizeEncodeRender, StatefulImage};
 
 use crate::config::CoverMode;
 use crate::theme::Theme;
@@ -28,7 +29,7 @@ struct AsciiCache {
     lines: Vec<Line<'static>>,
 }
 
-type EncodeJob = (u64, StatefulProtocol, Resize, Rect);
+type EncodeJob = (u64, StatefulProtocol, Resize, Size);
 
 struct EncodeWorker {
     tx: Sender<EncodeJob>,
@@ -48,8 +49,8 @@ impl EncodeWorker {
                     while let Ok(newer) = job_rx.try_recv() {
                         job = newer;
                     }
-                    let (gen, mut proto, resize, area) = job;
-                    proto.resize_encode(&resize, Rgba([0, 0, 0, 0]), area);
+                    let (gen, mut proto, resize, size) = job;
+                    proto.resize_encode(&resize, size);
                     if done_tx.send((gen, proto)).is_err() {
                         break;
                     }
@@ -90,7 +91,8 @@ impl CoverRenderer {
     /// stdio queries on headless PTYs that do not answer Kitty/DA1 probes).
     #[must_use]
     pub fn detect() -> Self {
-        let mut picker = Picker::from_fontsize((8, 16));
+        #[allow(deprecated)]
+        let mut picker = Picker::from_fontsize((8, 16).into());
         let has_wt = std::env::var_os("WT_SESSION").is_some();
         let has_kitty = std::env::var_os("KITTY_WINDOW_ID").is_some();
         let has_term_prog = std::env::var("TERM_PROGRAM").is_ok_and(|prog| {
@@ -104,7 +106,8 @@ impl CoverRenderer {
 
         if has_kitty || has_wt || has_term_prog {
             picker = Picker::from_query_stdio().unwrap_or_else(|_| {
-                let mut fallback = Picker::from_fontsize((8, 16));
+                #[allow(deprecated)]
+                let mut fallback = Picker::from_fontsize((8, 16).into());
                 if has_kitty {
                     fallback.set_protocol_type(ProtocolType::Kitty);
                 } else if has_wt {
@@ -129,7 +132,8 @@ impl CoverRenderer {
     #[must_use]
     pub fn for_tests() -> Self {
         Self {
-            picker: Picker::from_fontsize((8, 16)),
+            #[allow(deprecated)]
+            picker: Picker::from_fontsize((8, 16).into()),
             image: None,
             protocol: None,
             cached_track_id: 0,
@@ -143,7 +147,8 @@ impl CoverRenderer {
     /// Returns the detected terminal cell pixel dimensions `(width, height)`.
     #[must_use]
     pub fn font_size(&self) -> (u16, u16) {
-        self.picker.font_size()
+        let fs = self.picker.font_size();
+        (fs.width, fs.height)
     }
 
     /// Stores a pre-decoded cover image and prepares the protocol state for `mode`.
@@ -170,7 +175,7 @@ impl CoverRenderer {
         if self.worker.is_none() {
             self.worker = Some(EncodeWorker::spawn());
         }
-        let mut picker = self.picker;
+        let mut picker = self.picker.clone();
         match mode {
             CoverMode::Auto => {}
             CoverMode::Kitty => picker.set_protocol_type(ProtocolType::Kitty),
@@ -223,7 +228,8 @@ impl CoverRenderer {
         if area.width < 4 || area.height < 2 || mode == CoverMode::Off {
             return;
         }
-        let target = centered_image_rect(area, self.image.as_deref(), self.picker.font_size());
+        let fs = self.picker.font_size();
+        let target = centered_image_rect(area, self.image.as_deref(), (fs.width, fs.height));
         if mode == CoverMode::Ascii {
             let Some(img) = self.image.as_ref() else {
                 return;
@@ -268,10 +274,10 @@ impl CoverRenderer {
         }
         let resize = Resize::Scale(Some(FilterType::Triangle));
         if let Some(mut proto) = self.protocol.take() {
-            if let Some(req_area) = proto.needs_resize(&resize, target) {
+            if let Some(req_size) = proto.needs_resize(&resize, target.into()) {
                 self.last_painted = None;
                 if let Some(worker) = self.worker.as_ref() {
-                    let _ = worker.tx.send((self.proto_gen, proto, resize, req_area));
+                    let _ = worker.tx.send((self.proto_gen, proto, resize, req_size));
                     return;
                 }
             }
@@ -359,7 +365,7 @@ fn skip_rect(frame: &mut Frame<'_>, target: Rect) {
     for y in clipped.y..clipped.y.saturating_add(clipped.height) {
         for x in clipped.x..clipped.x.saturating_add(clipped.width) {
             if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_skip(true);
+                cell.set_diff_option(CellDiffOption::Skip);
             }
         }
     }
@@ -384,14 +390,14 @@ mod tests {
         terminal
             .draw(|f| {
                 cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
-                assert!(!f.buffer_mut()[(10, 5)].skip);
+                assert_ne!(f.buffer_mut()[(10, 5)].diff_option, CellDiffOption::Skip);
             })
             .expect("first draw");
 
         terminal
             .draw(|f| {
                 cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
-                assert!(f.buffer_mut()[(10, 5)].skip);
+                assert_eq!(f.buffer_mut()[(10, 5)].diff_option, CellDiffOption::Skip);
             })
             .expect("second draw");
 
@@ -399,7 +405,7 @@ mod tests {
         terminal
             .draw(|f| {
                 cover.render(f, Rect::new(0, 0, 20, 10), CoverMode::Ascii, theme);
-                assert!(!f.buffer_mut()[(10, 5)].skip);
+                assert_ne!(f.buffer_mut()[(10, 5)].diff_option, CellDiffOption::Skip);
             })
             .expect("third draw");
     }
