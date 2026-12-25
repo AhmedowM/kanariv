@@ -255,9 +255,7 @@ pub fn result(reply: &Reply) -> Option<Value> {
             }
             Some(value)
         }
-        Reply::EqPresets(presets) => {
-            Some(json!({ "type": "EqPresets", "presets": presets }))
-        }
+        Reply::EqPresets(presets) => Some(json!({ "type": "EqPresets", "presets": presets })),
         Reply::BuildInfo(json) => Some(json!({ "type": "BuildInfo", "json": json })),
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,

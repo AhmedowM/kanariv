@@ -177,7 +177,11 @@ fn about_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
     let mut rows: Vec<(String, String, bool)> = Vec::new();
 
     if let Some(ref d) = state.daemon_build_info {
-        rows.push(("Engine (C++)".to_string(), "kanarivd + kanariv.dll".to_string(), true));
+        rows.push((
+            "Engine (C++)".to_string(),
+            "kanarivd + kanariv.dll".to_string(),
+            true,
+        ));
         rows.push(("  Version".to_string(), d.version.clone(), false));
         rows.push(("  Commit".to_string(), d.commit.clone(), false));
         rows.push(("  Compiler".to_string(), d.compiler.clone(), false));
@@ -185,13 +189,21 @@ fn about_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
         rows.push(("  C++ Runtime".to_string(), d.runtime.clone(), false));
         rows.push(("  Linkage".to_string(), d.linkage.clone(), false));
         rows.push(("  Build Profile".to_string(), d.build.clone(), false));
-        rows.push(("  Platform".to_string(), format!("{} / {}", d.os, d.arch), false));
+        rows.push((
+            "  Platform".to_string(),
+            format!("{} / {}", d.os, d.arch),
+            false,
+        ));
         if !d.libs.is_empty() {
             rows.push(("  Libraries".to_string(), d.libs.clone(), false));
         }
     }
 
-    rows.push(("Frontend (Rust)".to_string(), "kanariv-rs (CLI / TUI)".to_string(), true));
+    rows.push((
+        "Frontend (Rust)".to_string(),
+        "kanariv-rs (CLI / TUI)".to_string(),
+        true,
+    ));
     rows.push(("  Version".to_string(), f.version.clone(), false));
     rows.push(("  Commit".to_string(), f.commit.clone(), false));
     rows.push(("  Compiler".to_string(), f.compiler.clone(), false));
@@ -208,8 +220,16 @@ fn about_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
         rows.push(("  Libraries".to_string(), f.libs.clone(), false));
     }
 
-    rows.push(("GitHub".to_string(), "https://github.com/AhmedowM/kanariv".to_string(), false));
-    rows.push(("Website".to_string(), "https://ahmedowm.github.io/kanariv".to_string(), false));
+    rows.push((
+        "GitHub".to_string(),
+        "https://github.com/AhmedowM/kanariv".to_string(),
+        false,
+    ));
+    rows.push((
+        "Website".to_string(),
+        "https://ahmedowm.github.io/kanariv".to_string(),
+        false,
+    ));
 
     rows.into_iter()
         .map(|(k, v, header)| {
