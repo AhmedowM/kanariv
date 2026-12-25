@@ -1325,7 +1325,7 @@ mod tests {
         for tab in Tab::ALL {
             let _ = update(&mut state, Action::SelectTab(tab));
             assert_eq!(state.tab, tab);
-            assert!(!PaneId::cycle_for_tab(tab).is_empty());
+            assert_ne!(PaneId::cycle_for_tab(tab), []);
         }
         let _ = update(&mut state, Action::SelectTab(Tab::NowPlaying));
         let _ = update(&mut state, Action::PrevTab);
