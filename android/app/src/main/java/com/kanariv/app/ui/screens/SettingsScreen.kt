@@ -39,7 +39,9 @@ import com.kanariv.app.ui.state.PreviewFixtures
 import com.kanariv.app.ui.theme.AccentMode
 import com.kanariv.app.ui.theme.AppearanceSettings
 import com.kanariv.app.ui.theme.BackdropMode
+import com.kanariv.app.ui.theme.CavaStyle
 import com.kanariv.app.ui.theme.ColorMode
+import com.kanariv.app.ui.theme.CoverLayoutMode
 import com.kanariv.app.ui.theme.KanarivTheme
 import com.kanariv.app.ui.theme.LocalKanarivTokens
 
@@ -152,6 +154,55 @@ fun SettingsScreen(
                     OutlinedButton(onClick = actions::onPickCustomBackdropImage, modifier = Modifier.fillMaxWidth()) {
                         Text(if (app.customImageUri != null) "Change custom image" else "Choose custom image")
                     }
+                }
+            }
+
+            // Cover Layout & Cava Visualizer
+            SettingsSection("Now Playing Cover & Visualizer") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    CoverLayoutMode.entries.forEach { mode ->
+                        val selected = app.coverLayoutMode == mode
+                        Surface(
+                            onClick = { actions.onUpdateAppearance { it.copy(coverLayoutMode = mode) } },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) tokens.accent else tokens.pillBackground,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) tokens.onAccent else tokens.textPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CavaStyle.entries.chunked(2).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowItems.forEach { style ->
+                                val selected = app.cavaStyle == style
+                                Surface(
+                                    onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) tokens.accent else tokens.pillBackground,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = style.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) tokens.onAccent else tokens.textPrimary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                SliderRow("Cava opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
+                    actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
                 }
             }
 

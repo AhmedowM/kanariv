@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.kanariv.app.ui.components.CavaVisualizer
 import com.kanariv.app.ui.components.GlassIconPill
 import com.kanariv.app.ui.components.GlassSurface
 import com.kanariv.app.ui.components.KanarivBackdrop
@@ -87,7 +89,9 @@ import com.kanariv.app.ui.state.SleepTimerOption
 import com.kanariv.app.ui.state.formatDuration
 import com.kanariv.app.ui.theme.AppearanceSettings
 import com.kanariv.app.ui.theme.BackdropMode
+import com.kanariv.app.ui.theme.CavaStyle
 import com.kanariv.app.ui.theme.ColorMode
+import com.kanariv.app.ui.theme.CoverLayoutMode
 import com.kanariv.app.ui.theme.KanarivTheme
 import com.kanariv.app.ui.theme.LocalKanarivTokens
 import kotlin.math.abs
@@ -114,6 +118,7 @@ interface NowPlayingActions {
     fun onToggleAbCard()
     fun onSetAbPointA()
     fun onSetAbPointB()
+    fun onToggleCoverLayout()
 }
 
 /**
@@ -133,6 +138,8 @@ fun NowPlayingScreen(
 ) {
     val tokens = LocalKanarivTokens.current
     val track = state.currentTrack
+    val isFullBleed = tokens.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+    val isRoundCava = tokens.appearance.cavaStyle == CavaStyle.ROUND_BARS || tokens.appearance.cavaStyle == CavaStyle.ROUND_SMOOTH
     var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
@@ -141,12 +148,77 @@ fun NowPlayingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .pointerInput(isFullBleed) {
+                detectDragGestures(
+                    onDragStart = { dragX = 0f; dragY = 0f },
+                    onDrag = { _, dragAmount ->
+                        dragX += dragAmount.x
+                        dragY += dragAmount.y
+                    },
+                    onDragEnd = {
+                        when {
+                            dragX < -100f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
+                            dragY < -100f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onToggleCoverLayout()
+                            dragY > 100f && abs(dragY) > abs(dragX) && isFullBleed -> actions.onToggleCoverLayout()
+                            dragY > 100f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onOpenLibrary()
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                )
+            },
     ) {
+        // YT Music-style full-bleed hero cover behind status bar & top chrome + live Cava.
+        if (isFullBleed) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(470.dp)
+                    .align(Alignment.TopCenter),
+            ) {
+                CoverArtCard(track = track)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to tokens.scrimBase.copy(alpha = 0.25f),
+                                0.28f to Color.Transparent,
+                                0.58f to Color.Transparent,
+                                0.96f to tokens.baseBackground,
+                                1.0f to tokens.baseBackground,
+                            ),
+                        ),
+                )
+                if (isRoundCava) {
+                    CavaVisualizer(
+                        bands = state.spectrumBands,
+                        style = tokens.appearance.cavaStyle,
+                        alpha = tokens.appearance.cavaAlpha,
+                        modifier = Modifier
+                            .size(260.dp)
+                            .align(Alignment.Center),
+                    )
+                } else {
+                    CavaVisualizer(
+                        bands = state.spectrumBands,
+                        style = tokens.appearance.cavaStyle,
+                        alpha = tokens.appearance.cavaAlpha,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 26.dp),
+                    )
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -201,6 +273,10 @@ fun NowPlayingScreen(
                         onDismissRequest = { menuExpanded = false },
                     ) {
                         DropdownMenuItem(
+                            text = { Text(if (isFullBleed) "Switch to Card Cover" else "Switch to Full-Bleed + Cava") },
+                            onClick = { menuExpanded = false; actions.onToggleCoverLayout() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("A-B Repeat") },
                             onClick = { menuExpanded = false; actions.onToggleAbCard() },
                         )
@@ -228,51 +304,36 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Artwork / Lyrics card with gesture navigation (left -> Queue, down -> Library)
+            // Artwork / Lyrics card (clean — no FLAC/RG noise). In Full-Bleed mode, spacer reveals hero behind.
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 8.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { dragX = 0f; dragY = 0f },
-                            onDrag = { _, dragAmount ->
-                                dragX += dragAmount.x
-                                dragY += dragAmount.y
-                            },
-                            onDragEnd = {
-                                when {
-                                    dragX < -100f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
-                                    dragY > 100f && abs(dragY) > abs(dragX) -> actions.onOpenLibrary()
-                                }
-                                dragX = 0f
-                                dragY = 0f
-                            },
-                        )
-                    },
+                    .padding(vertical = 8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = 316.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .shadow(if (tokens.isDark) 24.dp else 12.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.25f))
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(tokens.elevatedSurface)
-                        .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
-                        .clickable(onClick = actions::onToggleLyrics),
-                ) {
-                    AnimatedContent(
-                        targetState = state.showLyrics,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "coverLyricsFlip",
-                    ) { showLyrics ->
-                        if (showLyrics) {
-                            LyricsOverlayCard(lines = state.lyricsLines)
-                        } else {
-                            CoverArtCard(track = track)
+                if (!isFullBleed || state.showLyrics) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 316.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .shadow(if (tokens.isDark) 24.dp else 12.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.25f))
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(tokens.elevatedSurface)
+                            .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
+                            .clickable(onClick = actions::onToggleLyrics),
+                    ) {
+                        AnimatedContent(
+                            targetState = state.showLyrics,
+                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            label = "coverLyricsFlip",
+                        ) { showLyrics ->
+                            if (showLyrics) {
+                                LyricsOverlayCard(lines = state.lyricsLines)
+                            } else {
+                                CoverArtCard(track = track)
+                            }
                         }
                     }
                 }
@@ -539,32 +600,12 @@ private fun CoverArtCard(track: com.kanariv.app.ui.state.TrackItem?) {
                 subtle = false,
                 modifier = Modifier.fillMaxSize(),
             )
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(24.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = tokens.textPrimary.copy(alpha = 0.85f),
-                    modifier = Modifier.size(48.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = track?.formatLabel?.ifBlank { "LOCAL AUDIO" } ?: "KANARIV",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.textPrimary.copy(alpha = 0.82f),
-                )
-                if (track?.replayGainDb != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "RG ${"%.1f".format(track.replayGainDb)} dB",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textMuted,
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = tokens.textPrimary.copy(alpha = 0.78f),
+                modifier = Modifier.size(56.dp),
+            )
         }
     }
 }
@@ -686,6 +727,7 @@ private val NoOpNowPlayingActions = object : NowPlayingActions {
     override fun onToggleAbCard() = Unit
     override fun onSetAbPointA() = Unit
     override fun onSetAbPointB() = Unit
+    override fun onToggleCoverLayout() = Unit
 }
 
 @Preview(name = "Now Playing - Dark Cover Blur", showBackground = true, widthDp = 390, heightDp = 844)
@@ -714,6 +756,39 @@ private fun NowPlayingAbstractPreview() {
 @Composable
 private fun NowPlayingLightPreview() {
     KanarivTheme(AppearanceSettings(ColorMode.LIGHT, BackdropMode.FLAT_TEXTURE)) {
+        Box {
+            KanarivBackdrop(null, "Echoes in Glass")
+            NowPlayingScreen(PreviewFixtures.sampleState, NoOpNowPlayingActions)
+        }
+    }
+}
+
+@Preview(name = "Now Playing - Full-Bleed Cava Bars", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun NowPlayingFullBleedBarsPreview() {
+    KanarivTheme(AppearanceSettings(ColorMode.DARK, BackdropMode.FLAT, coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA, cavaStyle = CavaStyle.BARS)) {
+        Box {
+            KanarivBackdrop(null, "Echoes in Glass")
+            NowPlayingScreen(PreviewFixtures.sampleState, NoOpNowPlayingActions)
+        }
+    }
+}
+
+@Preview(name = "Now Playing - Full-Bleed Cava Smooth", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun NowPlayingFullBleedSmoothPreview() {
+    KanarivTheme(AppearanceSettings(ColorMode.DARK, BackdropMode.FLAT, coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA, cavaStyle = CavaStyle.SMOOTH)) {
+        Box {
+            KanarivBackdrop(null, "Echoes in Glass")
+            NowPlayingScreen(PreviewFixtures.sampleState, NoOpNowPlayingActions)
+        }
+    }
+}
+
+@Preview(name = "Now Playing - Full-Bleed Round Bars", showBackground = true, widthDp = 390, heightDp = 844)
+@Composable
+private fun NowPlayingFullBleedRoundBarsPreview() {
+    KanarivTheme(AppearanceSettings(ColorMode.DARK, BackdropMode.FLAT, coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA, cavaStyle = CavaStyle.ROUND_BARS)) {
         Box {
             KanarivBackdrop(null, "Echoes in Glass")
             NowPlayingScreen(PreviewFixtures.sampleState, NoOpNowPlayingActions)

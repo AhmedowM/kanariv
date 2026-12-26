@@ -40,6 +40,34 @@ enum class BackdropMode(val label: String) {
 }
 
 /**
+ * Now Playing cover layout mode (also toggleable via swipe up/down on Now Playing).
+ */
+enum class CoverLayoutMode(val label: String) {
+    /** Clean Panini 2 square rounded cover card. */
+    CARD("Card"),
+
+    /** Edge-to-edge YT Music-style hero cover with live Cava visualizer. */
+    FULL_BLEED_CAVA("Full-Bleed + Cava"),
+}
+
+/**
+ * Live Cava audio visualizer style rendered in Full-Bleed mode.
+ */
+enum class CavaStyle(val label: String) {
+    /** Clean rounded vertical frequency bars along the lower cover edge. */
+    BARS("Bars"),
+
+    /** Smooth filled curve across the lower cover edge. */
+    SMOOTH("Smooth"),
+
+    /** Radial bars arranged around a circular ring. */
+    ROUND_BARS("Round Bars"),
+
+    /** Smooth closed radial wave ring. */
+    ROUND_SMOOTH("Round Smooth"),
+}
+
+/**
  * Accent color strategy for active controls, waveform fill, and hero Play button.
  */
 enum class AccentMode(val label: String) {
@@ -61,6 +89,10 @@ data class AppearanceSettings(
     val colorMode: ColorMode = ColorMode.DARK,
     val backdropMode: BackdropMode = BackdropMode.COVER_BLUR,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
+    val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
+    val cavaStyle: CavaStyle = CavaStyle.BARS,
+    /** Cava visualizer opacity in `[0.2f, 1f]`. */
+    val cavaAlpha: Float = 0.80f,
     /** Blur radius in dp (applied to Cover Blur, Abstract 3D, and Custom Image modes). */
     val blurDp: Float = 44f,
     /** Readability scrim opacity in `[0f, 0.95f]`. */

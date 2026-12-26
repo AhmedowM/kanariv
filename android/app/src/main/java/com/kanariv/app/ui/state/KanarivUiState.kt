@@ -30,6 +30,7 @@ data class KanarivUiState(
     val folders: List<String> = emptyList(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val waveformPeaks: List<Float> = DEFAULT_WAVEFORM,
+    val spectrumBands: List<Float> = DEFAULT_SPECTRUM,
     val dsp: DspState = DspState(),
     val sleepTimer: SleepTimerOption = SleepTimerOption.OFF,
     val abRepeat: AbRepeatState = AbRepeatState(),
@@ -51,6 +52,14 @@ val DEFAULT_WAVEFORM: List<Float> = listOf(
     0.66f, 0.52f, 0.82f, 0.58f, 0.42f, 0.66f, 0.90f, 0.74f, 0.56f, 0.42f,
     0.68f, 0.86f, 0.60f, 0.48f, 0.38f, 0.56f, 0.78f, 0.84f, 0.58f, 0.44f,
     0.64f, 0.38f, 0.28f, 0.46f, 0.66f, 0.76f, 0.52f, 0.36f, 0.26f, 0.20f,
+)
+
+/** Sample spectrum bands used by `@Preview` and before live `SpectrumReq` frames arrive. */
+val DEFAULT_SPECTRUM: List<Float> = listOf(
+    0.18f, 0.32f, 0.54f, 0.70f, 0.86f, 0.74f, 0.58f, 0.66f,
+    0.88f, 0.95f, 0.78f, 0.62f, 0.50f, 0.72f, 0.84f, 0.68f,
+    0.55f, 0.42f, 0.60f, 0.76f, 0.64f, 0.48f, 0.36f, 0.44f,
+    0.52f, 0.38f, 0.26f, 0.16f,
 )
 
 /** Format seconds into `M:SS` with zero-padded seconds. */

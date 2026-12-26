@@ -72,6 +72,7 @@ import com.kanariv.app.ui.state.RepeatMode
 import com.kanariv.app.ui.state.SleepTimerOption
 import com.kanariv.app.ui.state.TrackItem
 import com.kanariv.app.ui.theme.AppearanceSettings
+import com.kanariv.app.ui.theme.CoverLayoutMode
 import com.kanariv.app.ui.theme.KanarivTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -233,6 +234,14 @@ class MainActivity : ComponentActivity() {
         }
         override fun onSetAbPointB() {
             uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointBSec = uiState.positionSec))
+        }
+        override fun onToggleCoverLayout() {
+            val next = if (uiState.appearance.coverLayoutMode == CoverLayoutMode.CARD) {
+                CoverLayoutMode.FULL_BLEED_CAVA
+            } else {
+                CoverLayoutMode.CARD
+            }
+            uiState = uiState.copy(appearance = uiState.appearance.copy(coverLayoutMode = next))
         }
     }
 
