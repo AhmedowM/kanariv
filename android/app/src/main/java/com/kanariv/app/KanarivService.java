@@ -69,9 +69,58 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private int mPlaybackState = PlaybackState.STATE_NONE;
     private boolean mHasMetadata = false;
 
+    // Singleton reference so MainActivity can mirror polled StatusReq into the
+    // platform MediaSession & notification while Service runs inProcess=true.
+    private static volatile KanarivService sInstance;
+
+    public static void syncFromStatus(long trackId, String title, String artist, String album,
+                                      String path, int androidState, double positionSec,
+                                      double durationSec) {
+        KanarivService svc = sInstance;
+        if (svc == null || svc.mCallbackHandler == null) return;
+        svc.mCallbackHandler.post(() -> {
+            boolean trackChanged = (trackId != 0 && !Long.toString(trackId).equals(svc.mMediaId))
+                    || (title != null && !title.equals(svc.mTitle))
+                    || (path != null && !path.isEmpty() && svc.mArtwork == null);
+            if (trackChanged && title != null && !title.isEmpty()) {
+                Bitmap art = svc.loadEmbeddedArtwork(path);
+                svc.mTitle = title;
+                svc.mArtist = artist != null ? artist : "";
+                svc.mAlbum = album != null ? album : "";
+                svc.mMediaId = trackId != 0 ? Long.toString(trackId) : title;
+                svc.mHasMetadata = true;
+                if (art != null) svc.mArtwork = art;
+                KanarivStateBus.updateMetadata(trackId, svc.mTitle, svc.mArtist, svc.mAlbum, svc.mArtwork);
+                svc.publishMetadata();
+            }
+            svc.updatePlaybackState(androidState, positionSec, durationSec);
+        });
+    }
+
+    private Bitmap loadEmbeddedArtwork(String path) {
+        if (path == null || path.isEmpty()) return null;
+        android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(path);
+            byte[] data = retriever.getEmbeddedPicture();
+            if (data != null && data.length > 0) {
+                return BitmapFactory.decodeByteArray(data, 0, data.length);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "artwork retrieve failed for " + path, e);
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        sInstance = this;
         Log.d(TAG, "service onCreate");
 
         mCallbackThread = new HandlerThread("KanarivCallback");
@@ -126,6 +175,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
 
     @Override
     public void onDestroy() {
+        sInstance = null;
         Log.d(TAG, "service onDestroy");
         unregisterNotificationReceiver();
         stopDaemon();

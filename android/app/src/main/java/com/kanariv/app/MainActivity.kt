@@ -3,6 +3,7 @@ package com.kanariv.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,10 +29,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -68,9 +69,9 @@ import com.kanariv.app.ui.screens.SettingsActions
 import com.kanariv.app.ui.screens.SettingsScreen
 import com.kanariv.app.ui.state.AppScreen
 import com.kanariv.app.ui.state.CrossfeedPreset
+import com.kanariv.app.ui.state.DspState
 import com.kanariv.app.ui.state.KanarivUiState
 import com.kanariv.app.ui.state.LibraryCategory
-import com.kanariv.app.ui.state.QueueSummary
 import com.kanariv.app.ui.state.RepeatMode
 import com.kanariv.app.ui.state.SleepTimerOption
 import com.kanariv.app.ui.state.TrackItem
@@ -89,13 +90,19 @@ import java.io.FileOutputStream
 
 /**
  * Single-activity Jetpack Compose host for Kanariv Android.
- * Preserves the existing in-process [KanarivService] and [KanarivBridge] lifecycle.
+ * Auto-starts the in-process [KanarivService] daemon on launch and keeps
+ * Compose UI + Android MediaSession synchronized via `StatusReq` polling
+ * and [KanarivStateBus].
  */
 class MainActivity : ComponentActivity() {
 
     private var uiState by mutableStateOf(KanarivUiState())
     private lateinit var appearanceStore: AppearanceStore
     private var sleepTimerJob: Job? = null
+    private var dspPushJob: Job? = null
+    private var searchJob: Job? = null
+    private var lastLoadedTrackKey: String = ""
+    private var syncedOnce = false
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -110,25 +117,25 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            uiState = uiState.copy(
-                appearance = uiState.appearance.copy(customImageUri = uri.toString()),
-            )
+            val updated = uiState.appearance.copy(customImageUri = uri.toString())
+            appearanceStore.save(updated)
+            uiState = uiState.copy(appearance = updated)
         }
     }
 
-    private val notificationPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { /* optional notification permission */ }
+    private val permissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val audioGranted = results[Manifest.permission.READ_MEDIA_AUDIO] == true ||
+            results[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+        if (audioGranted && KanarivBridge.isDaemonRunning()) {
+            lifecycleScope.launch { scanDeviceMusicFolders() }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
 
         appearanceStore = AppearanceStore(this)
         uiState = uiState.copy(
@@ -136,63 +143,123 @@ class MainActivity : ComponentActivity() {
             appearance = appearanceStore.load(),
         )
 
-        // Collect live playback updates pushed from KanarivService over KanarivStateBus.
+        requestRequiredPermissions()
+        ensureDaemonStarted()
+
+        // Collect live metadata/artwork updates pushed from KanarivService.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 KanarivStateBus.state.collect { snap ->
-                    val trackChanged = snap.trackId != 0L && snap.trackId != uiState.currentTrack?.id
-                    val track = if (snap.trackId != 0L || snap.title.isNotEmpty()) {
-                        TrackItem(
-                            id = snap.trackId,
-                            title = snap.title.ifBlank { "Unknown" },
-                            artist = snap.artist.ifBlank { "Unknown Artist" },
-                            album = snap.album,
-                            durationSec = snap.durationSec,
-                            artwork = snap.artwork,
-                        )
-                    } else {
-                        uiState.currentTrack
-                    }
-                    uiState = uiState.copy(
-                        daemonRunning = snap.running || KanarivBridge.isDaemonRunning(),
-                        currentTrack = track,
-                        isPlaying = snap.isPlaying,
-                        positionSec = snap.positionSec,
-                        durationSec = snap.durationSec,
-                        shuffle = snap.shuffle,
-                        repeat = RepeatMode.entries.getOrElse(snap.repeatOrdinal) { RepeatMode.OFF },
-                    )
-                    if (trackChanged && snap.running) {
-                        launch { refreshTrackExtras(snap.trackId) }
+                    val current = uiState.currentTrack
+                    if (snap.artwork != null && current != null && current.artwork == null) {
+                        uiState = uiState.copy(currentTrack = current.copy(artwork = snap.artwork))
+                    } else if (snap.artwork != null && current != null && snap.trackId == current.id) {
+                        uiState = uiState.copy(currentTrack = current.copy(artwork = snap.artwork))
                     }
                 }
             }
         }
 
-        // Lightweight foreground-only loop for Cava spectrum frames (Full-Bleed mode) & A-B repeat.
+        // Foreground-only status, MediaSession, Cava spectrum, and A-B repeat sync loop.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
-                    val running = uiState.daemonRunning
-                    val playing = uiState.isPlaying
-                    val fullBleed = uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
-                    if (running && playing) {
-                        val ab = uiState.abRepeat
-                        if (ab.pointASec != null && ab.pointBSec != null && ab.pointBSec > ab.pointASec &&
-                            uiState.positionSec >= ab.pointBSec
-                        ) {
-                            KanarivBridge.seekTo(ab.pointASec)
-                        }
-                        if (fullBleed) {
-                            KanarivRepository.getSpectrum(bars = 28)?.let { bands ->
-                                uiState = uiState.copy(spectrumBands = bands)
+                    val running = KanarivBridge.isDaemonRunning()
+                    if (running && !syncedOnce) {
+                        syncedOnce = true
+                        uiState = uiState.copy(daemonRunning = true)
+                        syncDaemonState()
+                    }
+                    if (running) {
+                        val status = KanarivRepository.getStatus()
+                        if (status != null) {
+                            val androidState = when (status.stateValue) {
+                                1 -> PlaybackState.STATE_PLAYING
+                                2 -> PlaybackState.STATE_PAUSED
+                                0 -> PlaybackState.STATE_STOPPED
+                                else -> PlaybackState.STATE_NONE
+                            }
+                            val playing = androidState == PlaybackState.STATE_PLAYING
+                            val trackKey = "${status.trackId}:${status.path}:${status.title}"
+                            val trackChanged = trackKey != lastLoadedTrackKey &&
+                                (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank())
+
+                            val existingArt = if (trackChanged) null else uiState.currentTrack?.artwork
+                            val displayTitle = status.title.ifBlank {
+                                status.path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "No track loaded" }
+                            }
+                            val displayArtist = status.artist.ifBlank {
+                                if (status.path.isNotBlank()) "Unknown Artist" else ""
+                            }
+
+                            val track = if (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()) {
+                                TrackItem(
+                                    id = status.trackId,
+                                    title = displayTitle,
+                                    artist = displayArtist,
+                                    album = uiState.currentTrack?.takeIf { !trackChanged }?.album.orEmpty(),
+                                    durationSec = status.durSec,
+                                    path = status.path,
+                                    artwork = existingArt,
+                                )
+                            } else {
+                                uiState.currentTrack
+                            }
+
+                            uiState = uiState.copy(
+                                daemonRunning = true,
+                                currentTrack = track,
+                                isPlaying = playing,
+                                positionSec = status.posSec,
+                                durationSec = status.durSec,
+                                shuffle = status.shuffle,
+                                repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
+                            )
+
+                            // Keep Android MediaSession + foreground notification always up to date.
+                            KanarivService.syncFromStatus(
+                                status.trackId,
+                                displayTitle,
+                                displayArtist,
+                                track?.album ?: "",
+                                status.path,
+                                androidState,
+                                status.posSec,
+                                status.durSec,
+                            )
+
+                            if (trackChanged) {
+                                lastLoadedTrackKey = trackKey
+                                launch { refreshTrackExtras(status.trackId, status.path) }
+                            }
+
+                            // Enforce A-B repeat loop if set.
+                            val ab = uiState.abRepeat
+                            if (playing && ab.pointASec != null && ab.pointBSec != null &&
+                                ab.pointBSec > ab.pointASec && status.posSec >= ab.pointBSec
+                            ) {
+                                KanarivBridge.seekTo(ab.pointASec)
+                            }
+
+                            // Fetch live Cava spectrum bars only in Full-Bleed mode while playing.
+                            val fullBleed = uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+                            if (fullBleed && playing) {
+                                KanarivRepository.getSpectrum(bars = 28)?.let { bands ->
+                                    uiState = uiState.copy(spectrumBands = bands)
+                                }
+                            } else if (fullBleed && !playing) {
+                                val decayed = uiState.spectrumBands.map { (it * 0.80f).coerceAtLeast(0.04f) }
+                                uiState = uiState.copy(spectrumBands = decayed)
                             }
                         }
-                    } else if (fullBleed && !playing) {
-                        val decayed = uiState.spectrumBands.map { (it * 0.82f).coerceAtLeast(0.04f) }
-                        uiState = uiState.copy(spectrumBands = decayed)
+                    } else if (uiState.daemonRunning) {
+                        uiState = uiState.copy(daemonRunning = false)
+                        syncedOnce = false
                     }
-                    delay(if (fullBleed && playing) 55L else 280L)
+
+                    val fastLoop = running && uiState.isPlaying &&
+                        uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+                    delay(if (fastLoop) 60L else 250L)
                 }
             }
         }
@@ -201,7 +268,19 @@ class MainActivity : ComponentActivity() {
             KanarivTheme(appearance = uiState.appearance) {
                 KanarivAppShell(
                     state = uiState,
-                    onNavigate = { screen -> uiState = uiState.copy(activeScreen = screen) },
+                    onNavigate = { screen ->
+                        uiState = uiState.copy(activeScreen = screen)
+                        if (uiState.daemonRunning) {
+                            lifecycleScope.launch {
+                                when (screen) {
+                                    AppScreen.QUEUE -> refreshQueues()
+                                    AppScreen.LIBRARY -> refreshLibrary()
+                                    AppScreen.EQ -> refreshDsp()
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    },
                     nowPlayingActions = nowPlayingActions,
                     queueActions = queueActions,
                     libraryActions = libraryActions,
@@ -214,17 +293,64 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
+        val running = KanarivBridge.isDaemonRunning()
+        uiState = uiState.copy(daemonRunning = running)
+        if (running) {
+            lifecycleScope.launch { syncDaemonState() }
+        }
+    }
+
+    private fun requestRequiredPermissions() {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    add(Manifest.permission.READ_MEDIA_AUDIO)
+                }
+                if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                    add(Manifest.permission.READ_MEDIA_IMAGES)
+                }
+            } else {
+                if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
+            }
+        }
+        if (needed.isNotEmpty()) {
+            permissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun ensureDaemonStarted() {
+        if (KanarivBridge.isDaemonRunning()) return
+        val intent = Intent(this, KanarivService::class.java).apply {
+            action = "com.kanariv.app.action.START_DAEMON"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
     }
 
     private val nowPlayingActions = object : NowPlayingActions {
         override fun onOpenDrawer() = Unit
-        override fun onOpenQueue() { uiState = uiState.copy(activeScreen = AppScreen.QUEUE) }
-        override fun onOpenLibrary() { uiState = uiState.copy(activeScreen = AppScreen.LIBRARY) }
-        override fun onOpenEq() { uiState = uiState.copy(activeScreen = AppScreen.EQ) }
+        override fun onOpenQueue() {
+            uiState = uiState.copy(activeScreen = AppScreen.QUEUE)
+            lifecycleScope.launch { refreshQueues() }
+        }
+        override fun onOpenLibrary() {
+            uiState = uiState.copy(activeScreen = AppScreen.LIBRARY)
+            lifecycleScope.launch { refreshLibrary() }
+        }
+        override fun onOpenEq() {
+            uiState = uiState.copy(activeScreen = AppScreen.EQ)
+            lifecycleScope.launch { refreshDsp() }
+        }
         override fun onTogglePlayPause() {
             if (uiState.daemonRunning) KanarivBridge.togglePlayPause()
-            uiState = uiState.copy(isPlaying = !uiState.isPlaying)
         }
         override fun onNext() { if (uiState.daemonRunning) KanarivBridge.next() }
         override fun onPrev() { if (uiState.daemonRunning) KanarivBridge.prev() }
@@ -243,7 +369,16 @@ class MainActivity : ComponentActivity() {
             if (uiState.daemonRunning) KanarivBridge.setRepeat(next.nativeOrdinal)
             uiState = uiState.copy(repeat = next)
         }
-        override fun onToggleLyrics() { uiState = uiState.copy(showLyrics = !uiState.showLyrics) }
+        override fun onToggleLyrics() {
+            val show = !uiState.showLyrics
+            uiState = uiState.copy(showLyrics = show)
+            val id = uiState.currentTrack?.id ?: 0L
+            if (show && id != 0L && uiState.daemonRunning) {
+                lifecycleScope.launch {
+                    KanarivRepository.getLyrics(id)?.let { uiState = uiState.copy(lyricsLines = it) }
+                }
+            }
+        }
         override fun onCycleSpeed() {
             val next = when (uiState.dsp.speed) {
                 1.0f -> 1.25f
@@ -251,19 +386,18 @@ class MainActivity : ComponentActivity() {
                 1.5f -> 0.75f
                 else -> 1.0f
             }
-            uiState = uiState.copy(dsp = uiState.dsp.copy(speed = next))
+            updateDspAndPush(uiState.dsp.copy(speed = next))
         }
         override fun onAddBookmark() {
-            val track = uiState.currentTrack
-            if (track != null && uiState.daemonRunning) {
+            val track = uiState.currentTrack ?: return
+            if (uiState.daemonRunning && track.id != 0L) {
                 lifecycleScope.launch {
-                    val ok = KanarivRepository.addBookmark(track.id, uiState.positionSec)
-                    if (ok) {
+                    if (KanarivRepository.addBookmark(track.id, uiState.positionSec)) {
                         KanarivRepository.listBookmarks()?.let { uiState = uiState.copy(bookmarks = it) }
+                        Toast.makeText(this@MainActivity, "Bookmark saved", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
-            Toast.makeText(this@MainActivity, "Bookmark saved", Toast.LENGTH_SHORT).show()
         }
         override fun onToggleFavorite() {
             val cur = uiState.currentTrack ?: return
@@ -305,29 +439,72 @@ class MainActivity : ComponentActivity() {
 
     private val queueActions = object : QueueActions {
         override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
-        override fun onSelectQueue(queueId: Long) { uiState = uiState.copy(activeQueueId = queueId) }
-        override fun onCreateQueue() {
-            val nextId = (uiState.queues.maxOfOrNull { it.id } ?: 0L) + 1L
-            val nextQueue = QueueSummary(nextId, "Queue $nextId", 0)
-            uiState = uiState.copy(queues = uiState.queues + nextQueue, activeQueueId = nextId)
+        override fun onSelectQueue(queueId: Long) {
+            uiState = uiState.copy(activeQueueId = queueId)
+            lifecycleScope.launch {
+                KanarivRepository.switchQueue(queueId)
+                refreshQueues()
+            }
         }
-        override fun onResumeQueue() { Toast.makeText(this@MainActivity, "Resumed queue", Toast.LENGTH_SHORT).show() }
+        override fun onCreateQueue() {
+            val name = "Queue ${uiState.queues.size + 1}"
+            lifecycleScope.launch {
+                if (KanarivRepository.createQueue(name)) refreshQueues()
+            }
+        }
+        override fun onResumeQueue() {
+            if (uiState.daemonRunning) KanarivBridge.play()
+        }
         override fun onToggleReorder() { uiState = uiState.copy(queueReorderMode = !uiState.queueReorderMode) }
-        override fun onSaveQueueAsPlaylist() { Toast.makeText(this@MainActivity, "Saved as playlist", Toast.LENGTH_SHORT).show() }
+        override fun onSaveQueueAsPlaylist() {
+            val name = "${uiState.activeQueueName} (saved)"
+            lifecycleScope.launch {
+                val ok = KanarivRepository.saveQueueAsPlaylist(name)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "Saved playlist: $name" else "Save failed",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                refreshLibrary()
+            }
+        }
         override fun onSearchChange(query: String) { uiState = uiState.copy(queueSearchQuery = query) }
         override fun onJumpToTrack(index: Int) {
-            val track = uiState.queueTracks.getOrNull(index) ?: return
-            uiState = uiState.copy(currentTrack = track, durationSec = track.durationSec, positionSec = 0.0, activeScreen = AppScreen.NOW_PLAYING)
+            lifecycleScope.launch {
+                if (KanarivRepository.jumpQueue(index)) {
+                    KanarivBridge.play()
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+                }
+            }
         }
     }
 
     private val libraryActions = object : LibraryActions {
         override fun onOpenDrawer() = Unit
         override fun onBackToPlayer() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
-        override fun onSelectCategory(category: LibraryCategory) { uiState = uiState.copy(libraryCategory = category) }
-        override fun onSearchChange(query: String) { uiState = uiState.copy(librarySearchQuery = query) }
+        override fun onSelectCategory(category: LibraryCategory) {
+            uiState = uiState.copy(libraryCategory = category)
+            lifecycleScope.launch { refreshLibrary() }
+        }
+        override fun onSearchChange(query: String) {
+            uiState = uiState.copy(librarySearchQuery = query)
+            searchJob?.cancel()
+            searchJob = lifecycleScope.launch {
+                delay(180)
+                KanarivRepository.listTracks(query)?.let { uiState = uiState.copy(libraryTracks = it) }
+            }
+        }
         override fun onPlayTrack(track: TrackItem) {
-            uiState = uiState.copy(currentTrack = track, durationSec = track.durationSec, positionSec = 0.0, isPlaying = true)
+            lifecycleScope.launch {
+                if (track.path.isNotBlank()) {
+                    KanarivRepository.queueAdd(track.path, isSearch = false)
+                    val qTracks = KanarivRepository.listActiveQueueTracks()
+                    val idx = qTracks?.indexOfFirst { it.path == track.path } ?: -1
+                    if (idx >= 0) KanarivRepository.jumpQueue(idx)
+                    KanarivBridge.play()
+                    refreshQueues()
+                }
+            }
         }
         override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
         override fun onNext() = nowPlayingActions.onNext()
@@ -336,25 +513,31 @@ class MainActivity : ComponentActivity() {
 
     private val eqActions = object : EqActions {
         override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
-        override fun onToggleEqEnabled() { uiState = uiState.copy(dsp = uiState.dsp.copy(eqEnabled = !uiState.dsp.eqEnabled)) }
+        override fun onToggleEqEnabled() = updateDspAndPush(uiState.dsp.copy(eqEnabled = !uiState.dsp.eqEnabled))
         override fun onToggleCurveMode() { uiState = uiState.copy(dsp = uiState.dsp.copy(curveMode = !uiState.dsp.curveMode)) }
-        override fun onSelectPreset(name: String) { uiState = uiState.copy(dsp = uiState.dsp.copy(selectedPreset = name)) }
-        override fun onSetPreamp(db: Float) { uiState = uiState.copy(dsp = uiState.dsp.copy(preampDb = db)) }
+        override fun onSelectPreset(name: String) {
+            uiState = uiState.copy(dsp = uiState.dsp.copy(selectedPreset = name))
+            lifecycleScope.launch {
+                KanarivRepository.loadEqPreset(name)
+                refreshDsp()
+            }
+        }
+        override fun onSetPreamp(db: Float) = updateDspAndPush(uiState.dsp.copy(preampDb = db))
         override fun onSetBand(index: Int, db: Float) {
             val updated = uiState.dsp.graphicBandsDb.toMutableList()
             if (index in updated.indices) updated[index] = db
-            uiState = uiState.copy(dsp = uiState.dsp.copy(graphicBandsDb = updated))
+            updateDspAndPush(uiState.dsp.copy(graphicBandsDb = updated))
         }
-        override fun onToggleParametric() { uiState = uiState.copy(dsp = uiState.dsp.copy(parametricEnabled = !uiState.dsp.parametricEnabled)) }
-        override fun onSetBalance(value: Float) { uiState = uiState.copy(dsp = uiState.dsp.copy(balance = value)) }
-        override fun onSetSpeed(rate: Float) { uiState = uiState.copy(dsp = uiState.dsp.copy(speed = rate)) }
-        override fun onSetMono(mono: Boolean) { uiState = uiState.copy(dsp = uiState.dsp.copy(mono = mono)) }
+        override fun onToggleParametric() = updateDspAndPush(uiState.dsp.copy(parametricEnabled = !uiState.dsp.parametricEnabled))
+        override fun onSetBalance(value: Float) = updateDspAndPush(uiState.dsp.copy(balance = value))
+        override fun onSetSpeed(rate: Float) = updateDspAndPush(uiState.dsp.copy(speed = rate))
+        override fun onSetMono(mono: Boolean) = updateDspAndPush(uiState.dsp.copy(mono = mono))
         override fun onCycleCrossfeed() {
             val presets = CrossfeedPreset.entries
             val next = presets[(uiState.dsp.crossfeed.ordinal + 1) % presets.size]
-            uiState = uiState.copy(dsp = uiState.dsp.copy(crossfeed = next))
+            updateDspAndPush(uiState.dsp.copy(crossfeed = next))
         }
-        override fun onToggleLimiter() { uiState = uiState.copy(dsp = uiState.dsp.copy(limiterEnabled = !uiState.dsp.limiterEnabled)) }
+        override fun onToggleLimiter() = updateDspAndPush(uiState.dsp.copy(limiterEnabled = !uiState.dsp.limiterEnabled))
     }
 
     private val settingsActions = object : SettingsActions {
@@ -368,14 +551,7 @@ class MainActivity : ComponentActivity() {
             pickBackdropLauncher.launch(arrayOf("image/*"))
         }
         override fun onStartDaemon() {
-            val intent = Intent(this@MainActivity, KanarivService::class.java).apply {
-                action = "com.kanariv.app.action.START_DAEMON"
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
+            ensureDaemonStarted()
             lifecycleScope.launch {
                 delay(750)
                 val running = KanarivBridge.isDaemonRunning()
@@ -385,51 +561,109 @@ class MainActivity : ComponentActivity() {
         }
         override fun onStopDaemon() {
             stopService(Intent(this@MainActivity, KanarivService::class.java))
-            uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
+            syncedOnce = false
+            uiState = uiState.copy(daemonRunning = false)
         }
         override fun onImportAudio() {
             pickAudioLauncher.launch(arrayOf("audio/*"))
         }
     }
 
-    private suspend fun syncDaemonState() {
-        KanarivRepository.getDsp()?.let { uiState = uiState.copy(dsp = it) }
-        KanarivRepository.listEqPresets()?.let { presets ->
-            if (presets.isNotEmpty()) uiState = uiState.copy(dsp = uiState.dsp.copy(presets = presets))
+    private fun updateDspAndPush(next: DspState) {
+        uiState = uiState.copy(dsp = next)
+        dspPushJob?.cancel()
+        dspPushJob = lifecycleScope.launch {
+            delay(60)
+            KanarivRepository.setDsp(next)
         }
+    }
+
+    private suspend fun syncDaemonState() {
+        refreshQueues()
+        refreshLibrary()
+        refreshDsp()
+    }
+
+    private suspend fun refreshQueues() {
         KanarivRepository.listQueues()?.let { qs ->
             if (qs.isNotEmpty()) uiState = uiState.copy(queues = qs)
         }
-        KanarivRepository.listTracks()?.let { uiState = uiState.copy(libraryTracks = it) }
+        KanarivRepository.listActiveQueueTracks()?.let { tracks ->
+            uiState = uiState.copy(queueTracks = tracks)
+        }
+    }
+
+    private suspend fun refreshLibrary() {
+        KanarivRepository.listTracks(uiState.librarySearchQuery)?.let { tracks ->
+            val folders = tracks.mapNotNull { it.path.substringBeforeLast('/', "").takeIf(String::isNotBlank) }.distinct()
+            uiState = uiState.copy(libraryTracks = tracks, folders = folders)
+        }
+        KanarivRepository.listPlaylists()?.let { uiState = uiState.copy(playlists = it) }
         KanarivRepository.listBookmarks()?.let { uiState = uiState.copy(bookmarks = it) }
     }
 
-    private suspend fun refreshTrackExtras(trackId: Long) {
-        KanarivRepository.getWaveform()?.let { uiState = uiState.copy(waveformPeaks = it) }
+    private suspend fun refreshDsp() {
+        KanarivRepository.getDsp()?.let { dsp ->
+            val presets = KanarivRepository.listEqPresets().orEmpty()
+            uiState = uiState.copy(dsp = if (presets.isNotEmpty()) dsp.copy(presets = presets) else dsp)
+        }
+    }
+
+    private suspend fun refreshTrackExtras(trackId: Long, path: String) {
+        KanarivRepository.getWaveform(path)?.let { uiState = uiState.copy(waveformPeaks = it) }
         KanarivRepository.getLyrics(trackId)?.let { uiState = uiState.copy(lyricsLines = it) }
+        if (path.isNotBlank()) {
+            KanarivRepository.loadEmbeddedArtwork(path)?.let { bmp ->
+                uiState.currentTrack?.let { cur ->
+                    uiState = uiState.copy(currentTrack = cur.copy(artwork = bmp))
+                }
+            }
+        }
+    }
+
+    private suspend fun scanDeviceMusicFolders() {
+        val candidates = listOf(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath,
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath,
+        )
+        var added = 0
+        for (dir in candidates) {
+            if (File(dir).isDirectory) {
+                added += KanarivRepository.scanDirectory(dir)
+            }
+        }
+        if (added > 0) {
+            Toast.makeText(this, "Scanned $added new tracks", Toast.LENGTH_SHORT).show()
+            refreshLibrary()
+        }
     }
 
     private fun importAudioFile(uri: Uri) {
         lifecycleScope.launch {
-            val (ok, displayName) = withContext(Dispatchers.IO) {
+            val (ok, displayName, path) = withContext(Dispatchers.IO) {
                 val name = resolveDisplayName(uri)
                 val importDir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "imported")
-                if (!importDir.exists() && !importDir.mkdirs()) return@withContext false to name
+                if (!importDir.exists() && !importDir.mkdirs()) return@withContext Triple(false, name, "")
                 val target = File(importDir, name)
                 val copied = runCatching {
                     contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(target).use { output -> input.copyTo(output) }
                     } != null
                 }.getOrDefault(false)
-                if (!copied) return@withContext false to name
-                KanarivBridge.libraryAdd(target.absolutePath) to name
+                if (!copied) return@withContext Triple(false, name, "")
+                Triple(KanarivBridge.libraryAdd(target.absolutePath), name, target.absolutePath)
+            }
+            if (ok) {
+                KanarivBridge.play()
+                refreshQueues()
+                refreshLibrary()
+                if (path.isNotBlank()) refreshTrackExtras(uiState.currentTrack?.id ?: 0L, path)
             }
             Toast.makeText(
                 this@MainActivity,
-                if (ok) "Added to library: $displayName" else "Failed to import: $displayName",
+                if (ok) "Playing: $displayName" else "Failed to import: $displayName",
                 Toast.LENGTH_SHORT,
             ).show()
-            uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
         }
     }
 

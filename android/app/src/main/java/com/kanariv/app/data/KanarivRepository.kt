@@ -1,5 +1,8 @@
 package com.kanariv.app.data
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import com.kanariv.app.KanarivBridge
 import com.kanariv.app.ui.state.BookmarkItem
 import com.kanariv.app.ui.state.CrossfeedPreset
@@ -13,8 +16,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * Typed snapshot returned by `StatusReq`.
+ */
+data class StatusReply(
+    val stateValue: Int,
+    val posSec: Double,
+    val durSec: Double,
+    val volPct: Double,
+    val muted: Boolean,
+    val shuffle: Boolean,
+    val repeatValue: Int,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val path: String,
+    val qSize: Int,
+    val qIdx: Int,
+)
+
+/**
  * Coroutine-safe repository calling Kanariv's in-process daemon via [KanarivBridge.dispatchJson].
- * Zero external JSON libraries required — uses Android's built-in `org.json`.
+ * Field names match `src/ipc/command_json.cpp` and `src/ipc/result_json.cpp` verbatim.
  */
 object KanarivRepository {
 
@@ -26,27 +48,67 @@ object KanarivRepository {
         }.getOrNull()
     }
 
-    /** Fetch live Cava spectrum bars via `SpectrumReq` for Full-Bleed mode. */
+    /** Poll authoritative engine status (`StatusReq` -> `Status`). */
+    suspend fun getStatus(): StatusReply? {
+        val res = dispatch(JSONObject().put("type", "StatusReq")) ?: return null
+        if (res.optString("type") != "Status") return null
+        return StatusReply(
+            stateValue = res.optInt("state_value", 0),
+            posSec = res.optDouble("pos", 0.0).coerceAtLeast(0.0),
+            durSec = res.optDouble("dur", 0.0).coerceAtLeast(0.0),
+            volPct = res.optDouble("vol", 100.0),
+            muted = res.optBoolean("muted", false),
+            shuffle = res.optBoolean("shuffle", false),
+            repeatValue = res.optInt("repeat_value", 0),
+            trackId = res.optLong("track_id", 0L),
+            title = res.optString("title", ""),
+            artist = res.optString("artist", ""),
+            path = res.optString("path", ""),
+            qSize = res.optInt("q_size", 0),
+            qIdx = res.optInt("q_idx", 0),
+        )
+    }
+
+    /** Decode embedded album artwork for a local audio file path via Android's retriever. */
+    suspend fun loadEmbeddedArtwork(path: String): Bitmap? = withContext(Dispatchers.IO) {
+        if (path.isBlank()) return@withContext null
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            val bytes = retriever.embeddedPicture ?: return@withContext null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /** Fetch live Cava spectrum bars (`uint8` 0..255 -> normalized 0f..1f). */
     suspend fun getSpectrum(bars: Int = 28): List<Float>? {
         val cmd = JSONObject().put("type", "SpectrumReq").put("bars", bars).put("backend", "cava")
         val res = dispatch(cmd) ?: return null
-        val arr = res.optJSONArray("bands") ?: res.optJSONArray("levels") ?: return null
+        if (res.optString("type") != "Spectrum") return null
+        val arr = res.optJSONArray("bands") ?: return null
         if (arr.length() == 0) return null
-        return List(arr.length()) { i -> arr.optDouble(i, 0.0).toFloat().coerceIn(0f, 1f) }
+        return List(arr.length()) { i -> (arr.optInt(i, 0) / 255f).coerceIn(0f, 1f) }
     }
 
-    /** Fetch downsampled waveform overview peaks for the active track (or given path). */
+    /** Fetch downsampled waveform overview peaks (`uint8` 0..255 -> normalized 0f..1f). */
     suspend fun getWaveform(path: String? = null, buckets: Int = 48): List<Float>? {
         val cmd = JSONObject().put("type", "WaveformGet").put("buckets", buckets)
         if (!path.isNullOrBlank()) cmd.put("path", path)
         val res = dispatch(cmd) ?: return null
-        val arr = res.optJSONArray("peaks") ?: res.optJSONArray("buckets") ?: return null
-        return List(arr.length()) { i -> arr.optDouble(i, 0.25).toFloat().coerceIn(0f, 1f) }
+        if (res.optString("type") != "WaveformData") return null
+        val arr = res.optJSONArray("peaks") ?: return null
+        if (arr.length() == 0) return null
+        return List(arr.length()) { i -> (arr.optInt(i, 0) / 255f).coerceIn(0f, 1f) }
     }
 
-    /** Fetch current inline DSP settings from the daemon. */
+    /** Fetch current inline DSP settings (`DspGet` -> `DspSettings`). */
     suspend fun getDsp(): DspState? {
         val res = dispatch(JSONObject().put("type", "DspGet")) ?: return null
+        if (res.optString("type") != "DspSettings") return null
         val gainsArr = res.optJSONArray("gains_db")
         val gains = if (gainsArr != null && gainsArr.length() >= 10) {
             List(10) { i -> gainsArr.optDouble(i, 0.0).toFloat() }
@@ -102,18 +164,15 @@ object KanarivRepository {
         return res.optBoolean("ok", true)
     }
 
-    /** Fetch all saved named EQ presets. */
+    /** Fetch all saved named EQ presets (`EqPresetList` -> `EqPresets`). */
     suspend fun listEqPresets(): List<String>? {
         val res = dispatch(JSONObject().put("type", "EqPresetList")) ?: return null
+        if (res.optString("type") != "EqPresets") return null
         val arr = res.optJSONArray("presets") ?: return null
         return buildList {
             for (i in 0 until arr.length()) {
-                val item = arr.opt(i)
-                val name = when (item) {
-                    is JSONObject -> item.optString("name")
-                    is String -> item
-                    else -> ""
-                }
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name")
                 if (name.isNotBlank()) add(name)
             }
         }
@@ -137,15 +196,10 @@ object KanarivRepository {
         return res.optBoolean("ok", true)
     }
 
-    /** Delete a named EQ preset. */
-    suspend fun deleteEqPreset(name: String): Boolean {
-        val res = dispatch(JSONObject().put("type", "EqPresetDelete").put("name", name)) ?: return false
-        return res.optBoolean("ok", true)
-    }
-
-    /** List all queues for Musicolet-style multi-queue switching. */
+    /** List all queues (`QueueQueues` -> `Queues`). */
     suspend fun listQueues(): List<QueueSummary>? {
-        val res = dispatch(JSONObject().put("type", "QueueList")) ?: return null
+        val res = dispatch(JSONObject().put("type", "QueueQueues")) ?: return null
+        if (res.optString("type") != "Queues") return null
         val arr = res.optJSONArray("queues") ?: return null
         return buildList {
             for (i in 0 until arr.length()) {
@@ -154,70 +208,102 @@ object KanarivRepository {
                     QueueSummary(
                         id = obj.optLong("id", i.toLong()),
                         name = obj.optString("name", "Queue ${i + 1}"),
-                        trackCount = obj.optInt("count", obj.optInt("track_count", 0)),
+                        trackCount = obj.optInt("tracks", 0),
                     ),
                 )
             }
         }
     }
 
-    /** Create a new named queue. */
-    suspend fun createQueue(name: String): Boolean {
-        val res = dispatch(JSONObject().put("type", "QueueCreate").put("name", name)) ?: return false
-        return res.optBoolean("ok", true)
+    /** Fetch tracks inside the active queue (`QueueList` -> `QueueTracks`). */
+    suspend fun listActiveQueueTracks(): List<TrackItem>? {
+        val res = dispatch(JSONObject().put("type", "QueueList")) ?: return null
+        if (res.optString("type") != "QueueTracks") return null
+        return parseTrackArray(res.optJSONArray("tracks"))
     }
 
-    /** Switch active queue by ID. */
+    /** Create a new named queue (`QueueCreate`). */
+    suspend fun createQueue(name: String): Boolean {
+        val res = dispatch(JSONObject().put("type", "QueueCreate").put("name", name)) ?: return false
+        return res.optString("type") == "QueueCreated" || res.optBoolean("ok", true)
+    }
+
+    /** Switch active queue by ID (`QueueSwitch`). */
     suspend fun switchQueue(id: Long): Boolean {
         val res = dispatch(JSONObject().put("type", "QueueSwitch").put("id", id)) ?: return false
         return res.optBoolean("ok", true)
     }
 
-    /** Jump playback to a specific queue index. */
+    /** Jump playback to a specific queue index (`QueueJump`). */
     suspend fun jumpQueue(index: Int): Boolean {
         val res = dispatch(JSONObject().put("type", "QueueJump").put("index", index)) ?: return false
         return res.optBoolean("ok", true)
     }
 
-    /** Search or list library tracks via FTS5. */
-    suspend fun listTracks(query: String = "", limit: Int = 100): List<TrackItem>? {
+    /** Add a track path or query to the active queue (`QueueAdd`). */
+    suspend fun queueAdd(query: String, isSearch: Boolean = false): Boolean {
+        val res = dispatch(
+            JSONObject()
+                .put("type", "QueueAdd")
+                .put("query", query)
+                .put("search", isSearch),
+        ) ?: return false
+        return res.optBoolean("ok", true)
+    }
+
+    /** Save current queue as a playlist (`PlaylistSave`). */
+    suspend fun saveQueueAsPlaylist(name: String): Boolean {
+        val res = dispatch(JSONObject().put("type", "PlaylistSave").put("name", name)) ?: return false
+        return res.optBoolean("ok", true)
+    }
+
+    /** Scan a filesystem directory into the Kanariv SQLite library (`LibraryScan`). */
+    suspend fun scanDirectory(path: String): Int {
+        val res = dispatch(JSONObject().put("type", "LibraryScan").put("path", path)) ?: return 0
+        return res.optInt("added", 0)
+    }
+
+    /** List playlists (`PlaylistList` -> `Playlists`). */
+    suspend fun listPlaylists(): List<String>? {
+        val res = dispatch(JSONObject().put("type", "PlaylistList")) ?: return null
+        if (res.optString("type") != "Playlists") return null
+        val arr = res.optJSONArray("playlists") ?: return null
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name")
+                val count = obj.optInt("track_count", obj.optInt("count", 0))
+                if (name.isNotBlank()) add(if (count > 0) "$name ($count)" else name)
+            }
+        }
+    }
+
+    /** Search or list library tracks via FTS5 (`LibraryList` / `LibrarySearch`). */
+    suspend fun listTracks(query: String = "", limit: Int = 200): List<TrackItem>? {
         val cmd = if (query.isBlank()) {
             JSONObject().put("type", "LibraryList").put("limit", limit)
         } else {
             JSONObject().put("type", "LibrarySearch").put("query", query).put("limit", limit)
         }
         val res = dispatch(cmd) ?: return null
-        val arr = res.optJSONArray("tracks") ?: return null
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                add(
-                    TrackItem(
-                        id = obj.optLong("id", i.toLong()),
-                        title = obj.optString("title", "Unknown"),
-                        artist = obj.optString("artist", "Unknown Artist"),
-                        album = obj.optString("album", "Unknown Album"),
-                        durationSec = obj.optDouble("duration", 0.0),
-                        path = obj.optString("path", ""),
-                    ),
-                )
-            }
-        }
+        return parseTrackArray(res.optJSONArray("tracks"))
     }
 
-    /** Fetch lyrics lines for the active track ID. */
+    /** Fetch lyrics lines for the active track ID (`LyricsGet` -> `Lyrics`). */
     suspend fun getLyrics(trackId: Long): List<String>? {
         if (trackId == 0L) return null
         val res = dispatch(JSONObject().put("type", "LyricsGet").put("track_id", trackId)) ?: return null
-        val text = res.optString("text", res.optString("lyrics", ""))
+        if (res.optString("type") != "Lyrics") return emptyList()
+        val text = res.optString("lrc_text", "")
         if (text.isBlank()) return emptyList()
         return text.lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    /** Fetch saved bookmarks for the active track or entire library. */
+    /** Fetch saved bookmarks (`BookmarkList` -> `Bookmarks`). */
     suspend fun listBookmarks(): List<BookmarkItem>? {
         val res = dispatch(JSONObject().put("type", "BookmarkList")) ?: return null
-        val arr = res.optJSONArray("bookmarks") ?: return null
+        if (res.optString("type") != "Bookmarks") return null
+        val arr = res.optJSONArray("entries") ?: return null
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -225,22 +311,22 @@ object KanarivRepository {
                     BookmarkItem(
                         id = obj.optLong("id", i.toLong()),
                         trackId = obj.optLong("track_id", 0L),
-                        trackTitle = obj.optString("title", "Track"),
-                        positionSec = obj.optDouble("position", obj.optDouble("pos_sec", 0.0)),
-                        note = obj.optString("label", obj.optString("note", "")),
+                        trackTitle = obj.optString("note", "Bookmark").ifBlank { "Track #${obj.optLong("track_id")}" },
+                        positionSec = obj.optLong("position_ms", 0L) / 1000.0,
+                        note = obj.optString("note", ""),
                     ),
                 )
             }
         }
     }
 
-    /** Add a bookmark at the given track timestamp. */
-    suspend fun addBookmark(trackId: Long, positionSec: Double, label: String = ""): Boolean {
+    /** Add a bookmark at the given track timestamp (`BookmarkAdd`). */
+    suspend fun addBookmark(trackId: Long, positionSec: Double, note: String = ""): Boolean {
         val cmd = JSONObject()
             .put("type", "BookmarkAdd")
             .put("track_id", trackId)
-            .put("position", positionSec)
-        if (label.isNotBlank()) cmd.put("label", label)
+            .put("position_ms", (positionSec * 1000.0).toLong())
+        if (note.isNotBlank()) cmd.put("note", note)
         val res = dispatch(cmd) ?: return false
         return res.optBoolean("ok", true)
     }
@@ -251,7 +337,27 @@ object KanarivRepository {
         return res.toString(2)
     }
 
-    /** Convert native crossfeed preset integer ordinal safely. */
+    private fun parseTrackArray(arr: JSONArray?): List<TrackItem> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    TrackItem(
+                        id = obj.optLong("id", i.toLong()),
+                        title = obj.optString("title", "").ifBlank {
+                            obj.optString("path", "Unknown").substringAfterLast('/')
+                        },
+                        artist = obj.optString("artist", "Unknown Artist").ifBlank { "Unknown Artist" },
+                        album = obj.optString("album", "").ifBlank { "Unknown Album" },
+                        durationSec = obj.optDouble("duration", obj.optDouble("duration_sec", 0.0)),
+                        path = obj.optString("path", ""),
+                    ),
+                )
+            }
+        }
+    }
+
     fun crossfeedFromOrdinal(ordinal: Int): CrossfeedPreset =
         CrossfeedPreset.entries.getOrElse(ordinal) { CrossfeedPreset.OFF }
 }
