@@ -51,7 +51,40 @@ Engine::ExpectedVoid Engine::Impl::play() {
                                                                  "track suspended for tag write"));
             if (auto r = pipeline_->resume(); !r) {
                 if (cfg_.logger)
-                    cfg_.logger->warn("audio start failed: {}", r.error());
+                    cfg_.logger->warn("audio start failed ({}); attempting track reopen",
+                                      r.error());
+                const double curPos = position();
+                const double resumePos =
+                    curPos > 0.0 ? curPos : static_cast<double>(queue_.playback.position_ms) / 1000.0;
+                const int64_t qid = activeQueueId();
+                kanariv::types::TrackRow reopenTrack{};
+                if (hasDb() && queue_.playback.current_entry_id > 0) {
+                    if (auto tr = storage_.queues->getTrackForEntry(
+                            qid, queue_.playback.current_entry_id);
+                        tr) {
+                        reopenTrack = std::move(*tr);
+                    }
+                }
+                if (reopenTrack.path.empty() && !state_.currentPath.empty()) {
+                    reopenTrack.id = state_.currentTrackId.load(std::memory_order_acquire);
+                    reopenTrack.path = state_.currentPath;
+                }
+                if (!reopenTrack.path.empty()) {
+                    const bool marked = markedPlayed_.load(std::memory_order_acquire);
+                    const uint64_t accumulated =
+                        accumulatedPlaybackMs_.load(std::memory_order_acquire);
+                    auto pr = doPlayTrack(reopenTrack, resumePos);
+                    markedPlayed_.store(marked, std::memory_order_release);
+                    accumulatedPlaybackMs_.store(accumulated, std::memory_order_release);
+                    if (pr) {
+                        qlk.release();
+                        pushEvent(*pr);
+                        return {};
+                    }
+                }
+                queue_.playback.position_ms = static_cast<int64_t>(resumePos * 1000.0);
+                queue_.preparedPosition = kanariv::types::TrackPosition::SavedPosition;
+                transition(kanariv::types::PlaybackState::Stopped, "play resume failed");
                 return std::unexpected(r.error());
             }
             lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
@@ -227,7 +260,38 @@ Engine::ExpectedVoid Engine::Impl::resume() {
                                                          "track suspended for tag write"));
     if (auto r = pipeline_->resume(); !r) {
         if (cfg_.logger)
-            cfg_.logger->warn("audio start failed: {}", r.error());
+            cfg_.logger->warn("audio start failed ({}); attempting track reopen", r.error());
+        const double curPos = position();
+        const double resumePos =
+            curPos > 0.0 ? curPos : static_cast<double>(queue_.playback.position_ms) / 1000.0;
+        const int64_t qid = activeQueueId();
+        kanariv::types::TrackRow reopenTrack{};
+        if (hasDb() && queue_.playback.current_entry_id > 0) {
+            if (auto tr =
+                    storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+                tr) {
+                reopenTrack = std::move(*tr);
+            }
+        }
+        if (reopenTrack.path.empty() && !state_.currentPath.empty()) {
+            reopenTrack.id = state_.currentTrackId.load(std::memory_order_acquire);
+            reopenTrack.path = state_.currentPath;
+        }
+        if (!reopenTrack.path.empty()) {
+            const bool marked = markedPlayed_.load(std::memory_order_acquire);
+            const uint64_t accumulated = accumulatedPlaybackMs_.load(std::memory_order_acquire);
+            auto pr = doPlayTrack(reopenTrack, resumePos);
+            markedPlayed_.store(marked, std::memory_order_release);
+            accumulatedPlaybackMs_.store(accumulated, std::memory_order_release);
+            if (pr) {
+                qlk.release();
+                pushEvent(*pr);
+                return {};
+            }
+        }
+        queue_.playback.position_ms = static_cast<int64_t>(resumePos * 1000.0);
+        queue_.preparedPosition = kanariv::types::TrackPosition::SavedPosition;
+        transition(kanariv::types::PlaybackState::Stopped, "resume failed");
         return std::unexpected(r.error());
     }
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);

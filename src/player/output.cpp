@@ -445,7 +445,46 @@ AudioOutput::ExpectedVoid AudioOutput::start() {
     impl_->fadeInPos.store(0, std::memory_order_relaxed);
     impl_->fadeInTotalFrames.store(fadeFrames, std::memory_order_release);
 
-    const ma_result res = ma_device_start(&impl_->device);
+    ma_result res = ma_device_start(&impl_->device);
+    if (res != MA_SUCCESS && !impl_->cfg.useNullBackend) {
+        // On Android (AAudio) or desktop route switches, a paused device's
+        // underlying audio stream can be reclaimed or disconnected by the OS.
+        // Tear down and re-init the device once with the same config and retry.
+        if (impl_->cfg.logger)
+            impl_->cfg.logger->warn(
+                "audio output start failed ({}); reinitializing device and retrying",
+                ma_result_description(res));
+        ma_device_uninit(&impl_->device);
+        impl_->initialized.store(false, std::memory_order_release);
+
+        ma_context* pContext = impl_->ownsDeviceContext ? &impl_->deviceContext : nullptr;
+        ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
+        deviceConfig.playback.format = ma_format_f32;
+        deviceConfig.playback.channels = impl_->cfg.channels;
+        deviceConfig.sampleRate = impl_->cfg.sampleRate;
+        deviceConfig.dataCallback = &Impl::dataCallback;
+        deviceConfig.pUserData = impl_.get();
+        if (impl_->hasSelectedDevice)
+            deviceConfig.playback.pDeviceID = &impl_->selectedDeviceId;
+
+        ma_result initRes = ma_device_init(pContext, &deviceConfig, &impl_->device);
+        if (initRes != MA_SUCCESS && impl_->hasSelectedDevice) {
+            impl_->hasSelectedDevice = false;
+            if (impl_->ownsDeviceContext) {
+                ma_context_uninit(&impl_->deviceContext);
+                impl_->ownsDeviceContext = false;
+            }
+            deviceConfig.playback.pDeviceID = nullptr;
+            initRes = ma_device_init(nullptr, &deviceConfig, &impl_->device);
+        }
+        if (initRes == MA_SUCCESS) {
+            impl_->initialized.store(true, std::memory_order_release);
+            impl_->fadeInPos.store(0, std::memory_order_relaxed);
+            res = ma_device_start(&impl_->device);
+        } else {
+            res = initRes;
+        }
+    }
     if (res != MA_SUCCESS) {
         impl_->running.store(false, std::memory_order_release);
         const std::string msg =
