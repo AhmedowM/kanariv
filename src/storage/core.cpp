@@ -289,7 +289,7 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
     };
 
     one("SELECT COUNT(*) FROM tracks", d.tracks);
-    one("SELECT COUNT(*) FROM queue", d.queues);
+    one("SELECT COUNT(*) FROM queues", d.queues);
     one("SELECT COUNT(*) FROM playlists", d.playlists);
 
     // Total duration
@@ -334,12 +334,13 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
         }
     }
 
-    // Top albums by total plays (GROUP BY album).
+    // Top albums by total plays (GROUP BY album, excluding unplayed albums).
     if (topAlbums && *topAlbums > 0) {
         d.top_albums.emplace();
         auto sRes = conn_->getCachedForUse("SELECT album, COUNT(*), COALESCE(SUM(play_count),0) "
                                            "FROM tracks WHERE album IS NOT NULL AND album != '' "
                                            "GROUP BY album "
+                                           "HAVING COALESCE(SUM(play_count),0) > 0 "
                                            "ORDER BY SUM(play_count) DESC, album ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
@@ -355,12 +356,13 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
         }
     }
 
-    // Top genres by total plays (GROUP BY genre).
+    // Top genres by total plays (GROUP BY genre, excluding unplayed genres).
     if (topGenres && *topGenres > 0) {
         d.top_genres.emplace();
         auto sRes = conn_->getCachedForUse("SELECT genre, COUNT(*), COALESCE(SUM(play_count),0) "
                                            "FROM tracks WHERE genre IS NOT NULL AND genre != '' "
                                            "GROUP BY genre "
+                                           "HAVING COALESCE(SUM(play_count),0) > 0 "
                                            "ORDER BY SUM(play_count) DESC, genre ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);

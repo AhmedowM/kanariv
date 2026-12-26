@@ -379,7 +379,9 @@ SqliteConnection::listTracksLocked(std::optional<kanariv::types::TrackQuery> q) 
             {"duration", "duration"},
             {"rating", "rating"},
             {"play_count", "play_count"},
-            {"date_added", "date_added"},
+            {"last_played", "last_played"},
+            {"mtime", "mtime"},
+            {"date_added", "COALESCE(NULLIF(date_added, 0), mtime * 1000)"},
         };
         auto it = sortCols.find(q->sort);
         if (it != sortCols.end()) {

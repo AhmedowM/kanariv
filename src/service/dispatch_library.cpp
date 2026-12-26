@@ -32,6 +32,7 @@
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <kanariv/utils/time.hpp>
 #include <span>
 #include <string>
 #include <system_error>
@@ -109,6 +110,8 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
                               .findByPath(t.path);
                 ex && ex->size == t.size && ex->mtime == t.mtime)
                 continue;
+            if (t.date_added == 0)
+                t.date_added = kanariv::utils::unixMillis();
             auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                          ->tracks()
                          .insertTrack(t);
@@ -252,6 +255,7 @@ Service::Impl::handle(const kanariv::ipc::LibraryAdd& cmd) {
         auto ftime = std::filesystem::last_write_time(fp, ec2);
         if (!ec2)
             t.mtime = kanariv::utils::fileTimeToUnixSeconds(ftime);
+        t.date_added = kanariv::utils::unixMillis();
         // Extract metadata (title, artist, album, etc.)
         if (auto meta = kanariv::media::extractMetadata(t.path); meta) {
             t.title = std::move(meta->title);
