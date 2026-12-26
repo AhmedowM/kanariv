@@ -24,6 +24,8 @@ import android.os.IBinder;
 import android.util.Base64;
 import android.util.Log;
 
+import com.kanariv.app.data.KanarivStateBus;
+
 import java.io.File;
 
 /**
@@ -152,11 +154,13 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 dbFile.getAbsolutePath(),
                 logDir.getAbsolutePath(),
                 null);
+        KanarivStateBus.setRunning(hostPtr != 0);
         Log.d(TAG, "daemon started: hostPtr=" + hostPtr);
     }
 
     private void stopDaemon() {
         KanarivBridge.stopDaemon();
+        KanarivStateBus.setRunning(false);
         Log.d(TAG, "daemon stopped");
     }
 
@@ -238,6 +242,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         mMediaId = trackId != 0 ? Long.toString(trackId) : "";
         mHasMetadata = true;
         mArtwork = decodeArtwork(artworkPath, artworkBase64);
+        KanarivStateBus.updateMetadata(trackId, mTitle, mArtist, mAlbum, mArtwork);
         publishMetadata();
         updateNotification();
     }
@@ -288,6 +293,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         if (durationChanged) {
             publishMetadata();
         }
+        KanarivStateBus.updatePlaybackState(androidState, position, duration);
 
         if (androidState == PlaybackState.STATE_PLAYING) {
             requestAudioFocus();
@@ -300,8 +306,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     }
 
     private void updatePlaybackMode(boolean shuffle, int repeat) {
-        // Android's MediaSession has no first-class shuffle/repeat state.
-        // Keep the values cached for future custom actions/extras.
+        KanarivStateBus.updatePlaybackMode(shuffle, repeat);
         Log.d(TAG, "playback mode: shuffle=" + shuffle + " repeat=" + repeat);
     }
 

@@ -43,6 +43,7 @@ public class KanarivBridge {
     private static native void nativeSetRepeat(int repeat);
     private static native void nativeSetShuffle(boolean shuffle);
     private static native boolean nativeLibraryAdd(String path);
+    private static native String nativeDispatchJson(String commandJson);
     private static native void nativeSetCallbackInstance(KanarivBridge instance);
 
     // ---- Callback object reference (set by the foreground service) ----
@@ -117,6 +118,10 @@ public class KanarivBridge {
 
     public static boolean libraryAdd(String path) {
         return nativeLibraryAdd(path);
+    }
+
+    public static String dispatchJson(String commandJson) {
+        return nativeDispatchJson(commandJson);
     }
 
     // ---- Callbacks invoked from C++ via JNI ----

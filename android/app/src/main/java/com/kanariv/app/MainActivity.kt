@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.kanariv.app.data.KanarivRepository
+import com.kanariv.app.data.KanarivStateBus
 import com.kanariv.app.ui.components.KanarivBackdrop
 import com.kanariv.app.ui.screens.EqActions
 import com.kanariv.app.ui.screens.EqScreen
@@ -120,6 +122,41 @@ class MainActivity : ComponentActivity() {
         }
 
         uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
+
+        // Collect live playback updates pushed from KanarivService over KanarivStateBus.
+        lifecycleScope.launch {
+            KanarivStateBus.state.collect { snap ->
+                val trackChanged = snap.trackId != 0L && snap.trackId != uiState.currentTrack?.id
+                val track = if (snap.trackId != 0L || snap.title.isNotEmpty()) {
+                    TrackItem(
+                        id = snap.trackId,
+                        title = snap.title.ifBlank { "Unknown" },
+                        artist = snap.artist.ifBlank { "Unknown Artist" },
+                        album = snap.album,
+                        durationSec = snap.durationSec,
+                        artwork = snap.artwork,
+                    )
+                } else {
+                    uiState.currentTrack
+                }
+                uiState = uiState.copy(
+                    daemonRunning = snap.running || KanarivBridge.isDaemonRunning(),
+                    currentTrack = track,
+                    isPlaying = snap.isPlaying,
+                    positionSec = snap.positionSec,
+                    durationSec = snap.durationSec,
+                    shuffle = snap.shuffle,
+                    repeat = RepeatMode.entries.getOrElse(snap.repeatOrdinal) { RepeatMode.OFF },
+                )
+                if (trackChanged && snap.running) {
+                    launch {
+                        KanarivRepository.getWaveform()?.let { peaks ->
+                            uiState = uiState.copy(waveformPeaks = peaks)
+                        }
+                    }
+                }
+            }
+        }
 
         setContent {
             KanarivTheme(appearance = uiState.appearance) {

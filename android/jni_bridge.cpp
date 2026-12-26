@@ -5,15 +5,17 @@
 #include <jni_bridge.hpp>
 #include <jni_helpers.hpp>
 #include <kanariv/config/runtime.hpp>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/types/command.hpp>
+#include <kanariv/ipc/protocol.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/log.hpp>
 #include <media_session_android.hpp>
 #include <memory>
@@ -229,7 +231,7 @@ static void nativeTogglePlayPause(JNIEnv*, jclass) noexcept {
         LOGE("nativeTogglePlayPause: g_host is null");
         return;
     }
-    if (g_host->service().engine().state() == kanariv::types::PlaybackState::Playing)
+    if (g_host->service().engine().playbackState() == kanariv::types::PlaybackState::Playing)
         dispatchCmd(kanariv::ipc::Pause{});
     else
         dispatchCmd(kanariv::ipc::Play{});
@@ -388,6 +390,52 @@ static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
     return JNI_TRUE;
 }
 
+/**
+ * @brief Dispatch an arbitrary IPC Command JSON string and return the Result JSON.
+ * @param env JNI environment.
+ * @param commandJson JSON object matching `kanariv::ipc::commandFromJson`.
+ * @return JSON string of `kanariv::ipc::Result`, or `{"ok":false,"error":"..."}`.
+ * @callfrom Java/Kotlin background thread (serialized via g_hostMutex).
+ */
+static jstring nativeDispatchJson(JNIEnv* env, jclass, jstring commandJson) noexcept {
+    auto makeStr = [env](const std::string& s) -> jstring { return env->NewStringUTF(s.c_str()); };
+    auto makeErr = [&](const std::string& msg) -> jstring {
+        kanariv::utils::Json err = kanariv::utils::Json::object();
+        err["ok"] = false;
+        err["error"] = msg;
+        return makeStr(err.dump());
+    };
+
+    if (!commandJson)
+        return makeErr("null command json");
+
+    std::lock_guard<std::mutex> lock(g_hostMutex);
+    if (!g_host)
+        return makeErr("daemon not running");
+
+    const char* cstr = env->GetStringUTFChars(commandJson, nullptr);
+    std::string raw(cstr ? cstr : "");
+    if (cstr)
+        env->ReleaseStringUTFChars(commandJson, cstr);
+
+    kanariv::utils::Json parsed;
+    try {
+        parsed = kanariv::utils::Json::parse(raw);
+    } catch (const std::exception& e) {
+        return makeErr(std::string("json parse error: ") + e.what());
+    }
+
+    auto cmd = kanariv::ipc::commandFromJson(parsed);
+    if (!cmd)
+        return makeErr("invalid command: " + cmd.error().message);
+
+    auto res = g_host->service().dispatchCommand(*cmd);
+    if (!res)
+        return makeErr(res.error().message);
+
+    return makeStr(kanariv::ipc::toJsonString(*res));
+}
+
 // ---------------------------------------------------------------------------
 // JNI native method table
 // ---------------------------------------------------------------------------
@@ -409,6 +457,8 @@ static JNINativeMethod methods[] = {
     {"nativeSetRepeat", "(I)V", reinterpret_cast<void*>(nativeSetRepeat)},
     {"nativeSetShuffle", "(Z)V", reinterpret_cast<void*>(nativeSetShuffle)},
     {"nativeLibraryAdd", "(Ljava/lang/String;)Z", reinterpret_cast<void*>(nativeLibraryAdd)},
+    {"nativeDispatchJson", "(Ljava/lang/String;)Ljava/lang/String;",
+     reinterpret_cast<void*>(nativeDispatchJson)},
     {"nativeSetCallbackInstance", "(Lcom/kanariv/app/KanarivBridge;)V",
      reinterpret_cast<void*>(nativeSetCallbackInstance)},
 };
