@@ -191,8 +191,9 @@ fun NowPlayingScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to tokens.scrimBase.copy(alpha = 0.25f),
-                                0.28f to Color.Transparent,
+                                0.0f to tokens.scrimBase.copy(alpha = 0.58f),
+                                0.22f to tokens.scrimBase.copy(alpha = 0.25f),
+                                0.36f to Color.Transparent,
                                 0.58f to Color.Transparent,
                                 0.96f to tokens.baseBackground,
                                 1.0f to tokens.baseBackground,

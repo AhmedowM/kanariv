@@ -50,8 +50,8 @@ object KanarivRepository {
             val raw = KanarivBridge.dispatchJson(payload.toString())
             if (raw.isNullOrBlank()) return@withContext null
             val obj = JSONObject(raw)
-            if (obj.optString("type") == "Error") {
-                Log.w(TAG, "${payload.optString("type")} -> Error: ${obj.optString("message", raw)}")
+            if (obj.optString("type").startsWith("Err", ignoreCase = true)) {
+                Log.w(TAG, "${payload.optString("type")} -> ${obj.optString("type")}: ${obj.optString("message", obj.optString("error", raw))}")
             }
             obj
         }.onFailure { err ->
@@ -229,7 +229,7 @@ object KanarivRepository {
 
     /** Fetch tracks inside the active queue (`QueueList` -> `QueueTracks`). */
     suspend fun listActiveQueueTracks(): List<TrackItem>? {
-        val res = dispatch(JSONObject().put("type", "QueueList").put("order", "play")) ?: return null
+        val res = dispatch(JSONObject().put("type", "QueueList").put("order", "playback")) ?: return null
         if (res.optString("type") != "QueueTracks") return null
         return parseTrackArray(res.optJSONArray("tracks"))
     }
