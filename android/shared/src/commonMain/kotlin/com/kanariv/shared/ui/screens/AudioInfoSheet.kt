@@ -1,7 +1,9 @@
 package com.kanariv.shared.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,31 +12,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,13 +45,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
+import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
+import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatBytes
 import com.kanariv.shared.ui.state.formatDecimal
@@ -65,12 +71,44 @@ data class TagEditPayload(
 )
 
 /**
- * Full track audio-info & tag-editing bottom sheet wired to `TagGet`, `Info`,
- * `TrackRate` (1–5 stars), `Favorites` playlist, and `TagEdit`.
+ * Floating, squeeze-animated track Audio Info & Tag Editor sheet matching the
+ * Floating Top Menu and active surface theme (Frosted Glass / Liquid Glass / Liquid Metal / Material).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioInfoSheet(
+    track: TrackItem?,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRate: (Int) -> Unit,
+    onSaveTags: (TagEditPayload) -> Unit,
+) {
+    // Remember last non-null track briefly so squeeze-out animation doesn't flash blank content.
+    var lastTrack by remember { mutableStateOf(track) }
+    if (track != null) lastTrack = track
+    val displayed = track ?: lastTrack
+
+    ThemedFloatingOverlay(
+        visible = track != null,
+        onDismiss = onDismiss,
+        anchor = Alignment.BottomCenter,
+        maxWidthDp = 380,
+    ) {
+        if (displayed != null) {
+            AudioInfoSheetBody(
+                track = displayed,
+                isFavorite = isFavorite,
+                onDismiss = onDismiss,
+                onToggleFavorite = onToggleFavorite,
+                onRate = onRate,
+                onSaveTags = onSaveTags,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioInfoSheetBody(
     track: TrackItem,
     isFavorite: Boolean,
     onDismiss: () -> Unit,
@@ -86,89 +124,134 @@ fun AudioInfoSheet(
         }
     }
 
-    var editing by remember { mutableStateOf(false) }
+    var editing by remember(track.id) { mutableStateOf(false) }
     var editTitle by remember(track) { mutableStateOf(track.title) }
     var editArtist by remember(track) { mutableStateOf(track.artist) }
     var editAlbum by remember(track) { mutableStateOf(track.album) }
     var editAlbumArtist by remember(track) { mutableStateOf(track.albumArtist) }
     var editGenre by remember(track) { mutableStateOf(track.genre) }
     var editYear by remember(track) { mutableStateOf(if (track.year > 0) track.year.toString() else "") }
+    var dragDownY by remember { mutableFloatStateOf(0f) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = tokens.baseBackground,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 580.dp)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragDownY = 0f },
+                    onVerticalDrag = { _, dy ->
+                        dragDownY += dy
+                        if (dragDownY > 72f) {
+                            onDismiss()
+                            dragDownY = 0f
+                        }
+                    },
+                    onDragEnd = { dragDownY = 0f },
+                )
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
+        // Subtle drag handle
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .align(Alignment.CenterHorizontally)
+                .width(36.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(tokens.textMuted.copy(alpha = 0.45f)),
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp)),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(14.dp)),
-                ) {
-                    if (cover != null) {
-                        Image(
-                            bitmap = cover!!,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary)
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        track.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                if (cover != null) {
+                    Image(
+                        bitmap = cover!!,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    Text(track.artist, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted, maxLines = 1)
+                } else {
+                    SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
+                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary)
                 }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            GlassIconPill(modifier = Modifier.size(34.dp)) {
                 IconButton(onClick = onToggleFavorite) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "Favorite",
-                        tint = if (isFavorite) tokens.accent else tokens.textMuted,
+                        tint = if (isFavorite) tokens.accent else tokens.textPrimary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
+            }
+            GlassIconPill(modifier = Modifier.size(34.dp), prominentTint = if (editing) tokens.accent else null) {
                 IconButton(onClick = { editing = !editing }) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit tags", tint = tokens.textPrimary)
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "Edit tags",
+                        tint = if (editing) tokens.accent else tokens.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
+            GlassIconPill(modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close info", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
 
-            // 1–5 star rating row (uses TrackRate)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Rating", style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (star in 1..5) {
-                        val filled = star <= track.rating
-                        Icon(
-                            imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = "Rate $star stars",
-                            tint = if (filled) tokens.accent else tokens.textMuted,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clickable { onRate(if (track.rating == star) 0 else star) }
-                                .padding(2.dp),
-                        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // 1–5 star rating row
+            GlassSurface(shape = tokens.pillShape, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text("Rating", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (star in 1..5) {
+                            val filled = star <= track.rating
+                            Icon(
+                                imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = "Rate $star stars",
+                                tint = if (filled) tokens.accent else tokens.textMuted,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clickable { onRate(if (track.rating == star) 0 else star) }
+                                    .padding(2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -183,8 +266,16 @@ fun AudioInfoSheet(
                     OutlinedTextField(value = editYear, onValueChange = { editYear = it.filter(Char::isDigit).take(4) }, label = { Text("Year") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = { editing = false }, modifier = Modifier.weight(1f)) { Text("Cancel") }
-                    Button(
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = { editing = false },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                    ) {
+                        Text("Cancel", style = MaterialTheme.typography.labelLarge, color = tokens.textMuted)
+                    }
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = tokens.accent,
                         onClick = {
                             onSaveTags(
                                 TagEditPayload(
@@ -198,12 +289,14 @@ fun AudioInfoSheet(
                             )
                             editing = false
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Save Tags") }
+                        modifier = Modifier.weight(1f).height(38.dp),
+                    ) {
+                        Text("Save Tags", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                    }
                 }
             }
 
-            GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     InfoRow("Format", track.formatLabel.ifBlank { track.path.substringAfterLast('.', "—").uppercase() })
                     InfoRow("Duration", formatDuration(track.durationSec))
@@ -227,7 +320,7 @@ fun AudioInfoSheet(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.kanariv.shared.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,12 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -46,13 +42,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.ThemedDropdownItem
+import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
-import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.ShapeStyle
@@ -75,9 +72,9 @@ interface SettingsActions {
 }
 
 /**
- * Appearance & engine settings screen exposing ColorModes, BackdropModes, GlassStyle
- * (Frosted vs Liquid Glass), ShapeStyle (Circles / Squircles / Rounded), Fixed vs Cover-Adaptive
- * Accents, blur/scrim/texture sliders, Audio Device selection & tone test, Engine config, and Build Info.
+ * Appearance & engine settings screen with truly floating top glass dock, all 4 Surface Themes
+ * (Frosted Glass, Liquid Glass, Liquid Metal, Material), Shape Geometry, Fixed vs Adaptive Cover
+ * Accent, Live Visualizer toggle + Cava styling, Backdrop Tuning, Audio Device, and Build Info.
  */
 @Composable
 fun SettingsScreen(
@@ -90,52 +87,18 @@ fun SettingsScreen(
     var deviceMenuOpen by remember { mutableStateOf(false) }
     var showBuildInfo by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Consistent floating glass top header
-        GlassSurface(
-            shape = tokens.dockShape,
-            isDock = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .padding(horizontal = 8.dp),
-            ) {
-                GlassIconPill(modifier = Modifier.size(38.dp)) {
-                    IconButton(onClick = actions::onBack) {
-                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Appearance & Settings",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = tokens.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                GlassIconPill(modifier = Modifier.size(38.dp)) {
-                    IconButton(onClick = actions::onOpenMenu) {
-                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-
+        // Scrollable content genuinely glides behind the floating top glass header!
         Column(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Color Mode
@@ -152,21 +115,25 @@ fun SettingsScreen(
                 }
             }
 
-            // Glass Material & Element Shape
-            SettingsSection("Glass Material & Shape") {
+            // Surface Theme (Frosted Glass · Liquid Glass · Liquid Metal · Material) & Shape
+            SettingsSection("Surface Theme & Geometry") {
                 Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    GlassStyle.entries.forEach { style ->
-                        GlassOptionPill(
-                            label = style.label,
-                            selected = app.glassStyle == style,
-                            onClick = { actions.onUpdateAppearance { it.copy(glassStyle = style) } },
-                            modifier = Modifier.weight(1f),
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlassStyle.entries.chunked(2).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowItems.forEach { style ->
+                                GlassOptionPill(
+                                    label = style.label,
+                                    selected = app.glassStyle == style,
+                                    onClick = { actions.onUpdateAppearance { it.copy(glassStyle = style) } },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(2.dp))
-                Text("Buttons & Cards Geometry", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Text("Buttons & Cards Shape", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     ShapeStyle.entries.forEach { shape ->
                         GlassOptionPill(
@@ -241,34 +208,40 @@ fun SettingsScreen(
                 }
             }
 
-            // Cover Layout & Cava Visualizer
-            SettingsSection("Now Playing Cover & Visualizer") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    CoverLayoutMode.entries.forEach { mode ->
-                        GlassOptionPill(
-                            label = mode.label,
-                            selected = app.coverLayoutMode == mode,
-                            onClick = { actions.onUpdateAppearance { it.copy(coverLayoutMode = mode) } },
-                            modifier = Modifier.weight(1f),
-                        )
+            // Live Visualizer (tap cover on Now Playing to maximize/minimize!)
+            SettingsSection("Visualizer") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Live Cava Visualizer", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+                        Text("Shown when cover art is maximized (tap cover to expand)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                     }
+                    Switch(
+                        checked = app.visualizerEnabled,
+                        onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
+                    )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CavaStyle.entries.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowItems.forEach { style ->
-                                GlassOptionPill(
-                                    label = style.label,
-                                    selected = app.cavaStyle == style,
-                                    onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                    modifier = Modifier.weight(1f),
-                                )
+                if (app.visualizerEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CavaStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.cavaStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                SliderRow("Cava opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
-                    actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
+                    SliderRow("Visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
+                        actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
+                    }
                 }
             }
 
@@ -299,7 +272,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Audio Output Device & Engine Playback Config
+            // Audio Output Device & Engine Playback Policy (ReplayGain lives in EQ & DSP)
             SettingsSection("Audio Device & Engine Policy") {
                 val activeDeviceId = state.engineConfig["device"].orEmpty().ifBlank { "auto" }
                 val activeDeviceName = state.devices.firstOrNull { it.id == activeDeviceId }?.name
@@ -308,7 +281,8 @@ fun SettingsScreen(
                 Box {
                     GlassSurface(
                         shape = tokens.pillShape,
-                        modifier = Modifier.fillMaxWidth().height(42.dp).clickable { deviceMenuOpen = true },
+                        onClick = { deviceMenuOpen = true },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -319,10 +293,15 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Select device", tint = tokens.textMuted)
                         }
                     }
-                    DropdownMenu(expanded = deviceMenuOpen, onDismissRequest = { deviceMenuOpen = false }) {
+                    ThemedDropdownMenu(
+                        expanded = deviceMenuOpen,
+                        onDismissRequest = { deviceMenuOpen = false },
+                        alignment = Alignment.TopStart,
+                    ) {
                         state.devices.forEach { dev ->
-                            DropdownMenuItem(
-                                text = { Text("${dev.name}${if (dev.isDefault) " (Default)" else ""}") },
+                            ThemedDropdownItem(
+                                text = "${dev.name}${if (dev.isDefault) " (Default)" else ""}",
+                                selected = dev.id == activeDeviceId,
                                 onClick = {
                                     deviceMenuOpen = false
                                     actions.onSelectDevice(dev.id)
@@ -333,26 +312,14 @@ fun SettingsScreen(
                 }
 
                 if (state.devices.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = { actions.onTestDevice(activeDeviceId.takeIf { it != "auto" }) },
-                        enabled = state.daemonRunning,
+                    GlassSurface(
                         shape = tokens.pillShape,
-                        modifier = Modifier.fillMaxWidth(),
+                        onClick = if (state.daemonRunning) {
+                            { actions.onTestDevice(activeDeviceId.takeIf { it != "auto" }) }
+                        } else null,
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
                     ) {
-                        Text("Play 440 Hz Test Tone")
-                    }
-                }
-
-                val rgMode = state.engineConfig["replayGain"] ?: "off"
-                Text("ReplayGain Mode", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("off" to "Off", "track" to "Track", "album" to "Album").forEach { (key, label) ->
-                        GlassOptionPill(
-                            label = label,
-                            selected = rgMode.equals(key, ignoreCase = true),
-                            onClick = { actions.onSetEngineConfig("replayGain", key) },
-                            modifier = Modifier.weight(1f),
-                        )
+                        Text("Play 440 Hz Test Tone", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
                     }
                 }
 
@@ -383,8 +350,8 @@ fun SettingsScreen(
                 }
             }
 
-            // Engine Status & Import (daemon is always auto-managed — no shutdown button)
-            SettingsSection("Engine & Audio Import") {
+            // Engine Status & About
+            SettingsSection("Engine & Build") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -401,22 +368,6 @@ fun SettingsScreen(
                         color = if (state.daemonRunning) tokens.textPrimary else tokens.textMuted,
                     )
                 }
-                GlassSurface(
-                    shape = tokens.pillShape,
-                    prominentTint = tokens.accent,
-                    onClick = if (state.daemonRunning) actions::onImportAudio else null,
-                    modifier = Modifier.fillMaxWidth().height(42.dp),
-                ) {
-                    Text(
-                        text = "Import Audio File",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                    )
-                }
-            }
-
-            // About / Build Info
-            SettingsSection("About / Build") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -424,7 +375,7 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("kanariv v3.0.0 · Engine C++23", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                        Text("Frontend: Kotlin + Compose Multiplatform + Material 3", style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+                        Text("Frontend: Kotlin + Compose Multiplatform", style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
                     }
                     TextButton(onClick = {
                         showBuildInfo = !showBuildInfo
@@ -441,7 +392,42 @@ fun SettingsScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+        }
+
+        // Truly Floating Top Header Dock
+        GlassSurface(
+            shape = tokens.dockShape,
+            isDock = true,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 8.dp),
+            ) {
+                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = actions::onBack) {
+                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Appearance & Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = actions::onOpenMenu) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
         }
     }
 }

@@ -23,6 +23,7 @@ class AppearanceStore(context: Context) {
         shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
         accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
         coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
+        visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
         cavaStyle = enumOrDefault(prefs.getString(KEY_CAVA_STYLE, null), CavaStyle.BARS),
         cavaAlpha = prefs.getFloat(KEY_CAVA_ALPHA, 0.80f).coerceIn(0.2f, 1f),
         blurDp = prefs.getFloat(KEY_BLUR_DP, 44f).coerceIn(0f, 80f),
@@ -40,6 +41,7 @@ class AppearanceStore(context: Context) {
             .putString(KEY_SHAPE_STYLE, settings.shapeStyle.name)
             .putString(KEY_ACCENT_MODE, settings.accentMode.name)
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
+            .putBoolean(KEY_VISUALIZER_ENABLED, settings.visualizerEnabled)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
             .putFloat(KEY_CAVA_ALPHA, settings.cavaAlpha)
             .putFloat(KEY_BLUR_DP, settings.blurDp)
@@ -61,6 +63,7 @@ class AppearanceStore(context: Context) {
         private const val KEY_SHAPE_STYLE = "shape_style"
         private const val KEY_ACCENT_MODE = "accent_mode"
         private const val KEY_COVER_LAYOUT = "cover_layout"
+        private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
         private const val KEY_CAVA_STYLE = "cava_style"
         private const val KEY_CAVA_ALPHA = "cava_alpha"
         private const val KEY_BLUR_DP = "blur_dp"

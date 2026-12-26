@@ -177,7 +177,10 @@ class KanarivController(
                 when (screen) {
                     AppScreen.QUEUE -> refreshQueues()
                     AppScreen.LIBRARY -> refreshLibrary()
-                    AppScreen.EQ -> refreshDsp()
+                    AppScreen.EQ -> {
+                        refreshDsp()
+                        refreshSettingsData()
+                    }
                     AppScreen.SETTINGS -> refreshSettingsData()
                     else -> Unit
                 }
@@ -278,12 +281,13 @@ class KanarivController(
         }
     }
 
-    /** Polls live Cava spectrum bars into [PlaybackTelemetry] when Full-Bleed Cava is visible. */
+    /** Polls live Cava spectrum bars into [PlaybackTelemetry] when Full-Bleed & visualizer are active. */
     suspend fun pollSpectrumTick(): Boolean {
         val active = transport.isDaemonRunning() &&
             PlaybackTelemetry.isPlaying.value &&
             uiState.activeScreen == AppScreen.NOW_PLAYING &&
             uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
+            uiState.appearance.visualizerEnabled &&
             !uiState.appearance.reducedMotion
         if (active) {
             repository.getSpectrum(bars = 28)?.let { PlaybackTelemetry.updateSpectrum(it) }
@@ -328,7 +332,7 @@ class KanarivController(
     }
 
     suspend fun refreshLibrary() {
-        val tracks = repository.listTracks(uiState.librarySearchQuery)
+        val tracks = repository.listTracks(query = uiState.librarySearchQuery, limit = 0)
         val folders = tracks?.mapNotNull {
             it.path.replace('\\', '/').substringBeforeLast('/', "").takeIf(String::isNotBlank)
         }?.distinct()
@@ -336,8 +340,8 @@ class KanarivController(
         val favs = repository.getFavoriteTrackIds()
         val map = (tracks ?: uiState.libraryTracks).associateBy { it.id }
         val bookmarks = repository.listBookmarks(trackId = null, knownTracks = map)
-        val stats = repository.getLibraryStats(topN = 5)
-        val history = repository.listHistory(limit = 80)
+        val stats = repository.getLibraryStats(topN = 50)
+        val history = repository.listHistory(limit = 120)
 
         uiState = uiState.copy(
             libraryTracks = tracks ?: uiState.libraryTracks,
@@ -588,6 +592,35 @@ class KanarivController(
             }
         }
         override fun onToggleFavorite() = toggleFavoriteForTrack(uiState.currentTrack?.id ?: 0L)
+        override fun onRateCurrentTrack(rating: Int) {
+            val tid = uiState.currentTrack?.id ?: return
+            if (tid == 0L) return
+            scope.launch {
+                if (repository.rateTrack(tid, rating)) {
+                    uiState = uiState.copy(currentTrack = uiState.currentTrack?.copy(rating = rating))
+                    refreshLibrary()
+                    showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
+                }
+            }
+        }
+        override fun onRemoveCurrentFromQueue() {
+            val tid = uiState.currentTrack?.id ?: return
+            if (tid == 0L) return
+            scope.launch {
+                repository.removeQueueByTrackId(tid)
+                refreshQueues()
+                showMessage("Removed from queue")
+            }
+        }
+        override fun onAddCurrentToPlaylist(playlistId: Long) {
+            val tid = uiState.currentTrack?.id ?: return
+            if (tid == 0L) return
+            scope.launch {
+                val ok = repository.addTrackToPlaylist(playlistId, tid)
+                refreshLibrary()
+                showMessage(if (ok) "Added to playlist" else "Already in playlist")
+            }
+        }
         override fun onSelectSleepTimer(option: SleepTimerOption) {
             sleepTimerJob?.cancel()
             uiState = uiState.copy(sleepTimer = option)
@@ -762,6 +795,9 @@ class KanarivController(
             }
         }
         override fun onSearchChange(query: String) { uiState = uiState.copy(queueSearchQuery = query) }
+        override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
+        override fun onNext() = nowPlayingActions.onNext()
+        override fun onPrev() = nowPlayingActions.onPrev()
         override fun onJumpToTrack(index: Int) {
             val targetId = uiState.displayedQueueTracks.getOrNull(index)?.id ?: return
             val targetQid = uiState.displayedQueueId
@@ -897,15 +933,23 @@ class KanarivController(
             }
         }
         override fun onAddFolder() = hooks.onAddFolder()
+        override fun onImportAudio() = hooks.onImportAudio()
         override fun onRemoveFolder(path: String) = hooks.onRemoveFolder(path)
         override fun onRescanLibrary() = hooks.onRescanLibrary()
         override fun onOpenCollection(collection: LibraryCollection) {
             scope.launch {
                 val tracks = when (collection) {
-                    LibraryCollection.ALL_SONGS -> repository.listTracks(sort = "title", order = "asc")
-                    LibraryCollection.MOST_PLAYED -> repository.listTracks(sort = "play_count", order = "desc")
-                    LibraryCollection.RECENTLY_PLAYED -> repository.listTracks(sort = "last_played", order = "desc")
-                    LibraryCollection.RECENTLY_ADDED -> repository.listTracks(sort = "date_added", order = "desc")
+                    LibraryCollection.ALL_SONGS -> repository.listTracks(limit = 0, sort = "title", order = "asc")
+                    LibraryCollection.MOST_PLAYED -> {
+                        repository.getLibraryStats(topN = 50)?.let { st ->
+                            uiState = uiState.copy(stats = st)
+                        }
+                        repository.listTracks(limit = 0, sort = "play_count", order = "desc")
+                            ?.filter { it.playCount > 0L }
+                    }
+                    LibraryCollection.RECENTLY_PLAYED -> repository.listTracks(limit = 0, sort = "last_played", order = "desc")
+                        ?.filter { it.lastPlayedEpoch > 0L || it.playCount > 0L }
+                    LibraryCollection.RECENTLY_ADDED -> repository.listTracks(limit = 0, sort = "date_added", order = "desc")
                     LibraryCollection.FAVOURITES -> {
                         val pid = repository.listPlaylists(includeTrackCounts = false)
                             ?.firstOrNull { it.name.equals(KanarivRepository.FAVORITES_PLAYLIST_NAME, ignoreCase = true) }?.id
@@ -1104,6 +1148,15 @@ class KanarivController(
             updateDspAndPush(uiState.dsp.copy(crossfeed = next))
         }
         override fun onToggleLimiter() = updateDspAndPush(uiState.dsp.copy(limiterEnabled = !uiState.dsp.limiterEnabled))
+        override fun onSetReplayGain(mode: String) {
+            scope.launch {
+                val applied = repository.setConfig("replayGain", mode)
+                if (applied != null) {
+                    uiState = uiState.copy(engineConfig = uiState.engineConfig + ("replayGain" to applied))
+                    showMessage("ReplayGain: $applied")
+                }
+            }
+        }
     }
 
     val settingsActions = object : SettingsActions {

@@ -68,14 +68,21 @@ enum class CavaStyle(val label: String) {
 }
 
 /**
- * Surface glass material style for buttons, pills, toolbars, cards, and docks.
+ * Surface material theme applied consistently across buttons, pills, docks, menus,
+ * floating sheets, and dialogs.
  */
 enum class GlassStyle(val label: String) {
-    /** Etched matte translucent glass with subtle top sheen and crisp hairline rim. */
+    /** Etched matte translucent frost with diffused edge and calm contrast. */
     FROSTED_GLASS("Frosted Glass"),
 
-    /** iOS 26-inspired optical Liquid Glass with specular refraction rims & reactive tint. */
+    /** Real optical Liquid Glass: ultra-clear water-drop translucency & caustic lens rims. */
     LIQUID_GLASS("Liquid Glass"),
+
+    /** Sleek liquid-metal chrome with brushed specular sheen & metallic rim catch. */
+    LIQUID_METAL("Liquid Metal"),
+
+    /** Clean opaque Material 3 tonal surfaces for crisp zero-transparency contrast. */
+    MATERIAL("Material"),
 }
 
 /**
@@ -120,6 +127,8 @@ data class AppearanceSettings(
     val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
+    /** Whether the live Cava audio visualizer renders when the cover is maximized. */
+    val visualizerEnabled: Boolean = true,
     val cavaStyle: CavaStyle = CavaStyle.BARS,
     /** Cava visualizer opacity in `[0.2f, 1f]`. */
     val cavaAlpha: Float = 0.80f,

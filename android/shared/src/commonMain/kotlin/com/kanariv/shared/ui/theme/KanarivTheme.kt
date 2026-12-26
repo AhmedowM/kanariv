@@ -310,8 +310,8 @@ fun KanarivTheme(
         isAmoled -> Color(0xFF1B1C1E)
         else -> Color(0xFF272A2F)
     }
-    val textPrimary = if (isDark) Color(0xFFE8EAED) else Color(0xFF181A1F)
-    val textMuted = if (isDark) Color(0xFF9AA0A6) else Color(0xFF5F6368)
+    val textPrimary = if (isDark) Color(0xFFF3F6FA) else Color(0xFF101318)
+    val textMuted = if (isDark) Color(0xFFBAC2CE) else Color(0xFF424A57)
 
     val (buttonShape, pillShape, cardShape, dockShape, playButtonShape) = when (appearance.shapeStyle) {
         ShapeStyle.CIRCLE -> ShapeBundle(
@@ -378,15 +378,15 @@ fun KanarivTheme(
         isDark = isDark,
         baseBackground = baseBg,
         elevatedSurface = elevated,
-        pillBackground = if (isDark) Color(0x22FFFFFF) else Color(0xB8FFFFFF),
-        pillBorder = if (isDark) Color(0x30FFFFFF) else Color(0x2C14181E),
-        dockBackground = if (isDark) Color(0xCC16181D) else Color(0xE0FFFFFF),
-        waveformInactive = if (isDark) Color(0x38FFFFFF) else Color(0x2E14181E),
+        pillBackground = if (isDark) Color(0x28FFFFFF) else Color(0xCCFFFFFF),
+        pillBorder = if (isDark) Color(0x36FFFFFF) else Color(0x3214181E),
+        dockBackground = if (isDark) Color(0xD414171E) else Color(0xE8FFFFFF),
+        waveformInactive = if (isDark) Color(0x44FFFFFF) else Color(0x3814181E),
         textPrimary = textPrimary,
         textMuted = textMuted,
         accent = accent,
         onAccent = onAccent,
-        scrimBase = if (isDark) Color(0xFF0E1014) else Color(0xFFF4F5F7),
+        scrimBase = if (isDark) Color(0xFF0B0D12) else Color(0xFFF4F5F7),
         buttonShape = buttonShape,
         pillShape = pillShape,
         cardShape = cardShape,

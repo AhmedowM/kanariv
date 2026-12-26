@@ -225,13 +225,14 @@ class KanarivUiAndRepoTest {
             ImageIO.write(img.toAwtImage(), "png", File(shotDir, "$name.png"))
         }
 
-        // 1. Now Playing (Card Cover + Liquid Glass + Squircles)
+        // 1. Now Playing (Card Cover + Real Optical Liquid Glass + A-B button below cover)
         settle()
         onNodeWithText("Midnight Tape").assertIsDisplayed()
         onNodeWithText("K. Rahman").assertIsDisplayed()
+        onNodeWithText("A-B").assertIsDisplayed()
         snap("desktop_01_now_playing_card")
 
-        // 1b. Open Floating Top Menu via menu button
+        // 1b. Open Squeeze-Animated Floating Top Menu via menu button
         onNodeWithContentDescription("Open menu").performClick()
         settle()
         onNodeWithText("Appearance & Settings").assertIsDisplayed()
@@ -239,12 +240,12 @@ class KanarivUiAndRepoTest {
         onNodeWithContentDescription("Close menu").performClick()
         settle()
 
-        // 2. Toggle Full-Bleed + Cava Bars + Squircles (verifies blurred/darkened top header pill)
+        // 2. Toggle Full-Bleed + Cava Bars + Liquid Metal + Squircles
         controller.updateAppearance {
             it.copy(
                 coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA,
                 cavaStyle = CavaStyle.BARS,
-                glassStyle = GlassStyle.LIQUID_GLASS,
+                glassStyle = GlassStyle.LIQUID_METAL,
                 shapeStyle = ShapeStyle.SQUIRCLE,
             )
         }
@@ -257,9 +258,9 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Sodium lights across the glass").assertIsDisplayed()
         snap("desktop_03_lyrics_synced")
         controller.nowPlayingActions.onToggleLyrics()
-        controller.updateAppearance { it.copy(coverLayoutMode = CoverLayoutMode.CARD) }
+        controller.updateAppearance { it.copy(coverLayoutMode = CoverLayoutMode.CARD, glassStyle = GlassStyle.LIQUID_GLASS) }
 
-        // 4. Queue Screen: dynamic Pause button, non-interrupting queue inspection, batch select
+        // 4. Queue Screen: floating docks, Pause button, bottom Now Playing dock, non-interrupting inspection
         controller.navigateTo(AppScreen.QUEUE)
         settle()
         onNodeWithText("Main Queue").assertIsDisplayed()
@@ -277,7 +278,7 @@ class KanarivUiAndRepoTest {
         controller.queueActions.onSelectQueue(1L)
         settle()
 
-        // 5. Library unified Collections + Browse & Tools tile grid (zero horizontal chip bars!)
+        // 5. Library unified Collections + Browse grid + Import Audio + bottom Statistics card
         controller.navigateTo(AppScreen.LIBRARY)
         settle()
         onNodeWithText("Search tracks, artists, albums").assertIsDisplayed()
@@ -286,55 +287,52 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Favorites").assertIsDisplayed()
         onNodeWithText("Artists").assertIsDisplayed()
         onNodeWithText("Albums").assertIsDisplayed()
-        onNodeWithText("Statistics").assertIsDisplayed()
+        onNodeWithContentDescription("Import audio file").assertIsDisplayed()
         snap("desktop_06_library_collections")
 
-        controller.libraryActions.onSelectCategory(LibraryCategory.STATS)
+        // Open Most Played -> verify 4 swipeable/tappable sub-tabs (Tracks | Artists | Albums | Genres)
+        onNodeWithText("Most Played").performClick()
         settle()
-        onNodeWithText("Library Statistics").assertIsDisplayed()
-        snap("desktop_07_library_stats")
-        assertTrue(controller.handleBack(), "Back from Stats returns to unified Library grid")
-        assertEquals(LibraryCategory.PLAYLISTS, controller.uiState.libraryCategory)
+        onNodeWithText("Tracks").assertIsDisplayed()
+        onNodeWithText("Artists").assertIsDisplayed()
+        onNodeWithText("Albums").assertIsDisplayed()
+        onNodeWithText("Genres").assertIsDisplayed()
+        snap("desktop_07_most_played_tabs")
+        assertTrue(controller.handleBack(), "Back from Most Played returns to Library root")
 
-        // 6. EQ & DSP (Graphic Curve + Parametric + Output)
+        // 6. EQ & DSP (Graphic Curve + Parametric + Output with ReplayGain)
         controller.navigateTo(AppScreen.EQ)
         settle()
         onNodeWithText("Series DSP · Lock-free").assertIsDisplayed()
         snap("desktop_08_eq_graphic")
 
-        onNodeWithText("Parametric").performClick()
+        onNodeWithText("Output").performClick()
         settle()
-        onNodeWithText("Series Parametric EQ").assertIsDisplayed()
-        snap("desktop_09_eq_parametric")
-        mainClock.autoAdvance = true
-        onNodeWithText("Add Parametric Band").performScrollTo().assertIsDisplayed()
-        mainClock.autoAdvance = false
+        onNodeWithText("ReplayGain Mode").assertIsDisplayed()
+        snap("desktop_09_eq_output_rg")
 
-        // 7. Settings (Glass Material + Shapes + Adaptive Cover Accent + no Stop Daemon)
+        // 7. Settings (4 Surface Themes: Frosted Glass, Liquid Glass, Liquid Metal, Material + Visualizer toggle)
         controller.navigateTo(AppScreen.SETTINGS)
         settle()
         onNodeWithText("Color Mode").assertIsDisplayed()
         onNodeWithText("Liquid Glass").assertIsDisplayed()
-        onNodeWithText("Squircles").assertIsDisplayed()
+        onNodeWithText("Liquid Metal").assertIsDisplayed()
+        onNodeWithText("Material").assertIsDisplayed()
         snap("desktop_10_settings_dark")
-        mainClock.autoAdvance = true
-        onNodeWithText("Audio engine active · Auto-managed").performScrollTo().assertIsDisplayed()
-        mainClock.autoAdvance = false
-        snap("desktop_10b_settings_engine")
 
         controller.updateAppearance {
             it.copy(
                 colorMode = ColorMode.LIGHT,
-                backdropMode = BackdropMode.FLAT_TEXTURE,
-                glassStyle = GlassStyle.FROSTED_GLASS,
+                backdropMode = BackdropMode.COVER_BLUR,
+                glassStyle = GlassStyle.LIQUID_GLASS,
                 accentMode = AccentMode.ADAPTIVE_COVER,
             )
         }
         controller.navigateTo(AppScreen.NOW_PLAYING)
         snap("desktop_11_now_playing_light")
 
-        // 8. Audio Info Sheet
-        controller.updateAppearance { it.copy(colorMode = ColorMode.DARK, backdropMode = BackdropMode.COVER_BLUR) }
+        // 8. Material theme comparison + Floating Squeeze Audio Info Sheet
+        controller.updateAppearance { it.copy(colorMode = ColorMode.DARK, backdropMode = BackdropMode.COVER_BLUR, glassStyle = GlassStyle.MATERIAL) }
         controller.nowPlayingActions.onInspectCurrentTrack()
         settle()
         onNodeWithText("Rating").assertIsDisplayed()

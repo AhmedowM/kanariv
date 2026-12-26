@@ -35,12 +35,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -52,13 +56,12 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -92,6 +96,9 @@ import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
+import com.kanariv.shared.ui.components.ThemedDropdownItem
+import com.kanariv.shared.ui.components.ThemedDropdownMenu
+import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.components.WaveformSeekbar
 import com.kanariv.shared.ui.state.AbRepeatState
 import com.kanariv.shared.ui.state.KanarivUiState
@@ -130,6 +137,9 @@ interface NowPlayingActions {
     fun onCycleSpeed()
     fun onAddBookmark()
     fun onToggleFavorite()
+    fun onRateCurrentTrack(rating: Int) {}
+    fun onRemoveCurrentFromQueue() {}
+    fun onAddCurrentToPlaylist(playlistId: Long) {}
     fun onSelectSleepTimer(option: SleepTimerOption)
     fun onToggleAbCard()
     fun onSetAbPointA()
@@ -139,10 +149,14 @@ interface NowPlayingActions {
 }
 
 /**
- * Panini 2–inspired Now Playing screen with isolated live progress & 60 FPS Cava telemetry,
- * synced LRC lyrics with tap-to-seek, tactile spring micro-interactions, and Full-Bleed mode.
+ * Panini 2–inspired Now Playing screen with:
+ * - Tap cover to maximize / minimize between Card Cover and Full-Bleed hero cover
+ * - Toggleable live 60 FPS Cava visualizer (Settings)
+ * - Track-focused overflow menu (Lyrics, Tags/Info, Rating, Add to Playlist, Remove from Queue)
+ * - Dedicated A-B Repeat pill button below the cover alongside Shuffle, EQ, Sleep, Repeat
+ * - Floating squeeze-animated Sleep Timer overlay matching the active theme
+ * - Bidirectional swipes (right -> Queue, left -> Library, top-down -> Floating Top Menu)
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingScreen(
     state: KanarivUiState,
@@ -153,22 +167,21 @@ fun NowPlayingScreen(
     val reducedMotion = LocalReducedMotion.current
     val track = state.currentTrack
     val isFullBleed = tokens.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+    val showVisualizer = isFullBleed && tokens.appearance.visualizerEnabled
     val isRoundCava = tokens.appearance.cavaStyle == CavaStyle.ROUND_BARS || tokens.appearance.cavaStyle == CavaStyle.ROUND_SMOOTH
     var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
-    var dragStartY by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(isFullBleed) {
                 detectDragGestures(
-                    onDragStart = { offset ->
+                    onDragStart = {
                         dragX = 0f
                         dragY = 0f
-                        dragStartY = offset.y
                     },
                     onDrag = { _, dragAmount ->
                         dragX += dragAmount.x
@@ -180,12 +193,6 @@ fun NowPlayingScreen(
                             dragX > 95f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
                             // Swipe left -> Library
                             dragX < -95f && abs(dragX) > abs(dragY) -> actions.onOpenLibrary()
-                            // Swipe down from top area -> Floating Top Menu
-                            dragY > 80f && abs(dragY) > abs(dragX) && dragStartY < 320f -> actions.onOpenDrawer()
-                            // Swipe up on cover -> Full-Bleed + Cava
-                            dragY < -95f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onToggleCoverLayout()
-                            // Swipe down below top bar in Full-Bleed -> Card mode
-                            dragY > 95f && abs(dragY) > abs(dragX) && isFullBleed -> actions.onToggleCoverLayout()
                         }
                         dragX = 0f
                         dragY = 0f
@@ -193,7 +200,7 @@ fun NowPlayingScreen(
                 )
             },
     ) {
-        // YT Music-style full-bleed hero cover behind status bar & top chrome + live Cava.
+        // Maximized Full-Bleed hero cover behind status bar & top chrome + optional live Cava.
         AnimatedVisibility(
             visible = isFullBleed,
             enter = fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS, reducedMotion)) +
@@ -206,8 +213,6 @@ fun NowPlayingScreen(
                 .align(Alignment.TopCenter),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Feather the bottom edge with true alpha masking so Full-Bleed dissolves
-                // seamlessly into ANY backdrop (Cover Blur, Abstract 3D, Flat, Light) with zero seam.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -226,44 +231,44 @@ fun NowPlayingScreen(
                         },
                 ) {
                     CoverArtCard(track = track)
-                    // Strong top gradient + subtle darker canopy so status bar, queue pill,
-                    // and top icon buttons remain razor-sharp even on bright album art.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     0.0f to Color.Black.copy(alpha = if (tokens.isDark) 0.78f else 0.56f),
-                                    0.18f to Color.Black.copy(alpha = if (tokens.isDark) 0.52f else 0.34f),
+                                    0.18f to Color.Black.copy(alpha = if (tokens.isDark) 0.52f else 0.32f),
                                     0.36f to Color.Black.copy(alpha = 0.12f),
                                     0.52f to Color.Transparent,
                                 ),
                             ),
                     )
                 }
-                val useLiveTelemetry = !LocalInspectionMode.current
-                if (isRoundCava) {
-                    CavaVisualizer(
-                        bands = state.spectrumBands,
-                        style = tokens.appearance.cavaStyle,
-                        alpha = tokens.appearance.cavaAlpha,
-                        liveFromTelemetry = useLiveTelemetry,
-                        modifier = Modifier
-                            .size(260.dp)
-                            .align(Alignment.Center),
-                    )
-                } else {
-                    CavaVisualizer(
-                        bands = state.spectrumBands,
-                        style = tokens.appearance.cavaStyle,
-                        alpha = tokens.appearance.cavaAlpha,
-                        liveFromTelemetry = useLiveTelemetry,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp)
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 26.dp),
-                    )
+                if (showVisualizer) {
+                    val useLiveTelemetry = !LocalInspectionMode.current
+                    if (isRoundCava) {
+                        CavaVisualizer(
+                            bands = state.spectrumBands,
+                            style = tokens.appearance.cavaStyle,
+                            alpha = tokens.appearance.cavaAlpha,
+                            liveFromTelemetry = useLiveTelemetry,
+                            modifier = Modifier
+                                .size(260.dp)
+                                .align(Alignment.Center),
+                        )
+                    } else {
+                        CavaVisualizer(
+                            bands = state.spectrumBands,
+                            style = tokens.appearance.cavaStyle,
+                            alpha = tokens.appearance.cavaAlpha,
+                            liveFromTelemetry = useLiveTelemetry,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(92.dp)
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 26.dp),
+                        )
+                    }
                 }
             }
         }
@@ -276,7 +281,7 @@ fun NowPlayingScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar (extra-frosted pill canopy in Full-Bleed mode for high readability)
+            // Top bar (extra-contrasted dock backing in Full-Bleed mode for high readability)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -334,6 +339,7 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.width(10.dp))
 
+                // Top-right track operations menu (themed, squeeze-animated, strictly track-scoped)
                 Box {
                     GlassSurface(
                         shape = tokens.buttonShape,
@@ -344,57 +350,98 @@ fun NowPlayingScreen(
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textPrimary)
                         }
                     }
-                    DropdownMenu(
+                    ThemedDropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
+                        alignment = Alignment.TopEnd,
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(if (isFullBleed) "Switch to Card Cover" else "Switch to Full-Bleed + Cava") },
-                            onClick = { menuExpanded = false; actions.onToggleCoverLayout() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("A-B Repeat") },
-                            onClick = { menuExpanded = false; actions.onToggleAbCard() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (state.showLyrics) "Show Cover Art" else "Show Lyrics") },
+                        // Inline 1–5 star quick track rating
+                        if (track != null && track.id != 0L) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                            ) {
+                                for (star in 1..5) {
+                                    val filled = star <= track.rating
+                                    Icon(
+                                        imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = "Rate $star",
+                                        tint = if (filled) tokens.accent else tokens.textMuted,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clickable {
+                                                actions.onRateCurrentTrack(if (track.rating == star) 0 else star)
+                                                menuExpanded = false
+                                            }
+                                            .padding(2.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
+                        }
+
+                        ThemedDropdownItem(
+                            text = if (state.showLyrics) "Hide Lyrics" else "Show Lyrics",
+                            leadingIcon = Icons.Rounded.Lyrics,
+                            selected = state.showLyrics,
                             onClick = { menuExpanded = false; actions.onToggleLyrics() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Edit Lyrics") },
+                        ThemedDropdownItem(
+                            text = "Edit Lyrics",
+                            leadingIcon = Icons.Rounded.Edit,
                             onClick = { menuExpanded = false; actions.onEditLyrics() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Open Queue") },
-                            onClick = { menuExpanded = false; actions.onOpenQueue() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Open Library") },
-                            onClick = { menuExpanded = false; actions.onOpenLibrary() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("EQ & DSP") },
-                            onClick = { menuExpanded = false; actions.onOpenEq() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Audio Info & Tags") },
+                        ThemedDropdownItem(
+                            text = "Audio Info & Tags",
+                            leadingIcon = Icons.Rounded.Info,
                             onClick = { menuExpanded = false; actions.onInspectCurrentTrack() },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Sleep Timer") },
-                            onClick = { menuExpanded = false; showSleepSheet = true },
-                        )
+
+                        val userPlaylists = state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) || it.isSmart }
+                        if (userPlaylists.isNotEmpty() && track != null && track.id != 0L) {
+                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
+                            userPlaylists.take(3).forEach { pl ->
+                                ThemedDropdownItem(
+                                    text = "Add to ${pl.name}",
+                                    leadingIcon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                    onClick = { menuExpanded = false; actions.onAddCurrentToPlaylist(pl.id) },
+                                )
+                            }
+                        }
+
+                        if (track != null && track.id != 0L) {
+                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
+                            ThemedDropdownItem(
+                                text = "Remove from Queue",
+                                leadingIcon = Icons.Rounded.DeleteOutline,
+                                onClick = { menuExpanded = false; actions.onRemoveCurrentFromQueue() },
+                            )
+                        }
                     }
                 }
             }
 
-            // Artwork / Synced Lyrics card (clean — no FLAC/RG noise).
+            // Artwork / Synced Lyrics area: tap cover to maximize / minimize!
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 8.dp)
+                    .then(
+                        if (isFullBleed && !state.showLyrics) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = actions::onToggleCoverLayout,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 if (!isFullBleed || state.showLyrics) {
                     Box(
@@ -410,7 +457,9 @@ fun NowPlayingScreen(
                             .clip(RoundedCornerShape(30.dp))
                             .background(tokens.elevatedSurface)
                             .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
-                            .clickable(onClick = actions::onToggleLyrics),
+                            .clickable {
+                                if (!state.showLyrics) actions.onToggleCoverLayout()
+                            },
                     ) {
                         AnimatedContent(
                             targetState = state.showLyrics,
@@ -426,6 +475,7 @@ fun NowPlayingScreen(
                                     fallbackPositionSec = state.positionSec,
                                     onSeekSeconds = actions::onSeekSeconds,
                                     onEditLyrics = actions::onEditLyrics,
+                                    onCloseLyrics = actions::onToggleLyrics,
                                 )
                             } else {
                                 CoverArtCard(track = track)
@@ -453,7 +503,7 @@ fun NowPlayingScreen(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = track?.artist ?: "Swipe down to browse library",
+                    text = track?.artist ?: "Swipe left to browse library",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.textMuted,
                     maxLines = 1,
@@ -464,7 +514,7 @@ fun NowPlayingScreen(
                     Text(
                         text = track.album,
                         style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textMuted.copy(alpha = 0.8f),
+                        color = tokens.textMuted.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -473,19 +523,24 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // 4-icon Secondary Row (Shuffle · EQ Pill · Sleep · Repeat)
+            // 5-button Secondary Row below cover: Shuffle · EQ · A-B · Sleep · Repeat
+            val abActive = state.abRepeat.visible || state.abRepeat.pointASec != null || state.abRepeat.pointBSec != null
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 val shuffleIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(44.dp).pressScale(shuffleIx)) {
+                GlassIconPill(
+                    prominentTint = if (state.shuffle) tokens.accent else null,
+                    modifier = Modifier.size(42.dp).pressScale(shuffleIx),
+                ) {
                     IconButton(onClick = actions::onToggleShuffle, interactionSource = shuffleIx) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = "Toggle shuffle",
                             tint = if (state.shuffle) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -495,14 +550,14 @@ fun NowPlayingScreen(
                     shape = tokens.pillShape,
                     prominentTint = if (state.dsp.eqEnabled) tokens.accent else null,
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(42.dp)
                         .pressScale(eqIx, 0.94f)
                         .clickable(interactionSource = eqIx, indication = null, onClick = actions::onOpenEq),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
@@ -518,24 +573,49 @@ fun NowPlayingScreen(
                     }
                 }
 
+                val abIx = remember { MutableInteractionSource() }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = if (abActive) tokens.accent else null,
+                    modifier = Modifier
+                        .height(42.dp)
+                        .pressScale(abIx, 0.94f)
+                        .clickable(interactionSource = abIx, indication = null, onClick = actions::onToggleAbCard),
+                ) {
+                    Text(
+                        text = "A-B",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (abActive) tokens.accent else tokens.textPrimary,
+                        modifier = Modifier.padding(horizontal = 13.dp),
+                    )
+                }
+
                 val sleepIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(44.dp).pressScale(sleepIx)) {
+                GlassIconPill(
+                    prominentTint = if (state.sleepTimer != SleepTimerOption.OFF) tokens.accent else null,
+                    modifier = Modifier.size(42.dp).pressScale(sleepIx),
+                ) {
                     IconButton(onClick = { showSleepSheet = true }, interactionSource = sleepIx) {
                         Icon(
                             imageVector = Icons.Rounded.NightlightRound,
                             contentDescription = "Sleep timer",
                             tint = if (state.sleepTimer != SleepTimerOption.OFF) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
 
                 val repeatIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(44.dp).pressScale(repeatIx)) {
+                GlassIconPill(
+                    prominentTint = if (state.repeat != RepeatMode.OFF) tokens.accent else null,
+                    modifier = Modifier.size(42.dp).pressScale(repeatIx),
+                ) {
                     IconButton(onClick = actions::onCycleRepeat, interactionSource = repeatIx) {
                         Icon(
                             imageVector = if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Cycle repeat mode",
                             tint = if (state.repeat != RepeatMode.OFF) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -617,7 +697,10 @@ fun NowPlayingScreen(
                 }
 
                 val favIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(48.dp).pressScale(favIx)) {
+                GlassIconPill(
+                    prominentTint = if (track?.isFavorite == true) tokens.accent else null,
+                    modifier = Modifier.size(48.dp).pressScale(favIx),
+                ) {
                     IconButton(onClick = actions::onToggleFavorite, interactionSource = favIx) {
                         Icon(
                             imageVector = if (track?.isFavorite == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -629,52 +712,85 @@ fun NowPlayingScreen(
             }
         }
 
-        // Optional Panini floating A-B Repeat card
-        if (state.abRepeat.visible) {
+        // Squeeze-animated floating A-B Repeat card
+        AnimatedVisibility(
+            visible = state.abRepeat.visible,
+            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
+                scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.80f, transformOrigin = TransformOrigin(0.5f, 1f)),
+            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
+                scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 1f)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 178.dp),
+        ) {
             AbRepeatCard(
                 ab = state.abRepeat,
                 onSetA = actions::onSetAbPointA,
                 onSetB = actions::onSetAbPointB,
                 onClear = actions::onClearAbPoints,
                 onDismiss = actions::onToggleAbCard,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 108.dp),
             )
         }
 
-        if (showSleepSheet) {
-            ModalBottomSheet(onDismissRequest = { showSleepSheet = false }) {
-                Column(
+        // Floating squeeze-animated Sleep Timer overlay (matches Top Menu & Audio Info theme!)
+        ThemedFloatingOverlay(
+            visible = showSleepSheet,
+            onDismiss = { showSleepSheet = false },
+            anchor = Alignment.BottomCenter,
+            maxWidthDp = 360,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .align(Alignment.CenterHorizontally)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(tokens.textMuted.copy(alpha = 0.45f)),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Sleep Timer", style = MaterialTheme.typography.titleMedium)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        SleepTimerOption.entries.take(3).forEach { opt ->
-                            SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
-                                actions.onSelectSleepTimer(opt)
-                                showSleepSheet = false
-                            }
+                    Text(
+                        text = "Sleep Timer",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                    )
+                    GlassIconPill(modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { showSleepSheet = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close sleep timer", tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        SleepTimerOption.entries.drop(3).forEach { opt ->
-                            SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
-                                actions.onSelectSleepTimer(opt)
-                                showSleepSheet = false
-                            }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SleepTimerOption.entries.take(3).forEach { opt ->
+                        SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
+                            actions.onSelectSleepTimer(opt)
+                            showSleepSheet = false
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SleepTimerOption.entries.drop(3).forEach { opt ->
+                        SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
+                            actions.onSelectSleepTimer(opt)
+                            showSleepSheet = false
+                        }
+                    }
                 }
             }
         }
@@ -722,12 +838,12 @@ private fun LiveProgressSection(
             )
             GlassSurface(
                 shape = tokens.pillShape,
-                modifier = Modifier.clickable(onClick = onCycleSpeed),
+                onClick = onCycleSpeed,
             ) {
                 Text(
                     text = "${formatDecimal(speed, 2)}x",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (speed != 1.0f) tokens.accent else tokens.textMuted,
+                    color = if (speed != 1.0f) tokens.accent else tokens.textPrimary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
@@ -761,7 +877,7 @@ private fun CoverArtCard(track: TrackItem?) {
             Icon(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = null,
-                tint = tokens.textPrimary.copy(alpha = 0.78f),
+                tint = tokens.textPrimary.copy(alpha = 0.85f),
                 modifier = Modifier.size(56.dp),
             )
         }
@@ -774,6 +890,7 @@ private fun SyncedLyricsOverlayCard(
     fallbackPositionSec: Double,
     onSeekSeconds: (Double) -> Unit,
     onEditLyrics: () -> Unit,
+    onCloseLyrics: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
     val previewMode = LocalInspectionMode.current
@@ -800,7 +917,7 @@ private fun SyncedLyricsOverlayCard(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(tokens.scrimBase.copy(alpha = 0.86f))
+            .background(tokens.scrimBase.copy(alpha = 0.88f))
             .padding(16.dp),
     ) {
         if (lines.isEmpty()) {
@@ -823,7 +940,7 @@ private fun SyncedLyricsOverlayCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 24.dp),
+                    .padding(top = 28.dp),
             ) {
                 itemsIndexed(lines) { index, line ->
                     val active = index == activeIdx
@@ -834,7 +951,7 @@ private fun SyncedLyricsOverlayCard(
                         } else {
                             MaterialTheme.typography.bodyMedium
                         },
-                        color = if (active) tokens.accent else tokens.textMuted.copy(alpha = if (hasTimestamps && index < activeIdx) 0.55f else 0.85f),
+                        color = if (active) tokens.accent else tokens.textMuted.copy(alpha = if (hasTimestamps && index < activeIdx) 0.58f else 0.90f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -850,13 +967,16 @@ private fun SyncedLyricsOverlayCard(
                     )
                 }
             }
-            IconButton(
-                onClick = onEditLyrics,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(32.dp),
-            ) {
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.align(Alignment.TopEnd),
+        ) {
+            IconButton(onClick = onEditLyrics, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics", tint = tokens.textMuted, modifier = Modifier.size(16.dp))
+            }
+            IconButton(onClick = onCloseLyrics, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Hide lyrics", tint = tokens.textMuted, modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -872,39 +992,51 @@ private fun AbRepeatCard(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    GlassSurface(shape = RoundedCornerShape(20.dp), isDock = true, modifier = modifier.width(164.dp)) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    GlassSurface(shape = tokens.dockShape, isDock = true, modifier = modifier.width(240.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("A-B Repeat", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                Text("A-B Repeat", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
                 IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close A-B repeat", tint = tokens.textMuted, modifier = Modifier.size(16.dp))
                 }
             }
-            Surface(onClick = onSetA, shape = CircleShape, color = if (ab.pointASec != null) tokens.accent else tokens.pillBackground) {
-                Text(
-                    text = "A: ${ab.pointASec?.let(::formatDuration) ?: "—"}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (ab.pointASec != null) tokens.onAccent else tokens.textPrimary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
-            }
-            Surface(onClick = onSetB, shape = CircleShape, color = if (ab.pointBSec != null) tokens.accent else tokens.pillBackground) {
-                Text(
-                    text = "B: ${ab.pointBSec?.let(::formatDuration) ?: "—"}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (ab.pointBSec != null) tokens.onAccent else tokens.textPrimary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = if (ab.pointASec != null) tokens.accent else null,
+                    onClick = onSetA,
+                    modifier = Modifier.weight(1f).height(38.dp),
+                ) {
+                    Text(
+                        text = "A: ${ab.pointASec?.let(::formatDuration) ?: "Set"}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (ab.pointASec != null) tokens.accent else tokens.textPrimary,
+                    )
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = if (ab.pointBSec != null) tokens.accent else null,
+                    onClick = onSetB,
+                    modifier = Modifier.weight(1f).height(38.dp),
+                ) {
+                    Text(
+                        text = "B: ${ab.pointBSec?.let(::formatDuration) ?: "Set"}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (ab.pointBSec != null) tokens.accent else tokens.textPrimary,
+                    )
+                }
             }
             if (ab.pointASec != null || ab.pointBSec != null) {
-                TextButton(onClick = onClear, modifier = Modifier.fillMaxWidth()) {
-                    Text("Clear A-B", style = MaterialTheme.typography.labelSmall)
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = onClear,
+                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                ) {
+                    Text("Clear A-B", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 }
             }
         }
@@ -919,18 +1051,19 @@ private fun SleepChip(
     onClick: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
-    Surface(
+    GlassSurface(
+        shape = tokens.pillShape,
+        prominentTint = if (selected) tokens.accent else null,
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) tokens.accent else tokens.elevatedSurface,
-        modifier = modifier,
+        modifier = modifier.height(42.dp),
     ) {
         Text(
             text = option.label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) tokens.onAccent else tokens.textPrimary,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) tokens.accent else tokens.textPrimary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 12.dp),
         )
     }
 }

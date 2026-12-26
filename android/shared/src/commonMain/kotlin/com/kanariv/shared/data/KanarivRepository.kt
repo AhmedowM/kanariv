@@ -561,7 +561,7 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     suspend fun listTracks(
         query: String = "",
-        limit: Int = 250,
+        limit: Int = 0,
         offset: Int = 0,
         sort: String? = null,
         order: String? = null,
@@ -571,7 +571,7 @@ class KanarivRepository(val transport: KanarivTransport) {
             buildJsonObject {
                 put("type", "LibrarySearch")
                 put("query", query)
-                put("limit", limit)
+                put("limit", if (limit > 0) limit else 500)
             }
         } else {
             buildJsonObject {
@@ -681,7 +681,7 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     // ---- Stats & History -------------------------------------------------
 
-    suspend fun getLibraryStats(topN: Int = 5): LibraryStatsState? {
+    suspend fun getLibraryStats(topN: Int = 50): LibraryStatsState? {
         val res = dispatch(
             buildJsonObject {
                 put("type", "LibraryStats")
@@ -697,11 +697,13 @@ class KanarivRepository(val transport: KanarivTransport) {
             return buildList {
                 for (elem in arr) {
                     val o = elem as? JsonObject ?: continue
+                    val plays = o.long("total_plays", 0L)
+                    if (plays <= 0L) continue
                     add(
                         StatRankItem(
                             name = o.str("name", "Unknown").ifBlank { "Unknown" },
                             trackCount = o.int("track_count", 0),
-                            totalPlays = o.long("total_plays", 0L),
+                            totalPlays = plays,
                         ),
                     )
                 }
@@ -713,7 +715,7 @@ class KanarivRepository(val transport: KanarivTransport) {
             totalPlaylists = res.int("playlists", 0),
             totalDurationMs = res.long("total_duration_ms", 0L),
             totalPlayTimeMs = res.long("total_play_time_ms", 0L),
-            topTracks = parseTrackArray(res.arr("top_tracks")),
+            topTracks = parseTrackArray(res.arr("top_tracks")).filter { it.playCount > 0L },
             topArtists = parseRanks("top_artists"),
             topAlbums = parseRanks("top_albums"),
             topGenres = parseRanks("top_genres"),

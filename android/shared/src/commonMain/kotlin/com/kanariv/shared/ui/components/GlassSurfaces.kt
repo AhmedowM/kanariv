@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -29,12 +30,12 @@ import com.kanariv.shared.ui.theme.LocalReducedMotion
 import com.kanariv.shared.ui.theme.MotionTokens
 
 /**
- * Unified glass material container supporting both upgraded **Frosted Glass** and
- * iOS 26-inspired **Liquid Glass** (refraction gradient, specular light-catch rim,
- * subtle accent reflection, and interactive spring press glow).
- *
- * Adapts automatically across Dark, AMOLED, Light, and Flat backdrop modes so headers,
- * floating menus, toolbars, cards, chips, and docks share one cohesive material language.
+ * Unified surface container implementing all 4 cohesive surface themes:
+ * - [GlassStyle.FROSTED_GLASS]: Matte satin frost with diffused rim & strong legibility.
+ * - [GlassStyle.LIQUID_GLASS]: True optical iOS 26 Liquid Glass — crystal-clear water-drop
+ *   translucency with delicate top/bottom caustic refraction rims (no opaque metallic slab).
+ * - [GlassStyle.LIQUID_METAL]: Sleek brushed-chrome specular metal with luminous edge reflection.
+ * - [GlassStyle.MATERIAL]: Clean opaque Material 3 tonal surface with elevation shadow.
  */
 @Composable
 fun GlassSurface(
@@ -47,29 +48,64 @@ fun GlassSurface(
 ) {
     val tokens = LocalKanarivTokens.current
     val reducedMotion = LocalReducedMotion.current
-    val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT
-    val isLiquid = tokens.appearance.glassStyle == GlassStyle.LIQUID_GLASS
+    val style = tokens.appearance.glassStyle
+    val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT && style != GlassStyle.MATERIAL
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null && !reducedMotion) 0.965f else 1f,
+        targetValue = if (pressed && onClick != null && !reducedMotion) 0.96f else 1f,
         animationSpec = MotionTokens.TactileSpring,
         label = "glassPressScale",
     )
 
     val fillBrush: Brush = when {
-        !useGlass -> {
-            val solid = when {
-                prominentTint != null -> prominentTint.copy(alpha = if (tokens.isDark) 0.24f else 0.16f)
-                isDock -> tokens.elevatedSurface
-                else -> tokens.elevatedSurface
+        style == GlassStyle.MATERIAL || !useGlass -> {
+            val base = when {
+                isDock && tokens.isDark -> Color(0xFF282B33)
+                isDock && !tokens.isDark -> Color(0xFFFFFFFF)
+                tokens.isDark -> Color(0xFF23262E)
+                else -> Color(0xFFFDFEFF)
+            }
+            val solid = if (prominentTint != null) {
+                blendTint(base, prominentTint, if (tokens.isDark) 0.24f else 0.14f)
+            } else {
+                base
             }
             Brush.verticalGradient(listOf(solid, solid))
         }
 
-        isLiquid -> {
-            // Optical Liquid Glass: translucent refractive depth + top specular sheen + subtle accent reflection.
+        style == GlassStyle.LIQUID_GLASS -> {
+            // True optical Liquid Glass: ultra-clear water-drop translucency letting
+            // backdrop & scrolled items shine through, with gentle readability veil on docks.
+            val tint = prominentTint
+            if (tokens.isDark) {
+                val top = if (isDock) Color(0x7410141D) else Color(0x1EFFFFFF)
+                val mid = if (isDock) Color(0x5E0C1018) else Color(0x0EFFFFFF)
+                val bot = if (isDock) Color(0x780E121B) else Color(0x18FFFFFF)
+                Brush.verticalGradient(
+                    listOf(
+                        if (tint != null) blendTint(top, tint, 0.24f) else top,
+                        if (tint != null) blendTint(mid, tint, 0.16f) else mid,
+                        if (tint != null) blendTint(bot, tint, 0.20f) else bot,
+                    ),
+                )
+            } else {
+                val top = if (isDock) Color(0x9EFFFFFF) else Color(0x5AFFFFFF)
+                val mid = if (isDock) Color(0x82FFFFFF) else Color(0x38FFFFFF)
+                val bot = if (isDock) Color(0x96F6F9FF) else Color(0x4EFFFFFF)
+                Brush.verticalGradient(
+                    listOf(
+                        if (tint != null) blendTint(top, tint, 0.16f) else top,
+                        if (tint != null) blendTint(mid, tint, 0.10f) else mid,
+                        if (tint != null) blendTint(bot, tint, 0.14f) else bot,
+                    ),
+                )
+            }
+        }
+
+        style == GlassStyle.LIQUID_METAL -> {
+            // Sleek brushed liquid-metal chrome with specular gradient & subtle accent cast.
             val tint = prominentTint ?: tokens.accent
             val tintAlpha = if (prominentTint != null) {
                 if (tokens.isDark) 0.24f else 0.18f
@@ -77,9 +113,9 @@ fun GlassSurface(
                 if (tokens.isDark) 0.06f else 0.05f
             }
             if (tokens.isDark) {
-                val topBase = if (isDock) Color(0xC81C2029) else Color(0x30FFFFFF)
-                val midBase = if (isDock) Color(0xBA14171F) else Color(0x19FFFFFF)
-                val botBase = if (isDock) Color(0xCC11141B) else Color(0x22FFFFFF)
+                val topBase = if (isDock) Color(0xCC222732) else Color(0x36FFFFFF)
+                val midBase = if (isDock) Color(0xBE151922) else Color(0x1CFFFFFF)
+                val botBase = if (isDock) Color(0xD211151D) else Color(0x28FFFFFF)
                 Brush.linearGradient(
                     colors = listOf(
                         blendTint(topBase, tint, tintAlpha * 1.15f),
@@ -88,9 +124,9 @@ fun GlassSurface(
                     ),
                 )
             } else {
-                val topBase = if (isDock) Color(0xE0FFFFFF) else Color(0xC8FFFFFF)
-                val midBase = if (isDock) Color(0xC8F5F7FA) else Color(0x98FFFFFF)
-                val botBase = if (isDock) Color(0xD8EDF1F7) else Color(0xB4F2F5FA)
+                val topBase = if (isDock) Color(0xE4FFFFFF) else Color(0xD0FFFFFF)
+                val midBase = if (isDock) Color(0xCCF2F5FA) else Color(0xA4EEF2F8)
+                val botBase = if (isDock) Color(0xDCE8EEF6) else Color(0xBCEAF0F7)
                 Brush.linearGradient(
                     colors = listOf(
                         blendTint(topBase, tint, tintAlpha),
@@ -102,24 +138,24 @@ fun GlassSurface(
         }
 
         else -> {
-            // Improved Frosted Glass: richer etched depth + subtle top-to-bottom frost luminance.
+            // Frosted Glass: matte satin translucent diffusion with calm uniform tone.
             val tint = prominentTint
             if (tokens.isDark) {
-                val top = if (isDock) Color(0xD61D2027) else Color(0x2BFFFFFF)
-                val bot = if (isDock) Color(0xC814161C) else Color(0x18FFFFFF)
+                val top = if (isDock) Color(0xC2171A21) else Color(0x28FFFFFF)
+                val bot = if (isDock) Color(0xB412151B) else Color(0x1AFFFFFF)
                 Brush.verticalGradient(
                     listOf(
                         if (tint != null) blendTint(top, tint, 0.22f) else top,
-                        if (tint != null) blendTint(bot, tint, 0.14f) else bot,
+                        if (tint != null) blendTint(bot, tint, 0.16f) else bot,
                     ),
                 )
             } else {
-                val top = if (isDock) Color(0xE8FFFFFF) else Color(0xCCFFFFFF)
-                val bot = if (isDock) Color(0xD6F1F3F6) else Color(0xAEF5F7FA)
+                val top = if (isDock) Color(0xD8FFFFFF) else Color(0xBCFFFFFF)
+                val bot = if (isDock) Color(0xC8F3F5F8) else Color(0xA6F4F6F9)
                 Brush.verticalGradient(
                     listOf(
                         if (tint != null) blendTint(top, tint, 0.14f) else top,
-                        if (tint != null) blendTint(bot, tint, 0.08f) else bot,
+                        if (tint != null) blendTint(bot, tint, 0.10f) else bot,
                     ),
                 )
             }
@@ -127,31 +163,78 @@ fun GlassSurface(
     }
 
     val borderStroke: BorderStroke = when {
-        !useGlass -> BorderStroke(1.dp, tokens.pillBorder)
-        isLiquid -> {
-            // Prismatic diagonal specular rim: luminous top-left light catch -> soft bottom-right bounce.
-            val specColor = if (tokens.isDark) Color.White else Color.White
-            val bounceColor = (prominentTint ?: tokens.accent).copy(alpha = if (tokens.isDark) 0.34f else 0.28f)
+        style == GlassStyle.MATERIAL || !useGlass -> {
+            val edge = if (prominentTint != null) {
+                prominentTint.copy(alpha = 0.45f)
+            } else if (tokens.isDark) {
+                Color(0x26FFFFFF)
+            } else {
+                Color(0x1F000000)
+            }
+            BorderStroke(1.dp, edge)
+        }
+
+        style == GlassStyle.LIQUID_GLASS -> {
+            // Delicate optical caustic refraction rim: crisp luminous top lens edge ->
+            // near-invisible crystal sides -> subtle bottom light-exit bounce.
+            val topCaustic = Color.White.copy(alpha = if (tokens.isDark) 0.68f else 0.96f)
+            val midClear = Color.White.copy(alpha = if (tokens.isDark) 0.10f else 0.28f)
+            val botBounce = if (prominentTint != null) {
+                prominentTint.copy(alpha = if (tokens.isDark) 0.52f else 0.44f)
+            } else {
+                Color.White.copy(alpha = if (tokens.isDark) 0.34f else 0.66f)
+            }
+            BorderStroke(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    0.0f to topCaustic,
+                    0.35f to midClear,
+                    0.70f to midClear,
+                    1.0f to botBounce,
+                ),
+            )
+        }
+
+        style == GlassStyle.LIQUID_METAL -> {
+            // Diagonal metallic specular rim.
+            val specColor = Color.White
+            val bounceColor = (prominentTint ?: tokens.accent).copy(alpha = if (tokens.isDark) 0.38f else 0.32f)
             BorderStroke(
                 width = 1.25.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        specColor.copy(alpha = if (tokens.isDark) 0.54f else 0.92f),
-                        specColor.copy(alpha = if (tokens.isDark) 0.12f else 0.26f),
+                        specColor.copy(alpha = if (tokens.isDark) 0.58f else 0.92f),
+                        specColor.copy(alpha = if (tokens.isDark) 0.14f else 0.28f),
                         bounceColor,
                     ),
                 ),
             )
         }
+
         else -> {
-            // Upgraded Frosted Glass top-lit hairline rim.
-            val topRim = if (tokens.isDark) Color(0x42FFFFFF) else Color(0xB8FFFFFF)
-            val botRim = if (tokens.isDark) Color(0x1AFFFFFF) else Color(0x2A14181E)
+            // Frosted Glass subtle satin border.
+            val topRim = if (tokens.isDark) Color(0x38FFFFFF) else Color(0xB0FFFFFF)
+            val botRim = if (tokens.isDark) Color(0x16FFFFFF) else Color(0x2614181E)
             BorderStroke(1.dp, Brush.verticalGradient(listOf(topRim, botRim)))
         }
     }
 
-    val pressGlowAlpha = if (pressed && onClick != null) (if (isLiquid) 0.16f else 0.10f) else 0f
+    val pressGlowAlpha = if (pressed && onClick != null) {
+        when (style) {
+            GlassStyle.LIQUID_GLASS -> 0.20f
+            GlassStyle.LIQUID_METAL -> 0.16f
+            else -> 0.10f
+        }
+    } else {
+        0f
+    }
+
+    val elevationDp = when {
+        style == GlassStyle.MATERIAL && isDock -> 6.dp
+        style == GlassStyle.MATERIAL -> 2.dp
+        isDock && style == GlassStyle.LIQUID_GLASS -> if (tokens.isDark) 10.dp else 6.dp
+        else -> 0.dp
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -160,16 +243,37 @@ fun GlassSurface(
                 scaleX = scale
                 scaleY = scale
             }
+            .then(
+                if (elevationDp > 0.dp) {
+                    Modifier.shadow(
+                        elevation = elevationDp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = if (tokens.isDark) 0.40f else 0.14f),
+                        spotColor = Color.Black.copy(alpha = if (tokens.isDark) 0.40f else 0.14f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .clip(shape)
             .background(fillBrush)
             .drawWithContent {
                 drawContent()
-                if (useGlass && isLiquid) {
-                    // Subtle optical inner top-edge specular crescent.
+                if (useGlass && style == GlassStyle.LIQUID_GLASS) {
+                    // Subtle optical curved lens refraction highlight across top edge.
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.White.copy(alpha = if (tokens.isDark) 0.16f else 0.42f),
+                            0.26f to Color.Transparent,
+                            0.85f to Color.Transparent,
+                            1.0f to Color.White.copy(alpha = if (tokens.isDark) 0.06f else 0.18f),
+                        ),
+                    )
+                } else if (useGlass && style == GlassStyle.LIQUID_METAL) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (tokens.isDark) 0.15f else 0.38f),
+                                Color.White.copy(alpha = if (tokens.isDark) 0.16f else 0.36f),
                                 Color.Transparent,
                             ),
                             center = Offset(size.width * 0.22f, 0f),
