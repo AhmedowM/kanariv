@@ -1,0 +1,72 @@
+package com.kanariv.app.ui.theme
+
+import androidx.compose.runtime.Immutable
+
+/**
+ * Top-level surface color mode for Kanariv Android.
+ */
+enum class ColorMode(val label: String) {
+    /** Neutral Panini-inspired dark slate (`#202124`). */
+    DARK("Dark"),
+
+    /** True low-power black (`#121212`) tuned for OLED panels. */
+    AMOLED("AMOLED"),
+
+    /** Crisp daylight neutral surface (`#F4F5F7`). */
+    LIGHT("Light"),
+
+    /** Follow the device's dark/light setting. */
+    SYSTEM("System"),
+}
+
+/**
+ * Background rendering mode behind Now Playing, Queue, and Library surfaces.
+ */
+enum class BackdropMode(val label: String) {
+    /** Solid neutral surface with zero visual noise or blur cost. */
+    FLAT("Flat"),
+
+    /** Subtle ambient tint with lightweight procedural grain texture. */
+    FLAT_TEXTURE("Flat Texture"),
+
+    /** Blurred current album artwork (or deterministic seeded texture when missing). */
+    COVER_BLUR("Cover Blur"),
+
+    /** Purely procedural Compose Canvas luminous 3D-style orbs/mesh (no bundled assets). */
+    ABSTRACT_3D_BLUR("Abstract 3D"),
+
+    /** User-selected image URI from device storage with configurable blur and scrim. */
+    CUSTOM_IMAGE("Custom Image"),
+}
+
+/**
+ * Accent color strategy for active controls, waveform fill, and hero Play button.
+ */
+enum class AccentMode(val label: String) {
+    /** Calm signature Kanariv teal (`#7CD4C0` dark / `#0F766E` light). */
+    KANARIV_TEAL("Kanariv Teal"),
+
+    /** Warm amber rim-light accent (`#F5B553` dark / `#B45309` light). */
+    AMBER_RIM("Amber Rim"),
+
+    /** Dynamic Material You palette on Android 12+, falling back to Kanariv Teal. */
+    MATERIAL_YOU("Material You"),
+}
+
+/**
+ * Persisted visual appearance configuration editable in Settings.
+ */
+@Immutable
+data class AppearanceSettings(
+    val colorMode: ColorMode = ColorMode.DARK,
+    val backdropMode: BackdropMode = BackdropMode.COVER_BLUR,
+    val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
+    /** Blur radius in dp (applied to Cover Blur, Abstract 3D, and Custom Image modes). */
+    val blurDp: Float = 44f,
+    /** Readability scrim opacity in `[0f, 0.95f]`. */
+    val scrimAlpha: Float = 0.62f,
+    /** Grain texture intensity in `[0f, 1f]` (Flat Texture and subtle overlay). */
+    val textureIntensity: Float = 0.55f,
+    /** Optional persisted URI string for [BackdropMode.CUSTOM_IMAGE]. */
+    val customImageUri: String? = null,
+)

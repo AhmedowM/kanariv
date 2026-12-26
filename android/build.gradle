@@ -9,6 +9,7 @@ buildscript {
         // and aligns uncompressed native libraries to 16 KB zip boundaries,
         // which Android 16 (16 KB page size) requires.
         classpath "com.android.tools.build:gradle:9.5.1"
+        classpath "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.2.10"
     }
 }
 
