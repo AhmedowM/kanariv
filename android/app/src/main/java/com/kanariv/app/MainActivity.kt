@@ -49,7 +49,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.kanariv.app.data.AppearanceStore
 import com.kanariv.app.data.KanarivRepository
 import com.kanariv.app.data.KanarivStateBus
 import com.kanariv.app.ui.components.KanarivBackdrop
@@ -74,8 +77,11 @@ import com.kanariv.app.ui.state.TrackItem
 import com.kanariv.app.ui.theme.AppearanceSettings
 import com.kanariv.app.ui.theme.CoverLayoutMode
 import com.kanariv.app.ui.theme.KanarivTheme
+import com.kanariv.app.ui.theme.MotionTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -88,6 +94,8 @@ import java.io.FileOutputStream
 class MainActivity : ComponentActivity() {
 
     private var uiState by mutableStateOf(KanarivUiState())
+    private lateinit var appearanceStore: AppearanceStore
+    private var sleepTimerJob: Job? = null
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -122,39 +130,69 @@ class MainActivity : ComponentActivity() {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
+        appearanceStore = AppearanceStore(this)
+        uiState = uiState.copy(
+            daemonRunning = KanarivBridge.isDaemonRunning(),
+            appearance = appearanceStore.load(),
+        )
 
         // Collect live playback updates pushed from KanarivService over KanarivStateBus.
         lifecycleScope.launch {
-            KanarivStateBus.state.collect { snap ->
-                val trackChanged = snap.trackId != 0L && snap.trackId != uiState.currentTrack?.id
-                val track = if (snap.trackId != 0L || snap.title.isNotEmpty()) {
-                    TrackItem(
-                        id = snap.trackId,
-                        title = snap.title.ifBlank { "Unknown" },
-                        artist = snap.artist.ifBlank { "Unknown Artist" },
-                        album = snap.album,
-                        durationSec = snap.durationSec,
-                        artwork = snap.artwork,
-                    )
-                } else {
-                    uiState.currentTrack
-                }
-                uiState = uiState.copy(
-                    daemonRunning = snap.running || KanarivBridge.isDaemonRunning(),
-                    currentTrack = track,
-                    isPlaying = snap.isPlaying,
-                    positionSec = snap.positionSec,
-                    durationSec = snap.durationSec,
-                    shuffle = snap.shuffle,
-                    repeat = RepeatMode.entries.getOrElse(snap.repeatOrdinal) { RepeatMode.OFF },
-                )
-                if (trackChanged && snap.running) {
-                    launch {
-                        KanarivRepository.getWaveform()?.let { peaks ->
-                            uiState = uiState.copy(waveformPeaks = peaks)
-                        }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                KanarivStateBus.state.collect { snap ->
+                    val trackChanged = snap.trackId != 0L && snap.trackId != uiState.currentTrack?.id
+                    val track = if (snap.trackId != 0L || snap.title.isNotEmpty()) {
+                        TrackItem(
+                            id = snap.trackId,
+                            title = snap.title.ifBlank { "Unknown" },
+                            artist = snap.artist.ifBlank { "Unknown Artist" },
+                            album = snap.album,
+                            durationSec = snap.durationSec,
+                            artwork = snap.artwork,
+                        )
+                    } else {
+                        uiState.currentTrack
                     }
+                    uiState = uiState.copy(
+                        daemonRunning = snap.running || KanarivBridge.isDaemonRunning(),
+                        currentTrack = track,
+                        isPlaying = snap.isPlaying,
+                        positionSec = snap.positionSec,
+                        durationSec = snap.durationSec,
+                        shuffle = snap.shuffle,
+                        repeat = RepeatMode.entries.getOrElse(snap.repeatOrdinal) { RepeatMode.OFF },
+                    )
+                    if (trackChanged && snap.running) {
+                        launch { refreshTrackExtras(snap.trackId) }
+                    }
+                }
+            }
+        }
+
+        // Lightweight foreground-only loop for Cava spectrum frames (Full-Bleed mode) & A-B repeat.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    val running = uiState.daemonRunning
+                    val playing = uiState.isPlaying
+                    val fullBleed = uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+                    if (running && playing) {
+                        val ab = uiState.abRepeat
+                        if (ab.pointASec != null && ab.pointBSec != null && ab.pointBSec > ab.pointASec &&
+                            uiState.positionSec >= ab.pointBSec
+                        ) {
+                            KanarivBridge.seekTo(ab.pointASec)
+                        }
+                        if (fullBleed) {
+                            KanarivRepository.getSpectrum(bars = 28)?.let { bands ->
+                                uiState = uiState.copy(spectrumBands = bands)
+                            }
+                        }
+                    } else if (fullBleed && !playing) {
+                        val decayed = uiState.spectrumBands.map { (it * 0.82f).coerceAtLeast(0.04f) }
+                        uiState = uiState.copy(spectrumBands = decayed)
+                    }
+                    delay(if (fullBleed && playing) 55L else 280L)
                 }
             }
         }
@@ -216,6 +254,15 @@ class MainActivity : ComponentActivity() {
             uiState = uiState.copy(dsp = uiState.dsp.copy(speed = next))
         }
         override fun onAddBookmark() {
+            val track = uiState.currentTrack
+            if (track != null && uiState.daemonRunning) {
+                lifecycleScope.launch {
+                    val ok = KanarivRepository.addBookmark(track.id, uiState.positionSec)
+                    if (ok) {
+                        KanarivRepository.listBookmarks()?.let { uiState = uiState.copy(bookmarks = it) }
+                    }
+                }
+            }
             Toast.makeText(this@MainActivity, "Bookmark saved", Toast.LENGTH_SHORT).show()
         }
         override fun onToggleFavorite() {
@@ -223,7 +270,16 @@ class MainActivity : ComponentActivity() {
             uiState = uiState.copy(currentTrack = cur.copy(isFavorite = !cur.isFavorite))
         }
         override fun onSelectSleepTimer(option: SleepTimerOption) {
+            sleepTimerJob?.cancel()
             uiState = uiState.copy(sleepTimer = option)
+            val mins = option.minutes
+            if (mins != null && mins > 0) {
+                sleepTimerJob = lifecycleScope.launch {
+                    delay(mins * 60_000L)
+                    if (KanarivBridge.isDaemonRunning()) KanarivBridge.pause()
+                    uiState = uiState.copy(isPlaying = false, sleepTimer = SleepTimerOption.OFF)
+                }
+            }
             Toast.makeText(this@MainActivity, "Sleep timer: ${option.label}", Toast.LENGTH_SHORT).show()
         }
         override fun onToggleAbCard() {
@@ -241,7 +297,9 @@ class MainActivity : ComponentActivity() {
             } else {
                 CoverLayoutMode.CARD
             }
-            uiState = uiState.copy(appearance = uiState.appearance.copy(coverLayoutMode = next))
+            val updated = uiState.appearance.copy(coverLayoutMode = next)
+            appearanceStore.save(updated)
+            uiState = uiState.copy(appearance = updated)
         }
     }
 
@@ -302,7 +360,9 @@ class MainActivity : ComponentActivity() {
     private val settingsActions = object : SettingsActions {
         override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
         override fun onUpdateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
-            uiState = uiState.copy(appearance = transform(uiState.appearance))
+            val updated = transform(uiState.appearance)
+            appearanceStore.save(updated)
+            uiState = uiState.copy(appearance = updated)
         }
         override fun onPickCustomBackdropImage() {
             pickBackdropLauncher.launch(arrayOf("image/*"))
@@ -318,7 +378,9 @@ class MainActivity : ComponentActivity() {
             }
             lifecycleScope.launch {
                 delay(750)
-                uiState = uiState.copy(daemonRunning = KanarivBridge.isDaemonRunning())
+                val running = KanarivBridge.isDaemonRunning()
+                uiState = uiState.copy(daemonRunning = running)
+                if (running) syncDaemonState()
             }
         }
         override fun onStopDaemon() {
@@ -328,6 +390,23 @@ class MainActivity : ComponentActivity() {
         override fun onImportAudio() {
             pickAudioLauncher.launch(arrayOf("audio/*"))
         }
+    }
+
+    private suspend fun syncDaemonState() {
+        KanarivRepository.getDsp()?.let { uiState = uiState.copy(dsp = it) }
+        KanarivRepository.listEqPresets()?.let { presets ->
+            if (presets.isNotEmpty()) uiState = uiState.copy(dsp = uiState.dsp.copy(presets = presets))
+        }
+        KanarivRepository.listQueues()?.let { qs ->
+            if (qs.isNotEmpty()) uiState = uiState.copy(queues = qs)
+        }
+        KanarivRepository.listTracks()?.let { uiState = uiState.copy(libraryTracks = it) }
+        KanarivRepository.listBookmarks()?.let { uiState = uiState.copy(bookmarks = it) }
+    }
+
+    private suspend fun refreshTrackExtras(trackId: Long) {
+        KanarivRepository.getWaveform()?.let { uiState = uiState.copy(waveformPeaks = it) }
+        KanarivRepository.getLyrics(trackId)?.let { uiState = uiState.copy(lyricsLines = it) }
     }
 
     private fun importAudioFile(uri: Uri) {
@@ -439,10 +518,13 @@ private fun KanarivAppShell(
                 targetState = state.activeScreen,
                 transitionSpec = {
                     when (targetState) {
-                        AppScreen.QUEUE -> (slideInHorizontally { it } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
-                        AppScreen.LIBRARY -> (slideInVertically { -it } + fadeIn()) togetherWith (slideOutVertically { it / 4 } + fadeOut())
-                        AppScreen.EQ, AppScreen.SETTINGS -> (slideInVertically { it } + fadeIn()) togetherWith fadeOut()
-                        AppScreen.NOW_PLAYING -> fadeIn() togetherWith fadeOut()
+                        AppScreen.QUEUE -> (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it } + fadeIn(MotionTokens.enterTween())) togetherWith
+                            (slideOutHorizontally(MotionTokens.exitTween()) { -it / 5 } + fadeOut(MotionTokens.exitTween()))
+                        AppScreen.LIBRARY -> (slideInVertically(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it } + fadeIn(MotionTokens.enterTween())) togetherWith
+                            (slideOutVertically(MotionTokens.exitTween()) { it / 6 } + fadeOut(MotionTokens.exitTween()))
+                        AppScreen.EQ, AppScreen.SETTINGS -> (slideInVertically(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 2 } + fadeIn(MotionTokens.enterTween())) togetherWith
+                            fadeOut(MotionTokens.exitTween())
+                        AppScreen.NOW_PLAYING -> fadeIn(MotionTokens.enterTween()) togetherWith fadeOut(MotionTokens.exitTween())
                     }
                 },
                 label = "kanarivScreenTransition",

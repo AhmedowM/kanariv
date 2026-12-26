@@ -1,8 +1,10 @@
 package com.kanariv.app.data
 
 import com.kanariv.app.KanarivBridge
+import com.kanariv.app.ui.state.BookmarkItem
 import com.kanariv.app.ui.state.CrossfeedPreset
 import com.kanariv.app.ui.state.DspState
+import com.kanariv.app.ui.state.ParametricBand
 import com.kanariv.app.ui.state.QueueSummary
 import com.kanariv.app.ui.state.TrackItem
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +26,15 @@ object KanarivRepository {
         }.getOrNull()
     }
 
+    /** Fetch live Cava spectrum bars via `SpectrumReq` for Full-Bleed mode. */
+    suspend fun getSpectrum(bars: Int = 28): List<Float>? {
+        val cmd = JSONObject().put("type", "SpectrumReq").put("bars", bars).put("backend", "cava")
+        val res = dispatch(cmd) ?: return null
+        val arr = res.optJSONArray("bands") ?: res.optJSONArray("levels") ?: return null
+        if (arr.length() == 0) return null
+        return List(arr.length()) { i -> arr.optDouble(i, 0.0).toFloat().coerceIn(0f, 1f) }
+    }
+
     /** Fetch downsampled waveform overview peaks for the active track (or given path). */
     suspend fun getWaveform(path: String? = null, buckets: Int = 48): List<Float>? {
         val cmd = JSONObject().put("type", "WaveformGet").put("buckets", buckets)
@@ -31,6 +42,64 @@ object KanarivRepository {
         val res = dispatch(cmd) ?: return null
         val arr = res.optJSONArray("peaks") ?: res.optJSONArray("buckets") ?: return null
         return List(arr.length()) { i -> arr.optDouble(i, 0.25).toFloat().coerceIn(0f, 1f) }
+    }
+
+    /** Fetch current inline DSP settings from the daemon. */
+    suspend fun getDsp(): DspState? {
+        val res = dispatch(JSONObject().put("type", "DspGet")) ?: return null
+        val gainsArr = res.optJSONArray("gains_db")
+        val gains = if (gainsArr != null && gainsArr.length() >= 10) {
+            List(10) { i -> gainsArr.optDouble(i, 0.0).toFloat() }
+        } else {
+            List(10) { 0f }
+        }
+        val pArr = res.optJSONArray("parametric_bands")
+        val pBands = buildList {
+            if (pArr != null) {
+                for (i in 0 until pArr.length()) {
+                    val o = pArr.optJSONObject(i) ?: continue
+                    add(
+                        ParametricBand(
+                            index = i,
+                            type = o.optString("type", "peaking"),
+                            freqHz = o.optDouble("frequency_hz", 1000.0).toFloat(),
+                            gainDb = o.optDouble("gain_db", 0.0).toFloat(),
+                            q = o.optDouble("q", 0.707).toFloat(),
+                        ),
+                    )
+                }
+            }
+        }
+        return DspState(
+            eqEnabled = res.optBoolean("eq_enabled", false),
+            limiterEnabled = res.optBoolean("limiter_enabled", true),
+            preampDb = res.optDouble("preamp_db", 0.0).toFloat(),
+            graphicBandsDb = gains,
+            balance = res.optDouble("balance", 0.0).toFloat(),
+            mono = res.optBoolean("mono", false),
+            crossfeed = crossfeedFromOrdinal(res.optInt("crossfeed_preset", 0)),
+            speed = res.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+            parametricEnabled = res.optBoolean("parametric_enabled", false),
+            parametricBands = pBands,
+        )
+    }
+
+    /** Apply full inline DSP state live and persist it. */
+    suspend fun setDsp(dsp: DspState): Boolean {
+        val gains = JSONArray().apply { dsp.graphicBandsDb.forEach { put(it.toDouble()) } }
+        val cmd = JSONObject()
+            .put("type", "DspSet")
+            .put("eq_enabled", dsp.eqEnabled)
+            .put("limiter_enabled", dsp.limiterEnabled)
+            .put("preamp_db", dsp.preampDb.toDouble())
+            .put("gains_db", gains)
+            .put("balance", dsp.balance.toDouble())
+            .put("mono", dsp.mono)
+            .put("crossfeed_preset", dsp.crossfeed.ordinal)
+            .put("speed", dsp.speed.toDouble())
+            .put("parametric_enabled", dsp.parametricEnabled)
+        val res = dispatch(cmd) ?: return false
+        return res.optBoolean("ok", true)
     }
 
     /** Fetch all saved named EQ presets. */
@@ -50,29 +119,27 @@ object KanarivRepository {
         }
     }
 
-    /** Apply full inline DSP state live and persist it. */
-    suspend fun setDsp(dsp: DspState): Boolean {
-        val gains = JSONArray().apply {
-            dsp.graphicBandsDb.forEach { put(it.toDouble()) }
-        }
-        val cmd = JSONObject()
-            .put("type", "DspSet")
-            .put("eq_enabled", dsp.eqEnabled)
-            .put("limiter_enabled", dsp.limiterEnabled)
-            .put("preamp_db", dsp.preampDb.toDouble())
-            .put("gains_db", gains)
-            .put("balance", dsp.balance.toDouble())
-            .put("mono", dsp.mono)
-            .put("crossfeed_preset", dsp.crossfeed.ordinal)
-            .put("speed", dsp.speed.toDouble())
-            .put("parametric_enabled", dsp.parametricEnabled)
-        val res = dispatch(cmd) ?: return false
+    /** Save current EQ bands under a preset name. */
+    suspend fun saveEqPreset(name: String, bandsDb: List<Float>): Boolean {
+        val bandsJson = JSONArray().apply { bandsDb.forEach { put(it.toDouble()) } }.toString()
+        val res = dispatch(
+            JSONObject()
+                .put("type", "EqPresetSave")
+                .put("name", name)
+                .put("bands_json", bandsJson),
+        ) ?: return false
         return res.optBoolean("ok", true)
     }
 
     /** Load a named EQ preset by name. */
     suspend fun loadEqPreset(name: String): Boolean {
         val res = dispatch(JSONObject().put("type", "EqPresetLoad").put("name", name)) ?: return false
+        return res.optBoolean("ok", true)
+    }
+
+    /** Delete a named EQ preset. */
+    suspend fun deleteEqPreset(name: String): Boolean {
+        val res = dispatch(JSONObject().put("type", "EqPresetDelete").put("name", name)) ?: return false
         return res.optBoolean("ok", true)
     }
 
@@ -106,6 +173,12 @@ object KanarivRepository {
         return res.optBoolean("ok", true)
     }
 
+    /** Jump playback to a specific queue index. */
+    suspend fun jumpQueue(index: Int): Boolean {
+        val res = dispatch(JSONObject().put("type", "QueueJump").put("index", index)) ?: return false
+        return res.optBoolean("ok", true)
+    }
+
     /** Search or list library tracks via FTS5. */
     suspend fun listTracks(query: String = "", limit: Int = 100): List<TrackItem>? {
         val cmd = if (query.isBlank()) {
@@ -130,6 +203,46 @@ object KanarivRepository {
                 )
             }
         }
+    }
+
+    /** Fetch lyrics lines for the active track ID. */
+    suspend fun getLyrics(trackId: Long): List<String>? {
+        if (trackId == 0L) return null
+        val res = dispatch(JSONObject().put("type", "LyricsGet").put("track_id", trackId)) ?: return null
+        val text = res.optString("text", res.optString("lyrics", ""))
+        if (text.isBlank()) return emptyList()
+        return text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /** Fetch saved bookmarks for the active track or entire library. */
+    suspend fun listBookmarks(): List<BookmarkItem>? {
+        val res = dispatch(JSONObject().put("type", "BookmarkList")) ?: return null
+        val arr = res.optJSONArray("bookmarks") ?: return null
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    BookmarkItem(
+                        id = obj.optLong("id", i.toLong()),
+                        trackId = obj.optLong("track_id", 0L),
+                        trackTitle = obj.optString("title", "Track"),
+                        positionSec = obj.optDouble("position", obj.optDouble("pos_sec", 0.0)),
+                        note = obj.optString("label", obj.optString("note", "")),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Add a bookmark at the given track timestamp. */
+    suspend fun addBookmark(trackId: Long, positionSec: Double, label: String = ""): Boolean {
+        val cmd = JSONObject()
+            .put("type", "BookmarkAdd")
+            .put("track_id", trackId)
+            .put("position", positionSec)
+        if (label.isNotBlank()) cmd.put("label", label)
+        val res = dispatch(cmd) ?: return false
+        return res.optBoolean("ok", true)
     }
 
     /** Fetch daemon build provenance JSON for Settings -> About. */

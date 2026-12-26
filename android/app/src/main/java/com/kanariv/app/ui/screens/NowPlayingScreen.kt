@@ -1,9 +1,13 @@
 package com.kanariv.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -94,6 +98,8 @@ import com.kanariv.app.ui.theme.ColorMode
 import com.kanariv.app.ui.theme.CoverLayoutMode
 import com.kanariv.app.ui.theme.KanarivTheme
 import com.kanariv.app.ui.theme.LocalKanarivTokens
+import com.kanariv.app.ui.theme.MotionTokens
+import com.kanariv.app.ui.theme.pressScale
 import kotlin.math.abs
 
 /**
@@ -169,13 +175,16 @@ fun NowPlayingScreen(
             },
     ) {
         // YT Music-style full-bleed hero cover behind status bar & top chrome + live Cava.
-        if (isFullBleed) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(470.dp)
-                    .align(Alignment.TopCenter),
-            ) {
+        AnimatedVisibility(
+            visible = isFullBleed,
+            enter = fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS)) + scaleIn(MotionTokens.enterTween(MotionTokens.PAGE_MS), initialScale = 1.04f),
+            exit = fadeOut(MotionTokens.exitTween()) + scaleOut(MotionTokens.exitTween(), targetScale = 1.02f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(470.dp)
+                .align(Alignment.TopCenter),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 CoverArtCard(track = track)
                 Box(
                     modifier = Modifier
@@ -498,12 +507,16 @@ fun NowPlayingScreen(
                         Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
                     }
                 }
+                val playInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = actions::onTogglePlayPause,
+                    interactionSource = playInteraction,
                     shape = CircleShape,
                     color = tokens.accent,
                     shadowElevation = 10.dp,
-                    modifier = Modifier.size(76.dp),
+                    modifier = Modifier
+                        .size(76.dp)
+                        .pressScale(playInteraction, pressedScale = 0.90f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(

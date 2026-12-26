@@ -3,6 +3,7 @@ package com.kanariv.app.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.kanariv.app.ui.theme.BackdropMode
 import com.kanariv.app.ui.theme.LocalKanarivTokens
+import com.kanariv.app.ui.theme.MotionTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -53,113 +55,120 @@ fun KanarivBackdrop(
     val settings = tokens.appearance
     val blurModifier = if (settings.blurDp > 0f) Modifier.blur(settings.blurDp.dp) else Modifier
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(tokens.baseBackground),
-    ) {
-        when (settings.backdropMode) {
-            BackdropMode.FLAT -> Unit
+    Crossfade(
+        targetState = Triple(settings.backdropMode, coverBitmap, seedKey),
+        animationSpec = MotionTokens.enterTween(durationMs = 420),
+        label = "backdropCrossfade",
+        modifier = modifier.fillMaxSize(),
+    ) { (mode, bitmap, key) ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.baseBackground),
+        ) {
+            when (mode) {
+                BackdropMode.FLAT -> Unit
 
-            BackdropMode.FLAT_TEXTURE -> {
-                SeededAmbientGradient(
-                    seedKey = seedKey,
-                    isDark = tokens.isDark,
-                    subtle = true,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                GrainOverlay(
-                    intensity = settings.textureIntensity,
-                    isDark = tokens.isDark,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            BackdropMode.COVER_BLUR -> {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurModifier),
-                    )
-                } else {
+                BackdropMode.FLAT_TEXTURE -> {
                     SeededAmbientGradient(
-                        seedKey = seedKey,
+                        seedKey = key,
                         isDark = tokens.isDark,
-                        subtle = false,
+                        subtle = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    GrainOverlay(
+                        intensity = settings.textureIntensity,
+                        isDark = tokens.isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                BackdropMode.COVER_BLUR -> {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier),
+                        )
+                    } else {
+                        SeededAmbientGradient(
+                            seedKey = key,
+                            isDark = tokens.isDark,
+                            subtle = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier),
+                        )
+                    }
+                    if (settings.textureIntensity > 0f) {
+                        GrainOverlay(
+                            intensity = settings.textureIntensity * 0.45f,
+                            isDark = tokens.isDark,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
+                    )
+                }
+
+                BackdropMode.ABSTRACT_3D_BLUR -> {
+                    ProceduralAbstract3DBackdrop(
+                        isDark = tokens.isDark,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(blurModifier),
                     )
-                }
-                if (settings.textureIntensity > 0f) {
-                    GrainOverlay(
-                        intensity = settings.textureIntensity * 0.45f,
-                        isDark = tokens.isDark,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
-                )
-            }
-
-            BackdropMode.ABSTRACT_3D_BLUR -> {
-                ProceduralAbstract3DBackdrop(
-                    isDark = tokens.isDark,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier),
-                )
-                if (settings.textureIntensity > 0f) {
-                    GrainOverlay(
-                        intensity = settings.textureIntensity * 0.35f,
-                        isDark = tokens.isDark,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            tokens.scrimBase.copy(
-                                alpha = if (tokens.isDark) settings.scrimAlpha else settings.scrimAlpha * 0.55f,
+                    if (settings.textureIntensity > 0f) {
+                        GrainOverlay(
+                            intensity = settings.textureIntensity * 0.35f,
+                            isDark = tokens.isDark,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                tokens.scrimBase.copy(
+                                    alpha = if (tokens.isDark) settings.scrimAlpha else settings.scrimAlpha * 0.55f,
+                                ),
                             ),
-                        ),
-                )
-            }
-
-            BackdropMode.CUSTOM_IMAGE -> {
-                val customBitmap = rememberCustomImageBitmap(settings.customImageUri)
-                if (customBitmap != null) {
-                    Image(
-                        bitmap = customBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurModifier),
-                    )
-                } else {
-                    SeededAmbientGradient(
-                        seedKey = seedKey,
-                        isDark = tokens.isDark,
-                        subtle = false,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurModifier),
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
-                )
+
+                BackdropMode.CUSTOM_IMAGE -> {
+                    val customBitmap = rememberCustomImageBitmap(settings.customImageUri)
+                    if (customBitmap != null) {
+                        Image(
+                            bitmap = customBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier),
+                        )
+                    } else {
+                        SeededAmbientGradient(
+                            seedKey = key,
+                            isDark = tokens.isDark,
+                            subtle = false,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurModifier),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
+                    )
+                }
             }
         }
     }
