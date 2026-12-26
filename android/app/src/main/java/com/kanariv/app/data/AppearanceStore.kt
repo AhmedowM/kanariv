@@ -1,12 +1,12 @@
 package com.kanariv.app.data
 
 import android.content.Context
-import com.kanariv.app.ui.theme.AccentMode
-import com.kanariv.app.ui.theme.AppearanceSettings
-import com.kanariv.app.ui.theme.BackdropMode
-import com.kanariv.app.ui.theme.CavaStyle
-import com.kanariv.app.ui.theme.ColorMode
-import com.kanariv.app.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.AccentMode
+import com.kanariv.shared.ui.theme.AppearanceSettings
+import com.kanariv.shared.ui.theme.BackdropMode
+import com.kanariv.shared.ui.theme.CavaStyle
+import com.kanariv.shared.ui.theme.ColorMode
+import com.kanariv.shared.ui.theme.CoverLayoutMode
 
 /**
  * Lightweight SharedPreferences persistence for [AppearanceSettings].
@@ -25,6 +25,7 @@ class AppearanceStore(context: Context) {
         scrimAlpha = prefs.getFloat(KEY_SCRIM_ALPHA, 0.62f).coerceIn(0f, 0.95f),
         textureIntensity = prefs.getFloat(KEY_TEXTURE, 0.55f).coerceIn(0f, 1f),
         customImageUri = prefs.getString(KEY_CUSTOM_URI, null),
+        reducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false),
     )
 
     fun save(settings: AppearanceSettings) {
@@ -39,6 +40,7 @@ class AppearanceStore(context: Context) {
             .putFloat(KEY_SCRIM_ALPHA, settings.scrimAlpha)
             .putFloat(KEY_TEXTURE, settings.textureIntensity)
             .putString(KEY_CUSTOM_URI, settings.customImageUri)
+            .putBoolean(KEY_REDUCED_MOTION, settings.reducedMotion)
             .apply()
     }
 
@@ -57,5 +59,6 @@ class AppearanceStore(context: Context) {
         private const val KEY_SCRIM_ALPHA = "scrim_alpha"
         private const val KEY_TEXTURE = "texture_intensity"
         private const val KEY_CUSTOM_URI = "custom_image_uri"
+        private const val KEY_REDUCED_MOTION = "reduced_motion"
     }
 }

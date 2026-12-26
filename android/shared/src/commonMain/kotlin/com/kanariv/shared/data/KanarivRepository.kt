@@ -1,0 +1,911 @@
+package com.kanariv.shared.data
+
+import com.kanariv.shared.ui.state.AudioDeviceItem
+import com.kanariv.shared.ui.state.BookmarkItem
+import com.kanariv.shared.ui.state.CrossfeedPreset
+import com.kanariv.shared.ui.state.DspState
+import com.kanariv.shared.ui.state.HistoryEntryItem
+import com.kanariv.shared.ui.state.LibraryStatsState
+import com.kanariv.shared.ui.state.ParametricBand
+import com.kanariv.shared.ui.state.PlaylistItem
+import com.kanariv.shared.ui.state.QueueSummary
+import com.kanariv.shared.ui.state.StatRankItem
+import com.kanariv.shared.ui.state.SyncedLyricLine
+import com.kanariv.shared.ui.state.TrackItem
+import com.kanariv.shared.ui.state.parseLrcLines
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
+/**
+ * Typed snapshot returned by `StatusReq`.
+ */
+data class StatusReply(
+    val stateValue: Int,
+    val stateName: String,
+    val posSec: Double,
+    val durSec: Double,
+    val volPct: Double,
+    val muted: Boolean,
+    val shuffle: Boolean,
+    val repeatValue: Int,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val path: String,
+    val qSize: Int,
+    val qIdx: Int,
+)
+
+data class LyricsPayload(
+    val rawText: String,
+    val lines: List<SyncedLyricLine>,
+    val isSynced: Boolean,
+    val source: String,
+)
+
+/**
+ * Multiplatform coroutine repository speaking Kanariv's verified C++23 JSON IPC protocol
+ * over any [KanarivTransport] (Android JNI, Desktop Named Pipe, or Mock test engine).
+ *
+ * Every request and reply shape matches:
+ * - `src/ipc/command_json.cpp`
+ * - `src/ipc/result_json.cpp`
+ * - `src/utils/record_json.cpp`
+ * - `src/service/dispatch_*.cpp`
+ */
+class KanarivRepository(val transport: KanarivTransport) {
+
+    companion object {
+        private const val TAG = "KanarivRepo"
+        const val FAVORITES_PLAYLIST_NAME = "Favorites"
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        fun crossfeedFromOrdinal(ordinal: Int): CrossfeedPreset =
+            CrossfeedPreset.entries.getOrElse(ordinal) { CrossfeedPreset.OFF }
+    }
+
+    private fun JsonObject.str(key: String, default: String = ""): String =
+        (this[key] as? JsonPrimitive)?.contentOrNull ?: default
+
+    private fun JsonObject.int(key: String, default: Int = 0): Int =
+        (this[key] as? JsonPrimitive)?.intOrNull ?: default
+
+    private fun JsonObject.long(key: String, default: Long = 0L): Long =
+        (this[key] as? JsonPrimitive)?.longOrNull ?: default
+
+    private fun JsonObject.dbl(key: String, default: Double = 0.0): Double =
+        (this[key] as? JsonPrimitive)?.doubleOrNull ?: default
+
+    private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
+        (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
+
+    private fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
+
+    private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+    private fun isOk(res: JsonObject?, vararg acceptedTypes: String): Boolean {
+        if (res == null) return false
+        val t = res.str("type")
+        if (t.startsWith("Err", ignoreCase = true) || res.str("code").isNotBlank() && t.isEmpty()) {
+            return false
+        }
+        if (t == "Empty" || t == "Ok" || res.bool("ok", false)) return true
+        return acceptedTypes.any { it == t }
+    }
+
+    private suspend fun dispatch(payload: JsonObject): JsonObject? = withContext(Dispatchers.Default) {
+        if (!transport.isDaemonRunning()) return@withContext null
+        runCatching {
+            val raw = transport.dispatchJson(payload.toString())
+            if (raw.isNullOrBlank()) return@withContext null
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val type = obj.str("type")
+            if (type.startsWith("Err", ignoreCase = true)) {
+                transport.logWarning(TAG, "${payload.str("type")} -> $type: ${obj.str("message", obj.str("error", raw))}")
+            }
+            obj
+        }.onFailure { err ->
+            transport.logWarning(TAG, "${payload.str("type")} dispatch failed: ${err.message}")
+        }.getOrNull()
+    }
+
+    // ---- Status, Spectrum, Waveform --------------------------------------
+
+    suspend fun getStatus(): StatusReply? {
+        val res = dispatch(buildJsonObject { put("type", "StatusReq") }) ?: return null
+        if (res.str("type") != "Status") return null
+        return StatusReply(
+            stateValue = res.int("state_value", 0),
+            stateName = res.str("state", ""),
+            posSec = res.dbl("pos", 0.0).coerceAtLeast(0.0),
+            durSec = res.dbl("dur", 0.0).coerceAtLeast(0.0),
+            volPct = res.dbl("vol", 100.0),
+            muted = res.bool("muted", false),
+            shuffle = res.bool("shuffle", false),
+            repeatValue = res.int("repeat_value", 0),
+            trackId = res.long("track_id", 0L),
+            title = res.str("title", ""),
+            artist = res.str("artist", ""),
+            path = res.str("path", ""),
+            qSize = res.int("q_size", 0),
+            qIdx = res.int("q_idx", 0),
+        )
+    }
+
+    suspend fun getSpectrum(bars: Int = 28): FloatArray? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "SpectrumReq")
+                put("bands", bars)
+                put("backend", "cava")
+            },
+        ) ?: return null
+        if (res.str("type") != "Spectrum") return null
+        val arr = res.arr("bands") ?: return null
+        if (arr.isEmpty()) return null
+        return FloatArray(arr.size) { i ->
+            ((arr[i].jsonPrimitive.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun getWaveform(path: String? = null, buckets: Int = 48): List<Float>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "WaveformGet")
+                put("buckets", buckets)
+                if (!path.isNullOrBlank()) put("path", path)
+            },
+        ) ?: return null
+        if (res.str("type") != "WaveformData") return null
+        val arr = res.arr("peaks") ?: return null
+        if (arr.isEmpty()) return null
+        return List(arr.size) { i ->
+            ((arr[i].jsonPrimitive.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
+        }
+    }
+
+    // ---- DSP & EQ --------------------------------------------------------
+
+    suspend fun getDsp(): DspState? {
+        val res = dispatch(buildJsonObject { put("type", "DspGet") }) ?: return null
+        if (res.str("type") != "DspSettings") return null
+        return parseDspObject(res)
+    }
+
+    suspend fun setDsp(dsp: DspState): DspState? {
+        val cmd = buildJsonObject {
+            put("type", "DspSet")
+            put("eq_enabled", dsp.eqEnabled)
+            put("limiter_enabled", dsp.limiterEnabled)
+            put("preamp_db", dsp.preampDb.toDouble())
+            put("gains_db", buildJsonArray { dsp.graphicBandsDb.forEach { add(JsonPrimitive(it.toDouble())) } })
+            put("balance", dsp.balance.toDouble())
+            put("mono", dsp.mono)
+            put("crossfeed_preset", dsp.crossfeed.ordinal)
+            put("speed", dsp.speed.toDouble())
+            put("parametric_enabled", dsp.parametricEnabled)
+            put(
+                "parametric_bands",
+                buildJsonArray {
+                    dsp.parametricBands.forEach { b ->
+                        add(
+                            buildJsonObject {
+                                put("type", b.type)
+                                put("frequency_hz", b.freqHz.toDouble())
+                                put("q", b.q.toDouble())
+                                put("gain_db", b.gainDb.toDouble())
+                                put("enabled", b.enabled)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        val res = dispatch(cmd) ?: return null
+        return if (res.str("type") == "DspSettings") parseDspObject(res) else null
+    }
+
+    private fun parseDspObject(res: JsonObject): DspState {
+        val gainsArr = res.arr("gains_db")
+        val gains = if (gainsArr != null && gainsArr.size >= 10) {
+            List(10) { i -> (gainsArr[i].jsonPrimitive.doubleOrNull ?: 0.0).toFloat() }
+        } else {
+            List(10) { 0f }
+        }
+        val pArr = res.arr("parametric_bands")
+        val pBands = buildList {
+            if (pArr != null) {
+                pArr.forEachIndexed { i, elem ->
+                    val o = elem as? JsonObject ?: return@forEachIndexed
+                    add(
+                        ParametricBand(
+                            index = i,
+                            type = o.str("type", "peaking"),
+                            freqHz = o.dbl("frequency_hz", 1000.0).toFloat(),
+                            gainDb = o.dbl("gain_db", 0.0).toFloat(),
+                            q = o.dbl("q", 0.707).toFloat(),
+                            enabled = o.bool("enabled", true),
+                        ),
+                    )
+                }
+            }
+        }
+        return DspState(
+            eqEnabled = res.bool("eq_enabled", false),
+            limiterEnabled = res.bool("limiter_enabled", true),
+            preampDb = res.dbl("preamp_db", 0.0).toFloat(),
+            graphicBandsDb = gains,
+            balance = res.dbl("balance", 0.0).toFloat(),
+            mono = res.bool("mono", false),
+            crossfeed = crossfeedFromOrdinal(res.int("crossfeed_preset", 0)),
+            speed = res.dbl("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+            parametricEnabled = res.bool("parametric_enabled", false),
+            parametricBands = pBands,
+        )
+    }
+
+    suspend fun listEqPresets(): List<String>? {
+        val res = dispatch(buildJsonObject { put("type", "EqPresetList") }) ?: return null
+        if (res.str("type") != "EqPresets") return null
+        return parseEqPresetNames(res)
+    }
+
+    suspend fun saveEqPreset(name: String, bandsDb: List<Float>): List<String>? {
+        val bandsJson = buildJsonArray { bandsDb.forEach { add(JsonPrimitive(it.toDouble())) } }.toString()
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "EqPresetSave")
+                put("name", name)
+                put("bands_json", bandsJson)
+            },
+        ) ?: return null
+        return when {
+            res.str("type") == "EqPresets" -> parseEqPresetNames(res)
+            isOk(res) -> listEqPresets()
+            else -> null
+        }
+    }
+
+    suspend fun loadEqPreset(name: String): DspState? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "EqPresetLoad")
+                put("name", name)
+            },
+        ) ?: return null
+        return when {
+            res.str("type") == "DspSettings" -> parseDspObject(res)
+            isOk(res) -> getDsp()
+            else -> null
+        }
+    }
+
+    suspend fun deleteEqPreset(name: String): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "EqPresetDelete"); put("name", name) }))
+
+    private fun parseEqPresetNames(res: JsonObject): List<String> {
+        val arr = res.arr("presets") ?: return emptyList()
+        return buildList {
+            for (elem in arr) {
+                val obj = elem as? JsonObject ?: continue
+                val name = obj.str("name")
+                if (name.isNotBlank()) add(name)
+            }
+        }
+    }
+
+    // ---- Queues ----------------------------------------------------------
+
+    suspend fun listQueues(): List<QueueSummary>? {
+        val res = dispatch(buildJsonObject { put("type", "QueueQueues") }) ?: return null
+        if (res.str("type") != "Queues") return null
+        val arr = res.arr("queues") ?: return null
+        return buildList {
+            arr.forEachIndexed { i, elem ->
+                val obj = elem as? JsonObject ?: return@forEachIndexed
+                add(
+                    QueueSummary(
+                        id = obj.long("id", i.toLong()),
+                        name = obj.str("name", "Queue ${i + 1}"),
+                        trackCount = obj.int("tracks", 0),
+                        isActive = obj.bool("active", false),
+                        isTemp = obj.bool("temp", false),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun listActiveQueueTracks(): List<TrackItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueList")
+                put("order", "playback")
+            },
+        ) ?: return null
+        if (res.str("type") != "QueueTracks") return null
+        return parseTrackArray(res.arr("tracks"))
+    }
+
+    suspend fun createQueue(name: String): Long? {
+        val res = dispatch(buildJsonObject { put("type", "QueueCreate"); put("name", name) }) ?: return null
+        return if (res.str("type") == "QueueCreated") res.long("id", -1L).takeIf { it > 0L } else null
+    }
+
+    suspend fun deleteQueue(qid: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "QueueDelete"); put("qid", qid) }))
+
+    suspend fun switchQueue(qid: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "QueueSwitch"); put("qid", qid) }), "Status")
+
+    suspend fun jumpQueueByTrackId(trackId: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "QueueJump"); put("track_id", trackId) }), "Status")
+
+    suspend fun queueAdd(query: String, isSearch: Boolean = false): Boolean {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueAdd")
+                put("query", query)
+                put("search", isSearch)
+            },
+        )
+        return isOk(res, "QueueAddReport")
+    }
+
+    /** Removes a queue entry by zero-based position (`#pos:<index>`) or track id (`#id:<trackId>`). */
+    suspend fun removeQueueAtPosition(index: Int): List<TrackItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueRemove")
+                put("idOrIndex", "#pos:$index")
+            },
+        ) ?: return null
+        return if (res.str("type") == "QueueTracks") parseTrackArray(res.arr("tracks")) else null
+    }
+
+    suspend fun removeQueueByTrackId(trackId: Long): List<TrackItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueRemove")
+                put("idOrIndex", "#id:$trackId")
+            },
+        ) ?: return null
+        return if (res.str("type") == "QueueTracks") parseTrackArray(res.arr("tracks")) else null
+    }
+
+    suspend fun moveQueueItem(from: Int, to: Int): List<TrackItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueMove")
+                put("from", from)
+                put("to", to)
+            },
+        ) ?: return null
+        return if (res.str("type") == "QueueTracks") parseTrackArray(res.arr("tracks")) else null
+    }
+
+    suspend fun clearQueue(): Boolean {
+        val res = dispatch(buildJsonObject { put("type", "QueueClear") })
+        return isOk(res, "QueueTracks")
+    }
+
+    // ---- Playlists & Favorites -------------------------------------------
+
+    suspend fun listPlaylists(includeTrackCounts: Boolean = true): List<PlaylistItem>? {
+        val res = dispatch(buildJsonObject { put("type", "PlaylistList") }) ?: return null
+        if (res.str("type") != "Playlists") return null
+        val arr = res.arr("playlists") ?: return null
+        return buildList {
+            for (elem in arr) {
+                val obj = elem as? JsonObject ?: continue
+                val id = obj.long("id", 0L)
+                val name = obj.str("name")
+                if (name.isBlank()) continue
+                var count = obj.int("track_count", obj.int("count", -1))
+                if (count < 0 && includeTrackCounts && id > 0L) {
+                    count = getPlaylistTracks(id)?.size ?: 0
+                }
+                add(
+                    PlaylistItem(
+                        id = id,
+                        name = name,
+                        trackCount = count.coerceAtLeast(0),
+                        isSmart = obj.int("type", 0) != 0,
+                        smartQuery = obj.str("smart_query", ""),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun getPlaylistTracks(pid: Long): List<TrackItem>? {
+        val res = dispatch(buildJsonObject { put("type", "PlaylistTracks"); put("pid", pid) }) ?: return null
+        if (res.str("type") != "PlaylistData") return null
+        return parseTrackArray(res.arr("tracks"))
+    }
+
+    suspend fun createPlaylist(name: String, smartQuery: String = ""): Long? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "PlaylistCreate")
+                put("name", name)
+                put("smart_query", smartQuery)
+            },
+        ) ?: return null
+        return if (res.str("type") == "PlaylistCreated") res.long("id", -1L).takeIf { it > 0L } else null
+    }
+
+    suspend fun renamePlaylist(pid: Long, newName: String): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "PlaylistRename"); put("pid", pid); put("newName", newName) }))
+
+    suspend fun deletePlaylist(pid: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "PlaylistDelete"); put("pid", pid) }))
+
+    suspend fun addTrackToPlaylist(pid: Long, trackId: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "PlaylistAdd"); put("pid", pid); put("track_id", trackId) }))
+
+    suspend fun removeTrackFromPlaylist(pid: Long, trackId: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "PlaylistRemove"); put("pid", pid); put("track_id", trackId) }))
+
+    suspend fun saveQueueAsPlaylist(name: String): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "PlaylistSave"); put("name", name) }))
+
+    suspend fun loadPlaylist(pid: Long, play: Boolean = true, replace: Boolean = true): Boolean {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "PlaylistLoad")
+                put("pid", pid)
+                put("play", play)
+                put("replace", replace)
+            },
+        )
+        return isOk(res, "PlaylistLoaded")
+    }
+
+    suspend fun ensureFavoritesPlaylistId(): Long? {
+        val existing = listPlaylists(includeTrackCounts = false)
+            ?.firstOrNull { it.name.equals(FAVORITES_PLAYLIST_NAME, ignoreCase = true) }
+        if (existing != null && existing.id > 0L) return existing.id
+        return createPlaylist(FAVORITES_PLAYLIST_NAME, smartQuery = "")
+    }
+
+    suspend fun getFavoriteTrackIds(): Set<Long> {
+        val pid = listPlaylists(includeTrackCounts = false)
+            ?.firstOrNull { it.name.equals(FAVORITES_PLAYLIST_NAME, ignoreCase = true) }?.id
+            ?: return emptySet()
+        return getPlaylistTracks(pid)?.mapTo(HashSet()) { it.id } ?: emptySet()
+    }
+
+    suspend fun toggleFavorite(trackId: Long, currentlyFavorite: Boolean): Boolean {
+        if (trackId == 0L) return false
+        val pid = ensureFavoritesPlaylistId() ?: return false
+        return if (currentlyFavorite) removeTrackFromPlaylist(pid, trackId) else addTrackToPlaylist(pid, trackId)
+    }
+
+    // ---- Library, Tags, Ratings, Maintenance -----------------------------
+
+    suspend fun scanDirectory(path: String): Int {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryScan")
+                put("path", path)
+                put("full_hash", false)
+            },
+        ) ?: return 0
+        return res.int("added", 0)
+    }
+
+    suspend fun libraryAdd(path: String, recursive: Boolean = false): Boolean {
+        if (path.isBlank()) return false
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryAdd")
+                put("path", path)
+                put("recursive", recursive)
+            },
+        )
+        return isOk(res, "ScanReport")
+    }
+
+    suspend fun removeLibraryTrack(trackIdOrPath: String): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "LibraryRemove"); put("query", trackIdOrPath) }))
+
+    suspend fun listTracks(
+        query: String = "",
+        limit: Int = 250,
+        offset: Int = 0,
+        sort: String? = null,
+        order: String? = null,
+        rating: Int? = null,
+    ): List<TrackItem>? {
+        val cmd = if (query.isNotBlank() && sort == null && rating == null) {
+            buildJsonObject {
+                put("type", "LibrarySearch")
+                put("query", query)
+                put("limit", limit)
+            }
+        } else {
+            buildJsonObject {
+                put("type", "LibraryList")
+                put("limit", limit)
+                put("offset", offset)
+                if (query.isNotBlank()) put("query", query)
+                if (!sort.isNullOrBlank()) put("sort", sort)
+                if (!order.isNullOrBlank()) put("order", order)
+                if (rating != null) put("rating", rating)
+            }
+        }
+        val res = dispatch(cmd) ?: return null
+        return parseTrackArray(res.arr("tracks"))
+    }
+
+    suspend fun rateTrack(trackId: Long, rating: Int): Boolean {
+        if (trackId == 0L) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "TrackRate")
+                    put("track_id", trackId)
+                    put("rating", rating.coerceIn(0, 5))
+                },
+            ),
+        )
+    }
+
+    suspend fun editTag(trackId: Long, field: String, value: String): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "TagEdit")
+                    put("id", trackId)
+                    put("field", field)
+                    put("value", value)
+                },
+            ),
+        )
+
+    suspend fun getTrackTag(trackId: Long? = null, path: String? = null): TrackItem? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "TagGet")
+                put("cover", false)
+                if (trackId != null && trackId != 0L) put("id", trackId)
+                if (!path.isNullOrBlank()) put("path", path)
+            },
+        ) ?: return null
+        val tObj = res.obj("track") ?: return null
+        return parseTrackObject(tObj)
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun getTrackCoverBytes(trackId: Long? = null, path: String? = null): ByteArray? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "TagGet")
+                put("cover", true)
+                if (trackId != null && trackId != 0L) put("id", trackId)
+                if (!path.isNullOrBlank()) put("path", path)
+            },
+        ) ?: return null
+        val b64 = res.str("cover_data")
+        if (b64.isBlank()) return null
+        return runCatching { Base64.decode(b64) }.getOrNull()
+    }
+
+    suspend fun getCurrentTrackInfo(): TrackItem? {
+        val res = dispatch(buildJsonObject { put("type", "Info") }) ?: return null
+        if (res.str("type") != "TrackInfo") return null
+        val tObj = res.obj("track") ?: return null
+        return parseTrackObject(tObj).copy(
+            playCount = res.long("play_count", tObj.long("play_count", 0L)),
+            lastPlayedEpoch = res.long("last_played", tObj.long("last_played", 0L)),
+        )
+    }
+
+    suspend fun runLibraryAnalyze(reanalyze: Boolean = false): String {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryAnalyze")
+                put("reanalyze", reanalyze)
+            },
+        ) ?: return "Analyze failed"
+        if (res.str("type") != "AnalyzeReport") return "Analyze failed"
+        return "Analyzed ${res.int("analyzed")}/${res.int("tracks")} (skipped ${res.int("skipped")}, failed ${res.int("failed")})"
+    }
+
+    suspend fun runLibraryMaintenance(action: String = "check", dryRun: Boolean = true): String {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryMaintenance")
+                put("action", action)
+                put("dry_run", dryRun)
+                put("library_id", 0)
+            },
+        ) ?: return "Maintenance failed"
+        if (res.str("type") != "LibraryMaintenanceReport") return "Maintenance failed"
+        val missing = res.arr("missing_tracks")?.size ?: 0
+        val dupGroups = res.int("duplicate_groups", 0)
+        val checked = res.int("tracks_checked", 0)
+        val verb = if (dryRun) "Checked" else "Cleaned"
+        return "$verb $checked tracks · $missing missing · $dupGroups duplicate groups"
+    }
+
+    // ---- Stats & History -------------------------------------------------
+
+    suspend fun getLibraryStats(topN: Int = 5): LibraryStatsState? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryStats")
+                put("top_tracks", topN)
+                put("top_albums", topN)
+                put("top_artists", topN)
+                put("top_genres", topN)
+            },
+        ) ?: return null
+        if (res.str("type") != "LibraryStats") return null
+        fun parseRanks(key: String): List<StatRankItem> {
+            val arr = res.arr(key) ?: return emptyList()
+            return buildList {
+                for (elem in arr) {
+                    val o = elem as? JsonObject ?: continue
+                    add(
+                        StatRankItem(
+                            name = o.str("name", "Unknown").ifBlank { "Unknown" },
+                            trackCount = o.int("track_count", 0),
+                            totalPlays = o.long("total_plays", 0L),
+                        ),
+                    )
+                }
+            }
+        }
+        return LibraryStatsState(
+            totalTracks = res.int("tracks", 0),
+            totalQueues = res.int("queues", 0),
+            totalPlaylists = res.int("playlists", 0),
+            totalDurationMs = res.long("total_duration_ms", 0L),
+            totalPlayTimeMs = res.long("total_play_time_ms", 0L),
+            topTracks = parseTrackArray(res.arr("top_tracks")),
+            topArtists = parseRanks("top_artists"),
+            topAlbums = parseRanks("top_albums"),
+            topGenres = parseRanks("top_genres"),
+        )
+    }
+
+    suspend fun listHistory(limit: Int = 80): List<HistoryEntryItem>? {
+        val res = dispatch(buildJsonObject { put("type", "HistoryList"); put("limit", limit) }) ?: return null
+        if (res.str("type") != "History") return null
+        val arr = res.arr("entries") ?: return null
+        return buildList {
+            arr.forEachIndexed { i, elem ->
+                val o = elem as? JsonObject ?: return@forEachIndexed
+                add(
+                    HistoryEntryItem(
+                        id = o.long("id", i.toLong()),
+                        trackId = o.long("track_id", 0L),
+                        title = o.str("title").ifBlank { o.str("path", "Unknown").substringAfterLast('/') },
+                        artist = o.str("artist", "Unknown Artist").ifBlank { "Unknown Artist" },
+                        path = o.str("path"),
+                        durationSec = o.dbl("duration", 0.0),
+                        startedAt = o.long("started_at", 0L),
+                        completionPct = o.dbl("completion_pct", 0.0).toFloat(),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun clearHistory(): Boolean = isOk(dispatch(buildJsonObject { put("type", "HistoryClear") }))
+
+    // ---- Lyrics & Bookmarks ----------------------------------------------
+
+    suspend fun getLyrics(trackId: Long): LyricsPayload? {
+        if (trackId == 0L) return null
+        val res = dispatch(buildJsonObject { put("type", "LyricsGet"); put("track_id", trackId) }) ?: return null
+        if (res.str("type") != "Lyrics") return LyricsPayload("", emptyList(), false, "")
+        val raw = res.str("lrc_text", "")
+        return LyricsPayload(
+            rawText = raw,
+            lines = parseLrcLines(raw),
+            isSynced = res.bool("is_synced", false),
+            source = res.str("source", ""),
+        )
+    }
+
+    suspend fun setLyrics(trackId: Long, lrcText: String, isSynced: Boolean, source: String = "manual"): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "LyricsSet")
+                    put("track_id", trackId)
+                    put("lrc_text", lrcText)
+                    put("is_synced", isSynced)
+                    put("source", source)
+                },
+            ),
+        )
+
+    suspend fun removeLyrics(trackId: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "LyricsRemove"); put("track_id", trackId) }))
+
+    suspend fun listBookmarks(trackId: Long? = null, knownTracks: Map<Long, TrackItem> = emptyMap()): List<BookmarkItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "BookmarkList")
+                if (trackId != null && trackId != 0L) put("track_id", trackId)
+            },
+        ) ?: return null
+        if (res.str("type") != "Bookmarks") return null
+        val arr = res.arr("entries") ?: return null
+        return buildList {
+            arr.forEachIndexed { i, elem ->
+                val obj = elem as? JsonObject ?: return@forEachIndexed
+                val tid = obj.long("track_id", 0L)
+                val trackTitle = knownTracks[tid]?.title?.takeIf { it.isNotBlank() } ?: "Track #$tid"
+                add(
+                    BookmarkItem(
+                        id = obj.long("id", i.toLong()),
+                        trackId = tid,
+                        trackTitle = trackTitle,
+                        positionSec = obj.long("position_ms", 0L) / 1000.0,
+                        note = obj.str("note", ""),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun addBookmark(trackId: Long, positionSec: Double, note: String = ""): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "BookmarkAdd")
+                    put("track_id", trackId)
+                    put("position_ms", (positionSec * 1000.0).toLong())
+                    put("note", note)
+                },
+            ),
+        )
+
+    suspend fun removeBookmark(id: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "BookmarkRemove"); put("id", id) }))
+
+    suspend fun gotoBookmark(id: Long): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "BookmarkGoto"); put("id", id) }), "Status")
+
+    // ---- Devices, Config, BuildInfo --------------------------------------
+
+    suspend fun listDevices(): List<AudioDeviceItem>? {
+        val res = dispatch(buildJsonObject { put("type", "DeviceList") }) ?: return null
+        if (res.str("type") != "Devices") return null
+        val arr = res.arr("devices") ?: return null
+        return buildList {
+            for (elem in arr) {
+                val o = elem as? JsonObject ?: continue
+                add(
+                    AudioDeviceItem(
+                        id = o.str("id"),
+                        name = o.str("name", o.str("id")),
+                        isDefault = o.bool("isDefault", false),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun setDevice(deviceId: String): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "DeviceSet"); put("id", deviceId) }))
+
+    suspend fun testDevice(deviceId: String? = null, tone: Boolean = true): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "DeviceTest")
+                    if (!deviceId.isNullOrBlank()) put("id", deviceId)
+                    put("tone", tone)
+                },
+            ),
+        )
+
+    suspend fun listConfig(): Map<String, String>? {
+        val res = dispatch(buildJsonObject { put("type", "ConfigList") }) ?: return null
+        if (res.str("type") != "ConfigValues") return null
+        val arr = res.arr("values") ?: return null
+        return buildMap {
+            for (elem in arr) {
+                val o = elem as? JsonObject ?: continue
+                val k = o.str("key")
+                if (k.isNotBlank()) put(k, o.str("value"))
+            }
+        }
+    }
+
+    suspend fun setConfig(key: String, value: String): String? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "ConfigSet")
+                put("key", key)
+                put("value", value)
+            },
+        ) ?: return null
+        return if (res.str("type") == "ConfigValue") res.str("value") else null
+    }
+
+    suspend fun getBuildInfoJson(): String? {
+        val res = dispatch(buildJsonObject { put("type", "BuildInfoReq") }) ?: return null
+        if (res.str("type") == "BuildInfo") return res.str("json").ifBlank { res.toString() }
+        return res.toString()
+    }
+
+    // ---- Track Parsing ---------------------------------------------------
+
+    private fun parseTrackArray(arr: JsonArray?): List<TrackItem> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (elem in arr) {
+                val obj = elem as? JsonObject ?: continue
+                add(parseTrackObject(obj))
+            }
+        }
+    }
+
+    private fun parseTrackObject(obj: JsonObject): TrackItem {
+        val path = obj.str("path", "")
+        val ext = path.substringAfterLast('.', "").uppercase()
+        val sr = obj.int("sample_rate", 0)
+        val br = obj.int("bitrate", 0)
+        val formatLabel = buildString {
+            if (ext.isNotBlank()) append(ext)
+            if (sr > 0) {
+                if (isNotEmpty()) append(' ')
+                append("${sr / 1000}k")
+            } else if (br > 0) {
+                if (isNotEmpty()) append(' ')
+                append("${br}kbps")
+            }
+        }
+        val rgTrack = obj.dbl("replay_gain_track", 0.0).toFloat()
+        val rgAlbum = obj.dbl("replay_gain_album", 0.0).toFloat()
+        val fileName = path.replace('\\', '/').substringAfterLast('/').ifBlank { "Unknown" }
+        return TrackItem(
+            id = obj.long("id", 0L),
+            title = obj.str("title").ifBlank { fileName },
+            artist = obj.str("artist", "Unknown Artist").ifBlank { "Unknown Artist" },
+            album = obj.str("album", "Unknown Album").ifBlank { "Unknown Album" },
+            durationSec = obj.dbl("duration", obj.dbl("duration_sec", 0.0)),
+            formatLabel = formatLabel,
+            replayGainDb = rgTrack.takeIf { it != 0f },
+            replayGainAlbumDb = rgAlbum.takeIf { it != 0f },
+            path = path,
+            albumArtist = obj.str("album_artist", ""),
+            genre = obj.str("genre", ""),
+            year = obj.int("year", 0),
+            trackNum = obj.int("track_num", 0),
+            discNum = obj.int("disc_num", 0),
+            sampleRate = sr,
+            channels = obj.int("channels", 0),
+            bitrate = br,
+            fileSizeBytes = obj.long("size", 0L),
+            rating = obj.int("rating", 0),
+            playCount = obj.long("play_count", 0L),
+            lastPlayedEpoch = obj.long("last_played", 0L),
+            dateAddedEpoch = obj.long("date_added", 0L),
+        )
+    }
+}

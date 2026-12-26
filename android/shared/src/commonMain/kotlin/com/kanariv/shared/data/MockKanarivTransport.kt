@@ -1,0 +1,700 @@
+package com.kanariv.shared.data
+
+import com.kanariv.shared.ui.state.PreviewFixtures
+import com.kanariv.shared.ui.state.TrackItem
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Full stateful in-memory mock of Kanariv's C++23 JSON IPC engine used for:
+ * - Automated Compose Desktop UI & integration tests (`:shared:desktopTest`)
+ * - Offline desktop UI preview / responsiveness benchmarking when no daemon is attached.
+ */
+class MockKanarivTransport(
+    initialTracks: List<TrackItem> = PreviewFixtures.sampleTracks,
+) : KanarivTransport {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    var running: Boolean = true
+
+    private val tracks = initialTracks.map { it.copy() }.toMutableList()
+    private val queues = mutableListOf(
+        MockQueue(1L, "Main Queue", tracks.map { it.id }.toMutableList()),
+        MockQueue(2L, "Late Night", tracks.take(2).map { it.id }.toMutableList()),
+    )
+    private var activeQueueId: Long = 1L
+    private var currentTrackId: Long = tracks.firstOrNull()?.id ?: 0L
+    private var stateValue: Int = 2 // Playing
+    private var posSec: Double = 64.0
+    private var shuffle: Boolean = false
+    private var repeatValue: Int = 0
+    private var spectrumTick: Int = 0
+
+    private val playlists = mutableListOf(
+        MockPlaylist(1L, "Favorites", mutableListOf(1L, 4L)),
+        MockPlaylist(2L, "Reference FLAC", mutableListOf(1L, 2L, 4L)),
+    )
+    private var nextPlaylistId = 10L
+    private var nextQueueId = 10L
+    private var nextBookmarkId = 10L
+
+    private val bookmarks = mutableListOf(
+        MockBookmark(1L, 1L, 92_000L, "Warm synth break"),
+        MockBookmark(2L, 2L, 130_000L, "Drum entry"),
+    )
+    private val lyricsMap = mutableMapOf(
+        1L to "[00:15.00]Sodium lights across the glass\n[00:45.00]Tape hiss hums a quiet chord\n[01:00.00]Waiting for the second verse\n[01:30.00]Low horizon, steady pulse\n[02:00.00]Let the vinyl find its groove",
+    )
+    private val history = mutableListOf(
+        MockHistory(1L, 1L, 98.0),
+        MockHistory(2L, 2L, 74.0),
+    )
+    private val eqPresets = linkedMapOf(
+        "Flat" to List(10) { 0.0 },
+        "Studio Reference" to listOf(1.5, 2.0, 1.0, 0.0, -0.5, 0.0, 1.5, 2.5, 2.0, 1.0),
+        "Warm Bass" to listOf(4.5, 3.5, 2.0, 0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 0.5),
+    )
+    private var eqEnabled = true
+    private var limiterEnabled = true
+    private var preampDb = 0.0
+    private var gainsDb = listOf(1.5, 2.0, 1.0, 0.0, -0.5, 0.0, 1.5, 2.5, 2.0, 1.0)
+    private var balance = 0.0
+    private var mono = false
+    private var crossfeed = 1
+    private var speed = 1.0
+    private var parametricEnabled = false
+    private var parametricBands = mutableListOf(
+        MockParametric("low_shelf", 85.0, 0.7, 2.5, true),
+        MockParametric("peaking", 3400.0, 1.8, -1.5, true),
+    )
+    private val config = linkedMapOf(
+        "device" to "auto",
+        "replayGain" to "track",
+        "crossfadeMs" to "0",
+        "fadeInMs" to "15",
+        "fadeOutMs" to "15",
+        "queueActivationPolicy" to "saved_position",
+        "shuffleMode" to "upcoming",
+    )
+
+    private data class MockQueue(val id: Long, val name: String, val trackIds: MutableList<Long>)
+    private data class MockPlaylist(val id: Long, var name: String, val trackIds: MutableList<Long>, val smartQuery: String = "")
+    private data class MockBookmark(val id: Long, val trackId: Long, val posMs: Long, val note: String)
+    private data class MockHistory(val id: Long, val trackId: Long, val pct: Double)
+    private data class MockParametric(val type: String, val freq: Double, val q: Double, val gain: Double, val enabled: Boolean)
+
+    private fun activeQueue(): MockQueue = queues.firstOrNull { it.id == activeQueueId } ?: queues.first()
+    private fun currentTrack(): TrackItem? = tracks.firstOrNull { it.id == currentTrackId }
+
+    override fun isDaemonRunning(): Boolean = running
+
+    override fun play() { stateValue = 2 }
+    override fun pause() { stateValue = 3 }
+    override fun stop() { stateValue = 0; posSec = 0.0 }
+    override fun togglePlayPause() { stateValue = if (stateValue == 2) 3 else 2 }
+    override fun seekTo(positionSec: Double) {
+        val dur = currentTrack()?.durationSec ?: 300.0
+        posSec = positionSec.coerceIn(0.0, dur)
+    }
+    override fun setShuffle(enabled: Boolean) { shuffle = enabled }
+    override fun setRepeat(nativeOrdinal: Int) { repeatValue = nativeOrdinal.coerceIn(0, 2) }
+
+    override fun next() {
+        val ids = activeQueue().trackIds
+        if (ids.isEmpty()) return
+        val idx = ids.indexOf(currentTrackId)
+        currentTrackId = ids[(idx + 1).mod(ids.size)]
+        posSec = 0.0
+    }
+
+    override fun prev() {
+        val ids = activeQueue().trackIds
+        if (ids.isEmpty()) return
+        val idx = ids.indexOf(currentTrackId)
+        currentTrackId = ids[(idx - 1).mod(ids.size)]
+        posSec = 0.0
+    }
+
+    override suspend fun dispatchJson(commandJson: String): String {
+        val cmd = json.parseToJsonElement(commandJson).jsonObject
+        val type = cmd["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return when (type) {
+            "StatusReq" -> {
+                if (stateValue == 2) {
+                    val dur = currentTrack()?.durationSec ?: 240.0
+                    posSec = (posSec + 0.25).let { if (it >= dur) 0.0 else it }
+                }
+                statusJson().toString()
+            }
+            "SpectrumReq" -> {
+                val n = cmd["bands"]?.jsonPrimitive?.intOrNull ?: 28
+                spectrumTick++
+                buildJsonObject {
+                    put("type", "Spectrum")
+                    put("active", stateValue == 2)
+                    put(
+                        "bands",
+                        buildJsonArray {
+                            for (i in 0 until n) {
+                                val v = if (stateValue == 2) {
+                                    val wave = 0.5 + 0.45 * sin(spectrumTick * 0.28 + i * 0.36) * sin(i * 0.14 + 0.4)
+                                    (wave * 240).toInt().coerceIn(12, 255)
+                                } else {
+                                    0
+                                }
+                                add(JsonPrimitive(v))
+                            }
+                        },
+                    )
+                }.toString()
+            }
+            "WaveformGet" -> buildJsonObject {
+                put("type", "WaveformData")
+                put("path", currentTrack()?.path.orEmpty())
+                put("peaks", buildJsonArray { PreviewFixtures.sampleState.waveformPeaks.forEach { add(JsonPrimitive((it * 255).toInt())) } })
+            }.toString()
+            "DspGet" -> dspJson().toString()
+            "DspSet" -> {
+                eqEnabled = cmd["eq_enabled"]?.jsonPrimitive?.booleanOrNull ?: eqEnabled
+                limiterEnabled = cmd["limiter_enabled"]?.jsonPrimitive?.booleanOrNull ?: limiterEnabled
+                preampDb = cmd["preamp_db"]?.jsonPrimitive?.doubleOrNull ?: preampDb
+                (cmd["gains_db"] as? JsonArray)?.let { arr ->
+                    if (arr.size >= 10) gainsDb = List(10) { i -> arr[i].jsonPrimitive.doubleOrNull ?: 0.0 }
+                }
+                balance = cmd["balance"]?.jsonPrimitive?.doubleOrNull ?: balance
+                mono = cmd["mono"]?.jsonPrimitive?.booleanOrNull ?: mono
+                crossfeed = cmd["crossfeed_preset"]?.jsonPrimitive?.intOrNull ?: crossfeed
+                speed = cmd["speed"]?.jsonPrimitive?.doubleOrNull ?: speed
+                parametricEnabled = cmd["parametric_enabled"]?.jsonPrimitive?.booleanOrNull ?: parametricEnabled
+                (cmd["parametric_bands"] as? JsonArray)?.let { arr ->
+                    parametricBands = arr.mapNotNull { el ->
+                        val o = el as? JsonObject ?: return@mapNotNull null
+                        MockParametric(
+                            type = o["type"]?.jsonPrimitive?.contentOrNull ?: "peaking",
+                            freq = o["frequency_hz"]?.jsonPrimitive?.doubleOrNull ?: 1000.0,
+                            q = o["q"]?.jsonPrimitive?.doubleOrNull ?: 1.0,
+                            gain = o["gain_db"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                            enabled = o["enabled"]?.jsonPrimitive?.booleanOrNull ?: true,
+                        )
+                    }.toMutableList()
+                }
+                dspJson().toString()
+            }
+            "EqPresetList" -> eqPresetsJson().toString()
+            "EqPresetSave" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val raw = cmd["bands_json"]?.jsonPrimitive?.contentOrNull ?: "[]"
+                val parsed = runCatching { json.parseToJsonElement(raw).jsonArray.map { it.jsonPrimitive.doubleOrNull ?: 0.0 } }.getOrDefault(List(10) { 0.0 })
+                if (name.isNotBlank()) eqPresets[name] = parsed
+                eqPresetsJson().toString()
+            }
+            "EqPresetLoad" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                eqPresets[name]?.let { gainsDb = it; eqEnabled = true }
+                dspJson().toString()
+            }
+            "EqPresetDelete" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                eqPresets.remove(name)
+                """{"type":"Empty"}"""
+            }
+            "QueueQueues" -> buildJsonObject {
+                put("type", "Queues")
+                put(
+                    "queues",
+                    buildJsonArray {
+                        queues.forEach { q ->
+                            add(
+                                buildJsonObject {
+                                    put("id", q.id)
+                                    put("name", q.name)
+                                    put("tracks", q.trackIds.size)
+                                    put("active", q.id == activeQueueId)
+                                    put("temp", false)
+                                },
+                            )
+                        }
+                    },
+                )
+            }.toString()
+            "QueueList" -> queueTracksJson().toString()
+            "QueueCreate" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Queue"
+                val id = nextQueueId++
+                queues.add(MockQueue(id, name, mutableListOf()))
+                buildJsonObject { put("type", "QueueCreated"); put("id", id); put("name", name) }.toString()
+            }
+            "QueueDelete" -> {
+                val qid = cmd["qid"]?.jsonPrimitive?.longOrNull ?: -1L
+                if (queues.size > 1) {
+                    queues.removeAll { it.id == qid }
+                    if (activeQueueId == qid) activeQueueId = queues.first().id
+                }
+                """{"type":"Empty"}"""
+            }
+            "QueueSwitch" -> {
+                val qid = cmd["qid"]?.jsonPrimitive?.longOrNull ?: activeQueueId
+                if (queues.any { it.id == qid }) activeQueueId = qid
+                statusJson().toString()
+            }
+            "QueueJump" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: 0L
+                if (tracks.any { it.id == tid }) { currentTrackId = tid; posSec = 0.0; stateValue = 2 }
+                statusJson().toString()
+            }
+            "QueueAdd" -> {
+                val q = cmd["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val match = tracks.firstOrNull { it.path == q || it.id.toString() == q || it.title.contains(q, true) }
+                if (match != null) activeQueue().trackIds.add(match.id)
+                """{"type":"QueueAddReport","items":[]}"""
+            }
+            "QueueRemove" -> {
+                val spec = cmd["idOrIndex"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val q = activeQueue()
+                when {
+                    spec.startsWith("#pos:") -> {
+                        val idx = spec.removePrefix("#pos:").toIntOrNull()
+                        if (idx != null && idx in q.trackIds.indices) q.trackIds.removeAt(idx)
+                    }
+                    spec.startsWith("#id:") -> {
+                        val tid = spec.removePrefix("#id:").toLongOrNull()
+                        if (tid != null) q.trackIds.remove(tid)
+                    }
+                }
+                queueTracksJson().toString()
+            }
+            "QueueMove" -> {
+                val from = cmd["from"]?.jsonPrimitive?.intOrNull ?: -1
+                val to = cmd["to"]?.jsonPrimitive?.intOrNull ?: -1
+                val ids = activeQueue().trackIds
+                if (from in ids.indices && to in ids.indices) {
+                    val moved = ids.removeAt(from)
+                    ids.add(to, moved)
+                }
+                queueTracksJson().toString()
+            }
+            "QueueClear" -> {
+                activeQueue().trackIds.clear()
+                queueTracksJson().toString()
+            }
+            "LibraryList", "LibrarySearch" -> {
+                val q = cmd["query"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
+                val sort = cmd["sort"]?.jsonPrimitive?.contentOrNull
+                val order = cmd["order"]?.jsonPrimitive?.contentOrNull ?: "asc"
+                var list = if (q.isEmpty()) tracks.toList() else tracks.filter {
+                    it.title.lowercase().contains(q) || it.artist.lowercase().contains(q) || it.album.lowercase().contains(q)
+                }
+                list = when (sort) {
+                    "play_count" -> if (order == "desc") list.sortedByDescending { it.playCount } else list.sortedBy { it.playCount }
+                    "last_played" -> list.sortedByDescending { it.lastPlayedEpoch }
+                    "date_added" -> list.sortedByDescending { it.dateAddedEpoch }
+                    else -> list.sortedBy { it.title.lowercase() }
+                }
+                buildJsonObject {
+                    put("type", if (type == "LibrarySearch") "SearchResults" else "Tracks")
+                    put("tracks", buildJsonArray { list.forEach { add(trackToJson(it)) } })
+                }.toString()
+            }
+            "LibraryRemove" -> {
+                val q = cmd["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                tracks.removeAll { it.id.toString() == q || it.path == q }
+                """{"type":"Empty"}"""
+            }
+            "LibraryScan" -> """{"type":"ScanReport","added":0}"""
+            "LibraryAnalyze" -> buildJsonObject {
+                put("type", "AnalyzeReport")
+                put("tracks", tracks.size)
+                put("analyzed", tracks.size)
+                put("skipped", 0)
+                put("failed", 0)
+            }.toString()
+            "LibraryMaintenance" -> buildJsonObject {
+                put("type", "LibraryMaintenanceReport")
+                put("tracks_checked", tracks.size)
+                put("missing_tracks", buildJsonArray {})
+                put("duplicate_groups", 0)
+            }.toString()
+            "LibraryStats" -> buildJsonObject {
+                put("type", "LibraryStats")
+                put("tracks", tracks.size)
+                put("queues", queues.size)
+                put("playlists", playlists.size)
+                put("total_duration_ms", tracks.sumOf { (it.durationSec * 1000).toLong() })
+                put("total_play_time_ms", tracks.sumOf { (it.durationSec * 1000).toLong() * it.playCount.coerceAtLeast(1) })
+                put("top_tracks", buildJsonArray { tracks.sortedByDescending { it.playCount }.take(5).forEach { add(trackToJson(it)) } })
+                put("top_artists", buildJsonArray {
+                    tracks.groupBy { it.artist }.entries.take(5).forEach { (k, v) ->
+                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                    }
+                })
+                put("top_albums", buildJsonArray {
+                    tracks.groupBy { it.album }.entries.take(5).forEach { (k, v) ->
+                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                    }
+                })
+                put("top_genres", buildJsonArray {
+                    tracks.groupBy { it.genre.ifBlank { "Ambient" } }.entries.take(5).forEach { (k, v) ->
+                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                    }
+                })
+            }.toString()
+            "PlaylistList" -> buildJsonObject {
+                put("type", "Playlists")
+                put(
+                    "playlists",
+                    buildJsonArray {
+                        playlists.forEach { p ->
+                            add(
+                                buildJsonObject {
+                                    put("id", p.id)
+                                    put("name", p.name)
+                                    put("type", if (p.smartQuery.isBlank()) 0 else 1)
+                                    put("smart_query", p.smartQuery)
+                                },
+                            )
+                        }
+                    },
+                )
+            }.toString()
+            "PlaylistTracks" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val pl = playlists.firstOrNull { it.id == pid }
+                val plTracks = pl?.trackIds?.mapNotNull { id -> tracks.firstOrNull { it.id == id } }.orEmpty()
+                buildJsonObject {
+                    put("type", "PlaylistData")
+                    put("tracks", buildJsonArray { plTracks.forEach { add(trackToJson(it)) } })
+                }.toString()
+            }
+            "PlaylistCreate" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Playlist"
+                val sq = cmd["smart_query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val id = nextPlaylistId++
+                playlists.add(MockPlaylist(id, name, mutableListOf(), sq))
+                buildJsonObject { put("type", "PlaylistCreated"); put("id", id); put("name", name) }.toString()
+            }
+            "PlaylistRename" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val newName = cmd["newName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                playlists.firstOrNull { it.id == pid }?.let { if (newName.isNotBlank()) it.name = newName }
+                """{"type":"Empty"}"""
+            }
+            "PlaylistDelete" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                playlists.removeAll { it.id == pid }
+                """{"type":"Empty"}"""
+            }
+            "PlaylistAdd" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: 0L
+                playlists.firstOrNull { it.id == pid }?.let { if (tid !in it.trackIds) it.trackIds.add(tid) }
+                """{"type":"Empty"}"""
+            }
+            "PlaylistRemove" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: 0L
+                playlists.firstOrNull { it.id == pid }?.trackIds?.remove(tid)
+                """{"type":"Empty"}"""
+            }
+            "PlaylistSave" -> {
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Saved Queue"
+                playlists.add(MockPlaylist(nextPlaylistId++, name, activeQueue().trackIds.distinct().toMutableList()))
+                """{"type":"Empty"}"""
+            }
+            "PlaylistLoad" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val pl = playlists.firstOrNull { it.id == pid }
+                if (pl != null) {
+                    activeQueue().trackIds.clear()
+                    activeQueue().trackIds.addAll(pl.trackIds)
+                    pl.trackIds.firstOrNull()?.let { currentTrackId = it; posSec = 0.0; stateValue = 2 }
+                }
+                buildJsonObject { put("type", "PlaylistLoaded"); put("queue_id", activeQueueId) }.toString()
+            }
+            "TrackRate" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: 0L
+                val r = cmd["rating"]?.jsonPrimitive?.intOrNull ?: 0
+                val idx = tracks.indexOfFirst { it.id == tid }
+                if (idx >= 0) tracks[idx] = tracks[idx].copy(rating = r)
+                """{"type":"Empty"}"""
+            }
+            "TagGet" -> {
+                val tid = cmd["id"]?.jsonPrimitive?.longOrNull
+                val path = cmd["path"]?.jsonPrimitive?.contentOrNull
+                val t = tracks.firstOrNull { (tid != null && it.id == tid) || (!path.isNullOrBlank() && it.path == path) } ?: currentTrack()
+                if (t == null) """{"type":"ErrNotFound","message":"not found"}"""
+                else buildJsonObject { put("type", "SingleTrack"); put("track", trackToJson(t)) }.toString()
+            }
+            "TagEdit" -> {
+                val tid = cmd["id"]?.jsonPrimitive?.longOrNull ?: 0L
+                val field = cmd["field"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val value = cmd["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val idx = tracks.indexOfFirst { it.id == tid }
+                if (idx >= 0) {
+                    val cur = tracks[idx]
+                    tracks[idx] = when (field) {
+                        "title" -> cur.copy(title = value)
+                        "artist" -> cur.copy(artist = value)
+                        "album" -> cur.copy(album = value)
+                        "album_artist" -> cur.copy(albumArtist = value)
+                        "genre" -> cur.copy(genre = value)
+                        "year" -> cur.copy(year = value.toIntOrNull() ?: cur.year)
+                        "track_number" -> cur.copy(trackNum = value.toIntOrNull() ?: cur.trackNum)
+                        "disc_number" -> cur.copy(discNum = value.toIntOrNull() ?: cur.discNum)
+                        else -> cur
+                    }
+                }
+                """{"type":"Empty"}"""
+            }
+            "Info" -> {
+                val t = currentTrack()
+                if (t == null) """{"type":"ErrNotFound","message":"no track"}"""
+                else buildJsonObject {
+                    put("type", "TrackInfo")
+                    put("track", trackToJson(t))
+                    put("play_count", t.playCount)
+                    put("last_played", t.lastPlayedEpoch)
+                }.toString()
+            }
+            "HistoryList" -> buildJsonObject {
+                put("type", "History")
+                put(
+                    "entries",
+                    buildJsonArray {
+                        history.forEach { h ->
+                            val t = tracks.firstOrNull { it.id == h.trackId }
+                            add(
+                                buildJsonObject {
+                                    put("id", h.id)
+                                    put("track_id", h.trackId)
+                                    put("title", t?.title ?: "Track #${h.trackId}")
+                                    put("artist", t?.artist ?: "Unknown")
+                                    put("path", t?.path.orEmpty())
+                                    put("duration", t?.durationSec ?: 0.0)
+                                    put("started_at", 0L)
+                                    put("completion_pct", h.pct)
+                                },
+                            )
+                        }
+                    },
+                )
+            }.toString()
+            "HistoryClear" -> { history.clear(); """{"type":"Empty"}""" }
+            "BookmarkList" -> {
+                val filterTid = cmd["track_id"]?.jsonPrimitive?.longOrNull
+                val list = if (filterTid != null) bookmarks.filter { it.trackId == filterTid } else bookmarks
+                buildJsonObject {
+                    put("type", "Bookmarks")
+                    put(
+                        "entries",
+                        buildJsonArray {
+                            list.forEach { b ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", b.id)
+                                        put("track_id", b.trackId)
+                                        put("position_ms", b.posMs)
+                                        put("note", b.note)
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }.toString()
+            }
+            "BookmarkAdd" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: currentTrackId
+                val posMs = cmd["position_ms"]?.jsonPrimitive?.longOrNull ?: 0L
+                val note = cmd["note"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                bookmarks.add(MockBookmark(nextBookmarkId++, tid, posMs, note))
+                """{"type":"Empty"}"""
+            }
+            "BookmarkRemove" -> {
+                val id = cmd["id"]?.jsonPrimitive?.longOrNull ?: -1L
+                bookmarks.removeAll { it.id == id }
+                """{"type":"Empty"}"""
+            }
+            "BookmarkGoto" -> {
+                val id = cmd["id"]?.jsonPrimitive?.longOrNull ?: -1L
+                bookmarks.firstOrNull { it.id == id }?.let {
+                    currentTrackId = it.trackId
+                    posSec = it.posMs / 1000.0
+                    stateValue = 2
+                }
+                statusJson().toString()
+            }
+            "LyricsGet" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: currentTrackId
+                val text = lyricsMap[tid].orEmpty()
+                buildJsonObject {
+                    put("type", "Lyrics")
+                    put("track_id", tid)
+                    put("lrc_text", text)
+                    put("is_synced", text.contains("["))
+                    put("source", "local")
+                }.toString()
+            }
+            "LyricsSet" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: currentTrackId
+                val text = cmd["lrc_text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (text.isNotBlank()) lyricsMap[tid] = text
+                """{"type":"Empty"}"""
+            }
+            "LyricsRemove" -> {
+                val tid = cmd["track_id"]?.jsonPrimitive?.longOrNull ?: currentTrackId
+                lyricsMap.remove(tid)
+                """{"type":"Empty"}"""
+            }
+            "DeviceList" -> buildJsonObject {
+                put("type", "Devices")
+                put(
+                    "devices",
+                    buildJsonArray {
+                        add(buildJsonObject { put("id", "auto"); put("name", "System Default Audio"); put("isDefault", true) })
+                        add(buildJsonObject { put("id", "dac-1"); put("name", "USB-C Hi-Res DAC (96kHz)"); put("isDefault", false) })
+                    },
+                )
+            }.toString()
+            "DeviceSet" -> {
+                config["device"] = cmd["id"]?.jsonPrimitive?.contentOrNull ?: "auto"
+                """{"type":"Empty"}"""
+            }
+            "DeviceTest" -> """{"type":"Empty"}"""
+            "ConfigList" -> buildJsonObject {
+                put("type", "ConfigValues")
+                put(
+                    "values",
+                    buildJsonArray {
+                        config.forEach { (k, v) -> add(buildJsonObject { put("key", k); put("value", v) }) }
+                    },
+                )
+            }.toString()
+            "ConfigSet" -> {
+                val k = cmd["key"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val v = cmd["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (k.isNotBlank()) config[k] = v
+                buildJsonObject { put("type", "ConfigValue"); put("key", k); put("value", v) }.toString()
+            }
+            "BuildInfoReq" -> buildJsonObject {
+                put("type", "BuildInfo")
+                put("json", """{"version":"3.0.0","engine":"C++23","dsp":true,"cava":true,"mode":"desktop-mock"}""")
+            }.toString()
+            else -> """{"type":"Empty"}"""
+        }
+    }
+
+    private fun statusJson(): JsonObject {
+        val t = currentTrack()
+        val ids = activeQueue().trackIds
+        return buildJsonObject {
+            put("type", "Status")
+            put("state_value", stateValue)
+            put("state", if (stateValue == 2) "Playing" else if (stateValue == 3) "Paused" else "Stopped")
+            put("pos", posSec)
+            put("dur", t?.durationSec ?: 0.0)
+            put("vol", 100.0)
+            put("muted", false)
+            put("shuffle", shuffle)
+            put("repeat_value", repeatValue)
+            put("track_id", t?.id ?: 0L)
+            put("title", t?.title.orEmpty())
+            put("artist", t?.artist.orEmpty())
+            put("path", t?.path.orEmpty())
+            put("q_size", ids.size)
+            put("q_idx", ids.indexOf(currentTrackId).coerceAtLeast(0))
+        }
+    }
+
+    private fun queueTracksJson(): JsonObject {
+        val list = activeQueue().trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
+        return buildJsonObject {
+            put("type", "QueueTracks")
+            put("tracks", buildJsonArray { list.forEach { add(trackToJson(it)) } })
+        }
+    }
+
+    private fun dspJson(): JsonObject = buildJsonObject {
+        put("type", "DspSettings")
+        put("eq_enabled", eqEnabled)
+        put("limiter_enabled", limiterEnabled)
+        put("preamp_db", preampDb)
+        put("gains_db", buildJsonArray { gainsDb.forEach { add(JsonPrimitive(it)) } })
+        put("balance", balance)
+        put("mono", mono)
+        put("crossfeed_preset", crossfeed)
+        put("speed", speed)
+        put("parametric_enabled", parametricEnabled)
+        put(
+            "parametric_bands",
+            buildJsonArray {
+                parametricBands.forEach { b ->
+                    add(
+                        buildJsonObject {
+                            put("type", b.type)
+                            put("frequency_hz", b.freq)
+                            put("q", b.q)
+                            put("gain_db", b.gain)
+                            put("enabled", b.enabled)
+                        },
+                    )
+                }
+            },
+        )
+    }
+
+    private fun eqPresetsJson(): JsonObject = buildJsonObject {
+        put("type", "EqPresets")
+        put(
+            "presets",
+            buildJsonArray {
+                eqPresets.entries.forEachIndexed { i, (name, gains) ->
+                    add(
+                        buildJsonObject {
+                            put("id", i + 1)
+                            put("name", name)
+                            put("bands_json", buildJsonArray { gains.forEach { add(JsonPrimitive(it)) } }.toString())
+                        },
+                    )
+                }
+            },
+        )
+    }
+
+    private fun trackToJson(t: TrackItem): JsonObject = buildJsonObject {
+        put("id", t.id)
+        put("title", t.title)
+        put("artist", t.artist)
+        put("album", t.album)
+        put("album_artist", t.albumArtist)
+        put("genre", t.genre)
+        put("year", t.year)
+        put("track_num", t.trackNum)
+        put("disc_num", t.discNum)
+        put("duration", t.durationSec)
+        put("path", t.path)
+        put("sample_rate", t.sampleRate)
+        put("channels", t.channels)
+        put("bitrate", t.bitrate)
+        put("size", t.fileSizeBytes)
+        put("rating", t.rating)
+        put("play_count", t.playCount)
+        put("last_played", t.lastPlayedEpoch)
+        put("date_added", t.dateAddedEpoch)
+        t.replayGainDb?.let { put("replay_gain_track", it.toDouble()) }
+        t.replayGainAlbumDb?.let { put("replay_gain_album", it.toDouble()) }
+    }
+}

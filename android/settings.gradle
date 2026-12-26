@@ -13,6 +13,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "kanariv-android"
+rootProject.name = "kanariv-app"
 
-include ":app"
+include ":shared", ":app", ":desktop"

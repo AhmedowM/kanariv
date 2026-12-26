@@ -1,0 +1,985 @@
+package com.kanariv.shared.controller
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import com.kanariv.shared.data.KanarivRepository
+import com.kanariv.shared.data.KanarivTransport
+import com.kanariv.shared.data.PlatformArtwork
+import com.kanariv.shared.data.PlaybackTelemetry
+import com.kanariv.shared.data.StatusReply
+import com.kanariv.shared.ui.screens.EqActions
+import com.kanariv.shared.ui.screens.LibraryActions
+import com.kanariv.shared.ui.screens.NowPlayingActions
+import com.kanariv.shared.ui.screens.QueueActions
+import com.kanariv.shared.ui.screens.SettingsActions
+import com.kanariv.shared.ui.screens.TagEditPayload
+import com.kanariv.shared.ui.state.AppScreen
+import com.kanariv.shared.ui.state.CrossfeedPreset
+import com.kanariv.shared.ui.state.DspState
+import com.kanariv.shared.ui.state.KanarivUiState
+import com.kanariv.shared.ui.state.LibraryCategory
+import com.kanariv.shared.ui.state.LibraryCollection
+import com.kanariv.shared.ui.state.ParametricBand
+import com.kanariv.shared.ui.state.PlaylistItem
+import com.kanariv.shared.ui.state.RepeatMode
+import com.kanariv.shared.ui.state.SleepTimerOption
+import com.kanariv.shared.ui.state.TrackItem
+import com.kanariv.shared.ui.state.parseLrcLines
+import com.kanariv.shared.ui.theme.AppearanceSettings
+import com.kanariv.shared.ui.theme.CoverLayoutMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * Platform-specific hooks injected by Android (`MainActivity`) or Desktop (`Main.kt`).
+ */
+interface KanarivPlatformHooks {
+    fun persistAppearance(settings: AppearanceSettings) {}
+    fun onPickCustomBackdrop() {}
+    fun onAddFolder() {}
+    fun onRemoveFolder(path: String) {}
+    fun onRescanLibrary() {}
+    fun onStartDaemon() {}
+    fun onStopDaemon() {}
+    fun onImportAudio() {}
+    fun onStatusSynced(status: StatusReply, displayTitle: String, displayArtist: String, album: String) {}
+    fun onShowToast(message: String) {}
+}
+
+/**
+ * Shared application controller managing all UI state, repository IPC, debounced DSP writes,
+ * isolated telemetry updates, sleep timer, A-B repeat, and navigation across Android & Desktop.
+ */
+class KanarivController(
+    val transport: KanarivTransport,
+    private val scope: CoroutineScope,
+    private val hooks: KanarivPlatformHooks = object : KanarivPlatformHooks {},
+    initialAppearance: AppearanceSettings = AppearanceSettings(),
+    initialWatchedFolders: List<String> = emptyList(),
+) {
+    val repository = KanarivRepository(transport)
+
+    var uiState by mutableStateOf(
+        KanarivUiState(
+            daemonRunning = transport.isDaemonRunning(),
+            appearance = initialAppearance,
+            watchedFolders = initialWatchedFolders,
+        ),
+    )
+        private set
+
+    var showBookmarkDialog by mutableStateOf(false)
+    var showLyricsEditor by mutableStateOf(false)
+
+    private var sleepTimerJob: Job? = null
+    private var dspPushJob: Job? = null
+    private var searchJob: Job? = null
+    private var toastJob: Job? = null
+    private var lastLoadedTrackKey: String = ""
+    private var syncedOnce: Boolean = false
+
+    fun showMessage(message: String) {
+        hooks.onShowToast(message)
+        uiState = uiState.copy(statusMessage = message)
+        toastJob?.cancel()
+        toastJob = scope.launch {
+            delay(2400L)
+            if (uiState.statusMessage == message) {
+                uiState = uiState.copy(statusMessage = null)
+            }
+        }
+    }
+
+    fun updateWatchedFolders(folders: List<String>) {
+        uiState = uiState.copy(watchedFolders = folders)
+    }
+
+    fun setScanningLibrary(scanning: Boolean) {
+        uiState = uiState.copy(isScanningLibrary = scanning)
+    }
+
+    fun setDaemonRunning(running: Boolean) {
+        if (!running) {
+            syncedOnce = false
+            PlaybackTelemetry.reset()
+        }
+        uiState = uiState.copy(daemonRunning = running)
+    }
+
+    fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
+        val updated = transform(uiState.appearance)
+        hooks.persistAppearance(updated)
+        uiState = uiState.copy(appearance = updated)
+    }
+
+    fun updateCurrentArtwork(trackId: Long, artwork: ImageBitmap) {
+        val cur = uiState.currentTrack
+        if (cur != null && (cur.artwork == null || cur.id == trackId)) {
+            uiState = uiState.copy(currentTrack = cur.copy(artwork = artwork))
+        }
+    }
+
+    /**
+     * Handles platform back navigation (Android Predictive Back / Desktop Esc).
+     * Returns true if consumed; false if already at root Now Playing screen.
+     */
+    fun handleBack(): Boolean {
+        if (uiState.inspectedTrack != null) {
+            uiState = uiState.copy(inspectedTrack = null)
+            return true
+        }
+        if (showBookmarkDialog) {
+            showBookmarkDialog = false
+            return true
+        }
+        if (showLyricsEditor) {
+            showLyricsEditor = false
+            return true
+        }
+        if (uiState.activeScreen == AppScreen.LIBRARY &&
+            (uiState.activeCollection != null || uiState.activePlaylist != null || uiState.activeDrillTitle != null)
+        ) {
+            uiState = uiState.copy(
+                activeCollection = null,
+                activePlaylist = null,
+                activeDrillTitle = null,
+                collectionTracks = emptyList(),
+            )
+            return true
+        }
+        if (uiState.activeScreen != AppScreen.NOW_PLAYING) {
+            uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+            return true
+        }
+        if (uiState.showLyrics) {
+            uiState = uiState.copy(showLyrics = false)
+            return true
+        }
+        return false
+    }
+
+    fun navigateTo(screen: AppScreen) {
+        uiState = uiState.copy(activeScreen = screen)
+        if (uiState.daemonRunning) {
+            scope.launch {
+                when (screen) {
+                    AppScreen.QUEUE -> refreshQueues()
+                    AppScreen.LIBRARY -> refreshLibrary()
+                    AppScreen.EQ -> refreshDsp()
+                    AppScreen.SETTINGS -> refreshSettingsData()
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /**
+     * One iteration of the 250 ms status poll loop.
+     * Deliberately NEVER writes `positionSec` into `uiState` on steady playback ticks —
+     * `PlaybackTelemetry` receives every tick so the root Compose tree incurs 0 recompositions.
+     */
+    suspend fun pollStatusTick() {
+        val running = transport.isDaemonRunning()
+        if (running && !syncedOnce) {
+            syncedOnce = true
+            uiState = uiState.copy(daemonRunning = true)
+            syncAll()
+        }
+        if (!running) {
+            if (uiState.daemonRunning) {
+                uiState = uiState.copy(daemonRunning = false)
+                PlaybackTelemetry.reset()
+                syncedOnce = false
+            }
+            return
+        }
+
+        val status = repository.getStatus() ?: return
+        // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
+        val playing = status.stateValue == 2
+        val trackKey = "${status.trackId}:${status.path}:${status.title}"
+        val trackChanged = trackKey != lastLoadedTrackKey &&
+            (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank())
+
+        // Handle "End of track" sleep timer cleanly when track changes.
+        if (trackChanged && lastLoadedTrackKey.isNotEmpty() && uiState.sleepTimer == SleepTimerOption.END_OF_TRACK) {
+            transport.pause()
+            uiState = uiState.copy(sleepTimer = SleepTimerOption.OFF)
+            showMessage("Sleep timer paused playback")
+        }
+
+        val existingArt = if (trackChanged) null else uiState.currentTrack?.artwork
+        val fileName = status.path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.')
+        val displayTitle = status.title.ifBlank { fileName.ifBlank { "No track loaded" } }
+        val displayArtist = status.artist.ifBlank { if (status.path.isNotBlank()) "Unknown Artist" else "" }
+        val knownAlbum = uiState.libraryTracks.firstOrNull { it.id == status.trackId }?.album
+            ?: uiState.queueTracks.firstOrNull { it.id == status.trackId }?.album
+            ?: uiState.currentTrack?.takeIf { !trackChanged }?.album.orEmpty()
+
+        val isFav = status.trackId != 0L && status.trackId in uiState.favoriteTrackIds
+        val track = if (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()) {
+            TrackItem(
+                id = status.trackId,
+                title = displayTitle,
+                artist = displayArtist,
+                album = knownAlbum,
+                durationSec = status.durSec,
+                isFavorite = isFav,
+                path = status.path,
+                artwork = existingArt,
+            )
+        } else {
+            uiState.currentTrack
+        }
+
+        // High-frequency telemetry update ONLY (0 shell recompositions!).
+        PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
+
+        val durChanged = status.durSec > 0.0 && abs(status.durSec - uiState.durationSec) > 0.25
+        if (trackChanged || playing != uiState.isPlaying ||
+            status.shuffle != uiState.shuffle ||
+            status.repeatValue != uiState.repeat.nativeOrdinal ||
+            durChanged || !uiState.daemonRunning
+        ) {
+            uiState = uiState.copy(
+                daemonRunning = true,
+                currentTrack = track,
+                isPlaying = playing,
+                durationSec = if (status.durSec > 0.0) status.durSec else uiState.durationSec,
+                shuffle = status.shuffle,
+                repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
+            )
+        }
+
+        hooks.onStatusSynced(status, displayTitle, displayArtist, knownAlbum)
+
+        if (trackChanged) {
+            lastLoadedTrackKey = trackKey
+            scope.launch { refreshTrackExtras(status.trackId, status.path) }
+        }
+
+        val ab = uiState.abRepeat
+        if (playing && ab.pointASec != null && ab.pointBSec != null &&
+            ab.pointBSec > ab.pointASec && status.posSec >= ab.pointBSec
+        ) {
+            transport.seekTo(ab.pointASec)
+        }
+    }
+
+    /** Polls live Cava spectrum bars into [PlaybackTelemetry] when Full-Bleed Cava is visible. */
+    suspend fun pollSpectrumTick(): Boolean {
+        val active = transport.isDaemonRunning() &&
+            PlaybackTelemetry.isPlaying.value &&
+            uiState.activeScreen == AppScreen.NOW_PLAYING &&
+            uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
+            !uiState.appearance.reducedMotion
+        if (active) {
+            repository.getSpectrum(bars = 28)?.let { PlaybackTelemetry.updateSpectrum(it) }
+        }
+        return active
+    }
+
+    suspend fun syncAll() {
+        refreshQueues()
+        refreshLibrary()
+        refreshDsp()
+    }
+
+    suspend fun refreshQueues() {
+        repository.listQueues()?.let { qs ->
+            if (qs.isNotEmpty()) {
+                val activeId = qs.firstOrNull { it.isActive }?.id ?: uiState.activeQueueId
+                uiState = uiState.copy(queues = qs, activeQueueId = activeId)
+            }
+        }
+        repository.listActiveQueueTracks()?.let { tracks ->
+            uiState = uiState.copy(queueTracks = tracks)
+        }
+    }
+
+    suspend fun refreshBookmarks() {
+        val map = uiState.libraryTracks.associateBy { it.id }
+        repository.listBookmarks(trackId = null, knownTracks = map)?.let {
+            uiState = uiState.copy(bookmarks = it)
+        }
+    }
+
+    suspend fun refreshLibrary() {
+        val tracks = repository.listTracks(uiState.librarySearchQuery)
+        val folders = tracks?.mapNotNull {
+            it.path.replace('\\', '/').substringBeforeLast('/', "").takeIf(String::isNotBlank)
+        }?.distinct()
+        val playlists = repository.listPlaylists(includeTrackCounts = true)
+        val favs = repository.getFavoriteTrackIds()
+        val map = (tracks ?: uiState.libraryTracks).associateBy { it.id }
+        val bookmarks = repository.listBookmarks(trackId = null, knownTracks = map)
+        val stats = repository.getLibraryStats(topN = 5)
+        val history = repository.listHistory(limit = 80)
+
+        uiState = uiState.copy(
+            libraryTracks = tracks ?: uiState.libraryTracks,
+            folders = folders ?: uiState.folders,
+            playlists = playlists ?: uiState.playlists,
+            favoriteTrackIds = favs,
+            bookmarks = bookmarks ?: uiState.bookmarks,
+            stats = stats ?: uiState.stats,
+            history = history ?: uiState.history,
+            currentTrack = uiState.currentTrack?.let { it.copy(isFavorite = it.id in favs) },
+        )
+    }
+
+    suspend fun refreshDsp() {
+        repository.getDsp()?.let { dsp ->
+            val presets = repository.listEqPresets().orEmpty()
+            uiState = uiState.copy(
+                dsp = dsp.copy(
+                    curveMode = uiState.dsp.curveMode,
+                    selectedPreset = uiState.dsp.selectedPreset,
+                    presets = if (presets.isNotEmpty()) presets else uiState.dsp.presets,
+                ),
+            )
+        }
+    }
+
+    suspend fun refreshSettingsData() {
+        val devs = repository.listDevices()
+        val cfg = repository.listConfig()
+        uiState = uiState.copy(
+            devices = devs ?: uiState.devices,
+            engineConfig = cfg ?: uiState.engineConfig,
+        )
+    }
+
+    suspend fun refreshTrackExtras(trackId: Long, path: String) {
+        repository.getWaveform(path)?.let { uiState = uiState.copy(waveformPeaks = it) }
+        repository.getLyrics(trackId)?.let { payload ->
+            uiState = uiState.copy(lyricsRawText = payload.rawText, lyricsLines = payload.lines)
+        }
+        if (path.isNotBlank()) {
+            val bmp = PlatformArtwork.loadFullCover(path)
+                ?: repository.getTrackCoverBytes(trackId, path)?.let { PlatformArtwork.decodeEncodedBytes(it) }
+            if (bmp != null) {
+                uiState.currentTrack?.let { cur ->
+                    uiState = uiState.copy(currentTrack = cur.copy(artwork = bmp))
+                }
+            }
+        }
+    }
+
+    private fun updateDspAndPush(next: DspState) {
+        uiState = uiState.copy(dsp = next)
+        dspPushJob?.cancel()
+        dspPushJob = scope.launch {
+            delay(50)
+            repository.setDsp(next)
+        }
+    }
+
+    fun toggleFavoriteForTrack(trackId: Long) {
+        if (trackId == 0L || !uiState.daemonRunning) return
+        val wasFav = trackId in uiState.favoriteTrackIds
+        scope.launch {
+            if (repository.toggleFavorite(trackId, wasFav)) {
+                val favs = repository.getFavoriteTrackIds()
+                val cur = uiState.currentTrack
+                uiState = uiState.copy(
+                    favoriteTrackIds = favs,
+                    currentTrack = cur?.copy(isFavorite = cur.id in favs),
+                )
+                refreshLibrary()
+                showMessage(if (wasFav) "Removed from Favorites" else "Added to Favorites")
+            }
+        }
+    }
+
+    fun dismissInspectedTrack() {
+        uiState = uiState.copy(inspectedTrack = null)
+    }
+
+    fun rateInspectedTrack(trackId: Long, rating: Int) {
+        scope.launch {
+            if (repository.rateTrack(trackId, rating)) {
+                uiState.inspectedTrack?.let { t ->
+                    uiState = uiState.copy(inspectedTrack = t.copy(rating = rating))
+                }
+                refreshLibrary()
+                showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
+            }
+        }
+    }
+
+    fun saveInspectedTags(trackId: Long, payload: TagEditPayload) {
+        val track = uiState.inspectedTrack ?: return
+        scope.launch {
+            var ok = true
+            if (payload.title != track.title) ok = repository.editTag(trackId, "title", payload.title) && ok
+            if (payload.artist != track.artist) ok = repository.editTag(trackId, "artist", payload.artist) && ok
+            if (payload.album != track.album) ok = repository.editTag(trackId, "album", payload.album) && ok
+            if (payload.albumArtist != track.albumArtist) ok = repository.editTag(trackId, "album_artist", payload.albumArtist) && ok
+            if (payload.genre != track.genre) ok = repository.editTag(trackId, "genre", payload.genre) && ok
+            if (payload.year.isNotBlank() && payload.year != track.year.toString()) {
+                ok = repository.editTag(trackId, "year", payload.year) && ok
+            }
+            showMessage(if (ok) "Tags saved" else "Some tags failed to save")
+            refreshLibrary()
+            repository.getTrackTag(trackId)?.let { updated ->
+                uiState = uiState.copy(inspectedTrack = updated.copy(artwork = track.artwork))
+            }
+        }
+    }
+
+    fun saveBookmark(note: String) {
+        val track = uiState.currentTrack ?: return
+        val pos = PlaybackTelemetry.positionSec.value.takeIf { it > 0.0 } ?: uiState.positionSec
+        scope.launch {
+            if (repository.addBookmark(track.id, pos, note)) {
+                refreshBookmarks()
+                showMessage("Bookmark saved")
+            }
+        }
+    }
+
+    fun saveLyrics(rawText: String) {
+        val tid = uiState.currentTrack?.id ?: return
+        val synced = rawText.contains('[')
+        scope.launch {
+            if (repository.setLyrics(tid, rawText, synced)) {
+                uiState = uiState.copy(lyricsRawText = rawText, lyricsLines = parseLrcLines(rawText), showLyrics = true)
+                showMessage("Lyrics saved")
+            }
+        }
+    }
+
+    fun removeLyrics() {
+        val tid = uiState.currentTrack?.id ?: return
+        scope.launch {
+            if (repository.removeLyrics(tid)) {
+                uiState = uiState.copy(lyricsRawText = "", lyricsLines = emptyList())
+                showMessage("Lyrics cleared")
+            }
+        }
+    }
+
+    // ---- Action Interfaces -----------------------------------------------
+
+    val nowPlayingActions = object : NowPlayingActions {
+        override fun onOpenDrawer() = Unit
+        override fun onOpenQueue() = navigateTo(AppScreen.QUEUE)
+        override fun onOpenLibrary() = navigateTo(AppScreen.LIBRARY)
+        override fun onOpenEq() = navigateTo(AppScreen.EQ)
+        override fun onInspectCurrentTrack() {
+            val cur = uiState.currentTrack ?: return
+            scope.launch {
+                val full = repository.getCurrentTrackInfo()
+                    ?: repository.getTrackTag(cur.id, cur.path)
+                    ?: cur
+                uiState = uiState.copy(inspectedTrack = full.copy(artwork = cur.artwork))
+            }
+        }
+        override fun onTogglePlayPause() {
+            if (uiState.daemonRunning) {
+                transport.togglePlayPause()
+                val next = !uiState.isPlaying
+                uiState = uiState.copy(isPlaying = next)
+                PlaybackTelemetry.updatePlayback(PlaybackTelemetry.positionSec.value, uiState.durationSec, next)
+            }
+        }
+        override fun onNext() { if (uiState.daemonRunning) transport.next() }
+        override fun onPrev() { if (uiState.daemonRunning) transport.prev() }
+        override fun onSeekFraction(fraction: Float) {
+            val dur = PlaybackTelemetry.durationSec.value.takeIf { it > 0.0 } ?: uiState.durationSec
+            val pos = (fraction * dur).coerceIn(0.0, dur)
+            if (uiState.daemonRunning) transport.seekTo(pos)
+            PlaybackTelemetry.updatePlayback(pos, dur, uiState.isPlaying)
+        }
+        override fun onSeekSeconds(seconds: Double) {
+            val dur = PlaybackTelemetry.durationSec.value.takeIf { it > 0.0 } ?: uiState.durationSec
+            val pos = seconds.coerceIn(0.0, dur.coerceAtLeast(seconds))
+            if (uiState.daemonRunning) transport.seekTo(pos)
+            PlaybackTelemetry.updatePlayback(pos, dur, uiState.isPlaying)
+        }
+        override fun onToggleShuffle() {
+            val next = !uiState.shuffle
+            if (uiState.daemonRunning) transport.setShuffle(next)
+            uiState = uiState.copy(shuffle = next)
+        }
+        override fun onCycleRepeat() {
+            val next = RepeatMode.entries[(uiState.repeat.ordinal + 1) % RepeatMode.entries.size]
+            if (uiState.daemonRunning) transport.setRepeat(next.nativeOrdinal)
+            uiState = uiState.copy(repeat = next)
+        }
+        override fun onToggleLyrics() {
+            val show = !uiState.showLyrics
+            uiState = uiState.copy(showLyrics = show)
+            val id = uiState.currentTrack?.id ?: 0L
+            if (show && id != 0L && uiState.daemonRunning) {
+                scope.launch {
+                    repository.getLyrics(id)?.let { payload ->
+                        uiState = uiState.copy(lyricsRawText = payload.rawText, lyricsLines = payload.lines)
+                    }
+                }
+            }
+        }
+        override fun onEditLyrics() {
+            if ((uiState.currentTrack?.id ?: 0L) != 0L) showLyricsEditor = true
+        }
+        override fun onCycleSpeed() {
+            val next = when (uiState.dsp.speed) {
+                1.0f -> 1.25f
+                1.25f -> 1.5f
+                1.5f -> 0.75f
+                else -> 1.0f
+            }
+            updateDspAndPush(uiState.dsp.copy(speed = next))
+        }
+        override fun onAddBookmark() {
+            if (uiState.daemonRunning && (uiState.currentTrack?.id ?: 0L) != 0L) {
+                showBookmarkDialog = true
+            }
+        }
+        override fun onToggleFavorite() = toggleFavoriteForTrack(uiState.currentTrack?.id ?: 0L)
+        override fun onSelectSleepTimer(option: SleepTimerOption) {
+            sleepTimerJob?.cancel()
+            uiState = uiState.copy(sleepTimer = option)
+            val mins = option.minutes
+            if (mins != null && mins > 0) {
+                sleepTimerJob = scope.launch {
+                    delay(mins * 60_000L)
+                    if (transport.isDaemonRunning()) transport.pause()
+                    uiState = uiState.copy(isPlaying = false, sleepTimer = SleepTimerOption.OFF)
+                    showMessage("Sleep timer paused playback")
+                }
+            }
+            showMessage("Sleep timer: ${option.label}")
+        }
+        override fun onToggleAbCard() {
+            uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(visible = !uiState.abRepeat.visible))
+        }
+        override fun onSetAbPointA() {
+            val pos = PlaybackTelemetry.positionSec.value.takeIf { it > 0.0 } ?: uiState.positionSec
+            uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointASec = pos))
+        }
+        override fun onSetAbPointB() {
+            val pos = PlaybackTelemetry.positionSec.value.takeIf { it > 0.0 } ?: uiState.positionSec
+            uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointBSec = pos))
+        }
+        override fun onClearAbPoints() {
+            uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointASec = null, pointBSec = null))
+        }
+        override fun onToggleCoverLayout() {
+            val next = if (uiState.appearance.coverLayoutMode == CoverLayoutMode.CARD) {
+                CoverLayoutMode.FULL_BLEED_CAVA
+            } else {
+                CoverLayoutMode.CARD
+            }
+            updateAppearance { it.copy(coverLayoutMode = next) }
+        }
+    }
+
+    val queueActions = object : QueueActions {
+        override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
+        override fun onSelectQueue(queueId: Long) {
+            uiState = uiState.copy(activeQueueId = queueId)
+            scope.launch {
+                repository.switchQueue(queueId)
+                refreshQueues()
+            }
+        }
+        override fun onCreateQueue(name: String) {
+            scope.launch {
+                val created = repository.createQueue(name)
+                if (created != null) {
+                    repository.switchQueue(created)
+                    refreshQueues()
+                    showMessage("Created queue: $name")
+                }
+            }
+        }
+        override fun onDeleteQueue(queueId: Long) {
+            scope.launch {
+                if (repository.deleteQueue(queueId)) {
+                    refreshQueues()
+                    showMessage("Queue deleted")
+                }
+            }
+        }
+        override fun onResumeQueue() { if (uiState.daemonRunning) transport.play() }
+        override fun onToggleReorder() { uiState = uiState.copy(queueReorderMode = !uiState.queueReorderMode) }
+        override fun onMoveTrack(from: Int, to: Int) {
+            scope.launch {
+                repository.moveQueueItem(from, to)?.let { updated ->
+                    uiState = uiState.copy(queueTracks = updated)
+                } ?: refreshQueues()
+            }
+        }
+        override fun onRemoveTrack(index: Int) {
+            scope.launch {
+                repository.removeQueueAtPosition(index)?.let { updated ->
+                    uiState = uiState.copy(queueTracks = updated)
+                }
+                refreshQueues()
+            }
+        }
+        override fun onClearQueue() {
+            scope.launch {
+                if (repository.clearQueue()) {
+                    refreshQueues()
+                    showMessage("Queue cleared")
+                }
+            }
+        }
+        override fun onSaveQueueAsPlaylist(name: String) {
+            scope.launch {
+                val ok = repository.saveQueueAsPlaylist(name)
+                showMessage(if (ok) "Saved playlist: $name" else "Save failed")
+                refreshLibrary()
+            }
+        }
+        override fun onSearchChange(query: String) { uiState = uiState.copy(queueSearchQuery = query) }
+        override fun onJumpToTrack(index: Int) {
+            val targetId = uiState.queueTracks.getOrNull(index)?.id ?: return
+            scope.launch {
+                if (repository.jumpQueueByTrackId(targetId)) {
+                    transport.play()
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+                }
+            }
+        }
+    }
+
+    val libraryActions = object : LibraryActions {
+        override fun onOpenDrawer() = Unit
+        override fun onBackToPlayer() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
+        override fun onSelectCategory(category: LibraryCategory) {
+            uiState = uiState.copy(
+                libraryCategory = category,
+                activeCollection = null,
+                activePlaylist = null,
+                activeDrillTitle = null,
+            )
+            scope.launch { refreshLibrary() }
+        }
+        override fun onSearchChange(query: String) {
+            uiState = uiState.copy(librarySearchQuery = query)
+            searchJob?.cancel()
+            searchJob = scope.launch {
+                delay(160)
+                repository.listTracks(query)?.let { uiState = uiState.copy(libraryTracks = it) }
+            }
+        }
+        override fun onPlayTrack(track: TrackItem) {
+            scope.launch {
+                val query = track.path.ifBlank { track.id.toString() }
+                if (query.isNotBlank()) {
+                    repository.queueAdd(query, isSearch = false)
+                    val qTracks = repository.listActiveQueueTracks()
+                    val match = qTracks?.firstOrNull { (track.id != 0L && it.id == track.id) || it.path == track.path }
+                    if (match != null && match.id != 0L) repository.jumpQueueByTrackId(match.id)
+                    transport.play()
+                    refreshQueues()
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+                }
+            }
+        }
+        override fun onPlayTracks(tracks: List<TrackItem>) {
+            if (tracks.isEmpty()) return
+            scope.launch {
+                repository.clearQueue()
+                tracks.forEach { t ->
+                    val q = t.path.ifBlank { t.id.toString() }
+                    if (q.isNotBlank()) repository.queueAdd(q, isSearch = false)
+                }
+                val firstId = tracks.first().id
+                if (firstId != 0L) repository.jumpQueueByTrackId(firstId)
+                transport.play()
+                refreshQueues()
+                uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+            }
+        }
+        override fun onQueueTrack(track: TrackItem) {
+            scope.launch {
+                val q = track.path.ifBlank { track.id.toString() }
+                if (q.isNotBlank() && repository.queueAdd(q, isSearch = false)) {
+                    refreshQueues()
+                    showMessage("Added to queue")
+                }
+            }
+        }
+        override fun onInspectTrack(track: TrackItem) {
+            scope.launch {
+                val full = repository.getTrackTag(track.id, track.path) ?: track
+                uiState = uiState.copy(inspectedTrack = full.copy(artwork = track.artwork))
+            }
+        }
+        override fun onToggleTrackFavorite(track: TrackItem) = toggleFavoriteForTrack(track.id)
+        override fun onRemoveTrackFromLibrary(track: TrackItem) {
+            scope.launch {
+                if (repository.removeLibraryTrack(track.id.toString())) {
+                    refreshLibrary()
+                    showMessage("Removed from library")
+                }
+            }
+        }
+        override fun onAddTrackToPlaylist(playlistId: Long, track: TrackItem) {
+            scope.launch {
+                val ok = repository.addTrackToPlaylist(playlistId, track.id)
+                showMessage(if (ok) "Added to playlist" else "Already in playlist")
+                refreshLibrary()
+            }
+        }
+        override fun onAddFolder() = hooks.onAddFolder()
+        override fun onRemoveFolder(path: String) = hooks.onRemoveFolder(path)
+        override fun onRescanLibrary() = hooks.onRescanLibrary()
+        override fun onOpenCollection(collection: LibraryCollection) {
+            scope.launch {
+                val tracks = when (collection) {
+                    LibraryCollection.ALL_SONGS -> repository.listTracks(sort = "title", order = "asc")
+                    LibraryCollection.MOST_PLAYED -> repository.listTracks(sort = "play_count", order = "desc")
+                    LibraryCollection.RECENTLY_PLAYED -> repository.listTracks(sort = "last_played", order = "desc")
+                    LibraryCollection.RECENTLY_ADDED -> repository.listTracks(sort = "date_added", order = "desc")
+                    LibraryCollection.FAVOURITES -> {
+                        val pid = repository.listPlaylists(includeTrackCounts = false)
+                            ?.firstOrNull { it.name.equals(KanarivRepository.FAVORITES_PLAYLIST_NAME, ignoreCase = true) }?.id
+                        if (pid != null) repository.getPlaylistTracks(pid) else emptyList()
+                    }
+                }.orEmpty()
+                uiState = uiState.copy(
+                    activeCollection = collection,
+                    activePlaylist = null,
+                    activeDrillTitle = null,
+                    collectionTracks = tracks,
+                )
+            }
+        }
+        override fun onOpenDrillGroup(title: String, tracks: List<TrackItem>) {
+            uiState = uiState.copy(
+                activeCollection = null,
+                activePlaylist = null,
+                activeDrillTitle = title,
+                collectionTracks = tracks,
+            )
+        }
+        override fun onCloseCollection() {
+            uiState = uiState.copy(
+                activeCollection = null,
+                activePlaylist = null,
+                activeDrillTitle = null,
+                collectionTracks = emptyList(),
+            )
+        }
+        override fun onOpenPlaylist(playlist: PlaylistItem) {
+            scope.launch {
+                val tracks = repository.getPlaylistTracks(playlist.id).orEmpty()
+                uiState = uiState.copy(
+                    activePlaylist = playlist,
+                    activeCollection = null,
+                    activeDrillTitle = null,
+                    collectionTracks = tracks,
+                )
+            }
+        }
+        override fun onLoadPlaylist(playlist: PlaylistItem) {
+            scope.launch {
+                if (repository.loadPlaylist(playlist.id, play = true, replace = true)) {
+                    refreshQueues()
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+                }
+            }
+        }
+        override fun onCreatePlaylist(name: String, smartQuery: String) {
+            scope.launch {
+                if (repository.createPlaylist(name, smartQuery) != null) {
+                    refreshLibrary()
+                    showMessage("Created playlist: $name")
+                }
+            }
+        }
+        override fun onRenamePlaylist(playlist: PlaylistItem, newName: String) {
+            scope.launch {
+                if (repository.renamePlaylist(playlist.id, newName)) {
+                    refreshLibrary()
+                    showMessage("Renamed to $newName")
+                }
+            }
+        }
+        override fun onDeletePlaylist(playlist: PlaylistItem) {
+            scope.launch {
+                if (repository.deletePlaylist(playlist.id)) {
+                    refreshLibrary()
+                    showMessage("Deleted playlist")
+                }
+            }
+        }
+        override fun onOpenBookmark(bookmarkId: Long) {
+            scope.launch {
+                if (repository.gotoBookmark(bookmarkId)) {
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+                }
+            }
+        }
+        override fun onDeleteBookmark(bookmarkId: Long) {
+            scope.launch {
+                if (repository.removeBookmark(bookmarkId)) {
+                    refreshBookmarks()
+                    showMessage("Bookmark deleted")
+                }
+            }
+        }
+        override fun onClearHistory() {
+            scope.launch {
+                if (repository.clearHistory()) {
+                    uiState = uiState.copy(history = emptyList())
+                    showMessage("History cleared")
+                }
+            }
+        }
+        override fun onRunAnalyze() {
+            scope.launch {
+                val msg = repository.runLibraryAnalyze(reanalyze = false)
+                showMessage(msg)
+                refreshLibrary()
+            }
+        }
+        override fun onRunMaintenance(clean: Boolean) {
+            scope.launch {
+                val msg = repository.runLibraryMaintenance(
+                    action = if (clean) "clean" else "check",
+                    dryRun = !clean,
+                )
+                showMessage(msg)
+                if (clean) refreshLibrary()
+            }
+        }
+        override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
+        override fun onNext() = nowPlayingActions.onNext()
+        override fun onPrev() = nowPlayingActions.onPrev()
+    }
+
+    val eqActions = object : EqActions {
+        override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
+        override fun onToggleEqEnabled() = updateDspAndPush(uiState.dsp.copy(eqEnabled = !uiState.dsp.eqEnabled))
+        override fun onToggleCurveMode() { uiState = uiState.copy(dsp = uiState.dsp.copy(curveMode = !uiState.dsp.curveMode)) }
+        override fun onSelectPreset(name: String) {
+            uiState = uiState.copy(dsp = uiState.dsp.copy(selectedPreset = name))
+            scope.launch {
+                val updated = repository.loadEqPreset(name)
+                if (updated != null) {
+                    uiState = uiState.copy(
+                        dsp = updated.copy(
+                            curveMode = uiState.dsp.curveMode,
+                            selectedPreset = name,
+                            presets = uiState.dsp.presets,
+                        ),
+                    )
+                } else {
+                    refreshDsp()
+                }
+            }
+        }
+        override fun onSavePreset(name: String) {
+            scope.launch {
+                val presets = repository.saveEqPreset(name, uiState.dsp.graphicBandsDb)
+                if (presets != null) {
+                    uiState = uiState.copy(dsp = uiState.dsp.copy(selectedPreset = name, presets = presets))
+                    showMessage("Saved preset: $name")
+                }
+            }
+        }
+        override fun onDeletePreset(name: String) {
+            scope.launch {
+                if (repository.deleteEqPreset(name)) {
+                    val presets = repository.listEqPresets().orEmpty()
+                    uiState = uiState.copy(
+                        dsp = uiState.dsp.copy(
+                            selectedPreset = presets.firstOrNull().orEmpty(),
+                            presets = presets,
+                        ),
+                    )
+                    showMessage("Deleted preset: $name")
+                }
+            }
+        }
+        override fun onResetGraphic() = updateDspAndPush(uiState.dsp.copy(preampDb = 0f, graphicBandsDb = List(10) { 0f }))
+        override fun onSetPreamp(db: Float) = updateDspAndPush(uiState.dsp.copy(preampDb = db))
+        override fun onSetBand(index: Int, db: Float) {
+            val updated = uiState.dsp.graphicBandsDb.toMutableList()
+            if (index in updated.indices) updated[index] = db
+            updateDspAndPush(uiState.dsp.copy(graphicBandsDb = updated))
+        }
+        override fun onToggleParametric() = updateDspAndPush(uiState.dsp.copy(parametricEnabled = !uiState.dsp.parametricEnabled))
+        override fun onAddParametricBand() {
+            val list = uiState.dsp.parametricBands.toMutableList()
+            list.add(ParametricBand(list.size, "peaking", 1000f, 0f, 1.0f, true))
+            updateDspAndPush(uiState.dsp.copy(parametricEnabled = true, parametricBands = list))
+        }
+        override fun onUpdateParametricBand(index: Int, band: ParametricBand) {
+            val list = uiState.dsp.parametricBands.toMutableList()
+            if (index in list.indices) {
+                list[index] = band.copy(index = index)
+                updateDspAndPush(uiState.dsp.copy(parametricBands = list))
+            }
+        }
+        override fun onRemoveParametricBand(index: Int) {
+            val list = uiState.dsp.parametricBands.toMutableList()
+            if (index in list.indices) {
+                list.removeAt(index)
+                updateDspAndPush(uiState.dsp.copy(parametricBands = list.mapIndexed { i, b -> b.copy(index = i) }))
+            }
+        }
+        override fun onSetBalance(value: Float) = updateDspAndPush(uiState.dsp.copy(balance = value))
+        override fun onSetSpeed(rate: Float) = updateDspAndPush(uiState.dsp.copy(speed = rate))
+        override fun onSetMono(mono: Boolean) = updateDspAndPush(uiState.dsp.copy(mono = mono))
+        override fun onCycleCrossfeed() {
+            val presets = CrossfeedPreset.entries
+            val next = presets[(uiState.dsp.crossfeed.ordinal + 1) % presets.size]
+            updateDspAndPush(uiState.dsp.copy(crossfeed = next))
+        }
+        override fun onToggleLimiter() = updateDspAndPush(uiState.dsp.copy(limiterEnabled = !uiState.dsp.limiterEnabled))
+    }
+
+    val settingsActions = object : SettingsActions {
+        override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
+        override fun onUpdateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) = updateAppearance(transform)
+        override fun onPickCustomBackdropImage() = hooks.onPickCustomBackdrop()
+        override fun onStartDaemon() = hooks.onStartDaemon()
+        override fun onStopDaemon() = hooks.onStopDaemon()
+        override fun onImportAudio() = hooks.onImportAudio()
+        override fun onSelectDevice(deviceId: String) {
+            scope.launch {
+                if (repository.setDevice(deviceId)) {
+                    refreshSettingsData()
+                    showMessage("Output device updated")
+                }
+            }
+        }
+        override fun onTestDevice(deviceId: String?) {
+            scope.launch {
+                showMessage("Playing 440 Hz test tone...")
+                val ok = repository.testDevice(deviceId, tone = true)
+                showMessage(if (ok) "Test tone finished" else "Audio device test failed")
+            }
+        }
+        override fun onSetEngineConfig(key: String, value: String) {
+            scope.launch {
+                val stored = repository.setConfig(key, value)
+                if (stored != null) {
+                    val updated = uiState.engineConfig.toMutableMap().apply { put(key, stored) }
+                    uiState = uiState.copy(engineConfig = updated)
+                    showMessage("Saved $key = $stored")
+                }
+            }
+        }
+        override fun onLoadBuildInfo() {
+            scope.launch {
+                repository.getBuildInfoJson()?.let { text ->
+                    uiState = uiState.copy(buildInfoText = text)
+                }
+            }
+        }
+    }
+}

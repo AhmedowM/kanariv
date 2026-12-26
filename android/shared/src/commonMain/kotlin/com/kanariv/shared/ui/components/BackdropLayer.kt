@@ -1,0 +1,322 @@
+package com.kanariv.shared.ui.components
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import com.kanariv.shared.data.PlatformArtwork
+import com.kanariv.shared.ui.theme.BackdropMode
+import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.MotionTokens
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Full-bleed backdrop supporting all 5 configurable modes:
+ * Flat, Flat Texture, Cover Blur (pre-blurred off-main-thread for 60 FPS),
+ * procedural Abstract 3D Blur, and Custom Image.
+ */
+@Composable
+fun KanarivBackdrop(
+    coverBitmap: ImageBitmap?,
+    seedKey: String,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalKanarivTokens.current
+    val reducedMotion = LocalReducedMotion.current
+    val settings = tokens.appearance
+
+    Crossfade(
+        targetState = Triple(settings.backdropMode, coverBitmap, seedKey),
+        animationSpec = MotionTokens.enterTween(durationMs = 380, reducedMotion = reducedMotion),
+        label = "backdropCrossfade",
+        modifier = modifier.fillMaxSize(),
+    ) { (mode, bitmap, key) ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.baseBackground),
+        ) {
+            when (mode) {
+                BackdropMode.FLAT -> Unit
+
+                BackdropMode.FLAT_TEXTURE -> {
+                    SeededAmbientGradient(
+                        seedKey = key,
+                        isDark = tokens.isDark,
+                        subtle = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    GrainOverlay(
+                        intensity = settings.textureIntensity,
+                        isDark = tokens.isDark,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                BackdropMode.COVER_BLUR -> {
+                    var preBlurred by remember(bitmap, settings.blurDp, key) { mutableStateOf<ImageBitmap?>(null) }
+                    LaunchedEffect(bitmap, settings.blurDp, key) {
+                        preBlurred = if (bitmap != null) {
+                            PlatformArtwork.getBlurredBackdrop(key, bitmap, settings.blurDp)
+                        } else {
+                            null
+                        }
+                    }
+                    if (preBlurred != null) {
+                        Image(
+                            bitmap = preBlurred!!,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SeededAmbientGradient(
+                            seedKey = key,
+                            isDark = tokens.isDark,
+                            subtle = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (settings.textureIntensity > 0f) {
+                        GrainOverlay(
+                            intensity = settings.textureIntensity * 0.45f,
+                            isDark = tokens.isDark,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
+                    )
+                }
+
+                BackdropMode.ABSTRACT_3D_BLUR -> {
+                    ProceduralAbstract3DBackdrop(
+                        isDark = tokens.isDark,
+                        animate = !reducedMotion,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (settings.textureIntensity > 0f) {
+                        GrainOverlay(
+                            intensity = settings.textureIntensity * 0.35f,
+                            isDark = tokens.isDark,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                tokens.scrimBase.copy(
+                                    alpha = if (tokens.isDark) settings.scrimAlpha else settings.scrimAlpha * 0.55f,
+                                ),
+                            ),
+                    )
+                }
+
+                BackdropMode.CUSTOM_IMAGE -> {
+                    var customBlurred by remember(settings.customImageUri, settings.blurDp) { mutableStateOf<ImageBitmap?>(null) }
+                    LaunchedEffect(settings.customImageUri, settings.blurDp) {
+                        val uri = settings.customImageUri
+                        customBlurred = if (uri.isNullOrBlank()) {
+                            null
+                        } else {
+                            val raw = PlatformArtwork.decodeCustomImage(uri)
+                            PlatformArtwork.getBlurredBackdrop("custom:$uri", raw, settings.blurDp)
+                        }
+                    }
+                    if (customBlurred != null) {
+                        Image(
+                            bitmap = customBlurred!!,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SeededAmbientGradient(
+                            seedKey = key,
+                            isDark = tokens.isDark,
+                            subtle = false,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(tokens.scrimBase.copy(alpha = settings.scrimAlpha)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Deterministic album-seeded gradient palette so coverless tracks still look intentional.
+ */
+@Composable
+fun SeededAmbientGradient(
+    seedKey: String,
+    isDark: Boolean,
+    subtle: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette = remember(seedKey, isDark) { seededColors(seedKey, isDark) }
+    val alpha = if (subtle) 0.22f else 0.85f
+    Canvas(modifier = modifier.clipToBounds()) {
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    palette.first.copy(alpha = alpha),
+                    palette.second.copy(alpha = alpha * 0.7f),
+                    palette.third.copy(alpha = alpha),
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.first.copy(alpha = alpha * 0.9f), Color.Transparent),
+                center = Offset(size.width * 0.2f, size.height * 0.22f),
+                radius = size.maxDimension * 0.65f,
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.third.copy(alpha = alpha * 0.8f), Color.Transparent),
+                center = Offset(size.width * 0.82f, size.height * 0.74f),
+                radius = size.maxDimension * 0.65f,
+            ),
+        )
+    }
+}
+
+/**
+ * Purely procedural Compose Canvas luminous 3D-style orbs/mesh. Zero bundled assets and zero
+ * expensive full-screen GPU `Modifier.blur` passes (softness is baked into the radial gradients).
+ */
+@Composable
+private fun ProceduralAbstract3DBackdrop(
+    isDark: Boolean,
+    animate: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val phase = if (animate) {
+        val transition = rememberInfiniteTransition(label = "abstract3d")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "orbPhase",
+        )
+        p
+    } else {
+        0.6f
+    }
+
+    val orb1 = if (isDark) Color(0xFF2DD4BF) to Color(0xFF0F766E) else Color(0xFF5EEAD4) to Color(0xFF99F6E4)
+    val orb2 = if (isDark) Color(0xFF818CF8) to Color(0xFF312E81) else Color(0xFFA5B4FC) to Color(0xFFC7D2FE)
+    val orb3 = if (isDark) Color(0xFFF5B553) to Color(0xFF78350F) else Color(0xFFFCD34D) to Color(0xFFFDE68A)
+
+    Canvas(modifier = modifier.clipToBounds()) {
+        val w = size.width
+        val h = size.height
+
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(orb1.first.copy(alpha = 0.68f), orb1.second.copy(alpha = 0.28f), Color.Transparent),
+                center = Offset(w * (0.18f + 0.08f * cos(phase)), h * (0.20f + 0.06f * sin(phase))),
+                radius = w * 0.88f,
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(orb2.first.copy(alpha = 0.64f), orb2.second.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset(w * (0.82f - 0.08f * sin(phase)), h * (0.76f + 0.05f * cos(phase))),
+                radius = w * 0.94f,
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(orb3.first.copy(alpha = 0.42f), orb3.second.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(w * (0.52f + 0.10f * sin(phase * 0.8f)), h * (0.48f - 0.06f * cos(phase * 0.8f))),
+                radius = w * 0.68f,
+            ),
+        )
+    }
+}
+
+/**
+ * Lightweight dotted noise grain overlay that removes digital flatness.
+ */
+@Composable
+private fun GrainOverlay(
+    intensity: Float,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val dotColor = if (isDark) Color.White.copy(alpha = intensity * 0.055f) else Color.Black.copy(alpha = intensity * 0.045f)
+    Canvas(modifier = modifier.clipToBounds()) {
+        val step = 18.dp.toPx()
+        var y = 0f
+        var row = 0
+        while (y < size.height) {
+            var x = if (row % 2 == 0) 0f else step * 0.5f
+            while (x < size.width) {
+                drawCircle(color = dotColor, radius = 1.2f, center = Offset(x, y))
+                x += step
+            }
+            y += step
+            row++
+        }
+    }
+}
+
+private fun seededColors(seed: String, isDark: Boolean): Triple<Color, Color, Color> {
+    val h = abs(seed.ifBlank { "kanariv" }.hashCode())
+    val palettesDark = listOf(
+        Triple(Color(0xFF1F6F78), Color(0xFF1E293B), Color(0xFF4F46E5)),
+        Triple(Color(0xFF92400E), Color(0xFF27182B), Color(0xFFBE123C)),
+        Triple(Color(0xFF1E3A8A), Color(0xFF181E2E), Color(0xFF0F766E)),
+        Triple(Color(0xFF6B21A8), Color(0xFF1E1B4B), Color(0xFF2563EB)),
+    )
+    val palettesLight = listOf(
+        Triple(Color(0xFF99F6E4), Color(0xFFE0F2FE), Color(0xFFC7D2FE)),
+        Triple(Color(0xFFFDE68A), Color(0xFFFFE4E6), Color(0xFFFECDD3)),
+        Triple(Color(0xFFBFDBFE), Color(0xFFE0E7FF), Color(0xFFCCFBF1)),
+        Triple(Color(0xFFE9D5FF), Color(0xFFDBEAFE), Color(0xFFFCE7F3)),
+    )
+    val list = if (isDark) palettesDark else palettesLight
+    return list[h % list.size]
+}

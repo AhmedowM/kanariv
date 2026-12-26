@@ -1,0 +1,41 @@
+package com.kanariv.shared.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.kanariv.shared.controller.KanarivController
+import com.kanariv.shared.ui.screens.KanarivAppShell
+import com.kanariv.shared.ui.theme.KanarivTheme
+
+/**
+ * Single multiplatform root composable shared identically by Android and Desktop JVM.
+ */
+@Composable
+fun KanarivApp(
+    controller: KanarivController,
+    modifier: Modifier = Modifier,
+) {
+    val state = controller.uiState
+    KanarivTheme(appearance = state.appearance) {
+        KanarivAppShell(
+            state = state,
+            onNavigate = controller::navigateTo,
+            nowPlayingActions = controller.nowPlayingActions,
+            queueActions = controller.queueActions,
+            libraryActions = controller.libraryActions,
+            eqActions = controller.eqActions,
+            settingsActions = controller.settingsActions,
+            onDismissInspectedTrack = controller::dismissInspectedTrack,
+            onToggleInspectedFavorite = controller::toggleFavoriteForTrack,
+            onRateInspectedTrack = controller::rateInspectedTrack,
+            onSaveInspectedTags = controller::saveInspectedTags,
+            showBookmarkDialog = controller.showBookmarkDialog,
+            onDismissBookmarkDialog = { controller.showBookmarkDialog = false },
+            onSaveBookmark = controller::saveBookmark,
+            showLyricsEditor = controller.showLyricsEditor,
+            onDismissLyricsEditor = { controller.showLyricsEditor = false },
+            onSaveLyrics = controller::saveLyrics,
+            onRemoveLyrics = controller::removeLyrics,
+            modifier = modifier,
+        )
+    }
+}

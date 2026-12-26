@@ -54,6 +54,8 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private AudioManager mAudioManager;
     private boolean mAudioFocused = false;
     private boolean mResumeOnFocusGain = false;
+    private boolean mDucked = false;
+    private float mPreDuckVolume = 1.0f;
     private Handler mCallbackHandler;
     private HandlerThread mCallbackThread;
     private NotificationActionReceiver mNotificationReceiver;
@@ -185,12 +187,16 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "service onStartCommand");
-        // Promote to foreground before starting the daemon: startForegroundService
-        // requires this within a few seconds, and daemon startup touches disk.
+        // Promote to foreground immediately on main thread, then start the native
+        // daemon on the background callback thread so cold start never drops frames.
         startForegroundCompat(buildNotification());
         if (intent == null || ACTION_START_DAEMON.equals(intent.getAction())) {
-            if (!KanarivBridge.isDaemonRunning()) {
-                startDaemon();
+            if (!KanarivBridge.isDaemonRunning() && mCallbackHandler != null) {
+                mCallbackHandler.post(() -> {
+                    if (!KanarivBridge.isDaemonRunning()) {
+                        startDaemon();
+                    }
+                });
             }
         }
         return START_STICKY;
@@ -229,6 +235,47 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 null);
         KanarivStateBus.setRunning(hostPtr != 0);
         Log.d(TAG, "daemon started: hostPtr=" + hostPtr);
+        if (hostPtr != 0 && mCallbackHandler != null) {
+            mCallbackHandler.post(this::syncInitialStatusFromDaemon);
+        }
+    }
+
+    /**
+     * Immediately hydrate MediaSession & lockscreen notification from persisted playback state
+     * right after daemon startup, so One UI Now Bar / lockscreen never stays stuck on
+     * "Kanariv • No track" before MainActivity resumes.
+     */
+    private void syncInitialStatusFromDaemon() {
+        try {
+            String raw = KanarivBridge.dispatchJson("{\"type\":\"StatusReq\"}");
+            if (raw == null || raw.isEmpty()) return;
+            org.json.JSONObject obj = new org.json.JSONObject(raw);
+            if (!"Status".equals(obj.optString("type"))) return;
+            long trackId = obj.optLong("track_id", 0L);
+            String path = obj.optString("path", "");
+            String title = obj.optString("title", "");
+            String artist = obj.optString("artist", "");
+            if (trackId == 0L && path.isEmpty() && title.isEmpty()) return;
+            if (title.isEmpty() && !path.isEmpty()) {
+                int slash = path.lastIndexOf('/');
+                title = slash >= 0 ? path.substring(slash + 1) : path;
+            }
+            int stateVal = obj.optInt("state_value", 0);
+            int androidState;
+            switch (stateVal) {
+                case 0: androidState = PlaybackState.STATE_STOPPED; break;
+                case 2: androidState = PlaybackState.STATE_PLAYING; break;
+                case 3: androidState = PlaybackState.STATE_PAUSED; break;
+                case 4: androidState = PlaybackState.STATE_ERROR; break;
+                default: androidState = PlaybackState.STATE_NONE; break;
+            }
+            double pos = obj.optDouble("pos", 0.0);
+            double dur = obj.optDouble("dur", 0.0);
+            mPreDuckVolume = (float) Math.max(0.05, Math.min(1.0, obj.optDouble("vol", 1.0)));
+            syncFromStatus(trackId, title, artist, "", path, androidState, pos, dur);
+        } catch (Throwable t) {
+            Log.w(TAG, "initial status sync skipped", t);
+        }
     }
 
     private void stopDaemon() {
@@ -506,6 +553,10 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
                 mAudioFocused = true;
+                if (mDucked) {
+                    mDucked = false;
+                    KanarivBridge.setVolume(mPreDuckVolume);
+                }
                 if (mResumeOnFocusGain) {
                     mResumeOnFocusGain = false;
                     KanarivBridge.play();
@@ -514,6 +565,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             case AudioManager.AUDIOFOCUS_LOSS:
                 mAudioFocused = false;
                 mResumeOnFocusGain = false;
+                mDucked = false;
                 KanarivBridge.pause();
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
@@ -522,7 +574,10 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 KanarivBridge.pause();
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                KanarivBridge.setVolume(0.2f);
+                if (!mDucked) {
+                    mDucked = true;
+                    KanarivBridge.setVolume(0.2f);
+                }
                 break;
         }
     }
