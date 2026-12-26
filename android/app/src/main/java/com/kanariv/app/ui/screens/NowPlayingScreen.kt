@@ -260,10 +260,11 @@ fun NowPlayingScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val idx = state.queueTracks.indexOfFirst { it.id == track?.id }.takeIf { it >= 0 }?.plus(1) ?: 0
-                    val total = state.queueTracks.size
+                    val idx = state.queueTracks.indexOfFirst { it.id == track?.id }.takeIf { it >= 0 }?.plus(1)
+                        ?: if (track != null) 1 else 0
+                    val total = maxOf(state.queueTracks.size, state.queues.firstOrNull { it.id == state.activeQueueId }?.trackCount ?: 0)
                     Text(
-                        text = if (total > 0) "$idx / $total · swipe ⌄ library" else "Empty queue · swipe ⌄ library",
+                        text = if (total > 0) "$idx / $total · swipe ⌄ library" else "swipe ⌄ library",
                         style = MaterialTheme.typography.labelMedium,
                         color = tokens.textMuted,
                         maxLines = 1,

@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
                                 currentTrack = track,
                                 isPlaying = playing,
                                 positionSec = status.posSec,
-                                durationSec = status.durSec,
+                                durationSec = if (status.durSec > 0.0) status.durSec else uiState.durationSec,
                                 shuffle = status.shuffle,
                                 repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
                             )
