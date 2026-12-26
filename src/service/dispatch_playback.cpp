@@ -585,11 +585,33 @@ Service::Impl::handle(const kanariv::ipc::EqPresetLoad& req) {
                                                          "invalid eq preset bands_json")};
     DspSet set{};
     set.eq_enabled = true;
-    set.limiter_enabled = config_.base.limiterEnabled;
-    set.preamp_db = config_.base.eqPreampDb;
-    set.balance = config_.base.balance;
-    set.mono = config_.base.mono;
-    set.crossfeed_preset = config_.base.crossfeedPreset;
+    if (engine_) {
+        bool curEq = false;
+        std::uint8_t curCf = 0;
+        engine_->dspSettings(curEq, set.limiter_enabled, set.preamp_db, set.gains_db, set.balance,
+                             set.mono, curCf);
+        set.crossfeed_preset = static_cast<int>(curCf);
+        set.speed = engine_->playbackSpeed();
+        std::vector<kanariv::engine::Engine::ParametricBand> pb;
+        engine_->parametricEq(set.parametric_enabled, pb);
+        set.parametric_bands.reserve(pb.size());
+        for (const auto& b : pb) {
+            set.parametric_bands.push_back(ParametricBandSpec{
+                .type = b.type,
+                .frequency_hz = b.frequencyHz,
+                .q = b.q,
+                .gain_db = b.gainDb,
+                .enabled = b.enabled,
+            });
+        }
+    } else {
+        set.limiter_enabled = config_.base.limiterEnabled;
+        set.preamp_db = config_.base.eqPreampDb;
+        set.balance = config_.base.balance;
+        set.mono = config_.base.mono;
+        set.crossfeed_preset = config_.base.crossfeedPreset;
+    }
+    set.gains_db.fill(0.0);
     const std::size_t n = std::min<std::size_t>(parsed.size(), 10);
     for (std::size_t i = 0; i < n; ++i) {
         if (auto e = parsed.at(i); e && e->isNumber())

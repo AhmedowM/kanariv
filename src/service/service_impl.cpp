@@ -837,6 +837,37 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
             std::lock_guard<std::mutex> lk(dispatchMtx_);
             return statusResult();
         }
+        // WaveformGet decodes the entire track file on cache miss; running that
+        // outside dispatchMtx_ keeps Play/Pause/Seek/StatusReq/SpectrumReq
+        // responsive while the overview computes (waveformCache_ has its own
+        // waveformMtx_). When no path is provided, resolve it briefly under the
+        // lock first.
+        if (const auto* wf = std::get_if<kanariv::ipc::WaveformGet>(&cmd)) {
+            kanariv::ipc::WaveformGet resolved = *wf;
+            if (!resolved.path || resolved.path->empty()) {
+                std::lock_guard<std::mutex> lk(dispatchMtx_);
+                if (commandRequiresDatabase(cmd, storage_)) {
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::State,
+                        "database unavailable: command requires a database")};
+                }
+                if (engine_) {
+                    const std::int64_t tid = engine_->currentTrack().id();
+#ifdef KANARIV_ENABLE_DATABASE
+                    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+                    if (tid > 0 && db) {
+                        if (auto t = db->tracks().getTrack(tid); t)
+                            resolved.path = t->path;
+                    }
+#endif
+                }
+            }
+            if (!resolved.path || resolved.path->empty()) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::NotFound, "no track path for waveform")};
+            }
+            return handle(resolved);
+        }
         // Serialized dispatch (S2): one writer into Engine/Database at a time,
         // matching the documented IPC model and keeping the status sequence a
         // single ordered stream for StatusWait.
