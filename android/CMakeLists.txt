@@ -28,15 +28,18 @@ if(NOT DEFINED KANARIV_ROOT)
 endif()
 
 # Match the prebuilt component libraries to the ABI Gradle is building.
-# The arm64 tree keeps its historical name; other ABIs use android-<abi>.
-if(DEFINED ANDROID_ABI AND NOT ANDROID_ABI STREQUAL "")
-    if(ANDROID_ABI STREQUAL "arm64-v8a")
-        set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-arm64")
+# Allow callers to override KANARIV_BUILD_DIR explicitly when the prebuilt tree
+# uses a custom name (e.g. build/android-r30-arm64-v8a).
+if(NOT DEFINED KANARIV_BUILD_DIR OR KANARIV_BUILD_DIR STREQUAL "")
+    if(DEFINED ANDROID_ABI AND NOT ANDROID_ABI STREQUAL "")
+        if(ANDROID_ABI STREQUAL "arm64-v8a")
+            set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-arm64")
+        else()
+            set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-${ANDROID_ABI}")
+        endif()
     else()
-        set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-${ANDROID_ABI}")
+        set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-arm64")
     endif()
-else()
-    set(KANARIV_BUILD_DIR "${KANARIV_ROOT}/build/android-arm64")
 endif()
 
 # Verify prebuilt kanariv library exists (built by the main kanariv CMake for Android)

@@ -49,10 +49,9 @@ android {
 
     packagingOptions {
         jniLibs {
-            // The combined library duplicates the service/media-session
-            // classes already present in the component libraries. Nothing
-            // loads it, and packaging it risks shadowed symbols.
-            excludes += ['lib/arm64-v8a/libkanariv.so']
+            // Package the unified libkanariv.so SDK alongside libkanariv_android.so
+            // and trimmed FFmpeg shared libraries.
+            useLegacyPackaging = false
         }
     }
 }
