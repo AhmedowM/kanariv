@@ -110,6 +110,7 @@ interface NowPlayingActions {
     fun onOpenQueue()
     fun onOpenLibrary()
     fun onOpenEq()
+    fun onInspectCurrentTrack()
     fun onTogglePlayPause()
     fun onNext()
     fun onPrev()
@@ -200,11 +201,13 @@ fun NowPlayingScreen(
                             ),
                         ),
                 )
+                val useLiveTelemetry = !androidx.compose.ui.platform.LocalInspectionMode.current
                 if (isRoundCava) {
                     CavaVisualizer(
                         bands = state.spectrumBands,
                         style = tokens.appearance.cavaStyle,
                         alpha = tokens.appearance.cavaAlpha,
+                        liveFromTelemetry = useLiveTelemetry,
                         modifier = Modifier
                             .size(260.dp)
                             .align(Alignment.Center),
@@ -214,6 +217,7 @@ fun NowPlayingScreen(
                         bands = state.spectrumBands,
                         style = tokens.appearance.cavaStyle,
                         alpha = tokens.appearance.cavaAlpha,
+                        liveFromTelemetry = useLiveTelemetry,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(92.dp)
@@ -306,6 +310,10 @@ fun NowPlayingScreen(
                         DropdownMenuItem(
                             text = { Text("EQ & DSP") },
                             onClick = { menuExpanded = false; actions.onOpenEq() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Audio Info & Tags") },
+                            onClick = { menuExpanded = false; actions.onInspectCurrentTrack() },
                         )
                         DropdownMenuItem(
                             text = { Text("Sleep Timer") },
@@ -728,6 +736,7 @@ private val NoOpNowPlayingActions = object : NowPlayingActions {
     override fun onOpenQueue() = Unit
     override fun onOpenLibrary() = Unit
     override fun onOpenEq() = Unit
+    override fun onInspectCurrentTrack() = Unit
     override fun onTogglePlayPause() = Unit
     override fun onNext() = Unit
     override fun onPrev() = Unit

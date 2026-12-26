@@ -173,6 +173,30 @@ kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>> BookmarkStore::l
     return out;
 }
 
+kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>> BookmarkStore::listAll() {
+    std::unique_lock lk{conn_->dbMutex_};
+    if (!conn_->db_)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
+    SqliteStatement st;
+    if (auto e = st.prepare(conn_->db_.get(),
+                            "SELECT id, track_id, position_ms, note, created FROM bookmarks "
+                            "ORDER BY created DESC, id DESC");
+        !e)
+        return std::unexpected{e.error()};
+    std::vector<kanariv::types::Bookmark> out;
+    while (st.step()) {
+        kanariv::types::Bookmark b;
+        b.id = st.columnInt(0);
+        b.track_id = st.columnInt(1);
+        b.position_ms = st.columnInt(2);
+        b.note = st.columnText(3);
+        b.created = st.columnInt(4);
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
 kanariv::utils::Expected<kanariv::types::Bookmark> BookmarkStore::get(int64_t id) {
     if (id == 0)
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg)};

@@ -1,0 +1,225 @@
+package com.kanariv.app.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kanariv.app.data.ArtworkCache
+import com.kanariv.app.ui.components.GlassSurface
+import com.kanariv.app.ui.components.SeededAmbientGradient
+import com.kanariv.app.ui.state.TrackItem
+import com.kanariv.app.ui.state.formatDuration
+import com.kanariv.app.ui.theme.LocalKanarivTokens
+
+/**
+ * Full track audio-info & tag-editing bottom sheet wired to `TagGet`, `Info`,
+ * `TrackRate` (1–5 stars), `Favorites` playlist, and `TagEdit`.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioInfoSheet(
+    track: TrackItem,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRate: (Int) -> Unit,
+    onSaveTags: (title: String, artist: String, album: String, genre: String) -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    var cover by remember(track.path) { mutableStateOf<Bitmap?>(track.artwork ?: ArtworkCache.peekThumbnail(track.path)) }
+    LaunchedEffect(track.path) {
+        if (cover == null && track.path.isNotBlank()) {
+            cover = ArtworkCache.loadFullCover(track.path)
+        }
+    }
+
+    var editing by remember { mutableStateOf(false) }
+    var editTitle by remember(track) { mutableStateOf(track.title) }
+    var editArtist by remember(track) { mutableStateOf(track.artist) }
+    var editAlbum by remember(track) { mutableStateOf(track.album) }
+    var editGenre by remember(track) { mutableStateOf(track.genre) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.baseBackground.copy(alpha = 0.96f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(14.dp)),
+                ) {
+                    if (cover != null) {
+                        Image(
+                            bitmap = cover!!.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        track.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(track.artist, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted, maxLines = 1)
+                }
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (isFavorite) tokens.accent else tokens.textMuted,
+                    )
+                }
+                IconButton(onClick = { editing = !editing }) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit tags", tint = tokens.textPrimary)
+                }
+            }
+
+            // 1–5 star rating row (uses TrackRate)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Rating", style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (star in 1..5) {
+                        val filled = star <= track.rating
+                        Icon(
+                            imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = "Rate $star stars",
+                            tint = if (filled) tokens.accent else tokens.textMuted,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clickable { onRate(if (track.rating == star) 0 else star) }
+                                .padding(2.dp),
+                        )
+                    }
+                }
+            }
+
+            if (editing) {
+                OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = editArtist, onValueChange = { editArtist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = editAlbum, onValueChange = { editAlbum = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = editGenre, onValueChange = { editGenre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { editing = false }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            onSaveTags(editTitle.trim(), editArtist.trim(), editAlbum.trim(), editGenre.trim())
+                            editing = false
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Save Tags") }
+                }
+            }
+
+            GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InfoRow("Format", track.formatLabel.ifBlank { track.path.substringAfterLast('.', "—").uppercase() })
+                    InfoRow("Duration", formatDuration(track.durationSec))
+                    if (track.sampleRate > 0) InfoRow("Sample Rate", "${track.sampleRate} Hz")
+                    if (track.channels > 0) InfoRow("Channels", if (track.channels == 1) "Mono" else if (track.channels == 2) "Stereo" else "${track.channels} ch")
+                    if (track.bitrate > 0) InfoRow("Bitrate", "${track.bitrate} kbps")
+                    if (track.fileSizeBytes > 0) InfoRow("File Size", formatBytes(track.fileSizeBytes))
+                    HorizontalDivider(color = tokens.pillBorder)
+                    InfoRow("Album", track.album.ifBlank { "—" })
+                    if (track.albumArtist.isNotBlank()) InfoRow("Album Artist", track.albumArtist)
+                    if (track.genre.isNotBlank()) InfoRow("Genre", track.genre)
+                    if (track.year > 0) InfoRow("Year", track.year.toString())
+                    if (track.trackNum > 0) InfoRow("Track / Disc", "${track.trackNum}${if (track.discNum > 0) " / ${track.discNum}" else ""}")
+                    HorizontalDivider(color = tokens.pillBorder)
+                    InfoRow("ReplayGain (Track)", track.replayGainDb?.let { "${"%+.2f".format(it)} dB" } ?: "Not analyzed")
+                    InfoRow("ReplayGain (Album)", track.replayGainAlbumDb?.let { "${"%+.2f".format(it)} dB" } ?: "Not analyzed")
+                    InfoRow("Play Count", track.playCount.toString())
+                    HorizontalDivider(color = tokens.pillBorder)
+                    Text("Path", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Text(track.path.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    val tokens = LocalKanarivTokens.current
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) "${"%.2f".format(mb)} MB" else "${bytes / 1024} KB"
+}

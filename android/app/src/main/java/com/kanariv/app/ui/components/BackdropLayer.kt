@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.kanariv.app.data.ArtworkCache
 import com.kanariv.app.ui.theme.BackdropMode
 import com.kanariv.app.ui.theme.LocalKanarivTokens
 import com.kanariv.app.ui.theme.MotionTokens
@@ -84,23 +85,27 @@ fun KanarivBackdrop(
                 }
 
                 BackdropMode.COVER_BLUR -> {
-                    if (bitmap != null) {
+                    var preBlurred by remember(bitmap, settings.blurDp, key) { mutableStateOf<Bitmap?>(null) }
+                    LaunchedEffect(bitmap, settings.blurDp, key) {
+                        preBlurred = if (bitmap != null) {
+                            ArtworkCache.getBlurredBackdrop(key, bitmap, settings.blurDp)
+                        } else {
+                            null
+                        }
+                    }
+                    if (preBlurred != null) {
                         Image(
-                            bitmap = bitmap.asImageBitmap(),
+                            bitmap = preBlurred!!.asImageBitmap(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurModifier),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         SeededAmbientGradient(
                             seedKey = key,
                             isDark = tokens.isDark,
                             subtle = false,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurModifier),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                     if (settings.textureIntensity > 0f) {

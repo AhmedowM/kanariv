@@ -39,12 +39,24 @@ enum class SleepTimerOption(val label: String, val minutes: Int?) {
  */
 enum class LibraryCategory(val label: String) {
     TRACKS("Tracks"),
-    PLAYLISTS("Playlists"),
+    PLAYLISTS("Collections"),
     ARTISTS("Artists"),
     ALBUMS("Albums"),
     FOLDERS("Folders"),
     BOOKMARKS("Bookmarks"),
+    STATS("Stats"),
     HISTORY("History"),
+}
+
+/**
+ * Musicolet / YT Music-style quick collection tiles inside the Collections (Playlists) tab.
+ */
+enum class LibraryCollection(val label: String) {
+    ALL_SONGS("All Songs"),
+    MOST_PLAYED("Most Played"),
+    RECENTLY_PLAYED("Recently Played"),
+    RECENTLY_ADDED("Recently Added"),
+    FAVOURITES("Favorites"),
 }
 
 /**
@@ -73,6 +85,73 @@ data class TrackItem(
     val isFavorite: Boolean = false,
     val path: String = "",
     val artwork: Bitmap? = null,
+    val replayGainAlbumDb: Float? = null,
+    val albumArtist: String = "",
+    val genre: String = "",
+    val year: Int = 0,
+    val trackNum: Int = 0,
+    val discNum: Int = 0,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+    val bitrate: Int = 0,
+    val fileSizeBytes: Long = 0L,
+    val rating: Int = 0,
+    val playCount: Long = 0L,
+    val lastPlayedEpoch: Long = 0L,
+    val dateAddedEpoch: Long = 0L,
+)
+
+/**
+ * Saved user or smart playlist entry from `PlaylistList`.
+ */
+@Immutable
+data class PlaylistItem(
+    val id: Long,
+    val name: String,
+    val trackCount: Int = 0,
+    val isSmart: Boolean = false,
+    val smartQuery: String = "",
+)
+
+/**
+ * Ranked aggregate row inside [LibraryStatsState].
+ */
+@Immutable
+data class StatRankItem(
+    val name: String,
+    val trackCount: Int,
+    val totalPlays: Long,
+)
+
+/**
+ * Snapshot returned by `LibraryStats`.
+ */
+@Immutable
+data class LibraryStatsState(
+    val totalTracks: Int = 0,
+    val totalQueues: Int = 0,
+    val totalPlaylists: Int = 0,
+    val totalDurationMs: Long = 0L,
+    val totalPlayTimeMs: Long = 0L,
+    val topTracks: List<TrackItem> = emptyList(),
+    val topArtists: List<StatRankItem> = emptyList(),
+    val topAlbums: List<StatRankItem> = emptyList(),
+    val topGenres: List<StatRankItem> = emptyList(),
+)
+
+/**
+ * Single playback history row returned by `HistoryList`.
+ */
+@Immutable
+data class HistoryEntryItem(
+    val id: Long,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val path: String,
+    val durationSec: Double,
+    val startedAt: Long,
+    val completionPct: Float,
 )
 
 /**

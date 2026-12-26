@@ -48,12 +48,18 @@ Service::Impl::handle(const kanariv::ipc::HistoryClear&) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::BookmarkList& cmd) {
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!cmd.track_id.has_value()) {
+        auto list = db->bookmarks().listAll();
+        if (!list)
+            return std::unexpected{list.error()};
+        return Result{kanariv::ipc::Bookmarks{std::move(*list)}};
+    }
+    int64_t tid = *cmd.track_id;
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    auto list =
-        static_cast<kanariv::storage::Storage*>(storage_.database.get())->bookmarks().list(tid);
+    auto list = db->bookmarks().list(tid);
     if (!list)
         return std::unexpected{list.error()};
     return Result{kanariv::ipc::Bookmarks{std::move(*list)}};

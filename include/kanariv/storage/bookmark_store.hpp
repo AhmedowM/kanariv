@@ -34,6 +34,8 @@ class KANARIV_API BookmarkStore final {
 
     /// Lists all bookmarks associated with track @p tid.
     kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>> list(int64_t tid);
+    /// Lists all bookmarks across the entire library, newest first.
+    kanariv::utils::Expected<std::vector<kanariv::types::Bookmark>> listAll();
     /// Fetches a single bookmark by its numeric ID.
     kanariv::utils::Expected<kanariv::types::Bookmark> get(int64_t id);
     /// Adds a bookmark on track @p tid at position @p pos (milliseconds) with an optional note.
