@@ -352,9 +352,20 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(tokens.scrimBase.copy(alpha = 0.68f)),
+                    .background(tokens.scrimBase.copy(alpha = 0.68f))
+                    .padding(bottom = 48.dp),
             ) {
-                Text("EQ bypassed", style = MaterialTheme.typography.titleMedium, color = tokens.textMuted)
+                Surface(
+                    shape = CircleShape,
+                    color = tokens.pillBackground,
+                ) {
+                    Text(
+                        "EQ bypassed",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = tokens.textPrimary,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

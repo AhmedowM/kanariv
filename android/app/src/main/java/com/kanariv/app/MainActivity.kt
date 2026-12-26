@@ -56,6 +56,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.kanariv.app.data.AppearanceStore
 import com.kanariv.app.data.KanarivRepository
 import com.kanariv.app.data.KanarivStateBus
+import com.kanariv.app.data.LibraryWatcher
 import com.kanariv.app.ui.components.KanarivBackdrop
 import com.kanariv.app.ui.screens.EqActions
 import com.kanariv.app.ui.screens.EqScreen
@@ -98,16 +99,36 @@ class MainActivity : ComponentActivity() {
 
     private var uiState by mutableStateOf(KanarivUiState())
     private lateinit var appearanceStore: AppearanceStore
+    private lateinit var libraryWatcher: LibraryWatcher
     private var sleepTimerJob: Job? = null
     private var dspPushJob: Job? = null
     private var searchJob: Job? = null
+    private var scanJob: Job? = null
     private var lastLoadedTrackKey: String = ""
     private var syncedOnce = false
+    private var autoScannedOnLaunch = false
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) importAudioFile(uri)
+    }
+
+    private val pickFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val resolved = libraryWatcher.addDocumentTreeUri(uri)
+            uiState = uiState.copy(watchedFolders = libraryWatcher.getWatchedFolders())
+            Toast.makeText(
+                this,
+                if (resolved != null) "Watching: ${resolved.substringAfterLast('/')}" else "Folder added",
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (KanarivBridge.isDaemonRunning()) {
+                triggerLibraryScan(quiet = false)
+            }
+        }
     }
 
     private val pickBackdropLauncher = registerForActivityResult(
@@ -126,10 +147,17 @@ class MainActivity : ComponentActivity() {
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { results ->
+        val notifGranted = results[Manifest.permission.POST_NOTIFICATIONS] == true
+        if (notifGranted) {
+            KanarivService.refreshNotification()
+        }
         val audioGranted = results[Manifest.permission.READ_MEDIA_AUDIO] == true ||
             results[Manifest.permission.READ_EXTERNAL_STORAGE] == true
-        if (audioGranted && KanarivBridge.isDaemonRunning()) {
-            lifecycleScope.launch { scanDeviceMusicFolders() }
+        if (audioGranted) {
+            libraryWatcher.startObserving()
+            if (KanarivBridge.isDaemonRunning()) {
+                triggerLibraryScan(quiet = false)
+            }
         }
     }
 
@@ -138,12 +166,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         appearanceStore = AppearanceStore(this)
+        libraryWatcher = LibraryWatcher(this) {
+            if (KanarivBridge.isDaemonRunning()) {
+                triggerLibraryScan(quiet = true)
+            }
+        }
         uiState = uiState.copy(
             daemonRunning = KanarivBridge.isDaemonRunning(),
             appearance = appearanceStore.load(),
+            watchedFolders = libraryWatcher.getWatchedFolders(),
         )
 
         requestRequiredPermissions()
+        if (hasAudioReadPermission()) {
+            libraryWatcher.startObserving()
+        }
         ensureDaemonStarted()
 
         // Collect live metadata/artwork updates pushed from KanarivService.
@@ -173,10 +210,14 @@ class MainActivity : ComponentActivity() {
                     if (running) {
                         val status = KanarivRepository.getStatus()
                         if (status != null) {
+                            // Matches include/kanariv/types/wire.hpp PlaybackState ordinals:
+                            // Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
                             val androidState = when (status.stateValue) {
-                                1 -> PlaybackState.STATE_PLAYING
-                                2 -> PlaybackState.STATE_PAUSED
                                 0 -> PlaybackState.STATE_STOPPED
+                                1 -> PlaybackState.STATE_NONE
+                                2 -> PlaybackState.STATE_PLAYING
+                                3 -> PlaybackState.STATE_PAUSED
+                                4 -> PlaybackState.STATE_ERROR
                                 else -> PlaybackState.STATE_NONE
                             }
                             val playing = androidState == PlaybackState.STATE_PLAYING
@@ -297,6 +338,21 @@ class MainActivity : ComponentActivity() {
         uiState = uiState.copy(daemonRunning = running)
         if (running) {
             lifecycleScope.launch { syncDaemonState() }
+        }
+    }
+
+    override fun onDestroy() {
+        if (::libraryWatcher.isInitialized) {
+            libraryWatcher.stopObserving()
+        }
+        super.onDestroy()
+    }
+
+    private fun hasAudioReadPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
     }
 
@@ -470,8 +526,9 @@ class MainActivity : ComponentActivity() {
         }
         override fun onSearchChange(query: String) { uiState = uiState.copy(queueSearchQuery = query) }
         override fun onJumpToTrack(index: Int) {
+            val targetId = uiState.queueTracks.getOrNull(index)?.id ?: return
             lifecycleScope.launch {
-                if (KanarivRepository.jumpQueue(index)) {
+                if (KanarivRepository.jumpQueueByTrackId(targetId)) {
                     KanarivBridge.play()
                     uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
                 }
@@ -499,11 +556,57 @@ class MainActivity : ComponentActivity() {
                 if (track.path.isNotBlank()) {
                     KanarivRepository.queueAdd(track.path, isSearch = false)
                     val qTracks = KanarivRepository.listActiveQueueTracks()
-                    val idx = qTracks?.indexOfFirst { it.path == track.path } ?: -1
-                    if (idx >= 0) KanarivRepository.jumpQueue(idx)
+                    val match = qTracks?.firstOrNull { it.path == track.path }
+                    if (match != null && match.id != 0L) {
+                        KanarivRepository.jumpQueueByTrackId(match.id)
+                    }
                     KanarivBridge.play()
                     refreshQueues()
+                    uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
                 }
+            }
+        }
+        override fun onAddFolder() {
+            pickFolderLauncher.launch(null)
+        }
+        override fun onRemoveFolder(path: String) {
+            libraryWatcher.removeFolderPath(path)
+            uiState = uiState.copy(watchedFolders = libraryWatcher.getWatchedFolders())
+        }
+        override fun onRescanLibrary() {
+            if (!hasAudioReadPermission()) {
+                requestRequiredPermissions()
+                return
+            }
+            triggerLibraryScan(quiet = false)
+        }
+        override fun onLoadPlaylist(name: String) {
+            lifecycleScope.launch {
+                val ok = KanarivRepository.loadPlaylist(name)
+                if (ok) {
+                    refreshQueues()
+                    KanarivBridge.play()
+                    uiState = uiState.copy(activeScreen = AppScreen.QUEUE)
+                } else {
+                    Toast.makeText(this@MainActivity, "Failed to load playlist", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        override fun onOpenBookmark(trackId: Long, positionSec: Double) {
+            lifecycleScope.launch {
+                val track = uiState.libraryTracks.firstOrNull { it.id == trackId }
+                if (track != null && track.path.isNotBlank()) {
+                    KanarivRepository.queueAdd(track.path, isSearch = false)
+                    val qTracks = KanarivRepository.listActiveQueueTracks()
+                    val match = qTracks?.firstOrNull { it.path == track.path }
+                    if (match != null && match.id != 0L) {
+                        KanarivRepository.jumpQueueByTrackId(match.id)
+                    }
+                    KanarivBridge.play()
+                    delay(150)
+                }
+                KanarivBridge.seekTo(positionSec)
+                uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
             }
         }
         override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
@@ -582,6 +685,10 @@ class MainActivity : ComponentActivity() {
         refreshQueues()
         refreshLibrary()
         refreshDsp()
+        if (!autoScannedOnLaunch && hasAudioReadPermission()) {
+            autoScannedOnLaunch = true
+            triggerLibraryScan(quiet = true)
+        }
     }
 
     private suspend fun refreshQueues() {
@@ -621,20 +728,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun scanDeviceMusicFolders() {
-        val candidates = listOf(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC).absolutePath,
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath,
-        )
+    private fun triggerLibraryScan(quiet: Boolean) {
+        if (scanJob?.isActive == true) return
+        scanJob = lifecycleScope.launch {
+            uiState = uiState.copy(isScanningLibrary = true)
+            try {
+                scanDeviceMusicFolders(quiet = quiet)
+            } finally {
+                uiState = uiState.copy(isScanningLibrary = false)
+            }
+        }
+    }
+
+    private suspend fun scanDeviceMusicFolders(quiet: Boolean = false) {
+        val watched = libraryWatcher.getWatchedFolders()
+        uiState = uiState.copy(watchedFolders = watched)
         var added = 0
-        for (dir in candidates) {
+        for (dir in watched) {
             if (File(dir).isDirectory) {
                 added += KanarivRepository.scanDirectory(dir)
             }
         }
-        if (added > 0) {
-            Toast.makeText(this, "Scanned $added new tracks", Toast.LENGTH_SHORT).show()
-            refreshLibrary()
+        // Mirror AIMP/Musicolet: also query MediaStore.Audio.Media so files
+        // discovered by Android's MediaScanner inside watched folders are imported.
+        val mediaPaths = withContext(Dispatchers.IO) {
+            libraryWatcher.queryWatchedAudioPaths()
+        }
+        val knownPaths = uiState.libraryTracks.mapTo(HashSet()) { it.path }
+        for (path in mediaPaths) {
+            if (path !in knownPaths && File(path).isFile) {
+                if (KanarivRepository.libraryAdd(path)) {
+                    added++
+                }
+            }
+        }
+        refreshLibrary()
+        if (!quiet || added > 0) {
+            val msg = if (added > 0) "Imported $added new track${if (added == 1) "" else "s"}" else "Library up to date"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
 

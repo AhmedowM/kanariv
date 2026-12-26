@@ -66,6 +66,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private Bitmap mArtwork;
     private long mDurationMs = 0;
     private long mPositionMs = 0;
+    private long mLastStateUpdateElapsedMs = 0;
     private int mPlaybackState = PlaybackState.STATE_NONE;
     private boolean mHasMetadata = false;
 
@@ -73,27 +74,49 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     // platform MediaSession & notification while Service runs inProcess=true.
     private static volatile KanarivService sInstance;
 
+    public static void refreshNotification() {
+        KanarivService svc = sInstance;
+        if (svc == null || svc.mCallbackHandler == null) return;
+        svc.mCallbackHandler.post(svc::updateNotification);
+    }
+
     public static void syncFromStatus(long trackId, String title, String artist, String album,
                                       String path, int androidState, double positionSec,
                                       double durationSec) {
         KanarivService svc = sInstance;
         if (svc == null || svc.mCallbackHandler == null) return;
         svc.mCallbackHandler.post(() -> {
-            boolean trackChanged = (trackId != 0 && !Long.toString(trackId).equals(svc.mMediaId))
-                    || (title != null && !title.equals(svc.mTitle))
-                    || (path != null && !path.isEmpty() && svc.mArtwork == null);
-            if (trackChanged && title != null && !title.isEmpty()) {
-                Bitmap art = svc.loadEmbeddedArtwork(path);
-                svc.mTitle = title;
-                svc.mArtist = artist != null ? artist : "";
-                svc.mAlbum = album != null ? album : "";
-                svc.mMediaId = trackId != 0 ? Long.toString(trackId) : title;
+            String safeTitle = title != null ? title : "";
+            String safeArtist = artist != null ? artist : "";
+            String safeAlbum = album != null ? album : "";
+            String newMediaId = trackId != 0 ? Long.toString(trackId) : safeTitle;
+            boolean hasRealTrack = trackId != 0 || (path != null && !path.isEmpty());
+            boolean trackChanged = hasRealTrack && (!newMediaId.equals(svc.mMediaId)
+                    || !safeTitle.equals(svc.mTitle)
+                    || !safeArtist.equals(svc.mArtist));
+            boolean needsArtwork = hasRealTrack && path != null && !path.isEmpty()
+                    && (trackChanged || svc.mArtwork == null);
+            boolean metadataChanged = trackChanged;
+            if (trackChanged && !safeTitle.isEmpty()) {
+                svc.mTitle = safeTitle;
+                svc.mArtist = safeArtist;
+                svc.mAlbum = safeAlbum;
+                svc.mMediaId = newMediaId;
                 svc.mHasMetadata = true;
-                if (art != null) svc.mArtwork = art;
+                svc.mArtwork = null;
+            }
+            if (needsArtwork) {
+                Bitmap art = svc.loadEmbeddedArtwork(path);
+                if (art != null) {
+                    svc.mArtwork = art;
+                    metadataChanged = true;
+                }
+            }
+            if (metadataChanged && svc.mHasMetadata) {
                 KanarivStateBus.updateMetadata(trackId, svc.mTitle, svc.mArtist, svc.mAlbum, svc.mArtwork);
                 svc.publishMetadata();
             }
-            svc.updatePlaybackState(androidState, positionSec, durationSec);
+            svc.updatePlaybackStateThrottled(androidState, positionSec, durationSec, metadataChanged);
         });
     }
 
@@ -316,13 +339,31 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     }
 
     private void updatePlaybackState(int androidState, double position, double duration) {
+        updatePlaybackStateThrottled(androidState, position, duration, true);
+    }
+
+    private void updatePlaybackStateThrottled(int androidState, double position, double duration,
+                                              boolean forceNotify) {
         if (mMediaSession == null) return;
 
-        mPlaybackState = androidState;
-        mPositionMs = Math.max(0, (long) (position * 1000));
+        boolean stateChanged = androidState != mPlaybackState;
+        long newPosMs = Math.max(0, (long) (position * 1000));
         long newDurationMs = Math.max(0, (long) (duration * 1000));
         boolean durationChanged = newDurationMs != mDurationMs;
+        long nowElapsed = android.os.SystemClock.elapsedRealtime();
+        long expectedPosMs = mPlaybackState == PlaybackState.STATE_PLAYING
+                ? mPositionMs + Math.max(0, nowElapsed - mLastStateUpdateElapsedMs)
+                : mPositionMs;
+        boolean positionDrifted = Math.abs(newPosMs - expectedPosMs) > 1500;
+
+        mPlaybackState = androidState;
+        mPositionMs = newPosMs;
         mDurationMs = newDurationMs;
+
+        if (!forceNotify && !stateChanged && !durationChanged && !positionDrifted) {
+            return;
+        }
+        mLastStateUpdateElapsedMs = nowElapsed;
 
         long actions = PlaybackState.ACTION_PLAY
                 | PlaybackState.ACTION_PAUSE
@@ -332,9 +373,10 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO;
 
+        float speed = (androidState == PlaybackState.STATE_PLAYING) ? 1.0f : 0.0f;
         PlaybackState.Builder builder = new PlaybackState.Builder()
                 .setActions(actions)
-                .setState(androidState, mPositionMs, 1.0f)
+                .setState(androidState, mPositionMs, speed, nowElapsed)
                 .setBufferedPosition(mDurationMs);
         mMediaSession.setPlaybackState(builder.build());
 
@@ -352,7 +394,9 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             abandonAudioFocus();
         }
 
-        updateNotification();
+        if (forceNotify || stateChanged || durationChanged) {
+            updateNotification();
+        }
     }
 
     private void updatePlaybackMode(boolean shuffle, int repeat) {

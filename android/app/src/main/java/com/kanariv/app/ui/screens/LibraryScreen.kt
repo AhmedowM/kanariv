@@ -24,15 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -71,6 +77,11 @@ interface LibraryActions {
     fun onSelectCategory(category: LibraryCategory)
     fun onSearchChange(query: String)
     fun onPlayTrack(track: TrackItem)
+    fun onAddFolder()
+    fun onRemoveFolder(path: String)
+    fun onRescanLibrary()
+    fun onLoadPlaylist(name: String)
+    fun onOpenBookmark(trackId: Long, positionSec: Double)
     fun onTogglePlayPause()
     fun onNext()
     fun onPrev()
@@ -97,6 +108,14 @@ fun LibraryScreen(
                 it.album.lowercase().contains(q)
         }
     }
+    val groupedAlbums = remember(filteredTracks) {
+        filteredTracks.groupBy { it.album.ifBlank { "Unknown Album" } }
+            .entries.sortedBy { it.key.lowercase() }
+    }
+    val groupedArtists = remember(filteredTracks) {
+        filteredTracks.groupBy { it.artist.ifBlank { "Unknown Artist" } }
+            .entries.sortedBy { it.key.lowercase() }
+    }
 
     Column(
         modifier = modifier
@@ -120,16 +139,28 @@ fun LibraryScreen(
                     Icon(Icons.Rounded.Menu, contentDescription = "Open menu", tint = tokens.textPrimary)
                 }
                 Text("Library", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
-                GlassSurface(
-                    shape = CircleShape,
-                    modifier = Modifier.clickable(onClick = actions::onBackToPlayer),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(onClick = actions::onAddFolder) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Add watched folder", tint = tokens.textPrimary)
+                    }
+                    IconButton(onClick = actions::onRescanLibrary, enabled = !state.isScanningLibrary) {
+                        if (state.isScanningLibrary) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tokens.accent)
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Rescan library", tint = tokens.textPrimary)
+                        }
+                    }
+                    GlassSurface(
+                        shape = CircleShape,
+                        modifier = Modifier.clickable(onClick = actions::onBackToPlayer),
                     ) {
-                        Text("Player", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
-                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Back to player", tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text("Player", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Back to player", tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -197,81 +228,188 @@ fun LibraryScreen(
         ) {
             when (state.libraryCategory) {
                 LibraryCategory.FOLDERS -> {
-                    items(state.folders) { folder ->
-                        SimpleRow(Icons.Rounded.Folder, folder, "Local folder")
+                    item {
+                        GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Watched Folders (auto-import on change)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.textMuted,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(onClick = actions::onAddFolder, modifier = Modifier.weight(1f)) {
+                                        Text("Add Folder")
+                                    }
+                                    OutlinedButton(
+                                        onClick = actions::onRescanLibrary,
+                                        enabled = !state.isScanningLibrary,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text(if (state.isScanningLibrary) "Scanning..." else "Rescan Now")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(state.watchedFolders) { folder ->
+                        GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            ) {
+                                Icon(Icons.Rounded.Folder, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        folder.substringAfterLast('/').ifBlank { folder },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = tokens.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        folder,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(onClick = { actions.onRemoveFolder(folder) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove folder", tint = tokens.textMuted)
+                                }
+                            }
+                        }
+                    }
+                    val indexedOnly = state.folders.filterNot { it in state.watchedFolders }
+                    if (indexedOnly.isNotEmpty()) {
+                        items(indexedOnly) { folder ->
+                            SimpleRow(Icons.Rounded.Folder, folder.substringAfterLast('/').ifBlank { folder }, folder)
+                        }
                     }
                 }
 
                 LibraryCategory.PLAYLISTS -> {
-                    items(state.playlists) { playlist ->
-                        SimpleRow(Icons.AutoMirrored.Rounded.QueueMusic, playlist, "Playlist")
+                    if (state.playlists.isEmpty()) {
+                        item {
+                            EmptyLibraryHint("No playlists yet", "Save your active queue as a playlist from the Queue tab.")
+                        }
+                    } else {
+                        items(state.playlists) { playlist ->
+                            SimpleRow(
+                                Icons.AutoMirrored.Rounded.QueueMusic,
+                                playlist,
+                                "Tap to load into queue",
+                                onClick = { actions.onLoadPlaylist(playlist) },
+                            )
+                        }
                     }
                 }
 
                 LibraryCategory.BOOKMARKS -> {
-                    items(state.bookmarks) { bm ->
-                        SimpleRow(
-                            Icons.Rounded.Bookmark,
-                            "${bm.trackTitle} · ${formatDuration(bm.positionSec)}",
-                            bm.note.ifBlank { "Saved position" },
-                        )
+                    if (state.bookmarks.isEmpty()) {
+                        item {
+                            EmptyLibraryHint("No bookmarks yet", "Tap the bookmark icon on Now Playing to save a timestamp.")
+                        }
+                    } else {
+                        items(state.bookmarks) { bm ->
+                            SimpleRow(
+                                Icons.Rounded.Bookmark,
+                                "${bm.trackTitle} · ${formatDuration(bm.positionSec)}",
+                                bm.note.ifBlank { "Tap to jump to position" },
+                                onClick = { actions.onOpenBookmark(bm.trackId, bm.positionSec) },
+                            )
+                        }
+                    }
+                }
+
+                LibraryCategory.ALBUMS -> {
+                    if (groupedAlbums.isEmpty()) {
+                        item { EmptyScanHint(state.isScanningLibrary, actions::onRescanLibrary) }
+                    } else {
+                        items(groupedAlbums) { (album, tracks) ->
+                            SimpleRow(
+                                Icons.Rounded.MusicNote,
+                                album,
+                                "${tracks.size} track${if (tracks.size == 1) "" else "s"} · ${tracks.first().artist}",
+                                onClick = { actions.onPlayTrack(tracks.first()) },
+                            )
+                        }
+                    }
+                }
+
+                LibraryCategory.ARTISTS -> {
+                    if (groupedArtists.isEmpty()) {
+                        item { EmptyScanHint(state.isScanningLibrary, actions::onRescanLibrary) }
+                    } else {
+                        items(groupedArtists) { (artist, tracks) ->
+                            SimpleRow(
+                                Icons.Rounded.MusicNote,
+                                artist,
+                                "${tracks.size} track${if (tracks.size == 1) "" else "s"}",
+                                onClick = { actions.onPlayTrack(tracks.first()) },
+                            )
+                        }
                     }
                 }
 
                 else -> {
-                    items(filteredTracks, key = { it.id }) { track ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { actions.onPlayTrack(track) }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
+                    if (filteredTracks.isEmpty()) {
+                        item { EmptyScanHint(state.isScanningLibrary, actions::onRescanLibrary) }
+                    } else {
+                        items(filteredTracks, key = { "${it.id}:${it.path}" }) { track ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { actions.onPlayTrack(track) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                             ) {
-                                if (track.artwork != null) {
-                                    Image(
-                                        bitmap = track.artwork.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
-                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                ) {
+                                    if (track.artwork != null) {
+                                        Image(
+                                            bitmap = track.artwork.asImageBitmap(),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
+                                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = tokens.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${track.artist}${if (track.formatLabel.isNotBlank()) " · ${track.formatLabel}" else ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Text(
-                                    text = when (state.libraryCategory) {
-                                        LibraryCategory.ALBUMS -> track.album
-                                        LibraryCategory.ARTISTS -> track.artist
-                                        else -> track.title
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = tokens.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${track.artist}${if (track.formatLabel.isNotBlank()) " · ${track.formatLabel}" else ""}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = formatDuration(track.durationSec),
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = tokens.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Text(
-                                text = formatDuration(track.durationSec),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.textMuted,
-                            )
                         }
                     }
                 }
@@ -303,9 +441,15 @@ private fun SimpleRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,
+    onClick: (() -> Unit)? = null,
 ) {
     val tokens = LocalKanarivTokens.current
-    GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+    GlassSurface(
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -314,7 +458,36 @@ private fun SimpleRow(
             Icon(icon, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(20.dp))
             Column {
                 Text(title, style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryHint(title: String, subtitle: String) {
+    val tokens = LocalKanarivTokens.current
+    GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+        }
+    }
+}
+
+@Composable
+private fun EmptyScanHint(scanning: Boolean, onRescan: () -> Unit) {
+    val tokens = LocalKanarivTokens.current
+    GlassSurface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("No tracks indexed yet", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+            Text(
+                "Add a folder or scan your Music & Downloads folders to auto-import tracks.",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textMuted,
+            )
+            Button(onClick = onRescan, enabled = !scanning) {
+                Text(if (scanning) "Scanning..." else "Scan Music Folders")
             }
         }
     }
@@ -326,6 +499,11 @@ private val NoOpLibraryActions = object : LibraryActions {
     override fun onSelectCategory(category: LibraryCategory) = Unit
     override fun onSearchChange(query: String) = Unit
     override fun onPlayTrack(track: TrackItem) = Unit
+    override fun onAddFolder() = Unit
+    override fun onRemoveFolder(path: String) = Unit
+    override fun onRescanLibrary() = Unit
+    override fun onLoadPlaylist(name: String) = Unit
+    override fun onOpenBookmark(trackId: Long, positionSec: Double) = Unit
     override fun onTogglePlayPause() = Unit
     override fun onNext() = Unit
     override fun onPrev() = Unit

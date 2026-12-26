@@ -28,6 +28,8 @@ data class KanarivUiState(
     val libraryTracks: List<TrackItem> = emptyList(),
     val playlists: List<String> = emptyList(),
     val folders: List<String> = emptyList(),
+    val watchedFolders: List<String> = emptyList(),
+    val isScanningLibrary: Boolean = false,
     val bookmarks: List<BookmarkItem> = emptyList(),
     val waveformPeaks: List<Float> = DEFAULT_WAVEFORM,
     val spectrumBands: List<Float> = DEFAULT_SPECTRUM,

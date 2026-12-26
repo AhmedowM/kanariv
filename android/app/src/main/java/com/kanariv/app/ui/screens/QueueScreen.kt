@@ -232,6 +232,7 @@ fun QueueScreen(
                 }
             } else {
                 itemsIndexed(filtered, key = { idx, item -> "${item.id}_$idx" }) { index, track ->
+                    val actualIndex = state.queueTracks.indexOfFirst { it.id == track.id && it.path == track.path }.takeIf { it >= 0 } ?: index
                     val isCurrent = track.id == state.currentTrack?.id
                     val bg = if (isCurrent) tokens.accent.copy(alpha = 0.14f) else Color.Transparent
                     Row(
@@ -241,7 +242,7 @@ fun QueueScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(bg)
-                            .clickable { actions.onJumpToTrack(index) }
+                            .clickable { actions.onJumpToTrack(actualIndex) }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
                         Box(

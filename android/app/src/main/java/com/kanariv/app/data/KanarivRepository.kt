@@ -3,6 +3,7 @@ package com.kanariv.app.data
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.util.Log
 import com.kanariv.app.KanarivBridge
 import com.kanariv.app.ui.state.BookmarkItem
 import com.kanariv.app.ui.state.CrossfeedPreset
@@ -20,6 +21,7 @@ import org.json.JSONObject
  */
 data class StatusReply(
     val stateValue: Int,
+    val stateName: String,
     val posSec: Double,
     val durSec: Double,
     val volPct: Double,
@@ -40,11 +42,20 @@ data class StatusReply(
  */
 object KanarivRepository {
 
+    private const val TAG = "KanarivRepo"
+
     private suspend fun dispatch(payload: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
         if (!KanarivBridge.isDaemonRunning()) return@withContext null
         runCatching {
             val raw = KanarivBridge.dispatchJson(payload.toString())
-            if (raw.isNullOrBlank()) null else JSONObject(raw)
+            if (raw.isNullOrBlank()) return@withContext null
+            val obj = JSONObject(raw)
+            if (obj.optString("type") == "Error") {
+                Log.w(TAG, "${payload.optString("type")} -> Error: ${obj.optString("message", raw)}")
+            }
+            obj
+        }.onFailure { err ->
+            Log.w(TAG, "${payload.optString("type")} dispatch failed", err)
         }.getOrNull()
     }
 
@@ -54,6 +65,7 @@ object KanarivRepository {
         if (res.optString("type") != "Status") return null
         return StatusReply(
             stateValue = res.optInt("state_value", 0),
+            stateName = res.optString("state", ""),
             posSec = res.optDouble("pos", 0.0).coerceAtLeast(0.0),
             durSec = res.optDouble("dur", 0.0).coerceAtLeast(0.0),
             volPct = res.optDouble("vol", 100.0),
@@ -86,7 +98,7 @@ object KanarivRepository {
 
     /** Fetch live Cava spectrum bars (`uint8` 0..255 -> normalized 0f..1f). */
     suspend fun getSpectrum(bars: Int = 28): List<Float>? {
-        val cmd = JSONObject().put("type", "SpectrumReq").put("bars", bars).put("backend", "cava")
+        val cmd = JSONObject().put("type", "SpectrumReq").put("bands", bars).put("backend", "cava")
         val res = dispatch(cmd) ?: return null
         if (res.optString("type") != "Spectrum") return null
         val arr = res.optJSONArray("bands") ?: return null
@@ -217,7 +229,7 @@ object KanarivRepository {
 
     /** Fetch tracks inside the active queue (`QueueList` -> `QueueTracks`). */
     suspend fun listActiveQueueTracks(): List<TrackItem>? {
-        val res = dispatch(JSONObject().put("type", "QueueList")) ?: return null
+        val res = dispatch(JSONObject().put("type", "QueueList").put("order", "play")) ?: return null
         if (res.optString("type") != "QueueTracks") return null
         return parseTrackArray(res.optJSONArray("tracks"))
     }
@@ -225,19 +237,19 @@ object KanarivRepository {
     /** Create a new named queue (`QueueCreate`). */
     suspend fun createQueue(name: String): Boolean {
         val res = dispatch(JSONObject().put("type", "QueueCreate").put("name", name)) ?: return false
-        return res.optString("type") == "QueueCreated" || res.optBoolean("ok", true)
+        return res.optString("type") == "QueueCreated" || res.optBoolean("ok", false)
     }
 
     /** Switch active queue by ID (`QueueSwitch`). */
-    suspend fun switchQueue(id: Long): Boolean {
-        val res = dispatch(JSONObject().put("type", "QueueSwitch").put("id", id)) ?: return false
-        return res.optBoolean("ok", true)
+    suspend fun switchQueue(qid: Long): Boolean {
+        val res = dispatch(JSONObject().put("type", "QueueSwitch").put("qid", qid)) ?: return false
+        return res.optString("type") == "Ok" || res.optBoolean("ok", false)
     }
 
-    /** Jump playback to a specific queue index (`QueueJump`). */
-    suspend fun jumpQueue(index: Int): Boolean {
-        val res = dispatch(JSONObject().put("type", "QueueJump").put("index", index)) ?: return false
-        return res.optBoolean("ok", true)
+    /** Jump playback to a specific track ID in the active queue (`QueueJump`). */
+    suspend fun jumpQueueByTrackId(trackId: Long): Boolean {
+        val res = dispatch(JSONObject().put("type", "QueueJump").put("track_id", trackId)) ?: return false
+        return res.optString("type") == "Ok" || res.optBoolean("ok", false)
     }
 
     /** Add a track path or query to the active queue (`QueueAdd`). */
@@ -248,19 +260,60 @@ object KanarivRepository {
                 .put("query", query)
                 .put("search", isSearch),
         ) ?: return false
-        return res.optBoolean("ok", true)
+        return res.optString("type") == "QueueAddReport" || res.optBoolean("ok", false)
     }
 
     /** Save current queue as a playlist (`PlaylistSave`). */
     suspend fun saveQueueAsPlaylist(name: String): Boolean {
         val res = dispatch(JSONObject().put("type", "PlaylistSave").put("name", name)) ?: return false
-        return res.optBoolean("ok", true)
+        return res.optString("type") == "PlaylistCreated" || res.optBoolean("ok", false)
     }
 
     /** Scan a filesystem directory into the Kanariv SQLite library (`LibraryScan`). */
     suspend fun scanDirectory(path: String): Int {
-        val res = dispatch(JSONObject().put("type", "LibraryScan").put("path", path)) ?: return 0
+        val res = dispatch(
+            JSONObject()
+                .put("type", "LibraryScan")
+                .put("path", path)
+                .put("full_hash", false),
+        ) ?: return 0
         return res.optInt("added", 0)
+    }
+
+    /** Load a saved playlist by display name (`PlaylistList` -> `PlaylistLoad`). */
+    suspend fun loadPlaylist(name: String): Boolean {
+        val cleanName = name.substringBeforeLast(" (").trim().ifBlank { name }
+        val listRes = dispatch(JSONObject().put("type", "PlaylistList")) ?: return false
+        val arr = listRes.optJSONArray("playlists") ?: return false
+        var pid: Long? = null
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("name").equals(cleanName, ignoreCase = true)) {
+                pid = obj.optLong("id", -1L).takeIf { it > 0L }
+                break
+            }
+        }
+        if (pid == null) return false
+        val res = dispatch(
+            JSONObject()
+                .put("type", "PlaylistLoad")
+                .put("pid", pid)
+                .put("play", true)
+                .put("replace", true),
+        ) ?: return false
+        return res.optString("type") == "PlaylistLoaded" || res.optBoolean("ok", false)
+    }
+
+    /** Add a single file path to the SQLite library (`LibraryAdd`). */
+    suspend fun libraryAdd(path: String): Boolean {
+        if (path.isBlank()) return false
+        val res = dispatch(
+            JSONObject()
+                .put("type", "LibraryAdd")
+                .put("path", path)
+                .put("recursive", false),
+        ) ?: return false
+        return res.optString("type") == "ScanReport" || res.optInt("added", 0) > 0 || res.optBoolean("ok", false)
     }
 
     /** List playlists (`PlaylistList` -> `Playlists`). */
@@ -281,9 +334,15 @@ object KanarivRepository {
     /** Search or list library tracks via FTS5 (`LibraryList` / `LibrarySearch`). */
     suspend fun listTracks(query: String = "", limit: Int = 200): List<TrackItem>? {
         val cmd = if (query.isBlank()) {
-            JSONObject().put("type", "LibraryList").put("limit", limit)
+            JSONObject()
+                .put("type", "LibraryList")
+                .put("limit", limit)
+                .put("offset", 0)
         } else {
-            JSONObject().put("type", "LibrarySearch").put("query", query).put("limit", limit)
+            JSONObject()
+                .put("type", "LibrarySearch")
+                .put("query", query)
+                .put("limit", limit)
         }
         val res = dispatch(cmd) ?: return null
         return parseTrackArray(res.optJSONArray("tracks"))
@@ -326,9 +385,9 @@ object KanarivRepository {
             .put("type", "BookmarkAdd")
             .put("track_id", trackId)
             .put("position_ms", (positionSec * 1000.0).toLong())
-        if (note.isNotBlank()) cmd.put("note", note)
+            .put("note", note)
         val res = dispatch(cmd) ?: return false
-        return res.optBoolean("ok", true)
+        return res.optString("type") == "Ok" || res.optBoolean("ok", false)
     }
 
     /** Fetch daemon build provenance JSON for Settings -> About. */
