@@ -88,12 +88,12 @@ jobs:
           - os: macos-latest
             compiler: clang
             toolchain: clang
-            trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz
+            trim_asset: ffmpeg-trimmed-8.1.4-macos-arm64.tar.gz
             pkg_ext: tar.gz
           - os: windows-latest
             compiler: msvc
             toolchain: msvc
-            trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+            trim_asset: ffmpeg-trimmed-8.1.4-windows-x86_64.tar.gz
             pkg_ext: zip
     steps:
       - name: Checkout
@@ -154,7 +154,7 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
+          deps-tag: ffmpeg-trimmed-8.1.4
           asset-pattern: ${{ matrix.trim_asset }}
           required: "true"
 
@@ -328,8 +328,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz
           required: "true"
 
       - name: Configure
@@ -472,8 +472,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz
           required: "true"
 
       - name: Configure (ASan+UBSan)
@@ -525,8 +525,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules ON)

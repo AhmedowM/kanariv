@@ -28,7 +28,7 @@ name: Portability gate (manual)
       deps_tag:
         required: false
         description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
-        default: 'ffmpeg-trimmed-8.1.2'
+        default: 'ffmpeg-trimmed-8.1.4'
 
 permissions:
   contents: read

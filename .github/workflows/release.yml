@@ -22,12 +22,12 @@ jobs:
         # ABI). Every GitHub x64+arm64 runner is covered. Compiler and arch
         # live in the matrix; `label` is display + build dir + artifact name.
         include:
-          - { os: ubuntu-24.04,     label: linux-x86_64,   toolchain: clang, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz,    pkg_ext: tar.gz }
-          - { os: ubuntu-24.04-arm, label: linux-arm64,    toolchain: clang, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.2-linux-arm64.tar.gz,     pkg_ext: tar.gz }
-          - { os: macos-15,         label: macos-arm64,    toolchain: apple, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz,     pkg_ext: tar.gz }
-          - { os: macos-15-intel,   label: macos-x86_64,   toolchain: apple, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.2-macos-x86_64.tar.gz,    pkg_ext: tar.gz }
-          - { os: windows-latest,   label: windows-x86_64, toolchain: clang, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz,  pkg_ext: zip }
-          - { os: windows-11-arm,   label: windows-arm64,  toolchain: clang, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.2-windows-arm64.tar.gz,   pkg_ext: zip }
+          - { os: ubuntu-24.04,     label: linux-x86_64,   toolchain: clang, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz,    pkg_ext: tar.gz }
+          - { os: ubuntu-24.04-arm, label: linux-arm64,    toolchain: clang, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.4-linux-arm64.tar.gz,     pkg_ext: tar.gz }
+          - { os: macos-15,         label: macos-arm64,    toolchain: apple, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.4-macos-arm64.tar.gz,     pkg_ext: tar.gz }
+          - { os: macos-15-intel,   label: macos-x86_64,   toolchain: apple, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.4-macos-x86_64.tar.gz,    pkg_ext: tar.gz }
+          - { os: windows-latest,   label: windows-x86_64, toolchain: clang, arch: x86_64, trim_asset: ffmpeg-trimmed-8.1.4-windows-x86_64.tar.gz,  pkg_ext: zip }
+          - { os: windows-11-arm,   label: windows-arm64,  toolchain: clang, arch: arm64,  trim_asset: ffmpeg-trimmed-8.1.4-windows-arm64.tar.gz,   pkg_ext: zip }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +92,7 @@ jobs:
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
+          deps-tag: ffmpeg-trimmed-8.1.4
           asset-pattern: ${{ matrix.trim_asset }}
           required: "true"
 
@@ -202,7 +202,7 @@ jobs:
         abi: [arm64-v8a, armeabi-v7a, x86_64]
     env:
       ANDROID_API: "24"
-      FFMPEG_VERSION: "8.1.2"
+      FFMPEG_VERSION: "8.1.4"
       BUILD_DIR: build/android-${{ matrix.abi }}
     steps:
       - name: Checkout
@@ -309,8 +309,8 @@ jobs:
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-wasm.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-wasm.tar.gz
           required: "true"
 
       - name: Configure and build

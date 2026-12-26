@@ -458,7 +458,7 @@ endif() # KANARIV_ENABLE_DATABASE
 
 # Third-party: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
 # linked into `sdk` (`kanariv.dll`) in C++ shared mode and into Rust.
-add_library(blake3 STATIC third_party/blake3.c third_party/blake3_portable.c)
+add_library(blake3 STATIC third_party/blake3.c third_party/blake3_dispatch.c third_party/blake3_portable.c)
 target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
@@ -542,7 +542,7 @@ endif()
 FetchContent_Declare(
   cava
   GIT_REPOSITORY https://github.com/karlstav/cava.git
-  GIT_TAG        505cbf6dc19be0e0aaf082b5b35f1031102c5e97
+  GIT_TAG        73496b1f5fc67dbfced5da278e685fc7991226d9
   SOURCE_SUBDIR  _kanariv_no_cmake
 )
 FetchContent_MakeAvailable(cava)
@@ -557,7 +557,7 @@ target_include_directories(cavacore
 target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
-message(STATUS "cavacore fetched (1.0.0-28-g505cbf6): native Cava DSP enabled")
+message(STATUS "cavacore fetched (73496b1): native Cava DSP enabled")
 endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers

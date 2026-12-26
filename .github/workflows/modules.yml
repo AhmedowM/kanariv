@@ -81,8 +81,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules, GCC)
@@ -148,8 +148,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules, Clang)
@@ -216,8 +216,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-windows-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules, MSVC)
@@ -281,8 +281,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-windows-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules, Windows Clang)
@@ -364,8 +364,8 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-windows-x86_64.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-windows-x86_64.tar.gz
           required: "true"
 
       - name: Configure (modules, MinGW)

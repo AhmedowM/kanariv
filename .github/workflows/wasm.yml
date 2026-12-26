@@ -38,8 +38,8 @@ jobs:
         id: trimdl
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
-          asset-pattern: ffmpeg-trimmed-8.1.2-wasm.tar.gz
+          deps-tag: ffmpeg-trimmed-8.1.4
+          asset-pattern: ffmpeg-trimmed-8.1.4-wasm.tar.gz
 
       - name: Build trimmed FFmpeg for Emscripten (fallback)
         if: steps.trimdl.outputs.trim-root == ''

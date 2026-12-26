@@ -48,7 +48,7 @@ name: Release bake-off (manual)
       deps_tag:
         required: false
         description: 'kanariv-ffmpeg trimmed FFmpeg release tag'
-        default: 'ffmpeg-trimmed-8.1.2'
+        default: 'ffmpeg-trimmed-8.1.4'
       smoke_debug:
         required: false
         description: 'On smoke failure, dump readelf/ldd/LD_DEBUG diagnostics (linux legs)'
@@ -507,7 +507,7 @@ jobs:
         abi: [arm64-v8a, armeabi-v7a, x86_64]
     env:
       ANDROID_API: "24"
-      FFMPEG_VERSION: "8.1.2"
+      FFMPEG_VERSION: "8.1.4"
       BUILD_DIR: build/android-${{ matrix.abi }}
     steps:
       - name: Checkout

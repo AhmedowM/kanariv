@@ -24,7 +24,7 @@ name: Android (manual)
       ffmpeg_version:
         description: "FFmpeg version to build"
         required: false
-        default: "8.1.2"
+        default: "8.1.4"
       strict:
         description: "Fail the workflow if any matrix leg fails"
         type: boolean

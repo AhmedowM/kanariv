@@ -15,7 +15,7 @@
 
 # Pinned source matching the audited inventory. Override with
 # -DKANARIV_FFMPEG_TRIM_VERSION=x.y.z if the audit moves.
-set(KANARIV_FFMPEG_TRIM_VERSION "8.1.2" CACHE STRING "pinned FFmpeg version for trimmed builds")
+set(KANARIV_FFMPEG_TRIM_VERSION "8.1.4" CACHE STRING "pinned FFmpeg version for trimmed builds")
 set(KANARIV_FFMPEG_TRIM_URL "https://ffmpeg.org/releases/ffmpeg-${KANARIV_FFMPEG_TRIM_VERSION}.tar.xz"
     CACHE STRING "source tarball for trimmed FFmpeg builds")
 

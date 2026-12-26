@@ -72,13 +72,13 @@ jobs:
         # configure.py resolves; `bundled` carries per-leg configure extras.
         include:
           # Shipping Linux toolchain (release.yml), verified by the bake-off.
-          - { os: ubuntu-24.04, label: linux-clang21, toolchain: clang, setup: llvm-linux, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz, bundled: "" }
+          - { os: ubuntu-24.04, label: linux-clang21, toolchain: clang, setup: llvm-linux, trim_asset: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz, bundled: "" }
           # CI/dev Linux toolchain (ci.yml).
-          - { os: ubuntu-24.04, label: linux-gcc16, toolchain: gcc, setup: gcc, trim_asset: ffmpeg-trimmed-8.1.2-linux-x86_64.tar.gz, bundled: "" }
+          - { os: ubuntu-24.04, label: linux-gcc16, toolchain: gcc, setup: gcc, trim_asset: ffmpeg-trimmed-8.1.4-linux-x86_64.tar.gz, bundled: "" }
           # Shipping macOS toolchain: AppleClang via xcrun (release.yml).
-          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz }
+          - { os: macos-15, label: macos-apple, toolchain: apple, setup: apple, trim_asset: ffmpeg-trimmed-8.1.4-macos-arm64.tar.gz }
           # Dev macOS toolchain: brew LLVM Clang (ci.yml / --toolchain auto).
-          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, trim_asset: ffmpeg-trimmed-8.1.2-macos-arm64.tar.gz }
+          - { os: macos-15, label: macos-clang, toolchain: clang, setup: llvm-macos, trim_asset: ffmpeg-trimmed-8.1.4-macos-arm64.tar.gz }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,7 +136,7 @@ jobs:
       - name: Download trimmed FFmpeg
         uses: ./.github/actions/setup-ffmpeg-trimmed
         with:
-          deps-tag: ffmpeg-trimmed-8.1.2
+          deps-tag: ffmpeg-trimmed-8.1.4
           asset-pattern: ${{ matrix.trim_asset }}
           required: "true"
 

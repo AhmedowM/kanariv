@@ -5,7 +5,7 @@ inputs:
   deps-tag:
     description: Release tag in deps-repo
     required: false
-    default: "ffmpeg-trimmed-8.1.2"
+    default: "ffmpeg-trimmed-8.1.4"
   asset-pattern:
     description: Release asset filename pattern
     required: true
