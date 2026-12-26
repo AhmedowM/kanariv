@@ -1,4 +1,4 @@
-#Contributing to kanariv - cpp
+# Contributing to kanariv
 
 ## Development Setup
 
@@ -9,7 +9,7 @@
 | **Compiler** | GCC 13+ / LLVM Clang 19+ / AppleClang from Xcode 26 | GCC 13 supports the headers build; GCC 15+ is required for modules. C++23 is required. |
 | **CMake** | 3.31+ | Required for module dependency scanning and `FILE_SET CXX_MODULES` |
 | **Ninja** | 1.11+ | **Required** -- C++23 modules only work reliably with Ninja generator |
-| **FFmpeg** | recent (tools + dev packages) | `libavformat`, `libavcodec`, `libavutil`, `libswresample`. CI uses Ubuntu system FFmpeg; auto-fetched if not found when `KANARIV_WITH_FETCH_FFMPEG=ON` |
+| **FFmpeg** | recent (tools + dev packages) | `libavformat`, `libavcodec`, `libavutil`, `libswresample`. CI uses Ubuntu system FFmpeg; auto-fetched if not found when `KANARIV_FETCH_FFMPEG=ON` |
 | **Doxygen** | 1.9+ | Required for `KANARIV_BUILD_DOCS=ON`; `dot` (Graphviz) is optional for graphs |
 | **Catch2** | 3.16.0 | System package preferred, else shallow-fetched via `FetchContent` when `KANARIV_ENABLE_TESTS=ON` |
 | **Git** | 2.30+ | For `git describe --tags` version stamping |
@@ -160,7 +160,7 @@ The site build also regenerates the custom Doxygen API model and search index.
 
 - **Formatter:** `clang-format` using `.clang-format` at repo root. Run before committing:
   ```sh
-  clang-format -i include/**/*.hpp src/**/*.cpp cli/src/**/*.cpp tests/*.cpp examples/*.cpp
+  clang-format -i include/**/*.hpp src/**/*.cpp daemon/*.cpp tests/*.cpp examples/*.cpp
   ```
 - **Linter:** `clang-tidy` using `.clang-tidy` (optional, not enforced in CI yet).
 - **Naming:** `PascalCase` for types, `camelCase` for functions/variables, `snake_case` for files and locals. Match surrounding code; do not add `k`-prefix constants.
@@ -200,7 +200,7 @@ refactor(cmake): SANITIZERS target-scoped, sqlite dedup
 
 ## Pull Request Process
 
-1. **Branch** from `main` (or current release branch):
+1. **Branch** from `master` (or current release branch):
    ```sh
    git checkout -b feat/my-feature
    ```
@@ -213,7 +213,7 @@ refactor(cmake): SANITIZERS target-scoped, sqlite dedup
    cmake -B build -G Ninja -DKANARIV_BUILD_DOCS=ON && cmake --build build --target doc-check
    ```
 4. **Format** changed files with `clang-format`.
-5. **Push** and open a PR against `main`. Include:
+5. **Push** and open a PR against `master`. Include:
    - Summary of changes (Added/Changed/Fixed).
    - Any `BREAKING CHANGE` notes.
    - Screenshots or `kanariv --help` output for CLI changes.

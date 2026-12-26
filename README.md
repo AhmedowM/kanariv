@@ -81,7 +81,7 @@ supported for the canonical headers build, but not for modules.
 
 FFmpeg can be supplied by the system, by a package manager, or by the
 project's fetch logic. Release and CI builds may use the project's trimmed
-FFmpeg 8.1.2 packages. To use a known installation, set `FFmpeg_ROOT` or
+FFmpeg 8.1.4 packages. To use a known installation, set `FFmpeg_ROOT` or
 pass `--ffmpeg-root` to the configure script.
 
 ### Fetched and vendored dependencies
@@ -98,9 +98,9 @@ The following sources are vendored in [`third_party/`](third_party/):
 
 | Dependency | Version | License |
 | --- | --- | --- |
-| SQLite amalgamation | 3.53.4 | Public Domain |
-| miniaudio | 0.11.25 | MIT |
-| BLAKE3 | 1.8.7 | Apache-2.0 OR CC0-1.0 |
+| SQLite amalgamation | 3.55.0 | Public Domain |
+| miniaudio | 0.11.26 | MIT |
+| BLAKE3 | 1.8.9 | Apache-2.0 OR CC0-1.0 |
 | KissFFT | 131.1.0 | BSD-3-Clause |
 
 See [`third_party/README.md`](third_party/README.md) for upstream links and provenance.

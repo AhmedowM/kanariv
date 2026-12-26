@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **DSP controls & UI wiring (`8eedce60`):**
+  - TUI EQ preset picker in `[6] EQ` (`p` to browse, `Enter` to load, `s` to save, `Del` to delete via `EqPreset*` IPC).
+  - WSOLA `TimeStretch` (`0.5x–2.0x`) wired into `src/engine/engine_decode.cpp` (guarded by `KANARIV_ENABLE_DSP`), exposed via `speed` in `OutputDspSettings` / `DspSet` / `DspSettings`, `kanariv speed [rate]`, `kanariv eq speed <rate>`, and TUI `[6] EQ`.
+  - On-demand `Waveform` seekbar via `WaveformGet` / `WaveformData` IPC with a 32-entry in-memory cache and block-peak streaming decode, exposed via `kanariv waveform [file] [--buckets N]` and rendered inside the TUI seekbar.
+  - Series `ParametricEq` (`parametric_enabled` + `parametric_bands`) wired into `src/player/output.cpp`, exposed via `kanariv eq param <list|on|off|add|remove|clear>` and TUI `[6] EQ`.
+
+### Fixed
+- **Release packaging & Android/WASM archives (`e53caf08`, `1f3b8dd0`, `0fa871da`):**
+  - Fixed WASM artifact staging lookup (`-maxdepth 4`), staged `bindings/wasm/*`, `include/kanariv.hpp`, and generated `version_config.hpp`, normalized archive filename, and added fail-fast content assertions.
+  - Fixed Android artifact staging (`-maxdepth 4`), included headers, and matched symlinked `llvm-strip` (`-type f -o -type l`) so `libkanariv.so` is stripped.
+  - Updated `release-bakeoff.yml` with desktop content assertions, `bake-android` (3 ABIs), `bake-wasm`, and `tar -tzf | grep -q` SIGPIPE fix under `set -o pipefail`.
+  - Installed `daemon/kanariv.service` on Linux only, moved Linux `LICENSE` to `${CMAKE_INSTALL_DOCDIR}`, and preserved `.deb`/`.rpm` pre-release suffixes via `~rcN`.
+- **C++23 modules sync (`1f3b8dd0`):** Exported missing IPC/DSP/player types from `modules/kanariv/player/output.cppm`, `modules/kanariv/types/command.cppm`, and `modules/kanariv/types/result.cppm`.
+
+### Changed
+- Removed stale WASM `_cpp` suffixes (`kanariv_cpp` → `kanariv`, `createKanarivCppModule` → `createKanarivModule`, `kanariv_cpp_ms_on_action` → `kanariv_ms_on_action`) (`0fa871da`).
+- **Dependencies & security upgrades (`31006804`, `73ba7879`, `dc050fee`, `b851aa66`):**
+  - Upgraded `docs-site/` (`astro` `^7.5.3`, `@astrojs/markdown-remark`, Content Layer migration, Node `24`, `@fontsource/*` `^6.0.0`, `css-what`/`domutils` overrides).
+  - Upgraded `rust/` (`ratatui` `0.30`, `ratatui-image` `12`, `crossterm` `0.29`, `base64` `0.23`, and lockfile updates).
+  - Bumped trimmed FFmpeg `8.1.2` → `8.1.4`, SQLite `3.53.4` → `3.55.0`, miniaudio `0.11.25` → `0.11.26`, BLAKE3 `1.8.7` → `1.8.9` (with `blake3_dispatch.c`), and `cavacore`.
+  - Updated GitHub Actions (`docker/login-action` v4, `actions/download-artifact` v8.0.2, `docker/build-push-action` v7, `softprops/action-gh-release` v3.0.5, `hendrikmuhs/ccache-action` v1.2.27) (`a140788f`, `c0ce628d`, `9d07b497`, `fa006e4e`, `31006804`).
+- Updated stale versions and paths in `README.md`, `CONTRIBUTING.md`, and `third_party/README.md`.
+
 ## [v3.0.0-rc3] - 2026-12-25
 
 ### Added
