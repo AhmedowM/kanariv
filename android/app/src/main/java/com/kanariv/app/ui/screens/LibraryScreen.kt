@@ -244,7 +244,7 @@ fun LibraryScreen(
                                     )
                                 } else {
                                     SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
-                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {

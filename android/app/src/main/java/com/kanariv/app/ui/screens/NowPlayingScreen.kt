@@ -258,8 +258,9 @@ fun NowPlayingScreen(
                         .widthIn(max = 316.dp)
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .shadow(24.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.4f))
+                        .shadow(if (tokens.isDark) 24.dp else 12.dp, RoundedCornerShape(30.dp), ambientColor = Color.Black.copy(alpha = 0.25f))
                         .clip(RoundedCornerShape(30.dp))
+                        .background(tokens.elevatedSurface)
                         .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
                         .clickable(onClick = actions::onToggleLyrics),
                 ) {
@@ -546,21 +547,21 @@ private fun CoverArtCard(track: com.kanariv.app.ui.state.TrackItem?) {
                 Icon(
                     imageVector = Icons.Rounded.MusicNote,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
+                    tint = tokens.textPrimary.copy(alpha = 0.85f),
                     modifier = Modifier.size(48.dp),
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = track?.formatLabel?.ifBlank { "LOCAL AUDIO" } ?: "KANARIV",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = tokens.textPrimary.copy(alpha = 0.82f),
                 )
                 if (track?.replayGainDb != null) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "RG ${"%.1f".format(track.replayGainDb)} dB",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.68f),
+                        color = tokens.textMuted,
                     )
                 }
             }

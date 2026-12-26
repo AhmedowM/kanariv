@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -176,7 +177,7 @@ fun SeededAmbientGradient(
 ) {
     val palette = remember(seedKey, isDark) { seededColors(seedKey, isDark) }
     val alpha = if (subtle) 0.22f else 0.85f
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(
@@ -228,7 +229,7 @@ private fun ProceduralAbstract3DBackdrop(
     val orb2 = if (isDark) Color(0xFF818CF8) to Color(0xFF312E81) else Color(0xFFA5B4FC) to Color(0xFFC7D2FE)
     val orb3 = if (isDark) Color(0xFFF5B553) to Color(0xFF78350F) else Color(0xFFFCD34D) to Color(0xFFFDE68A)
 
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
 
@@ -266,7 +267,7 @@ private fun GrainOverlay(
     modifier: Modifier = Modifier,
 ) {
     val dotColor = if (isDark) Color.White.copy(alpha = intensity * 0.055f) else Color.Black.copy(alpha = intensity * 0.045f)
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.clipToBounds()) {
         val step = 18.dp.toPx()
         var y = 0f
         var row = 0

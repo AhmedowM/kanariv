@@ -34,6 +34,7 @@ fun GlassSurface(
         else -> tokens.elevatedSurface
     }
     Box(
+        contentAlignment = androidx.compose.ui.Alignment.Center,
         modifier = modifier
             .clip(shape)
             .background(bg)
