@@ -1,10 +1,13 @@
 package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -135,6 +138,7 @@ fun QueueScreen(
     val tokens = LocalKanarivTokens.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
 
     var queueDropdownOpen by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -273,6 +277,12 @@ fun QueueScreen(
                         0f
                     }
 
+                    val dragScale by animateFloatAsState(
+                        targetValue = if (isDragging && !reducedMotion) 1.03f else 1f,
+                        animationSpec = MotionTokens.TactileSpring,
+                        label = "queueDragScale",
+                    )
+
                     QueueTrackRow(
                         track = track,
                         isCurrent = isCurrentTrack,
@@ -284,6 +294,7 @@ fun QueueScreen(
                         isDragging = isDragging,
                         onTap = {
                             if (selectionMode) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedIndices = if (isSelected) selectedIndices - actualIndex else selectedIndices + actualIndex
                             } else {
                                 actions.onJumpToTrack(actualIndex)
@@ -291,12 +302,17 @@ fun QueueScreen(
                         },
                         onLongPress = {
                             if (!isInspectingOther) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 selectionMode = true
                                 selectedIndices = selectedIndices + actualIndex
                             }
                         },
-                        onRemove = { actions.onRemoveTrack(actualIndex) },
+                        onRemove = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            actions.onRemoveTrack(actualIndex)
+                        },
                         onDragStart = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             draggingFromIndex = actualIndex
                             draggingCurrentIndex = actualIndex
                             dragOffsetY = 0f
@@ -305,8 +321,12 @@ fun QueueScreen(
                             if (draggingFromIndex == actualIndex) {
                                 dragOffsetY += dy
                                 val deltaSlots = (dragOffsetY / rowHeightPx).roundToInt()
-                                draggingCurrentIndex = (draggingFromIndex + deltaSlots)
+                                val nextSlot = (draggingFromIndex + deltaSlots)
                                     .coerceIn(0, (displayedTracks.size - 1).coerceAtLeast(0))
+                                if (nextSlot != draggingCurrentIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    draggingCurrentIndex = nextSlot
+                                }
                             }
                         },
                         onDragEnd = {
@@ -323,8 +343,8 @@ fun QueueScreen(
                             .zIndex(if (isDragging) 10f else 0f)
                             .graphicsLayer {
                                 translationY = if (isDragging) dragOffsetY else neighborShiftPx
-                                scaleX = if (isDragging) 1.02f else 1f
-                                scaleY = if (isDragging) 1.02f else 1f
+                                scaleX = dragScale
+                                scaleY = dragScale
                             }
                             .then(if (draggingFromIndex < 0) Modifier.animateItem() else Modifier),
                     )
@@ -543,7 +563,11 @@ fun QueueScreen(
                 }
             }
 
-            if (isInspectingOther) {
+            AnimatedVisibility(
+                visible = isInspectingOther,
+                enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 0f), reducedMotion),
+                exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 0f), reducedMotion),
+            ) {
                 GlassSurface(
                     shape = tokens.pillShape,
                     isDock = true,

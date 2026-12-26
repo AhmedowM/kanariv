@@ -181,6 +181,24 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
+    suspend fun seekBy(deltaSec: Double): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "SeekBy"); put("delta", deltaSec) }), "Status")
+
+    suspend fun restartTrack(): Boolean =
+        isOk(dispatch(buildJsonObject { put("type", "Restart") }), "Status")
+
+    suspend fun setVolume(levelPct: Float? = null, mute: Boolean? = null): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "VolumeSet")
+                    if (levelPct != null) put("level", levelPct.coerceIn(0f, 100f).toDouble())
+                    if (mute != null) put("mute", mute)
+                },
+            ),
+            "Status",
+        )
+
     // ---- DSP & EQ --------------------------------------------------------
 
     suspend fun getDsp(): DspState? {

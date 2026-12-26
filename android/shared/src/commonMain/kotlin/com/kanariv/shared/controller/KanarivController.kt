@@ -552,6 +552,20 @@ class KanarivController(
             if (uiState.daemonRunning) transport.seekTo(pos)
             PlaybackTelemetry.updatePlayback(pos, dur, uiState.isPlaying)
         }
+        override fun onSeekBy(deltaSeconds: Double) {
+            if (!uiState.daemonRunning) return
+            val dur = PlaybackTelemetry.durationSec.value.takeIf { it > 0.0 } ?: uiState.durationSec
+            val cur = PlaybackTelemetry.positionSec.value
+            val nextPos = (cur + deltaSeconds).coerceIn(0.0, dur.coerceAtLeast(0.0))
+            PlaybackTelemetry.updatePlayback(nextPos, dur, uiState.isPlaying)
+            scope.launch {
+                if (!repository.seekBy(deltaSeconds)) {
+                    transport.seekTo(nextPos)
+                }
+            }
+            val label = if (deltaSeconds > 0) "+${deltaSeconds.toInt()}s" else "${deltaSeconds.toInt()}s"
+            showMessage("Seek $label")
+        }
         override fun onToggleShuffle() {
             val next = !uiState.shuffle
             if (uiState.daemonRunning) transport.setShuffle(next)

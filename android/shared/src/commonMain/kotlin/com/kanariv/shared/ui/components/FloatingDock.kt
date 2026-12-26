@@ -1,9 +1,16 @@
 package com.kanariv.shared.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,8 +41,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,12 +53,17 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.MotionTokens
 import com.kanariv.shared.ui.theme.pressScale
+import kotlin.math.abs
 
 /**
- * Spotify-inspired 56 dp floating frosted mini-player dock for Library and Queue views.
- * Isolates live progress bar ticks inside a dedicated sub-composable reading [PlaybackTelemetry]
- * so the surrounding screen never recomposes during playback.
+ * Floating mini-player dock for Library and Queue views with:
+ * - Rubber-band horizontal swipe left/right to skip Next/Previous track
+ * - Swipe UP gesture (in addition to tap) to expand smoothly into Now Playing
+ * - Animated track crossfade & Play/Pause icon morph
+ * - Isolated live progress bar reading [PlaybackTelemetry] (0 parent recompositions)
  */
 @Composable
 fun FloatingMiniPlayerDock(
@@ -63,8 +78,22 @@ fun FloatingMiniPlayerDock(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
     val playInteraction = remember { MutableInteractionSource() }
+
+    val animatedShiftX by animateFloatAsState(
+        targetValue = if (reducedMotion) 0f else (dragX * 0.28f).coerceIn(-34f, 34f),
+        animationSpec = MotionTokens.TactileSpring,
+        label = "dockRubberBandX",
+    )
+    val animatedShiftY by animateFloatAsState(
+        targetValue = if (reducedMotion) 0f else (dragY * 0.22f).coerceIn(-22f, 6f),
+        animationSpec = MotionTokens.TactileSpring,
+        label = "dockRubberBandY",
+    )
 
     GlassSurface(
         shape = tokens.dockShape,
@@ -72,18 +101,37 @@ fun FloatingMiniPlayerDock(
         modifier = modifier
             .fillMaxWidth()
             .height(58.dp)
+            .graphicsLayer {
+                translationX = animatedShiftX
+                translationY = animatedShiftY
+            }
             .clickable(onClick = onExpand)
-            .pointerInput(onNext, onPrev) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragAccum = 0f },
-                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+            .pointerInput(onNext, onPrev, onExpand) {
+                detectDragGestures(
+                    onDragStart = { dragX = 0f; dragY = 0f },
+                    onDrag = { _, dragAmount ->
+                        dragX += dragAmount.x
+                        dragY += dragAmount.y
+                    },
                     onDragEnd = {
                         when {
-                            dragAccum < -90f -> onNext()
-                            dragAccum > 90f -> onPrev()
+                            dragY < -52f && abs(dragY) > abs(dragX) -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExpand()
+                            }
+                            dragX < -80f && abs(dragX) > abs(dragY) -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            }
+                            dragX > 80f && abs(dragX) > abs(dragY) -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrev()
+                            }
                         }
-                        dragAccum = 0f
+                        dragX = 0f
+                        dragY = 0f
                     },
+                    onDragCancel = { dragX = 0f; dragY = 0f },
                 )
             },
     ) {
@@ -95,54 +143,70 @@ fun FloatingMiniPlayerDock(
                     .fillMaxSize()
                     .padding(horizontal = 8.dp),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(tokens.pillBackground),
-                ) {
-                    if (track?.artwork != null) {
-                        Image(
-                            bitmap = track.artwork,
-                            contentDescription = track.album,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        SeededAmbientGradient(
-                            seedKey = track?.album ?: "kanariv",
-                            isDark = tokens.isDark,
-                            subtle = false,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = tokens.textPrimary.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp),
-                        )
+                AnimatedContent(
+                    targetState = track?.id to track?.artwork,
+                    transitionSpec = {
+                        fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
+                            fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                    },
+                    label = "dockArtSwap",
+                ) { (_, artwork) ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tokens.pillBackground),
+                    ) {
+                        if (artwork != null) {
+                            Image(
+                                bitmap = artwork,
+                                contentDescription = track?.album,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            SeededAmbientGradient(
+                                seedKey = track?.album ?: "kanariv",
+                                isDark = tokens.isDark,
+                                subtle = false,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = tokens.textPrimary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
 
-                Column(
-                    verticalArrangement = Arrangement.Center,
+                AnimatedContent(
+                    targetState = Triple(track?.title, track?.artist, queueName),
+                    transitionSpec = {
+                        fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
+                            fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                    },
+                    label = "dockMetaSwap",
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = track?.title ?: "Nothing playing",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (track != null) "${track.artist} · $queueName" else "Tap to open player",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                ) { (title, artist, qName) ->
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Text(
+                            text = title ?: "Nothing playing",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (title != null) "${artist.orEmpty()} · $qName" else "Tap or swipe up to open player",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 GlassIconPill(
@@ -151,14 +215,28 @@ fun FloatingMiniPlayerDock(
                         .pressScale(playInteraction, pressedScale = 0.88f),
                 ) {
                     IconButton(
-                        onClick = onTogglePlayPause,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePlayPause()
+                        },
                         interactionSource = playInteraction,
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = tokens.textPrimary,
-                        )
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
+                                    scaleIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion), initialScale = 0.78f)) togetherWith
+                                    (fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
+                                        scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.78f))
+                            },
+                            label = "dockPlayPauseMorph",
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = tokens.textPrimary,
+                            )
+                        }
                     }
                 }
             }

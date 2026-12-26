@@ -1,10 +1,15 @@
 package com.kanariv.shared.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -161,16 +166,31 @@ fun LibraryScreen(
 ) {
     val tokens = LocalKanarivTokens.current
     val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PlaylistItem?>(null) }
     var showCleanConfirm by remember { mutableStateOf(false) }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var batchPlaylistMenuOpen by remember { mutableStateOf(false) }
+    var drillSortKey by remember { mutableStateOf("default") }
+    var sortMenuOpen by remember { mutableStateOf(false) }
 
     val selectionActive = selectedTrackIds.isNotEmpty()
 
     LaunchedEffect(state.libraryCategory, state.activeCollection, state.activePlaylist, state.activeDrillTitle) {
         selectedTrackIds = emptySet()
+        drillSortKey = "default"
+    }
+
+    val sortedCollectionTracks = remember(state.collectionTracks, drillSortKey) {
+        when (drillSortKey) {
+            "title" -> state.collectionTracks.sortedBy { it.title.lowercase() }
+            "artist" -> state.collectionTracks.sortedBy { it.artist.lowercase() }
+            "album" -> state.collectionTracks.sortedBy { it.album.lowercase() }
+            "duration" -> state.collectionTracks.sortedByDescending { it.durationSec }
+            "plays" -> state.collectionTracks.sortedByDescending { it.playCount }
+            else -> state.collectionTracks
+        }
     }
 
     val filteredTracks = remember(state.libraryTracks, state.librarySearchQuery) {
@@ -249,7 +269,20 @@ fun LibraryScreen(
         val topContentPad = 132.dp
         val bottomContentPad = if (selectionActive) 152.dp else 94.dp
 
-        if (isMostPlayedView) {
+        // Smooth directional AnimatedContent across Library root, categories, and drill-downs!
+        val viewKey = Triple(state.libraryCategory, drillTitle, isMostPlayedView)
+        AnimatedContent(
+            targetState = viewKey,
+            transitionSpec = {
+                val enteringDrill = (targetState.second != null || targetState.first != LibraryCategory.PLAYLISTS) &&
+                    (initialState.second == null && initialState.first == LibraryCategory.PLAYLISTS)
+                MotionTokens.tabSlideEnter(forward = enteringDrill, reducedMotion = reducedMotion) togetherWith
+                    MotionTokens.tabSlideExit(forward = enteringDrill, reducedMotion = reducedMotion)
+            },
+            label = "libraryViewTransition",
+            modifier = Modifier.fillMaxSize(),
+        ) { (cat, currentDrill, mostPlayed) ->
+        if (mostPlayed) {
             // Swipeable & tappable 4-tab Most Played experience (Tracks | Artists | Albums | Genres)
             MostPlayedTabbedContent(
                 state = state,
@@ -257,6 +290,7 @@ fun LibraryScreen(
                 selectionActive = selectionActive,
                 selectedTrackIds = selectedTrackIds,
                 onToggleSelect = { id ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     selectedTrackIds = if (id in selectedTrackIds) selectedTrackIds - id else selectedTrackIds + id
                 },
                 topPadding = topContentPad,
@@ -268,7 +302,7 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (hasActiveSearch && drillTitle == null && !isInCategorySubView) {
+                if (hasActiveSearch && currentDrill == null && cat == LibraryCategory.PLAYLISTS) {
                     item {
                         Text(
                             text = "${filteredTracks.size} search result${if (filteredTracks.size == 1) "" else "s"}",
@@ -290,12 +324,14 @@ fun LibraryScreen(
                                 playlists = state.playlists,
                                 actions = actions,
                                 onToggleSelect = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
                                 },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
-                } else if (drillTitle != null) {
+                } else if (currentDrill != null) {
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -303,56 +339,93 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "${state.collectionTracks.size} track${if (state.collectionTracks.size == 1) "" else "s"}",
+                                text = "${sortedCollectionTracks.size} track${if (sortedCollectionTracks.size == 1) "" else "s"}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tokens.textMuted,
                             )
-                            if (state.activePlaylist != null) {
-                                GlassSurface(
-                                    shape = tokens.pillShape,
-                                    prominentTint = tokens.accent,
-                                    onClick = { actions.onLoadPlaylist(state.activePlaylist) },
-                                    modifier = Modifier.height(34.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                                        Text("Play All", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (sortedCollectionTracks.size > 1) {
+                                    Box {
+                                        GlassSurface(
+                                            shape = tokens.pillShape,
+                                            prominentTint = if (drillSortKey != "default") tokens.accent else null,
+                                            onClick = { sortMenuOpen = true },
+                                            modifier = Modifier.height(34.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp),
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort tracks", tint = if (drillSortKey != "default") tokens.accent else tokens.textPrimary, modifier = Modifier.size(16.dp))
+                                                Text("Sort", style = MaterialTheme.typography.labelMedium, color = if (drillSortKey != "default") tokens.accent else tokens.textPrimary)
+                                            }
+                                        }
+                                        ThemedDropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                            listOf(
+                                                "default" to "Default Order",
+                                                "title" to "Title (A–Z)",
+                                                "artist" to "Artist (A–Z)",
+                                                "album" to "Album (A–Z)",
+                                                "duration" to "Longest First",
+                                                "plays" to "Most Played",
+                                            ).forEach { (k, lbl) ->
+                                                ThemedDropdownItem(
+                                                    text = lbl,
+                                                    selected = drillSortKey == k,
+                                                    onClick = { sortMenuOpen = false; drillSortKey = k },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            } else if (state.collectionTracks.isNotEmpty()) {
-                                GlassSurface(
-                                    shape = tokens.pillShape,
-                                    prominentTint = tokens.accent,
-                                    onClick = { actions.onPlayTracks(state.collectionTracks) },
-                                    modifier = Modifier.height(34.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                if (state.activePlaylist != null) {
+                                    GlassSurface(
+                                        shape = tokens.pillShape,
+                                        prominentTint = tokens.accent,
+                                        onClick = { actions.onLoadPlaylist(state.activePlaylist) },
+                                        modifier = Modifier.height(34.dp),
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                                        Text("Play All", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                            Text("Play All", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                                        }
+                                    }
+                                } else if (sortedCollectionTracks.isNotEmpty()) {
+                                    GlassSurface(
+                                        shape = tokens.pillShape,
+                                        prominentTint = tokens.accent,
+                                        onClick = { actions.onPlayTracks(sortedCollectionTracks) },
+                                        modifier = Modifier.height(34.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                            Text("Play All", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    if (state.collectionTracks.isEmpty()) {
+                    if (sortedCollectionTracks.isEmpty()) {
                         item {
                             val hint = when (state.activeCollection) {
                                 LibraryCollection.RECENTLY_PLAYED -> "Tracks you listen to will appear here — unplayed tracks are excluded."
                                 LibraryCollection.FAVOURITES -> "Tap the heart icon on any track to add it to Favorites."
                                 else -> "Add tracks or scan folders to populate this collection."
                             }
-                            EmptyLibraryHint("No tracks in $drillTitle", hint)
+                            EmptyLibraryHint("No tracks in $currentDrill", hint)
                         }
                     } else {
-                        items(state.collectionTracks, key = { "col_${it.id}_${it.path}" }) { track ->
+                        items(sortedCollectionTracks, key = { "col_${it.id}_${it.path}" }) { track ->
                             LibraryTrackRow(
                                 track = track,
                                 isCurrent = state.currentTrack?.id == track.id && track.id != 0L,
@@ -363,13 +436,15 @@ fun LibraryScreen(
                                 playlists = state.playlists,
                                 actions = actions,
                                 onToggleSelect = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
                                 },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
                 } else {
-                    when (state.libraryCategory) {
+                    when (cat) {
                         LibraryCategory.PLAYLISTS -> {
                             // Unified Collections & Browse tile grid
                             item {
@@ -670,8 +745,10 @@ fun LibraryScreen(
                                         playlists = state.playlists,
                                         actions = actions,
                                         onToggleSelect = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
                                         },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
@@ -679,6 +756,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
 
         // Truly Floating Top Dock (header + Import Audio + Add Folder + Rescan + Search)
@@ -1123,6 +1201,7 @@ private fun LibraryTrackRow(
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     playCountBadge: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -1136,7 +1215,7 @@ private fun LibraryTrackRow(
     GlassSurface(
         shape = tokens.cardShape,
         prominentTint = if (isSelected || isCurrent) tokens.accent else null,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = { if (selectionMode) onToggleSelect() else actions.onPlayTrack(track) },

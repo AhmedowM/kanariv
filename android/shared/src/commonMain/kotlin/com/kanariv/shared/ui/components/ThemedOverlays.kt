@@ -1,10 +1,9 @@
 package com.kanariv.shared.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,20 +68,11 @@ fun ThemedDropdownMenu(
         } else {
             TransformOrigin(0.85f, 0f)
         }
+        val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
         AnimatedVisibility(
-            visible = true,
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleIn(
-                    animationSpec = MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion),
-                    initialScale = 0.86f,
-                    transformOrigin = origin,
-                ),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleOut(
-                    animationSpec = MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion),
-                    targetScale = 0.88f,
-                    transformOrigin = origin,
-                ),
+            visibleState = visibleState,
+            enter = MotionTokens.squeezeEnter(origin = origin, reducedMotion = reducedMotion, initialScale = 0.86f),
+            exit = MotionTokens.squeezeExit(origin = origin, reducedMotion = reducedMotion, targetScale = 0.88f),
         ) {
             GlassSurface(
                 shape = LocalKanarivTokens.current.cardShape,
@@ -165,58 +155,66 @@ fun ThemedDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
+    val reducedMotion = LocalReducedMotion.current
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        GlassSurface(
-            shape = tokens.dockShape,
-            isDock = true,
-            modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .widthIn(max = 360.dp)
-                .fillMaxWidth(),
+        val visibleState = remember { MutableTransitionState(false).apply { targetState = true } }
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = MotionTokens.squeezeEnter(origin = TransformOrigin.Center, reducedMotion = reducedMotion, initialScale = 0.88f),
+            exit = MotionTokens.squeezeExit(origin = TransformOrigin.Center, reducedMotion = reducedMotion, targetScale = 0.90f),
         ) {
-            Column(
+            GlassSurface(
+                shape = tokens.dockShape,
+                isDock = true,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth(),
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary,
-                )
-                content()
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = onDismissRequest,
-                        modifier = Modifier.height(38.dp),
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                    )
+                    content()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = dismissText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = tokens.textMuted,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        prominentTint = tokens.accent,
-                        onClick = onConfirm,
-                        modifier = Modifier.height(38.dp),
-                    ) {
-                        Text(
-                            text = confirmText,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.accent,
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                        )
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            onClick = onDismissRequest,
+                            modifier = Modifier.height(38.dp),
+                        ) {
+                            Text(
+                                text = dismissText,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = tokens.textMuted,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = tokens.accent,
+                            onClick = onConfirm,
+                            modifier = Modifier.height(38.dp),
+                        ) {
+                            Text(
+                                text = confirmText,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.accent,
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -265,18 +263,8 @@ fun ThemedFloatingOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) +
-                scaleIn(
-                    animationSpec = MotionTokens.enterTween(MotionTokens.PAGE_MS, reducedMotion),
-                    initialScale = if (reducedMotion) 0.98f else 0.80f,
-                    transformOrigin = origin,
-                ),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleOut(
-                    animationSpec = MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion),
-                    targetScale = if (reducedMotion) 0.98f else 0.82f,
-                    transformOrigin = origin,
-                ),
+            enter = MotionTokens.squeezeEnter(origin = origin, reducedMotion = reducedMotion, initialScale = 0.80f),
+            exit = MotionTokens.squeezeExit(origin = origin, reducedMotion = reducedMotion, targetScale = 0.82f),
             modifier = Modifier
                 .align(anchor)
                 .statusBarsPadding()

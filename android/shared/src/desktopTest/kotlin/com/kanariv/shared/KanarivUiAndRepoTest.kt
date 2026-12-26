@@ -51,10 +51,22 @@ class KanarivUiAndRepoTest {
         val transport = MockKanarivTransport()
         val repo = KanarivRepository(transport)
 
-        // Status & Waveform & Spectrum
+        // Status & Waveform & Spectrum & Relative Seek / Restart / Volume
         val status = repo.getStatus()
         assertNotNull(status)
         assertEquals("Midnight Tape", status.title)
+        assertTrue(repo.seekBy(10.0))
+        val afterSeekBy = repo.getStatus()
+        assertNotNull(afterSeekBy)
+        assertTrue(afterSeekBy.posSec >= status.posSec + 9.0)
+        assertTrue(repo.restartTrack())
+        val afterRestart = repo.getStatus()
+        assertNotNull(afterRestart)
+        assertTrue(afterRestart.posSec <= 0.5)
+        assertTrue(repo.setVolume(levelPct = 75f, mute = false))
+        val afterVol = repo.getStatus()
+        assertNotNull(afterVol)
+        assertEquals(75.0, afterVol.volPct)
         assertTrue((repo.getSpectrum(28)?.size ?: 0) == 28)
         assertTrue((repo.getWaveform()?.size ?: 0) > 10)
 
@@ -289,6 +301,16 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Albums").assertIsDisplayed()
         onNodeWithContentDescription("Import audio file").assertIsDisplayed()
         snap("desktop_06_library_collections")
+
+        // Open All Songs -> verify Sort pill exists and opens themed sort dropdown
+        onNodeWithText("All Songs").performClick()
+        settle()
+        onNodeWithText("Sort").assertIsDisplayed().performClick()
+        settle()
+        onNodeWithText("Title (A–Z)").assertIsDisplayed().performClick()
+        settle()
+        assertTrue(controller.handleBack(), "Back from All Songs returns to Library root")
+        settle()
 
         // Open Most Played -> verify 4 swipeable/tappable sub-tabs (Tracks | Artists | Albums | Genres)
         onNodeWithText("Most Played").performClick()

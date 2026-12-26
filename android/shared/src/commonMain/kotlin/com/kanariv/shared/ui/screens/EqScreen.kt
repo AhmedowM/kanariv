@@ -1,5 +1,11 @@
 package com.kanariv.shared.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +68,8 @@ import com.kanariv.shared.ui.state.DspState
 import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.MotionTokens
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -141,9 +149,19 @@ fun EqScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Full-bleed scrollable EQ content that scrolls genuinely BEHIND top & bottom floating docks!
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (activeTab) {
+        // Full-bleed scrollable EQ content with directional tab transitions!
+        val reducedMotion = LocalReducedMotion.current
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val forward = targetState >= initialState
+                MotionTokens.tabSlideEnter(forward, reducedMotion) togetherWith
+                    MotionTokens.tabSlideExit(forward, reducedMotion)
+            },
+            label = "eqTabTransition",
+            modifier = Modifier.fillMaxSize(),
+        ) { tab ->
+            when (tab) {
                 0 -> GraphicEqTab(dsp, actions)
                 1 -> ParametricEqTab(dsp, actions)
                 else -> OutputDspTab(dsp, engineConfig, actions)
@@ -343,8 +361,18 @@ fun EqScreen(
 @Composable
 private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
     val tokens = LocalKanarivTokens.current
+    val reducedMotion = LocalReducedMotion.current
     val curvePath = remember { Path() }
     val fillPath = remember { Path() }
+    // Smoothly interpolate band heights so switching presets or tapping Flat glides cleanly.
+    val animatedBands = List(dsp.graphicBandsDb.size) { i ->
+        val animated by animateFloatAsState(
+            targetValue = dsp.graphicBandsDb[i],
+            animationSpec = MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion),
+            label = "eqBand_$i",
+        )
+        animated
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -376,138 +404,154 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                 }
             }
 
-            if (dsp.curveMode) {
-                GlassSurface(
-                    shape = tokens.cardShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(256.dp),
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.SpaceBetween,
+            AnimatedContent(
+                targetState = dsp.curveMode,
+                transitionSpec = {
+                    MotionTokens.squeezeEnter(reducedMotion = reducedMotion, initialScale = 0.94f) togetherWith
+                        MotionTokens.squeezeExit(reducedMotion = reducedMotion, targetScale = 0.96f)
+                },
+                label = "eqCurveSliderMorph",
+            ) { isCurve ->
+                if (isCurve) {
+                    GlassSurface(
+                        shape = tokens.cardShape,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
+                            .fillMaxWidth()
+                            .height(256.dp),
                     ) {
-                        val bandCount = dsp.graphicBandsDb.size.coerceAtLeast(1)
-                        Canvas(
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
-                                .pointerInput(bandCount, actions) {
-                                    detectTapGestures { offset ->
-                                        if (size.width > 0 && size.height > 0) {
-                                            val idx = ((offset.x / size.width) * (bandCount - 1)).roundToInt().coerceIn(0, bandCount - 1)
-                                            val norm = 0.5f - (offset.y / size.height)
-                                            val db = (norm / 0.42f * 12f).coerceIn(-12f, 12f)
-                                            actions.onSetBand(idx, db)
-                                        }
-                                    }
-                                }
-                                .pointerInput(bandCount, actions) {
-                                    detectDragGestures { change, _ ->
-                                        change.consume()
-                                        if (size.width > 0 && size.height > 0) {
-                                            val idx = ((change.position.x / size.width) * (bandCount - 1)).roundToInt().coerceIn(0, bandCount - 1)
-                                            val norm = 0.5f - (change.position.y / size.height)
-                                            val db = (norm / 0.42f * 12f).coerceIn(-12f, 12f)
-                                            actions.onSetBand(idx, db)
-                                        }
-                                    }
-                                },
+                                .fillMaxSize()
+                                .padding(16.dp),
                         ) {
-                            val midY = size.height / 2f
-                            drawLine(
-                                color = tokens.textMuted.copy(alpha = 0.30f),
-                                start = Offset(0f, midY),
-                                end = Offset(size.width, midY),
-                                strokeWidth = 2f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
-                            )
-                            val stepX = if (bandCount > 1) size.width / (bandCount - 1) else size.width
-                            curvePath.reset()
-                            fillPath.reset()
-                            dsp.graphicBandsDb.forEachIndexed { i, db ->
-                                val x = i * stepX
-                                val y = midY - (db / 12f) * (size.height * 0.42f)
-                                if (i == 0) {
-                                    curvePath.moveTo(x, y)
-                                    fillPath.moveTo(x, midY)
-                                    fillPath.lineTo(x, y)
-                                } else {
-                                    curvePath.lineTo(x, y)
-                                    fillPath.lineTo(x, y)
+                            val bandCount = animatedBands.size.coerceAtLeast(1)
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .pointerInput(bandCount, actions) {
+                                        detectTapGestures { offset ->
+                                            if (size.width > 0 && size.height > 0) {
+                                                val idx = ((offset.x / size.width) * (bandCount - 1)).roundToInt().coerceIn(0, bandCount - 1)
+                                                val norm = 0.5f - (offset.y / size.height)
+                                                val db = (norm / 0.42f * 12f).coerceIn(-12f, 12f)
+                                                actions.onSetBand(idx, db)
+                                            }
+                                        }
+                                    }
+                                    .pointerInput(bandCount, actions) {
+                                        detectDragGestures { change, _ ->
+                                            change.consume()
+                                            if (size.width > 0 && size.height > 0) {
+                                                val idx = ((change.position.x / size.width) * (bandCount - 1)).roundToInt().coerceIn(0, bandCount - 1)
+                                                val norm = 0.5f - (change.position.y / size.height)
+                                                val db = (norm / 0.42f * 12f).coerceIn(-12f, 12f)
+                                                actions.onSetBand(idx, db)
+                                            }
+                                        }
+                                    },
+                            ) {
+                                val midY = size.height / 2f
+                                drawLine(
+                                    color = tokens.textMuted.copy(alpha = 0.30f),
+                                    start = Offset(0f, midY),
+                                    end = Offset(size.width, midY),
+                                    strokeWidth = 2f,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
+                                )
+                                val stepX = if (bandCount > 1) size.width / (bandCount - 1) else size.width
+                                curvePath.reset()
+                                fillPath.reset()
+                                animatedBands.forEachIndexed { i, db ->
+                                    val x = i * stepX
+                                    val y = midY - (db / 12f) * (size.height * 0.42f)
+                                    if (i == 0) {
+                                        curvePath.moveTo(x, y)
+                                        fillPath.moveTo(x, midY)
+                                        fillPath.lineTo(x, y)
+                                    } else {
+                                        curvePath.lineTo(x, y)
+                                        fillPath.lineTo(x, y)
+                                    }
+                                }
+                                fillPath.lineTo((bandCount - 1) * stepX, midY)
+                                fillPath.close()
+                                drawPath(
+                                    path = fillPath,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(tokens.accent.copy(alpha = 0.24f), tokens.accent.copy(alpha = 0.04f)),
+                                    ),
+                                )
+                                drawPath(
+                                    path = curvePath,
+                                    color = tokens.accent,
+                                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                                )
+                                animatedBands.forEachIndexed { i, db ->
+                                    val x = i * stepX
+                                    val y = midY - (db / 12f) * (size.height * 0.42f)
+                                    drawCircle(color = tokens.accent, radius = 5.dp.toPx(), center = Offset(x, y))
                                 }
                             }
-                            fillPath.lineTo((bandCount - 1) * stepX, midY)
-                            fillPath.close()
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(tokens.accent.copy(alpha = 0.24f), tokens.accent.copy(alpha = 0.04f)),
-                                ),
-                            )
-                            drawPath(
-                                path = curvePath,
-                                color = tokens.accent,
-                                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-                            )
-                            dsp.graphicBandsDb.forEachIndexed { i, db ->
-                                val x = i * stepX
-                                val y = midY - (db / 12f) * (size.height * 0.42f)
-                                drawCircle(color = tokens.accent, radius = 5.dp.toPx(), center = Offset(x, y))
-                            }
-                        }
 
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                        ) {
-                            EQ_LABELS.forEach { label ->
-                                Text(label, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            ) {
+                                EQ_LABELS.forEach { label ->
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                                }
+                            }
+                            Text(
+                                text = "Drag directly on curve to sculpt bands",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        dsp.graphicBandsDb.forEachIndexed { index, db ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = EQ_LABELS.getOrElse(index) { "${index + 1}" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.textMuted,
+                                    modifier = Modifier.width(34.dp),
+                                )
+                                Slider(
+                                    value = db,
+                                    onValueChange = { actions.onSetBand(index, it) },
+                                    valueRange = -12f..12f,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formatDecimal(db, 1, signed = true),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.textPrimary,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(42.dp).clickable { actions.onSetBand(index, 0f) },
+                                )
                             }
                         }
-                        Text(
-                            text = "Drag directly on curve to sculpt bands",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        )
-                    }
-                }
-            } else {
-                dsp.graphicBandsDb.forEachIndexed { index, db ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = EQ_LABELS.getOrElse(index) { "${index + 1}" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.textMuted,
-                            modifier = Modifier.width(34.dp),
-                        )
-                        Slider(
-                            value = db,
-                            onValueChange = { actions.onSetBand(index, it) },
-                            valueRange = -12f..12f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = formatDecimal(db, 1, signed = true),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.textPrimary,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(42.dp).clickable { actions.onSetBand(index, 0f) },
-                        )
                     }
                 }
             }
         }
 
-        if (!dsp.eqEnabled) {
+        AnimatedVisibility(
+            visible = !dsp.eqEnabled,
+            enter = fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)),
+            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

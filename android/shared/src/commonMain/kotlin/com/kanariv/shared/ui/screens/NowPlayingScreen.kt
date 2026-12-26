@@ -7,11 +7,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -84,8 +87,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -130,6 +135,7 @@ interface NowPlayingActions {
     fun onPrev()
     fun onSeekFraction(fraction: Float)
     fun onSeekSeconds(seconds: Double)
+    fun onSeekBy(deltaSeconds: Double) {}
     fun onToggleShuffle()
     fun onCycleRepeat()
     fun onToggleLyrics()
@@ -157,6 +163,7 @@ interface NowPlayingActions {
  * - Floating squeeze-animated Sleep Timer overlay matching the active theme
  * - Bidirectional swipes (right -> Queue, left -> Library, top-down -> Floating Top Menu)
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingScreen(
     state: KanarivUiState,
@@ -165,6 +172,7 @@ fun NowPlayingScreen(
 ) {
     val tokens = LocalKanarivTokens.current
     val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     val track = state.currentTrack
     val isFullBleed = tokens.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
     val showVisualizer = isFullBleed && tokens.appearance.visualizerEnabled
@@ -173,6 +181,13 @@ fun NowPlayingScreen(
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+
+    // Subtle Apple Music-style cover breathing scale: 1.0f playing vs 0.94f paused (GPU-only).
+    val coverRestScale by animateFloatAsState(
+        targetValue = if (state.isPlaying || reducedMotion || state.showLyrics) 1f else 0.94f,
+        animationSpec = MotionTokens.GentleSpring,
+        label = "coverRestScale",
+    )
 
     Box(
         modifier = modifier
@@ -449,6 +464,10 @@ fun NowPlayingScreen(
                             .widthIn(max = 316.dp)
                             .fillMaxWidth()
                             .aspectRatio(1f)
+                            .graphicsLayer {
+                                scaleX = coverRestScale
+                                scaleY = coverRestScale
+                            }
                             .shadow(
                                 if (tokens.isDark) 24.dp else 12.dp,
                                 RoundedCornerShape(30.dp),
@@ -458,17 +477,22 @@ fun NowPlayingScreen(
                             .background(tokens.elevatedSurface)
                             .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
                             .clickable {
-                                if (!state.showLyrics) actions.onToggleCoverLayout()
+                                if (!state.showLyrics) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    actions.onToggleCoverLayout()
+                                }
                             },
                     ) {
                         AnimatedContent(
-                            targetState = state.showLyrics,
+                            targetState = Triple(state.showLyrics, track?.id, track?.artwork),
                             transitionSpec = {
-                                fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) togetherWith
-                                    fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion))
+                                (fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) +
+                                    scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = if (reducedMotion) 1f else 0.95f)) togetherWith
+                                    (fadeOut(MotionTokens.exitTween(MotionTokens.EXIT_MS, reducedMotion)) +
+                                        scaleOut(MotionTokens.exitTween(MotionTokens.EXIT_MS, reducedMotion), targetScale = if (reducedMotion) 1f else 0.97f))
                             },
                             label = "coverLyricsFlip",
-                        ) { showLyrics ->
+                        ) { (showLyrics, _, _) ->
                             if (showLyrics) {
                                 SyncedLyricsOverlayCard(
                                     lines = state.lyricsLines,
@@ -485,39 +509,48 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Centered Metadata
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = actions::onInspectCurrentTrack)
-                    .padding(vertical = 6.dp),
-            ) {
-                Text(
-                    text = track?.title ?: "No track loaded",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = tokens.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = track?.artist ?: "Swipe left to browse library",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                if (!track?.album.isNullOrBlank()) {
+            // Centered Metadata with smooth track-change crossfade
+            AnimatedContent(
+                targetState = Triple(track?.title, track?.artist, track?.album),
+                transitionSpec = {
+                    fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
+                        fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                },
+                label = "trackMetaSwap",
+            ) { (title, artist, album) ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = actions::onInspectCurrentTrack)
+                        .padding(vertical = 6.dp),
+                ) {
                     Text(
-                        text = track.album,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.textMuted.copy(alpha = 0.88f),
+                        text = title ?: "No track loaded",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = tokens.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = artist ?: "Swipe left to browse library",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (!album.isNullOrBlank()) {
+                        Text(
+                            text = album,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textMuted.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -651,15 +684,32 @@ fun NowPlayingScreen(
                 }
 
                 val prevIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(50.dp).pressScale(prevIx)) {
-                    IconButton(onClick = actions::onPrev, interactionSource = prevIx) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
-                    }
+                GlassIconPill(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .pressScale(prevIx)
+                        .combinedClickable(
+                            interactionSource = prevIx,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                actions.onPrev()
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                actions.onSeekBy(-10.0)
+                            },
+                        ),
+                ) {
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track (hold for -10s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
                 }
 
                 val playIx = remember { MutableInteractionSource() }
                 Surface(
-                    onClick = actions::onTogglePlayPause,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        actions.onTogglePlayPause()
+                    },
                     interactionSource = playIx,
                     shape = tokens.playButtonShape,
                     color = tokens.accent,
@@ -690,10 +740,24 @@ fun NowPlayingScreen(
                 }
 
                 val nextIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(50.dp).pressScale(nextIx)) {
-                    IconButton(onClick = actions::onNext, interactionSource = nextIx) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
-                    }
+                GlassIconPill(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .pressScale(nextIx)
+                        .combinedClickable(
+                            interactionSource = nextIx,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                actions.onNext()
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                actions.onSeekBy(10.0)
+                            },
+                        ),
+                ) {
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track (hold for +10s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
                 }
 
                 val favIx = remember { MutableInteractionSource() }
@@ -817,14 +881,37 @@ private fun LiveProgressSection(
 
     val shownPos = if (scrubFrac != null && duration > 0.0) scrubFrac!! * duration else position
     val progress = if (duration > 0.0) (shownPos / duration).toFloat().coerceIn(0f, 1f) else 0f
+    val reducedMotion = LocalReducedMotion.current
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        WaveformSeekbar(
-            peaks = peaks,
-            progress = progress,
-            onSeek = onSeekFraction,
-            onScrubPreview = { scrubFrac = it },
-        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            WaveformSeekbar(
+                peaks = peaks,
+                progress = progress,
+                onSeek = onSeekFraction,
+                onScrubPreview = { scrubFrac = it },
+            )
+            // Floating live scrub timestamp pill above the waveform while dragging
+            androidx.compose.animation.AnimatedVisibility(
+                visible = scrubFrac != null,
+                enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), reducedMotion),
+                exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), reducedMotion),
+                modifier = Modifier.align(Alignment.TopCenter),
+            ) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    isDock = true,
+                    prominentTint = tokens.accent,
+                ) {
+                    Text(
+                        text = "${formatDuration(shownPos)} / ${formatDuration(duration)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.accent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,

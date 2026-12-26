@@ -43,6 +43,8 @@ class MockKanarivTransport(
     private var posSec: Double = 64.0
     private var shuffle: Boolean = false
     private var repeatValue: Int = 0
+    private var volumePct: Double = 100.0
+    private var muted: Boolean = false
     private var spectrumTick: Int = 0
 
     private val playlists = mutableListOf(
@@ -139,6 +141,23 @@ class MockKanarivTransport(
                     val dur = currentTrack()?.durationSec ?: 240.0
                     posSec = (posSec + 0.25).let { if (it >= dur) 0.0 else it }
                 }
+                statusJson().toString()
+            }
+            "SeekBy" -> {
+                val delta = cmd["delta"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                val dur = currentTrack()?.durationSec ?: 300.0
+                posSec = (posSec + delta).coerceIn(0.0, dur)
+                statusJson().toString()
+            }
+            "Restart" -> {
+                posSec = 0.0
+                stateValue = 2
+                statusJson().toString()
+            }
+            "VolumeSet" -> {
+                cmd["level"]?.jsonPrimitive?.doubleOrNull?.let { volumePct = it.coerceIn(0.0, 100.0) }
+                cmd["delta"]?.jsonPrimitive?.doubleOrNull?.let { volumePct = (volumePct + it).coerceIn(0.0, 100.0) }
+                cmd["mute"]?.jsonPrimitive?.booleanOrNull?.let { muted = it }
                 statusJson().toString()
             }
             "SpectrumReq" -> {
@@ -636,8 +655,8 @@ class MockKanarivTransport(
             put("state", if (stateValue == 2) "Playing" else if (stateValue == 3) "Paused" else "Stopped")
             put("pos", posSec)
             put("dur", t?.durationSec ?: 0.0)
-            put("vol", 100.0)
-            put("muted", false)
+            put("vol", volumePct)
+            put("muted", muted)
             put("shuffle", shuffle)
             put("repeat_value", repeatValue)
             put("track_id", t?.id ?: 0L)

@@ -1,5 +1,10 @@
 package com.kanariv.shared.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,7 +57,10 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.MotionTokens
 import com.kanariv.shared.ui.theme.ShapeStyle
+import kotlin.math.roundToInt
 
 /**
  * Callbacks emitted by [SettingsScreen].
@@ -164,18 +172,25 @@ fun SettingsScreen(
                     }
                 }
 
-                if (app.backdropMode == BackdropMode.CUSTOM_IMAGE) {
-                    Spacer(Modifier.height(6.dp))
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = actions::onPickCustomBackdropImage,
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                    ) {
-                        Text(
-                            text = if (app.customImageUri != null) "Change custom image" else "Choose custom image",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = tokens.accent,
-                        )
+                val reducedMotion = LocalReducedMotion.current
+                AnimatedVisibility(
+                    visible = app.backdropMode == BackdropMode.CUSTOM_IMAGE,
+                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
+                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(6.dp))
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            onClick = actions::onPickCustomBackdropImage,
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                        ) {
+                            Text(
+                                text = if (app.customImageUri != null) "Change custom image" else "Choose custom image",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = tokens.accent,
+                            )
+                        }
                     }
                 }
             }
@@ -224,23 +239,30 @@ fun SettingsScreen(
                         onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
                     )
                 }
-                if (app.visualizerEnabled) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CavaStyle.entries.chunked(2).forEach { rowItems ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                rowItems.forEach { style ->
-                                    GlassOptionPill(
-                                        label = style.label,
-                                        selected = app.cavaStyle == style,
-                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                        modifier = Modifier.weight(1f),
-                                    )
+                val visReduced = LocalReducedMotion.current
+                AnimatedVisibility(
+                    visible = app.visualizerEnabled,
+                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = visReduced)) + expandVertically(),
+                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = visReduced)) + shrinkVertically(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CavaStyle.entries.chunked(2).forEach { rowItems ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    rowItems.forEach { style ->
+                                        GlassOptionPill(
+                                            label = style.label,
+                                            selected = app.cavaStyle == style,
+                                            onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                    SliderRow("Visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
-                        actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
+                        SliderRow("Visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
+                            actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
+                        }
                     }
                 }
             }
@@ -336,6 +358,27 @@ fun SettingsScreen(
                     }
                 }
 
+                val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull()?.coerceIn(0, 8000) ?: 0
+                var localCrossfadeSec by remember(crossfadeMs) { mutableStateOf(crossfadeMs / 1000f) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Track Crossfade", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                        Text(
+                            text = if (localCrossfadeSec < 0.1f) "Off (Gapless)" else "${(localCrossfadeSec * 10f).roundToInt() / 10f}s",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tokens.accent,
+                        )
+                    }
+                    Slider(
+                        value = localCrossfadeSec,
+                        onValueChange = { localCrossfadeSec = it },
+                        onValueChangeFinished = {
+                            actions.onSetEngineConfig("crossfadeMs", (localCrossfadeSec * 1000f).roundToInt().toString())
+                        },
+                        valueRange = 0f..8f,
+                    )
+                }
+
                 val activation = state.engineConfig["queueActivationPolicy"] ?: "saved_position"
                 Text("Queue Switch Resume", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -384,7 +427,12 @@ fun SettingsScreen(
                         Text(if (showBuildInfo) "Hide" else "Build Info")
                     }
                 }
-                if (showBuildInfo && state.buildInfoText.isNotBlank()) {
+                val buildReduced = LocalReducedMotion.current
+                AnimatedVisibility(
+                    visible = showBuildInfo && state.buildInfoText.isNotBlank(),
+                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = buildReduced)) + expandVertically(),
+                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = buildReduced)) + shrinkVertically(),
+                ) {
                     Text(
                         text = state.buildInfoText,
                         style = MaterialTheme.typography.labelSmall,
