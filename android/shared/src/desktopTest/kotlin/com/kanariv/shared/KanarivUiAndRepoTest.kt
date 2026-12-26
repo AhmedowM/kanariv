@@ -22,10 +22,13 @@ import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.state.LibraryCategory
 import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.parseLrcLines
+import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.ShapeStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,9 +58,12 @@ class KanarivUiAndRepoTest {
         assertTrue((repo.getSpectrum(28)?.size ?: 0) == 28)
         assertTrue((repo.getWaveform()?.size ?: 0) > 10)
 
-        // Queue CRUD: create, switch, move, remove (#pos), clear, delete
+        // Queue CRUD: create, inspect without switching, switch, move, remove (#pos & batch), delete
         val newQid = repo.createQueue("Workout")
         assertNotNull(newQid)
+        val lateNightTracks = repo.listQueueTracks(qid = 2L)
+        assertNotNull(lateNightTracks)
+        assertEquals(2, lateNightTracks.size)
         assertTrue(repo.switchQueue(1L))
         val moved = repo.moveQueueItem(0, 2)
         assertNotNull(moved)
@@ -65,6 +71,10 @@ class KanarivUiAndRepoTest {
         val afterRemove = repo.removeQueueAtPosition(0)
         assertNotNull(afterRemove)
         assertEquals(4, afterRemove.size)
+        assertTrue(repo.removeQueuePositionsBatch(setOf(1, 3)))
+        assertEquals(2, repo.listActiveQueueTracks()?.size)
+        assertTrue(repo.queueAddBatch(listOf("1", "3")))
+        assertEquals(4, repo.listActiveQueueTracks()?.size)
         assertTrue(repo.deleteQueue(newQid))
 
         // Playlists & Favorites CRUD
@@ -215,14 +225,29 @@ class KanarivUiAndRepoTest {
             ImageIO.write(img.toAwtImage(), "png", File(shotDir, "$name.png"))
         }
 
-        // 1. Now Playing (Card Cover)
+        // 1. Now Playing (Card Cover + Liquid Glass + Squircles)
         settle()
         onNodeWithText("Midnight Tape").assertIsDisplayed()
         onNodeWithText("K. Rahman").assertIsDisplayed()
         snap("desktop_01_now_playing_card")
 
-        // 2. Toggle Full-Bleed + Cava Bars (runs real withFrameNanos interpolation!)
-        controller.updateAppearance { it.copy(coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA, cavaStyle = CavaStyle.BARS) }
+        // 1b. Open Floating Top Menu via menu button
+        onNodeWithContentDescription("Open menu").performClick()
+        settle()
+        onNodeWithText("Appearance & Settings").assertIsDisplayed()
+        snap("desktop_01b_floating_top_menu")
+        onNodeWithContentDescription("Close menu").performClick()
+        settle()
+
+        // 2. Toggle Full-Bleed + Cava Bars + Squircles (verifies blurred/darkened top header pill)
+        controller.updateAppearance {
+            it.copy(
+                coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA,
+                cavaStyle = CavaStyle.BARS,
+                glassStyle = GlassStyle.LIQUID_GLASS,
+                shapeStyle = ShapeStyle.SQUIRCLE,
+            )
+        }
         runBlocking { controller.pollSpectrumTick() }
         snap("desktop_02_now_playing_fullbleed_cava")
 
@@ -234,32 +259,42 @@ class KanarivUiAndRepoTest {
         controller.nowPlayingActions.onToggleLyrics()
         controller.updateAppearance { it.copy(coverLayoutMode = CoverLayoutMode.CARD) }
 
-        // 4. Queue Screen + Reorder Mode
+        // 4. Queue Screen: dynamic Pause button, non-interrupting queue inspection, batch select
         controller.navigateTo(AppScreen.QUEUE)
         settle()
         onNodeWithText("Main Queue").assertIsDisplayed()
         onNodeWithText("5 tracks").assertIsDisplayed()
-        controller.queueActions.onToggleReorder()
-        snap("desktop_04_queue_reorder")
-        controller.queueActions.onToggleReorder()
+        onNodeWithText("Pause").assertIsDisplayed()
+        snap("desktop_04_queue_active")
 
-        // 5. Library Tracks + Collections + Stats
+        // Inspect Late Night queue WITHOUT stopping playback!
+        controller.queueActions.onSelectQueue(2L)
+        settle()
+        assertTrue(controller.uiState.isPlaying, "Inspecting another queue must NOT stop active playback")
+        assertTrue(controller.uiState.isInspectingOtherQueue)
+        onNodeWithText("Play Queue").assertIsDisplayed()
+        snap("desktop_04b_queue_inspecting")
+        controller.queueActions.onSelectQueue(1L)
+        settle()
+
+        // 5. Library unified Collections + Browse & Tools tile grid (zero horizontal chip bars!)
         controller.navigateTo(AppScreen.LIBRARY)
         settle()
         onNodeWithText("Search tracks, artists, albums").assertIsDisplayed()
-        snap("desktop_05_library_tracks")
-
-        controller.libraryActions.onSelectCategory(LibraryCategory.PLAYLISTS)
-        settle()
         onNodeWithText("All Songs").assertIsDisplayed()
         onNodeWithText("Most Played").assertIsDisplayed()
         onNodeWithText("Favorites").assertIsDisplayed()
+        onNodeWithText("Artists").assertIsDisplayed()
+        onNodeWithText("Albums").assertIsDisplayed()
+        onNodeWithText("Statistics").assertIsDisplayed()
         snap("desktop_06_library_collections")
 
         controller.libraryActions.onSelectCategory(LibraryCategory.STATS)
         settle()
         onNodeWithText("Library Statistics").assertIsDisplayed()
         snap("desktop_07_library_stats")
+        assertTrue(controller.handleBack(), "Back from Stats returns to unified Library grid")
+        assertEquals(LibraryCategory.PLAYLISTS, controller.uiState.libraryCategory)
 
         // 6. EQ & DSP (Graphic Curve + Parametric + Output)
         controller.navigateTo(AppScreen.EQ)
@@ -275,17 +310,26 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Add Parametric Band").performScrollTo().assertIsDisplayed()
         mainClock.autoAdvance = false
 
-        // 7. Settings (Dark + Light mode)
+        // 7. Settings (Glass Material + Shapes + Adaptive Cover Accent + no Stop Daemon)
         controller.navigateTo(AppScreen.SETTINGS)
         settle()
         onNodeWithText("Color Mode").assertIsDisplayed()
+        onNodeWithText("Liquid Glass").assertIsDisplayed()
+        onNodeWithText("Squircles").assertIsDisplayed()
         snap("desktop_10_settings_dark")
         mainClock.autoAdvance = true
-        onNodeWithText("Audio Device & Engine Policy").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Audio engine active · Auto-managed").performScrollTo().assertIsDisplayed()
         mainClock.autoAdvance = false
         snap("desktop_10b_settings_engine")
 
-        controller.updateAppearance { it.copy(colorMode = ColorMode.LIGHT, backdropMode = BackdropMode.FLAT_TEXTURE) }
+        controller.updateAppearance {
+            it.copy(
+                colorMode = ColorMode.LIGHT,
+                backdropMode = BackdropMode.FLAT_TEXTURE,
+                glassStyle = GlassStyle.FROSTED_GLASS,
+                accentMode = AccentMode.ADAPTIVE_COVER,
+            )
+        }
         controller.navigateTo(AppScreen.NOW_PLAYING)
         snap("desktop_11_now_playing_light")
 

@@ -1,5 +1,6 @@
 package com.kanariv.shared.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,23 +12,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,10 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.theme.AccentMode
@@ -50,13 +53,16 @@ import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.ShapeStyle
 
 /**
  * Callbacks emitted by [SettingsScreen].
  */
 interface SettingsActions {
     fun onBack()
+    fun onOpenMenu() {}
     fun onUpdateAppearance(transform: (AppearanceSettings) -> AppearanceSettings)
     fun onPickCustomBackdropImage()
     fun onStartDaemon()
@@ -69,9 +75,9 @@ interface SettingsActions {
 }
 
 /**
- * Appearance & engine settings screen exposing all 4 ColorModes, all 5 BackdropModes,
- * AccentModes, blur/scrim/texture sliders, reduced motion, Audio Device selection & tone test,
- * Engine config (`ReplayGain`, `queueActivationPolicy`, `shuffleMode`), and Build Info.
+ * Appearance & engine settings screen exposing ColorModes, BackdropModes, GlassStyle
+ * (Frosted vs Liquid Glass), ShapeStyle (Circles / Squircles / Rounded), Fixed vs Cover-Adaptive
+ * Accents, blur/scrim/texture sliders, Audio Device selection & tone test, Engine config, and Build Info.
  */
 @Composable
 fun SettingsScreen(
@@ -90,48 +96,85 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        GlassSurface(shape = RoundedCornerShape(0.dp), isDock = true) {
+        // Consistent floating glass top header
+        GlassSurface(
+            shape = tokens.dockShape,
+            isDock = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .padding(horizontal = 8.dp),
             ) {
-                IconButton(onClick = actions::onBack) {
-                    Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary)
+                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = actions::onBack) {
+                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                    }
                 }
-                Text("Appearance & Settings", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Appearance & Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                    IconButton(onClick = actions::onOpenMenu) {
+                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
-        HorizontalDivider(color = tokens.pillBorder)
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Color Mode
             SettingsSection("Color Mode") {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     ColorMode.entries.forEach { mode ->
-                        val selected = app.colorMode == mode
-                        Surface(
+                        GlassOptionPill(
+                            label = mode.label,
+                            selected = app.colorMode == mode,
                             onClick = { actions.onUpdateAppearance { it.copy(colorMode = mode) } },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) tokens.onAccent else tokens.textPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
-                            )
-                        }
+                        )
+                    }
+                }
+            }
+
+            // Glass Material & Element Shape
+            SettingsSection("Glass Material & Shape") {
+                Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlassStyle.entries.forEach { style ->
+                        GlassOptionPill(
+                            label = style.label,
+                            selected = app.glassStyle == style,
+                            onClick = { actions.onUpdateAppearance { it.copy(glassStyle = style) } },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text("Buttons & Cards Geometry", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    ShapeStyle.entries.forEach { shape ->
+                        GlassOptionPill(
+                            label = shape.label,
+                            selected = app.shapeStyle == shape,
+                            onClick = { actions.onUpdateAppearance { it.copy(shapeStyle = shape) } },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -142,21 +185,12 @@ fun SettingsScreen(
                     BackdropMode.entries.chunked(2).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             rowItems.forEach { mode ->
-                                val selected = app.backdropMode == mode
-                                Surface(
+                                GlassOptionPill(
+                                    label = mode.label,
+                                    selected = app.backdropMode == mode,
                                     onClick = { actions.onUpdateAppearance { it.copy(backdropMode = mode) } },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) tokens.accent else tokens.pillBackground,
                                     modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = mode.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) tokens.onAccent else tokens.textPrimary,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 10.dp),
-                                    )
-                                }
+                                )
                             }
                             if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -164,9 +198,45 @@ fun SettingsScreen(
                 }
 
                 if (app.backdropMode == BackdropMode.CUSTOM_IMAGE) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = actions::onPickCustomBackdropImage, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (app.customImageUri != null) "Change custom image" else "Choose custom image")
+                    Spacer(Modifier.height(6.dp))
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = actions::onPickCustomBackdropImage,
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                    ) {
+                        Text(
+                            text = if (app.customImageUri != null) "Change custom image" else "Choose custom image",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.accent,
+                        )
+                    }
+                }
+            }
+
+            // Accent Mode (Fixed vs Adaptive Cover Art)
+            SettingsSection("Accent Color") {
+                Text(
+                    text = if (app.accentMode == AccentMode.ADAPTIVE_COVER) {
+                        "Adapts dynamically to the current track's album art"
+                    } else {
+                        "Locked to a consistent accent across all tracks"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AccentMode.entries.chunked(2).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowItems.forEach { mode ->
+                                GlassOptionPill(
+                                    label = mode.label,
+                                    selected = app.accentMode == mode,
+                                    onClick = { actions.onUpdateAppearance { it.copy(accentMode = mode) } },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -175,71 +245,30 @@ fun SettingsScreen(
             SettingsSection("Now Playing Cover & Visualizer") {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     CoverLayoutMode.entries.forEach { mode ->
-                        val selected = app.coverLayoutMode == mode
-                        Surface(
+                        GlassOptionPill(
+                            label = mode.label,
+                            selected = app.coverLayoutMode == mode,
                             onClick = { actions.onUpdateAppearance { it.copy(coverLayoutMode = mode) } },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) tokens.onAccent else tokens.textPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
-                            )
-                        }
+                        )
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CavaStyle.entries.chunked(2).forEach { rowItems ->
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             rowItems.forEach { style ->
-                                val selected = app.cavaStyle == style
-                                Surface(
+                                GlassOptionPill(
+                                    label = style.label,
+                                    selected = app.cavaStyle == style,
                                     onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) tokens.accent else tokens.pillBackground,
                                     modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = style.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) tokens.onAccent else tokens.textPrimary,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(vertical = 10.dp),
-                                    )
-                                }
+                                )
                             }
                         }
                     }
                 }
                 SliderRow("Cava opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
                     actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
-                }
-            }
-
-            // Accent Mode
-            SettingsSection("Accent Color") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    AccentMode.entries.forEach { mode ->
-                        val selected = app.accentMode == mode
-                        Surface(
-                            onClick = { actions.onUpdateAppearance { it.copy(accentMode = mode) } },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) tokens.onAccent else tokens.textPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 10.dp),
-                            )
-                        }
-                    }
                 }
             }
 
@@ -278,7 +307,7 @@ fun SettingsScreen(
 
                 Box {
                     GlassSurface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = tokens.pillShape,
                         modifier = Modifier.fillMaxWidth().height(42.dp).clickable { deviceMenuOpen = true },
                     ) {
                         Row(
@@ -307,6 +336,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = { actions.onTestDevice(activeDeviceId.takeIf { it != "auto" }) },
                         enabled = state.daemonRunning,
+                        shape = tokens.pillShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Play 440 Hz Test Tone")
@@ -317,15 +347,12 @@ fun SettingsScreen(
                 Text("ReplayGain Mode", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("off" to "Off", "track" to "Track", "album" to "Album").forEach { (key, label) ->
-                        val selected = rgMode.equals(key, ignoreCase = true)
-                        Surface(
+                        GlassOptionPill(
+                            label = label,
+                            selected = rgMode.equals(key, ignoreCase = true),
                             onClick = { actions.onSetEngineConfig("replayGain", key) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) tokens.onAccent else tokens.textPrimary, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
-                        }
+                        )
                     }
                 }
 
@@ -333,15 +360,12 @@ fun SettingsScreen(
                 Text("Shuffle Mode", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("upcoming" to "Upcoming", "all" to "All", "next_cycle" to "Next Cycle").forEach { (key, label) ->
-                        val selected = shuffleMode.equals(key, ignoreCase = true)
-                        Surface(
+                        GlassOptionPill(
+                            label = label,
+                            selected = shuffleMode.equals(key, ignoreCase = true),
                             onClick = { actions.onSetEngineConfig("shuffleMode", key) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) tokens.onAccent else tokens.textPrimary, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
-                        }
+                        )
                     }
                 }
 
@@ -349,41 +373,45 @@ fun SettingsScreen(
                 Text("Queue Switch Resume", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("saved_position" to "Saved Position", "track_start" to "Track Start").forEach { (key, label) ->
-                        val selected = activation.equals(key, ignoreCase = true)
-                        Surface(
+                        GlassOptionPill(
+                            label = label,
+                            selected = activation.equals(key, ignoreCase = true),
                             onClick = { actions.onSetEngineConfig("queueActivationPolicy", key) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) tokens.accent else tokens.pillBackground,
                             modifier = Modifier.weight(1f),
-                        ) {
-                            Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) tokens.onAccent else tokens.textPrimary, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp))
-                        }
+                        )
                     }
                 }
             }
 
-            // Engine & Library controls
-            SettingsSection("Engine & Audio") {
-                Text(
-                    text = if (state.daemonRunning) "Daemon: running" else "Daemon: stopped",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.daemonRunning) tokens.accent else tokens.textMuted,
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = if (state.daemonRunning) actions::onStopDaemon else actions::onStartDaemon,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(if (state.daemonRunning) "Stop Daemon" else "Start Daemon")
-                    }
-                    OutlinedButton(
-                        onClick = actions::onImportAudio,
-                        enabled = state.daemonRunning,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Import Audio")
-                    }
+            // Engine Status & Import (daemon is always auto-managed — no shutdown button)
+            SettingsSection("Engine & Audio Import") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(if (state.daemonRunning) tokens.accent else tokens.textMuted),
+                    )
+                    Text(
+                        text = if (state.daemonRunning) "Audio engine active · Auto-managed" else "Starting audio engine...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.daemonRunning) tokens.textPrimary else tokens.textMuted,
+                    )
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = if (state.daemonRunning) actions::onImportAudio else null,
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                ) {
+                    Text(
+                        text = "Import Audio File",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                    )
                 }
             }
 
@@ -413,7 +441,36 @@ fun SettingsScreen(
                     )
                 }
             }
+            Spacer(Modifier.height(14.dp))
         }
+    }
+}
+
+@Composable
+private fun GlassOptionPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalKanarivTokens.current
+    GlassSurface(
+        shape = tokens.pillShape,
+        prominentTint = if (selected) tokens.accent else null,
+        onClick = onClick,
+        modifier = modifier.height(38.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) tokens.accent else tokens.textPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
     }
 }
 
@@ -423,7 +480,7 @@ private fun SettingsSection(
     content: @Composable () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
-    GlassSurface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+    GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

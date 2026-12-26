@@ -232,7 +232,10 @@ class MockKanarivTransport(
                     },
                 )
             }.toString()
-            "QueueList" -> queueTracksJson().toString()
+            "QueueList" -> {
+                val qid = cmd["qid"]?.jsonPrimitive?.longOrNull
+                queueTracksJson(qid).toString()
+            }
             "QueueCreate" -> {
                 val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Queue"
                 val id = nextQueueId++
@@ -262,6 +265,33 @@ class MockKanarivTransport(
                 val match = tracks.firstOrNull { it.path == q || it.id.toString() == q || it.title.contains(q, true) }
                 if (match != null) activeQueue().trackIds.add(match.id)
                 """{"type":"QueueAddReport","items":[]}"""
+            }
+            "QueueAddBatch" -> {
+                val queries = (cmd["queries"] as? JsonArray).orEmpty()
+                for (el in queries) {
+                    val q = el.jsonPrimitive.contentOrNull.orEmpty()
+                    val match = tracks.firstOrNull { it.path == q || it.id.toString() == q || it.title.contains(q, true) }
+                    if (match != null) activeQueue().trackIds.add(match.id)
+                }
+                """{"type":"QueueAddReport","items":[]}"""
+            }
+            "QueueRemoveBatch" -> {
+                val selectors = (cmd["selectors"] as? JsonArray).orEmpty()
+                val q = activeQueue()
+                for (el in selectors) {
+                    val spec = el.jsonPrimitive.contentOrNull.orEmpty()
+                    when {
+                        spec.startsWith("#pos:") -> {
+                            val idx = spec.removePrefix("#pos:").toIntOrNull()
+                            if (idx != null && idx in q.trackIds.indices) q.trackIds.removeAt(idx)
+                        }
+                        spec.startsWith("#id:") -> {
+                            val tid = spec.removePrefix("#id:").toLongOrNull()
+                            if (tid != null) q.trackIds.remove(tid)
+                        }
+                    }
+                }
+                """{"type":"QueueRemoveReport","items":[]}"""
             }
             "QueueRemove" -> {
                 val spec = cmd["idOrIndex"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -619,8 +649,9 @@ class MockKanarivTransport(
         }
     }
 
-    private fun queueTracksJson(): JsonObject {
-        val list = activeQueue().trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
+    private fun queueTracksJson(qid: Long? = null): JsonObject {
+        val target = if (qid != null) queues.firstOrNull { it.id == qid } ?: activeQueue() else activeQueue()
+        val list = target.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
         return buildJsonObject {
             put("type", "QueueTracks")
             put("tracks", buildJsonArray { list.forEach { add(trackToJson(it)) } })

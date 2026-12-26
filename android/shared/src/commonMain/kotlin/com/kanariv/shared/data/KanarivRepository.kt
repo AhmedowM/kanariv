@@ -333,11 +333,18 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
-    suspend fun listActiveQueueTracks(): List<TrackItem>? {
+    suspend fun listActiveQueueTracks(): List<TrackItem>? = listQueueTracks(qid = null)
+
+    /**
+     * Lists tracks for a specific queue [qid] without switching the active queue or interrupting
+     * playback (uses `QueueList`'s optional `qid` field in `dispatch_queue.cpp`).
+     */
+    suspend fun listQueueTracks(qid: Long? = null): List<TrackItem>? {
         val res = dispatch(
             buildJsonObject {
                 put("type", "QueueList")
                 put("order", "playback")
+                if (qid != null) put("qid", qid)
             },
         ) ?: return null
         if (res.str("type") != "QueueTracks") return null
@@ -367,6 +374,31 @@ class KanarivRepository(val transport: KanarivTransport) {
             },
         )
         return isOk(res, "QueueAddReport")
+    }
+
+    suspend fun queueAddBatch(queries: List<String>, isSearch: Boolean = false): Boolean {
+        if (queries.isEmpty()) return true
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueAddBatch")
+                put("queries", buildJsonArray { queries.forEach { add(JsonPrimitive(it)) } })
+                put("search", isSearch)
+            },
+        )
+        return isOk(res, "QueueAddReport")
+    }
+
+    /** Removes multiple zero-based positions from the active queue in descending order so indices don't shift. */
+    suspend fun removeQueuePositionsBatch(indices: Collection<Int>): Boolean {
+        if (indices.isEmpty()) return true
+        val sortedDesc = indices.distinct().sortedDescending()
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "QueueRemoveBatch")
+                put("selectors", buildJsonArray { sortedDesc.forEach { add(JsonPrimitive("#pos:$it")) } })
+            },
+        )
+        return isOk(res, "QueueRemoveReport")
     }
 
     /** Removes a queue entry by zero-based position (`#pos:<index>`) or track id (`#id:<trackId>`). */

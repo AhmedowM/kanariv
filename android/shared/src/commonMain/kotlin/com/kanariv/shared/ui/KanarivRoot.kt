@@ -15,7 +15,10 @@ fun KanarivApp(
     modifier: Modifier = Modifier,
 ) {
     val state = controller.uiState
-    KanarivTheme(appearance = state.appearance) {
+    KanarivTheme(
+        appearance = state.appearance,
+        coverBitmap = state.currentTrack?.artwork,
+    ) {
         KanarivAppShell(
             state = state,
             onNavigate = controller::navigateTo,

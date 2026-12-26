@@ -158,23 +158,34 @@ fun NowPlayingScreen(
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+    var dragStartY by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(isFullBleed) {
                 detectDragGestures(
-                    onDragStart = { dragX = 0f; dragY = 0f },
+                    onDragStart = { offset ->
+                        dragX = 0f
+                        dragY = 0f
+                        dragStartY = offset.y
+                    },
                     onDrag = { _, dragAmount ->
                         dragX += dragAmount.x
                         dragY += dragAmount.y
                     },
                     onDragEnd = {
                         when {
-                            dragX < -100f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
-                            dragY < -100f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onToggleCoverLayout()
-                            dragY > 100f && abs(dragY) > abs(dragX) && isFullBleed -> actions.onToggleCoverLayout()
-                            dragY > 100f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onOpenLibrary()
+                            // Swipe right -> Queue
+                            dragX > 95f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
+                            // Swipe left -> Library
+                            dragX < -95f && abs(dragX) > abs(dragY) -> actions.onOpenLibrary()
+                            // Swipe down from top area -> Floating Top Menu
+                            dragY > 80f && abs(dragY) > abs(dragX) && dragStartY < 320f -> actions.onOpenDrawer()
+                            // Swipe up on cover -> Full-Bleed + Cava
+                            dragY < -95f && abs(dragY) > abs(dragX) && !isFullBleed -> actions.onToggleCoverLayout()
+                            // Swipe down below top bar in Full-Bleed -> Card mode
+                            dragY > 95f && abs(dragY) > abs(dragX) && isFullBleed -> actions.onToggleCoverLayout()
                         }
                         dragX = 0f
                         dragY = 0f
@@ -215,14 +226,17 @@ fun NowPlayingScreen(
                         },
                 ) {
                     CoverArtCard(track = track)
+                    // Strong top gradient + subtle darker canopy so status bar, queue pill,
+                    // and top icon buttons remain razor-sharp even on bright album art.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0.0f to tokens.scrimBase.copy(alpha = 0.58f),
-                                    0.22f to tokens.scrimBase.copy(alpha = 0.24f),
-                                    0.38f to Color.Transparent,
+                                    0.0f to Color.Black.copy(alpha = if (tokens.isDark) 0.78f else 0.56f),
+                                    0.18f to Color.Black.copy(alpha = if (tokens.isDark) 0.52f else 0.34f),
+                                    0.36f to Color.Black.copy(alpha = 0.12f),
+                                    0.52f to Color.Transparent,
                                 ),
                             ),
                     )
@@ -262,7 +276,7 @@ fun NowPlayingScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar
+            // Top bar (extra-frosted pill canopy in Full-Bleed mode for high readability)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,44 +284,62 @@ fun NowPlayingScreen(
                     .fillMaxWidth()
                     .height(60.dp),
             ) {
-                GlassIconPill(modifier = Modifier.size(44.dp)) {
+                GlassSurface(
+                    shape = tokens.buttonShape,
+                    isDock = isFullBleed,
+                    modifier = Modifier.size(44.dp),
+                ) {
                     IconButton(onClick = actions::onOpenDrawer) {
                         Icon(Icons.Rounded.Menu, contentDescription = "Open menu", tint = tokens.textPrimary)
                     }
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Spacer(Modifier.width(10.dp))
+
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    isDock = isFullBleed,
+                    onClick = actions::onOpenQueue,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = actions::onOpenQueue)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .height(46.dp),
                 ) {
-                    Text(
-                        text = state.activeQueueName,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val idx = state.queueTracks.indexOfFirst { it.id == track?.id }.takeIf { it >= 0 }?.plus(1)
-                        ?: if (track != null) 1 else 0
-                    val total = maxOf(
-                        state.queueTracks.size,
-                        state.queues.firstOrNull { it.id == state.activeQueueId }?.trackCount ?: 0,
-                    )
-                    Text(
-                        text = if (total > 0) "$idx / $total · swipe ⌄ library" else "swipe ⌄ library",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    ) {
+                        Text(
+                            text = state.activeQueueName,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val idx = state.queueTracks.indexOfFirst { it.id == track?.id }.takeIf { it >= 0 }?.plus(1)
+                            ?: if (track != null) 1 else 0
+                        val total = maxOf(
+                            state.queueTracks.size,
+                            state.queues.firstOrNull { it.id == state.activeQueueId }?.trackCount ?: 0,
+                        )
+                        Text(
+                            text = if (total > 0) "$idx / $total · queue → · ← library" else "queue → · ← library",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
+                Spacer(Modifier.width(10.dp))
+
                 Box {
-                    GlassIconPill(modifier = Modifier.size(44.dp)) {
+                    GlassSurface(
+                        shape = tokens.buttonShape,
+                        isDock = isFullBleed,
+                        modifier = Modifier.size(44.dp),
+                    ) {
                         IconButton(onClick = { menuExpanded = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textPrimary)
                         }
@@ -460,7 +492,8 @@ fun NowPlayingScreen(
 
                 val eqIx = remember { MutableInteractionSource() }
                 GlassSurface(
-                    shape = CircleShape,
+                    shape = tokens.pillShape,
+                    prominentTint = if (state.dsp.eqEnabled) tokens.accent else null,
                     modifier = Modifier
                         .height(44.dp)
                         .pressScale(eqIx, 0.94f)
@@ -548,7 +581,7 @@ fun NowPlayingScreen(
                 Surface(
                     onClick = actions::onTogglePlayPause,
                     interactionSource = playIx,
-                    shape = CircleShape,
+                    shape = tokens.playButtonShape,
                     color = tokens.accent,
                     shadowElevation = 10.dp,
                     modifier = Modifier
@@ -688,7 +721,7 @@ private fun LiveProgressSection(
                 color = if (scrubFrac != null) tokens.accent else tokens.textMuted,
             )
             GlassSurface(
-                shape = CircleShape,
+                shape = tokens.pillShape,
                 modifier = Modifier.clickable(onClick = onCycleSpeed),
             ) {
                 Text(

@@ -26,11 +26,14 @@ data class KanarivUiState(
     val lyricsRawText: String = "",
     val lyricsLines: List<SyncedLyricLine> = emptyList(),
     val activeQueueId: Long = 1L,
+    /** Non-null when inspecting a different queue in [QueueScreen] without interrupting playback. */
+    val inspectedQueueId: Long? = null,
     val queues: List<QueueSummary> = listOf(QueueSummary(1L, "Main Queue", 0, isActive = true)),
     val queueTracks: List<TrackItem> = emptyList(),
+    val inspectedQueueTracks: List<TrackItem> = emptyList(),
     val queueSearchQuery: String = "",
     val queueReorderMode: Boolean = false,
-    val libraryCategory: LibraryCategory = LibraryCategory.TRACKS,
+    val libraryCategory: LibraryCategory = LibraryCategory.PLAYLISTS,
     val activeCollection: LibraryCollection? = null,
     val activePlaylist: PlaylistItem? = null,
     val activeDrillTitle: String? = null,
@@ -66,6 +69,20 @@ data class KanarivUiState(
         get() = queues.firstOrNull { it.id == activeQueueId }?.name
             ?: queues.firstOrNull { it.isActive }?.name
             ?: "Main Queue"
+
+    /** Queue currently being viewed in the Queue tab (may differ from [activeQueueId]). */
+    val displayedQueueId: Long
+        get() = inspectedQueueId ?: activeQueueId
+
+    /** True when browsing another queue without interrupting active playback. */
+    val isInspectingOtherQueue: Boolean
+        get() = inspectedQueueId != null && inspectedQueueId != activeQueueId
+
+    val displayedQueueName: String
+        get() = queues.firstOrNull { it.id == displayedQueueId }?.name ?: activeQueueName
+
+    val displayedQueueTracks: List<TrackItem>
+        get() = if (isInspectingOtherQueue) inspectedQueueTracks else queueTracks
 }
 
 /** Fallback normalized peaks used when `WaveformGet` has not returned yet. */

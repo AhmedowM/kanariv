@@ -27,22 +27,22 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.kanariv.shared.ui.components.GlassIconPill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,6 +81,7 @@ private val PARAMETRIC_TYPES = listOf("peaking", "low_shelf", "high_shelf", "low
  */
 interface EqActions {
     fun onBack()
+    fun onOpenMenu() {}
     fun onToggleEqEnabled()
     fun onToggleCurveMode()
     fun onSelectPreset(name: String)
@@ -147,42 +148,58 @@ fun EqScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Header
-        GlassSurface(shape = RoundedCornerShape(0.dp), isDock = true) {
+        // Floating Glass Header (consistent with Settings / Queue / Library)
+        GlassSurface(
+            shape = tokens.dockShape,
+            isDock = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(54.dp)
                     .padding(horizontal = 8.dp),
             ) {
-                IconButton(onClick = actions::onBack) {
-                    Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassIconPill(modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = actions::onBack) {
+                            Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Text("EQ & DSP", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
                 }
-                Text("EQ & DSP", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
-                Surface(
-                    onClick = actions::onToggleEqEnabled,
-                    shape = CircleShape,
-                    color = if (dsp.eqEnabled) tokens.accent else tokens.pillBackground,
-                ) {
-                    Text(
-                        text = if (dsp.eqEnabled) "ON" else "OFF",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (dsp.eqEnabled) tokens.onAccent else tokens.textPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = if (dsp.eqEnabled) tokens.accent else null,
+                        onClick = actions::onToggleEqEnabled,
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Text(
+                            text = if (dsp.eqEnabled) "ON" else "OFF",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (dsp.eqEnabled) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                        )
+                    }
+                    GlassIconPill(modifier = Modifier.size(38.dp)) {
+                        IconButton(onClick = actions::onOpenMenu) {
+                            Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
         }
 
-        HorizontalDivider(color = tokens.pillBorder)
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Preset picker + Save / Delete controls
             Row(
@@ -192,7 +209,7 @@ fun EqScreen(
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     GlassSurface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = tokens.pillShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
@@ -221,13 +238,13 @@ fun EqScreen(
                         }
                     }
                 }
-                GlassSurface(shape = RoundedCornerShape(12.dp), modifier = Modifier.size(44.dp)) {
+                GlassIconPill(modifier = Modifier.size(44.dp)) {
                     IconButton(onClick = { showSavePresetDialog = true }) {
                         Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(20.dp))
                     }
                 }
                 if (dsp.selectedPreset.isNotBlank() && dsp.selectedPreset in dsp.presets) {
-                    GlassSurface(shape = RoundedCornerShape(12.dp), modifier = Modifier.size(44.dp)) {
+                    GlassIconPill(modifier = Modifier.size(44.dp)) {
                         IconButton(onClick = { actions.onDeletePreset(dsp.selectedPreset) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset", tint = tokens.textMuted, modifier = Modifier.size(20.dp))
                         }
@@ -235,32 +252,34 @@ fun EqScreen(
                 }
             }
 
-            // Segmented sub-tabs
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.pillBackground)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            // Glass segmented sub-tabs
+            GlassSurface(
+                shape = tokens.pillShape,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                listOf("Graphic", "Parametric", "Output").forEachIndexed { i, label ->
-                    val selected = activeTab == i
-                    Surface(
-                        onClick = { activeTab = i },
-                        shape = RoundedCornerShape(9.dp),
-                        color = if (selected) tokens.accent else Color.Transparent,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = if (selected) tokens.onAccent else tokens.textPrimary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("Graphic", "Parametric", "Output").forEachIndexed { i, label ->
+                        val selected = activeTab == i
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = if (selected) tokens.accent else null,
+                            onClick = { activeTab = i },
+                            modifier = Modifier.weight(1f).height(34.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                color = if (selected) tokens.accent else tokens.textPrimary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }
@@ -275,33 +294,48 @@ fun EqScreen(
             }
         }
 
-        // Footer
-        GlassSurface(shape = RoundedCornerShape(0.dp), isDock = true) {
+        // Floating Glass Footer
+        GlassSurface(
+            shape = tokens.dockShape,
+            isDock = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 14.dp),
             ) {
                 Text("Series DSP · Lock-free", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted)
                 if (activeTab == 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(onClick = actions::onResetGraphic, shape = CircleShape, color = tokens.pillBackground) {
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            onClick = actions::onResetGraphic,
+                            modifier = Modifier.height(34.dp),
+                        ) {
                             Text(
                                 text = "Flat",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = tokens.textMuted,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                             )
                         }
-                        Surface(onClick = actions::onToggleCurveMode, shape = CircleShape, color = tokens.pillBackground) {
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = tokens.accent,
+                            onClick = actions::onToggleCurveMode,
+                            modifier = Modifier.height(34.dp),
+                        ) {
                             Text(
                                 text = if (dsp.curveMode) "Sliders" else "Curve",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.textPrimary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.accent,
+                                modifier = Modifier.padding(horizontal = 14.dp),
                             )
                         }
                     }
@@ -485,9 +519,9 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                     .background(tokens.scrimBase.copy(alpha = 0.68f))
                     .padding(bottom = 48.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = tokens.pillBackground,
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    isDock = true,
                 ) {
                     Text(
                         "EQ bypassed",
@@ -539,13 +573,12 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Band ${idx + 1}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
-                            Surface(
+                            GlassSurface(
+                                shape = tokens.pillShape,
                                 onClick = {
                                     val nextIdx = (PARAMETRIC_TYPES.indexOf(band.type.lowercase()) + 1) % PARAMETRIC_TYPES.size
                                     actions.onUpdateParametricBand(idx, band.copy(type = PARAMETRIC_TYPES[nextIdx]))
                                 },
-                                shape = CircleShape,
-                                color = tokens.pillBackground,
                             ) {
                                 Text(
                                     text = band.type.replace('_', ' '),
@@ -659,29 +692,33 @@ private fun OutputDspTab(dsp: DspState, actions: EqActions) {
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(tokens.pillBackground)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        GlassSurface(
+            shape = tokens.pillShape,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            listOf("Stereo" to false, "Mono" to true).forEach { (label, mono) ->
-                val selected = dsp.mono == mono
-                Surface(
-                    onClick = { actions.onSetMono(mono) },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (selected) tokens.accent else Color.Transparent,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) tokens.onAccent else tokens.textPrimary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp),
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("Stereo" to false, "Mono" to true).forEach { (label, mono) ->
+                    val selected = dsp.mono == mono
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = if (selected) tokens.accent else null,
+                        onClick = { actions.onSetMono(mono) },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = if (selected) tokens.accent else tokens.textPrimary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }

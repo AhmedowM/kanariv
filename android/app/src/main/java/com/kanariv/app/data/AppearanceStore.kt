@@ -7,6 +7,8 @@ import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.ShapeStyle
 
 /**
  * Lightweight SharedPreferences persistence for [AppearanceSettings].
@@ -17,6 +19,8 @@ class AppearanceStore(context: Context) {
     fun load(): AppearanceSettings = AppearanceSettings(
         colorMode = enumOrDefault(prefs.getString(KEY_COLOR_MODE, null), ColorMode.DARK),
         backdropMode = enumOrDefault(prefs.getString(KEY_BACKDROP_MODE, null), BackdropMode.COVER_BLUR),
+        glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
+        shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
         accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
         coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
         cavaStyle = enumOrDefault(prefs.getString(KEY_CAVA_STYLE, null), CavaStyle.BARS),
@@ -32,6 +36,8 @@ class AppearanceStore(context: Context) {
         prefs.edit()
             .putString(KEY_COLOR_MODE, settings.colorMode.name)
             .putString(KEY_BACKDROP_MODE, settings.backdropMode.name)
+            .putString(KEY_GLASS_STYLE, settings.glassStyle.name)
+            .putString(KEY_SHAPE_STYLE, settings.shapeStyle.name)
             .putString(KEY_ACCENT_MODE, settings.accentMode.name)
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
@@ -51,6 +57,8 @@ class AppearanceStore(context: Context) {
         private const val PREFS_NAME = "kanariv_appearance"
         private const val KEY_COLOR_MODE = "color_mode"
         private const val KEY_BACKDROP_MODE = "backdrop_mode"
+        private const val KEY_GLASS_STYLE = "glass_style"
+        private const val KEY_SHAPE_STYLE = "shape_style"
         private const val KEY_ACCENT_MODE = "accent_mode"
         private const val KEY_COVER_LAYOUT = "cover_layout"
         private const val KEY_CAVA_STYLE = "cava_style"

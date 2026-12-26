@@ -67,11 +67,11 @@ fun FloatingMiniPlayerDock(
     val playInteraction = remember { MutableInteractionSource() }
 
     GlassSurface(
-        shape = RoundedCornerShape(16.dp),
+        shape = tokens.dockShape,
         isDock = true,
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(58.dp)
             .clickable(onClick = onExpand)
             .pointerInput(onNext, onPrev) {
                 detectHorizontalDragGestures(
@@ -145,19 +145,21 @@ fun FloatingMiniPlayerDock(
                     )
                 }
 
-                IconButton(
-                    onClick = onTogglePlayPause,
-                    interactionSource = playInteraction,
+                GlassIconPill(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
                         .pressScale(playInteraction, pressedScale = 0.88f),
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = tokens.textPrimary,
-                    )
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        interactionSource = playInteraction,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = tokens.textPrimary,
+                        )
+                    }
                 }
             }
 

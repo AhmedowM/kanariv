@@ -129,23 +129,39 @@ class MainActivity : ComponentActivity() {
         if (hasAudioReadPermission()) libraryWatcher.startObserving()
         ensureDaemonStarted()
 
-        // Collect live artwork pushed from KanarivService.
+        // Collect live artwork pushed from KanarivService, deduplicating identical
+        // Bitmap instances so playback position ticks never recreate ImageBitmap wrappers
+        // (which previously caused BackdropLayer Crossfade to flicker/reset animations).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastBusBitmap: android.graphics.Bitmap? = null
+                var lastBusTrackId: Long = -1L
                 KanarivStateBus.state.collect { snap ->
                     val bmp = snap.artwork
-                    if (bmp != null) {
+                    if (bmp != null && (bmp !== lastBusBitmap || snap.trackId != lastBusTrackId)) {
+                        lastBusBitmap = bmp
+                        lastBusTrackId = snap.trackId
                         controller.updateCurrentArtwork(snap.trackId, bmp.asImageBitmap())
                     }
                 }
             }
         }
 
-        // Low-frequency status & MediaSession sync loop (zero shell recompositions on ticks).
+        // Low-frequency status & MediaSession sync loop with automatic daemon watchdog:
+        // if the in-process daemon is ever stopped or lost, respawn KanarivService so
+        // playback is always guaranteed.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastRespawnAttemptMs = 0L
                 while (isActive) {
                     val wasRunning = controller.uiState.daemonRunning
+                    if (!KanarivBridge.isDaemonRunning()) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastRespawnAttemptMs >= 2500L) {
+                            lastRespawnAttemptMs = now
+                            ensureDaemonStarted()
+                        }
+                    }
                     controller.pollStatusTick()
                     if (!wasRunning && controller.uiState.daemonRunning && !autoScannedOnLaunch && hasAudioReadPermission()) {
                         autoScannedOnLaunch = true
@@ -344,20 +360,37 @@ class MainActivity : ComponentActivity() {
     private suspend fun scanDeviceMusicFolders(quiet: Boolean = false) {
         val watched = libraryWatcher.getWatchedFolders()
         controller.updateWatchedFolders(watched)
-        var added = 0
+        val beforeCount = controller.repository.getLibraryStats(topN = 1)?.totalTracks
+        // Fetch the FULL library path set (limit = 0 -> unlimited in C++ dispatch_library.cpp)
+        // so we never re-submit already-indexed files or miscount AlreadyExists as newly added.
+        val knownPaths = controller.repository.listTracks(query = "", limit = 0)
+            ?.mapTo(HashSet()) { it.path }
+            ?: controller.uiState.libraryTracks.mapTo(HashSet()) { it.path }
+
         for (dir in watched) {
-            if (File(dir).isDirectory) added += controller.repository.scanDirectory(dir)
+            if (File(dir).isDirectory) controller.repository.scanDirectory(dir)
         }
         val mediaPaths = withContext(Dispatchers.IO) { libraryWatcher.queryWatchedAudioPaths() }
-        val knownPaths = controller.uiState.libraryTracks.mapTo(HashSet()) { it.path }
         for (path in mediaPaths) {
-            if (path !in knownPaths && File(path).isFile && controller.repository.libraryAdd(path)) {
-                added++
+            if (path !in knownPaths && File(path).isFile) {
+                if (controller.repository.libraryAdd(path)) {
+                    knownPaths.add(path)
+                }
             }
         }
+        val afterCount = controller.repository.getLibraryStats(topN = 1)?.totalTracks
+        val actuallyAdded = if (beforeCount != null && afterCount != null) {
+            (afterCount - beforeCount).coerceAtLeast(0)
+        } else {
+            0
+        }
         controller.refreshLibrary()
-        if (!quiet || added > 0) {
-            val msg = if (added > 0) "Imported $added new track${if (added == 1) "" else "s"}" else "Library up to date"
+        if (!quiet || actuallyAdded > 0) {
+            val msg = if (actuallyAdded > 0) {
+                "Imported $actuallyAdded new track${if (actuallyAdded == 1) "" else "s"}"
+            } else {
+                "Library up to date"
+            }
             controller.showMessage(msg)
         }
     }

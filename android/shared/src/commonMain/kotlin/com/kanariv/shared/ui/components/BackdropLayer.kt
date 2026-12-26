@@ -40,6 +40,9 @@ import kotlin.math.sin
  * Full-bleed backdrop supporting all 5 configurable modes:
  * Flat, Flat Texture, Cover Blur (pre-blurred off-main-thread for 60 FPS),
  * procedural Abstract 3D Blur, and Custom Image.
+ *
+ * The outer Crossfade is keyed ONLY on [BackdropMode] so playback ticks and track
+ * changes NEVER destroy or reset [ProceduralAbstract3DBackdrop]'s infinite animation.
  */
 @Composable
 fun KanarivBackdrop(
@@ -52,11 +55,11 @@ fun KanarivBackdrop(
     val settings = tokens.appearance
 
     Crossfade(
-        targetState = Triple(settings.backdropMode, coverBitmap, seedKey),
+        targetState = settings.backdropMode,
         animationSpec = MotionTokens.enterTween(durationMs = 380, reducedMotion = reducedMotion),
-        label = "backdropCrossfade",
+        label = "backdropModeCrossfade",
         modifier = modifier.fillMaxSize(),
-    ) { (mode, bitmap, key) ->
+    ) { mode ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -66,12 +69,19 @@ fun KanarivBackdrop(
                 BackdropMode.FLAT -> Unit
 
                 BackdropMode.FLAT_TEXTURE -> {
-                    SeededAmbientGradient(
-                        seedKey = key,
-                        isDark = tokens.isDark,
-                        subtle = true,
+                    Crossfade(
+                        targetState = seedKey,
+                        animationSpec = MotionTokens.enterTween(durationMs = 340, reducedMotion = reducedMotion),
+                        label = "flatTextureSeed",
                         modifier = Modifier.fillMaxSize(),
-                    )
+                    ) { key ->
+                        SeededAmbientGradient(
+                            seedKey = key,
+                            isDark = tokens.isDark,
+                            subtle = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     GrainOverlay(
                         intensity = settings.textureIntensity,
                         isDark = tokens.isDark,
@@ -80,28 +90,45 @@ fun KanarivBackdrop(
                 }
 
                 BackdropMode.COVER_BLUR -> {
-                    var preBlurred by remember(bitmap, settings.blurDp, key) { mutableStateOf<ImageBitmap?>(null) }
-                    LaunchedEffect(bitmap, settings.blurDp, key) {
-                        preBlurred = if (bitmap != null) {
-                            PlatformArtwork.getBlurredBackdrop(key, bitmap, settings.blurDp)
-                        } else {
-                            null
+                    // Keep the previously blurred bitmap displayed while the next track's blur
+                    // computes off-thread so the backdrop never flashes back to a fallback gradient.
+                    var displayedBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
+                    var lastComputedKey by remember { mutableStateOf<String?>(null) }
+                    val blurBucket = (settings.blurDp / 4f).toInt()
+                    val cacheKey = "$seedKey:$blurBucket:${coverBitmap != null}"
+
+                    LaunchedEffect(cacheKey, coverBitmap, settings.blurDp) {
+                        if (coverBitmap == null) {
+                            displayedBlurred = null
+                            lastComputedKey = cacheKey
+                        } else if (lastComputedKey != cacheKey || displayedBlurred == null) {
+                            val blurred = PlatformArtwork.getBlurredBackdrop(seedKey, coverBitmap, settings.blurDp)
+                            displayedBlurred = blurred
+                            lastComputedKey = cacheKey
                         }
                     }
-                    if (preBlurred != null) {
-                        Image(
-                            bitmap = preBlurred!!,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        SeededAmbientGradient(
-                            seedKey = key,
-                            isDark = tokens.isDark,
-                            subtle = false,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+
+                    Crossfade(
+                        targetState = displayedBlurred,
+                        animationSpec = MotionTokens.enterTween(durationMs = 420, reducedMotion = reducedMotion),
+                        label = "coverBlurCrossfade",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { blurredBmp ->
+                        if (blurredBmp != null) {
+                            Image(
+                                bitmap = blurredBmp,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            SeededAmbientGradient(
+                                seedKey = seedKey,
+                                isDark = tokens.isDark,
+                                subtle = false,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                     if (settings.textureIntensity > 0f) {
                         GrainOverlay(
@@ -142,7 +169,7 @@ fun KanarivBackdrop(
                 }
 
                 BackdropMode.CUSTOM_IMAGE -> {
-                    var customBlurred by remember(settings.customImageUri, settings.blurDp) { mutableStateOf<ImageBitmap?>(null) }
+                    var customBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
                     LaunchedEffect(settings.customImageUri, settings.blurDp) {
                         val uri = settings.customImageUri
                         customBlurred = if (uri.isNullOrBlank()) {
@@ -161,7 +188,7 @@ fun KanarivBackdrop(
                         )
                     } else {
                         SeededAmbientGradient(
-                            seedKey = key,
+                            seedKey = seedKey,
                             isDark = tokens.isDark,
                             subtle = false,
                             modifier = Modifier.fillMaxSize(),

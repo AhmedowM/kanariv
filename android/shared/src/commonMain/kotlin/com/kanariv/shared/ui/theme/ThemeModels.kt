@@ -68,6 +68,31 @@ enum class CavaStyle(val label: String) {
 }
 
 /**
+ * Surface glass material style for buttons, pills, toolbars, cards, and docks.
+ */
+enum class GlassStyle(val label: String) {
+    /** Etched matte translucent glass with subtle top sheen and crisp hairline rim. */
+    FROSTED_GLASS("Frosted Glass"),
+
+    /** iOS 26-inspired optical Liquid Glass with specular refraction rims & reactive tint. */
+    LIQUID_GLASS("Liquid Glass"),
+}
+
+/**
+ * Corner geometry preset applied cohesively to buttons, pills, chips, and cards.
+ */
+enum class ShapeStyle(val label: String) {
+    /** Classic circular icon buttons, capsule pills, and soft rounded cards. */
+    CIRCLE("Circles"),
+
+    /** Continuous superellipse squircles for modern tactile hardware feel. */
+    SQUIRCLE("Squircles"),
+
+    /** Crisp architectural rounded rectangles. */
+    ROUNDED("Rounded"),
+}
+
+/**
  * Accent color strategy for active controls, waveform fill, and hero Play button.
  */
 enum class AccentMode(val label: String) {
@@ -79,6 +104,9 @@ enum class AccentMode(val label: String) {
 
     /** Dynamic Material You palette on Android 12+, falling back to Kanariv Teal. */
     MATERIAL_YOU("Material You"),
+
+    /** Dynamically extracts a high-contrast accent from the current track's cover art. */
+    ADAPTIVE_COVER("Cover Art"),
 }
 
 /**
@@ -88,6 +116,8 @@ enum class AccentMode(val label: String) {
 data class AppearanceSettings(
     val colorMode: ColorMode = ColorMode.DARK,
     val backdropMode: BackdropMode = BackdropMode.COVER_BLUR,
+    val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
+    val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
     val cavaStyle: CavaStyle = CavaStyle.BARS,
