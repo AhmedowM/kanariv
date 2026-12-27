@@ -5,11 +5,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/storage.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
@@ -1190,6 +1190,103 @@ TEST_CASE("daemon playlist save active queue, smart rejection, remove and reorde
     (void)sendCmd(Shutdown{});
     svcThread.request_stop();
     svcThread.join();
+    svc.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("ConfigSet and ConfigReset update engine PlaybackPolicy live", "[ipc][service][config]") {
+    std::filesystem::path dir = tempDirPath("ipc_live_config_policy");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+
+    auto svcRes = openServiceWithDatabase(cfg.base.dbPath.generic_string(), cfg);
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(svcRes.value());
+
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "replayGain", .value = "album"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "crossfadeMs", .value = "3500"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "fadeInMs", .value = "120"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "fadeOutMs", .value = "240"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "interTrackGapMs", .value = "500"}).has_value());
+    REQUIRE(
+        svc->dispatchCommand(ConfigSet{.key = "clearStopsPlayback", .value = "false"}).has_value());
+
+    auto policy = svc->engine().playbackPolicy();
+    CHECK(policy.replayGain == kanariv::types::ReplayGainMode::Album);
+    CHECK(policy.crossfadeMs == 3500);
+    CHECK(policy.fadeInMs == 120);
+    CHECK(policy.fadeOutMs == 240);
+    CHECK(policy.interTrackGapMs == 500);
+
+    // Invalid values are rejected without corrupting live policy.
+    auto badCrossfade = svc->dispatchCommand(ConfigSet{.key = "crossfadeMs", .value = "-10"});
+    REQUIRE_FALSE(badCrossfade.has_value());
+    CHECK(badCrossfade.error().code == StatusCode::InvalidArg);
+    CHECK(svc->engine().playbackPolicy().crossfadeMs == 3500);
+
+    auto badRg = svc->dispatchCommand(ConfigSet{.key = "replayGain", .value = "loudness"});
+    REQUIRE_FALSE(badRg.has_value());
+    CHECK(badRg.error().code == StatusCode::InvalidArg);
+
+    // ConfigReset restores engine playback policy to defaults immediately.
+    REQUIRE(svc->dispatchCommand(ConfigReset{}).has_value());
+    auto resetPolicy = svc->engine().playbackPolicy();
+    CHECK(resetPolicy.replayGain == kanariv::types::ReplayGainMode::Off);
+    CHECK(resetPolicy.crossfadeMs == 0);
+    CHECK(resetPolicy.fadeInMs == 0);
+    CHECK(resetPolicy.fadeOutMs == 0);
+    CHECK(resetPolicy.interTrackGapMs == 0);
+
+    svc.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Preview stop protocol roundtrip and non-blocking cancel", "[ipc][service]") {
+    Command stopCmd{Preview{.file = {}, .stop = true}};
+    auto stopJson = toJson(stopCmd);
+    auto stopBack = commandFromJson(stopJson);
+    REQUIRE(stopBack.has_value());
+    auto* parsedStop = std::get_if<Preview>(&*stopBack);
+    REQUIRE(parsedStop != nullptr);
+    CHECK(parsedStop->stop);
+
+    Command startCmd{Preview{.file = "/music/clip.flac", .stop = false}};
+    auto startJson = toJson(startCmd);
+    auto startBack = commandFromJson(startJson);
+    REQUIRE(startBack.has_value());
+    auto* parsedStart = std::get_if<Preview>(&*startBack);
+    REQUIRE(parsedStart != nullptr);
+    CHECK_FALSE(parsedStart->stop);
+    CHECK(parsedStart->file == "/music/clip.flac");
+
+    std::filesystem::path dir = tempDirPath("ipc_preview_stop");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+
+    auto svcRes = openServiceWithDatabase(cfg.base.dbPath.generic_string(), cfg);
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(svcRes.value());
+
+    // Stopping when idle succeeds cleanly without blocking.
+    auto stopRes = svc->dispatchCommand(Preview{.file = {}, .stop = true});
+    REQUIRE(stopRes.has_value());
+
+    // Missing file returns NotFound immediately.
+    auto missingRes =
+        svc->dispatchCommand(Preview{.file = (dir / "does_not_exist.wav").string(), .stop = false});
+    REQUIRE_FALSE(missingRes.has_value());
+    CHECK(missingRes.error().code == StatusCode::NotFound);
+
     svc.reset();
     std::filesystem::remove_all(dir, ec);
 }

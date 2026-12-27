@@ -11,19 +11,19 @@
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/waveform.hpp>
 #endif
-#include <kanariv/media/decoder.hpp>
-#include <kanariv/media/reader.hpp>
 #include <filesystem>
 #include <kanariv/config/config.hpp>
 #include <kanariv/engine/queue_manager.hpp>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/utils/json.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/media/decoder.hpp>
+#include <kanariv/media/reader.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/version.hpp>
 #include <memory>
@@ -52,6 +52,7 @@ using kanariv::ipc::VolumeSet;
 
 // Play command: start/resume playback of active queue
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Play&) {
+    stopPreview();
     const auto before = engine_->playbackState();
     const int64_t beforeTrack = engine_->currentTrack().id();
     const double beforePos = engine_->currentTrack().positionSeconds();
@@ -89,6 +90,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Resume&) {
+    stopPreview();
     // Forgiving resume, resolved server-side: Playing is a no-op success the
     // reply marks "already_playing" (clients used to warn), and Stopped
     // replays the persisted track instead of failing State.
@@ -108,6 +110,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Restart&) {
+    stopPreview();
     // Restart always begins at the head of the current track. Stopped is the
     // only state without a loaded track (stop, natural end and loadState all
     // clear it), so that is the one case that starts the active queue instead
@@ -135,6 +138,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Stop&) {
+    stopPreview();
     auto r = engine_->stop();
     if (!r)
         return std::unexpected{r.error()};

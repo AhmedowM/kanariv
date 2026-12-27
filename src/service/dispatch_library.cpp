@@ -25,8 +25,8 @@
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/command.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/math.hpp>
@@ -413,35 +413,38 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
+    // Always stop any active preview first so starting a new audition or
+    // requesting stop cancels the previous clip immediately without blocking.
+    stopPreview();
+    if (cmd.stop) {
+        return Result{Empty{}};
+    }
     if (cmd.file.empty()) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "preview: missing file path")};
     }
     std::error_code ec;
-    if (!std::filesystem::exists(std::filesystem::path{cmd.file}, ec)) {
+    if (!std::filesystem::exists(kanariv::utils::detail::pathFromUtf8(cmd.file), ec)) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                       std::format("preview: file not found {}", cmd.file))};
     }
-    auto playerRes = kanariv::player::Player::create();
+    kanariv::player::PlayerOptions opts{};
+    opts.logger = logger_.get();
+    auto playerRes = kanariv::player::Player::create(opts);
     if (!playerRes) {
         return std::unexpected{playerRes.error()};
     }
-    auto& player = *playerRes.value();
-    auto openRes = player.open(cmd.file);
-    if (!openRes) {
+    auto player = std::move(*playerRes);
+    if (auto openRes = player->open(cmd.file); !openRes) {
         return std::unexpected{openRes.error()};
     }
-    auto playRes = player.play();
-    if (!playRes) {
+    if (auto playRes = player->play(); !playRes) {
         return std::unexpected{playRes.error()};
     }
-    while (player.playbackState() == kanariv::player::State::Playing) {
-        if (runStop_.stop_requested() || shuttingDown_.load(std::memory_order_acquire)) {
-            (void)player.stop();
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        previewPlayer_ = std::move(player);
     }
     return Result{Empty{}};
 }

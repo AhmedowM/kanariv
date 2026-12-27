@@ -32,22 +32,32 @@ namespace {
 /**
  * @brief The in-process daemon host, owned by the bridge.
  * @details Only one daemon instance exists per app process. Created by
- * nativeStartDaemon and destroyed by nativeStopDaemon.
+ * nativeStartDaemon and destroyed by nativeStopDaemon. Stored as a shared_ptr
+ * so callers copy a reference under g_hostMutex and execute dispatchCommand()
+ * unlocked (Service::dispatchCommand serializes mutating commands internally
+ * while allowing StatusWait and WaveformGet to run concurrently).
  */
-std::unique_ptr<kanariv::service::Host> g_host;
+std::shared_ptr<kanariv::service::Host> g_host;
 std::mutex g_hostMutex;
 
 const char* bridgeClass = "com/kanariv/app/KanarivBridge";
 
+std::shared_ptr<kanariv::service::Host> acquireHost() noexcept {
+    std::lock_guard<std::mutex> lock(g_hostMutex);
+    return g_host;
+}
+
 /**
  * @brief Dispatch an IPC command through the service and return whether it
  * succeeded.
- * @callfrom Java thread (serialized via g_hostMutex).
+ * @callfrom Java thread (host lifetime protected via acquireHost(); Service
+ *           handles command serialization internally).
  */
 [[maybe_unused]] bool dispatchCmd(kanariv::ipc::Command cmd) noexcept {
-    if (!g_host)
+    auto host = acquireHost();
+    if (!host)
         return false;
-    auto res = g_host->service().dispatchCommand(cmd);
+    auto res = host->service().dispatchCommand(cmd);
     if (!res) {
         LOGE("dispatchCommand failed: %s", res.error().message.c_str());
         return false;
@@ -127,7 +137,7 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
         return 0;
     }
 
-    g_host = std::move(*hostRes);
+    g_host = std::shared_ptr<kanariv::service::Host>(std::move(*hostRes));
     return reinterpret_cast<jlong>(g_host.get());
 }
 
@@ -136,10 +146,14 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
  * @callfrom Java thread.
  */
 static void nativeStopDaemon(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (g_host) {
-        g_host->stop();
-        g_host.reset();
+    std::shared_ptr<kanariv::service::Host> host;
+    {
+        std::lock_guard<std::mutex> lock(g_hostMutex);
+        host = std::move(g_host);
+    }
+    if (host) {
+        host->stop();
+        host.reset();
     }
     kanariv::android::jniClearCallbackObject();
 }
@@ -150,8 +164,8 @@ static void nativeStopDaemon(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static jboolean nativeIsDaemonRunning(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    return g_host && g_host->running() ? JNI_TRUE : JNI_FALSE;
+    auto host = acquireHost();
+    return host && host->running() ? JNI_TRUE : JNI_FALSE;
 }
 
 /**
@@ -159,12 +173,9 @@ static jboolean nativeIsDaemonRunning(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePlay(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePlay: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Play{})) {
+        LOGE("nativePlay failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Play{});
 }
 
 /**
@@ -172,12 +183,9 @@ static void nativePlay(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePause(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePause: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Pause{})) {
+        LOGE("nativePause failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Pause{});
 }
 
 /**
@@ -185,12 +193,9 @@ static void nativePause(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeStop(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeStop: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Stop{})) {
+        LOGE("nativeStop failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Stop{});
 }
 
 /**
@@ -198,12 +203,9 @@ static void nativeStop(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeNext(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeNext: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Next{})) {
+        LOGE("nativeNext failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Next{});
 }
 
 /**
@@ -211,12 +213,9 @@ static void nativeNext(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePrev(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePrev: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Prev{})) {
+        LOGE("nativePrev failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Prev{});
 }
 
 /**
@@ -226,15 +225,15 @@ static void nativePrev(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeTogglePlayPause(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
+    auto host = acquireHost();
+    if (!host) {
         LOGE("nativeTogglePlayPause: g_host is null");
         return;
     }
-    if (g_host->service().engine().playbackState() == kanariv::types::PlaybackState::Playing)
-        dispatchCmd(kanariv::ipc::Pause{});
+    if (host->service().engine().playbackState() == kanariv::types::PlaybackState::Playing)
+        (void)host->service().dispatchCommand(kanariv::ipc::Pause{});
     else
-        dispatchCmd(kanariv::ipc::Play{});
+        (void)host->service().dispatchCommand(kanariv::ipc::Play{});
 }
 
 /**
@@ -255,11 +254,6 @@ static void nativeSetCallbackInstance(JNIEnv*, jclass, jobject instance) noexcep
  * @callfrom Java thread.
  */
 static void nativeSeek(JNIEnv*, jclass, jdouble delta) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSeek: g_host is null");
-        return;
-    }
     kanariv::ipc::Seek cmd;
     cmd.seconds = delta;
     dispatchCmd(std::move(cmd));
@@ -271,11 +265,6 @@ static void nativeSeek(JNIEnv*, jclass, jdouble delta) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSeekTo(JNIEnv*, jclass, jdouble position) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSeekTo: g_host is null");
-        return;
-    }
     kanariv::ipc::Seek cmd;
     cmd.seconds = position;
     dispatchCmd(std::move(cmd));
@@ -287,11 +276,6 @@ static void nativeSeekTo(JNIEnv*, jclass, jdouble position) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetVolume(JNIEnv*, jclass, jfloat volume) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetVolume: g_host is null");
-        return;
-    }
     kanariv::ipc::VolumeSet cmd;
     cmd.level = static_cast<float>(volume) * 100.0f;
     dispatchCmd(std::move(cmd));
@@ -303,11 +287,6 @@ static void nativeSetVolume(JNIEnv*, jclass, jfloat volume) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetRepeat(JNIEnv*, jclass, jint repeat) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetRepeat: g_host is null");
-        return;
-    }
     kanariv::ipc::QueueRepeat cmd;
     switch (repeat) {
     case 0:
@@ -331,11 +310,6 @@ static void nativeSetRepeat(JNIEnv*, jclass, jint repeat) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetShuffle(JNIEnv*, jclass, jboolean shuffle) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetShuffle: g_host is null");
-        return;
-    }
     kanariv::ipc::QueueShuffle cmd;
     cmd.on = shuffle == JNI_TRUE;
     dispatchCmd(std::move(cmd));
@@ -349,8 +323,8 @@ static void nativeSetShuffle(JNIEnv*, jclass, jboolean shuffle) noexcept {
  * @callfrom Java thread.
  */
 static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
+    auto host = acquireHost();
+    if (!host) {
         LOGE("nativeLibraryAdd: g_host is null");
         return JNI_FALSE;
     }
@@ -381,7 +355,7 @@ static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
     cmd.query = pathStr;
     cmd.search = false;
 
-    if (!dispatchCmd(std::move(cmd))) {
+    if (!host->service().dispatchCommand(std::move(cmd))) {
         LOGE("nativeLibraryAdd: QueueAdd command failed");
         return JNI_FALSE;
     }
@@ -395,7 +369,8 @@ static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
  * @param env JNI environment.
  * @param commandJson JSON object matching `kanariv::ipc::commandFromJson`.
  * @return JSON string of `kanariv::ipc::Result`, or `{"ok":false,"error":"..."}`.
- * @callfrom Java/Kotlin background thread (serialized via g_hostMutex).
+ * @callfrom Java/Kotlin background thread (unlocked across dispatchCommand so
+ *           StatusWait and WaveformGet do not block interactive transport calls).
  */
 static jstring nativeDispatchJson(JNIEnv* env, jclass, jstring commandJson) noexcept {
     auto makeStr = [env](const std::string& s) -> jstring { return env->NewStringUTF(s.c_str()); };
@@ -409,8 +384,8 @@ static jstring nativeDispatchJson(JNIEnv* env, jclass, jstring commandJson) noex
     if (!commandJson)
         return makeErr("null command json");
 
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host)
+    auto host = acquireHost();
+    if (!host)
         return makeErr("daemon not running");
 
     const char* cstr = env->GetStringUTFChars(commandJson, nullptr);
@@ -429,7 +404,7 @@ static jstring nativeDispatchJson(JNIEnv* env, jclass, jstring commandJson) noex
     if (!cmd)
         return makeErr("invalid command: " + cmd.error().message);
 
-    auto res = g_host->service().dispatchCommand(*cmd);
+    auto res = host->service().dispatchCommand(*cmd);
     if (!res)
         return makeErr(res.error().message);
 

@@ -26,8 +26,8 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/engine.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <mutex>
@@ -290,6 +290,8 @@ struct Engine::Impl {
     ExpectedVoid setQueueRepeat(int64_t qid, kanariv::types::RepeatMode mode);
 
     // volume / state accessors
+    void setPlaybackPolicy(const Engine::PlaybackPolicy& policy) noexcept;
+    Engine::PlaybackPolicy playbackPolicy() const noexcept;
     ExpectedVoid setVolume(float g);
     float volume() const noexcept;
     ExpectedVoid setPreMuteVolume(float g);
@@ -458,6 +460,13 @@ struct Engine::Impl {
     //   accounting counters are atomics (written under the relevant lock,
     //   read lock-free).
     kanariv::engine::EngineConfig cfg_{};
+    std::atomic<kanariv::types::ReplayGainMode> replayGainMode_{
+        kanariv::types::ReplayGainMode::Off};
+    std::atomic<int> fadeInMs_{0};
+    std::atomic<int> fadeOutMs_{0};
+    std::atomic<int> crossfadeMs_{0};
+    std::atomic<int> interTrackGapMs_{0};
+    kanariv::types::TrackRow currentTrackGainMeta_{}; ///< decodeMtx_ only.
     LivePlaybackAtomics state_{};
     QueueState queue_{};
     std::atomic<bool> hasCurrent_{false};

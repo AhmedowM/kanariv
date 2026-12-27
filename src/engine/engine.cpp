@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,7 @@
 
 #include "engine_access.hpp"
 #include "engine_impl.hpp"
+#include "replay_gain.hpp"
 
 namespace kanariv::engine {
 
@@ -103,6 +105,14 @@ Engine::ExpectedVoid Engine::prev() {
 
 void Engine::setSourceResolver(SourceResolver resolver) {
     impl_->setSourceResolver(std::move(resolver));
+}
+
+void Engine::setPlaybackPolicy(const PlaybackPolicy& policy) noexcept {
+    impl_->setPlaybackPolicy(policy);
+}
+
+Engine::PlaybackPolicy Engine::playbackPolicy() const noexcept {
+    return impl_->playbackPolicy();
 }
 
 Engine::ExpectedVoid Engine::tick() {
@@ -213,6 +223,15 @@ Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_
     cfg_.gaplessMs = cfg.gaplessMs ? cfg.gaplessMs : 300;
     cfg_.historyThresholdPct = cfg.historyThresholdPct ? cfg.historyThresholdPct : 60;
     cfg_.historyThresholdSecs = cfg.historyThresholdSecs ? cfg.historyThresholdSecs : 90;
+    cfg_.fadeInMs = std::clamp(cfg.fadeInMs, 0, 30000);
+    cfg_.fadeOutMs = std::clamp(cfg.fadeOutMs, 0, 30000);
+    cfg_.crossfadeMs = std::clamp(cfg.crossfadeMs, 0, 30000);
+    cfg_.interTrackGapMs = std::clamp(cfg.interTrackGapMs, 0, 30000);
+    replayGainMode_.store(cfg_.replayGain, std::memory_order_relaxed);
+    fadeInMs_.store(cfg_.fadeInMs, std::memory_order_relaxed);
+    fadeOutMs_.store(cfg_.fadeOutMs, std::memory_order_relaxed);
+    crossfadeMs_.store(cfg_.crossfadeMs, std::memory_order_relaxed);
+    interTrackGapMs_.store(cfg_.interTrackGapMs, std::memory_order_relaxed);
     state_.volume = 1.0f;
     volume_.store(1.0f, std::memory_order_relaxed);
     state_.repeatMode = kanariv::types::RepeatMode::Off;
@@ -261,6 +280,53 @@ std::optional<kanariv::utils::Error> Engine::Impl::init() {
 bool Engine::Impl::hasDb() const noexcept {
     return storageReady_.load(std::memory_order_acquire) && storage_.hasQueues() &&
            storage_.queues->isOpen();
+}
+
+void Engine::Impl::setPlaybackPolicy(const Engine::PlaybackPolicy& policy) noexcept {
+    const int fadeIn = std::clamp(policy.fadeInMs, 0, 30000);
+    const int fadeOut = std::clamp(policy.fadeOutMs, 0, 30000);
+    const int crossfade = std::clamp(policy.crossfadeMs, 0, 30000);
+    const int gap = std::clamp(policy.interTrackGapMs, 0, 30000);
+    replayGainMode_.store(policy.replayGain, std::memory_order_release);
+    fadeInMs_.store(fadeIn, std::memory_order_release);
+    fadeOutMs_.store(fadeOut, std::memory_order_release);
+    crossfadeMs_.store(crossfade, std::memory_order_release);
+    interTrackGapMs_.store(gap, std::memory_order_release);
+    if (crossfade == 0) {
+        crossfadePending_.store(false, std::memory_order_release);
+    }
+    std::lock_guard<std::mutex> lk(decodeMtx_);
+    cfg_.replayGain = policy.replayGain;
+    cfg_.fadeInMs = fadeIn;
+    cfg_.fadeOutMs = fadeOut;
+    cfg_.crossfadeMs = crossfade;
+    cfg_.interTrackGapMs = gap;
+    if (decoder_) {
+        const uint32_t sr = decoder_->sampleRate();
+        fadeInSamples_ = fadeIn > 0 && sr > 0 ? static_cast<uint64_t>(fadeIn) * sr / 1000 : 0;
+        if (fadeOut > 0 && sr > 0 && duration_ > 0.0) {
+            fadeOutSamples_ = static_cast<uint64_t>(fadeOut) * sr / 1000;
+            fadeOutStart_ = duration_ - static_cast<double>(fadeOut) / 1000.0;
+            if (fadeOutStart_ < 0.0)
+                fadeOutStart_ = 0.0;
+        } else {
+            fadeOutSamples_ = 0;
+            fadeOutStart_ = 0.0;
+        }
+        if (pipeline_) {
+            pipeline_->setGain(detail::replayGainLinear(policy.replayGain, currentTrackGainMeta_));
+        }
+    }
+}
+
+Engine::PlaybackPolicy Engine::Impl::playbackPolicy() const noexcept {
+    return Engine::PlaybackPolicy{
+        .replayGain = replayGainMode_.load(std::memory_order_acquire),
+        .fadeInMs = fadeInMs_.load(std::memory_order_acquire),
+        .fadeOutMs = fadeOutMs_.load(std::memory_order_acquire),
+        .crossfadeMs = crossfadeMs_.load(std::memory_order_acquire),
+        .interTrackGapMs = interTrackGapMs_.load(std::memory_order_acquire),
+    };
 }
 
 void Engine::Impl::setSourceResolver(Engine::SourceResolver resolver) {

@@ -9,13 +9,13 @@
  * kanariv service daemon and the `Command` variant.
  */
 
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>
-#include <chrono>
-#include <cstddef>
-#include <array>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -1415,7 +1415,8 @@ struct LyricsGet final {
  * @brief Set (upsert) lyrics for a track (default: current track).
  * @ingroup kanariv_ipc
  *
- * @json_example {"type": "LyricsSet", "track_id": 123, "lrc_text": "[00:12.34]Hello world", "is_synced": true, "source": "import"}
+ * @json_example {"type": "LyricsSet", "track_id": 123, "lrc_text": "[00:12.34]Hello world",
+ * "is_synced": true, "source": "import"}
  *
  * @param lrc_text Lyrics text (LRC format when synced).
  * @param is_synced True when lrc_text contains time-coded lines.
@@ -1558,12 +1559,14 @@ struct Shutdown final {};
 
 /**
  * @struct Preview
- * @brief Preview an audio file (play without adding to queue).
+ * @brief Preview an audio file non-blockingly without adding it to a queue, or stop an active
+ * preview.
  * @ingroup kanariv_ipc
  *
  * @json_example {"type": "Preview", "file": "/music/song.mp3"}
  *
- * @param file Path to audio file.
+ * @param file Path to audio file (required unless @p stop is true).
+ * @param stop If true, stop any active preview playback without starting a new one.
  * @return Empty (success with no data).
  */
 struct Preview final {
@@ -1571,6 +1574,10 @@ struct Preview final {
      * @brief Path to audio file.
      */
     std::string file{};
+    /**
+     * @brief Stop active preview playback when true.
+     */
+    bool stop{false};
 };
 
 /**
@@ -1723,9 +1730,8 @@ using Command = std::variant<
     TagGet, ConfigGet, ConfigSet, ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList,
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
-    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq,
-    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq,
-    WaveformGet>;
+    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq, DspGet,
+    DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq, WaveformGet>;
 
 // helper concepts
 namespace detail {

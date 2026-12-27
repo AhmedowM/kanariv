@@ -83,6 +83,42 @@ Service::Impl::handle(const kanariv::ipc::ConfigSet& cmd) {
         return out;
     };
     const std::string lowerVal = toLower(cmd.value);
+    auto parseBoolValue = [&](std::string_view key,
+                              bool& target) -> std::optional<kanariv::utils::Error> {
+        if (lowerVal == "true" || lowerVal == "1" || lowerVal == "yes" || lowerVal == "on") {
+            target = true;
+            storedValue = "true";
+            return std::nullopt;
+        }
+        if (lowerVal == "false" || lowerVal == "0" || lowerVal == "no" || lowerVal == "off") {
+            target = false;
+            storedValue = "false";
+            return std::nullopt;
+        }
+        return kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg,
+            std::format("invalid {} '{}' (expected true|false)", key, cmd.value));
+    };
+    auto parseMsValue = [&](std::string_view key,
+                            int& target) -> std::optional<kanariv::utils::Error> {
+        try {
+            std::size_t idx = 0;
+            const int parsed = std::stoi(cmd.value, &idx);
+            if (idx != cmd.value.size() || parsed < 0 || parsed > 30000) {
+                return kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg,
+                    std::format("invalid {} '{}' (expected integer 0..30000)", key, cmd.value));
+            }
+            target = parsed;
+            storedValue = std::to_string(parsed);
+            return std::nullopt;
+        } catch (...) {
+            return kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid {} '{}' (expected integer 0..30000)", key, cmd.value));
+        }
+    };
+    bool playbackPolicyDirty = false;
     if (cmd.key == "queueActivationPolicy") {
         if (lowerVal == "track_start" || lowerVal == "trackstart") {
             config_.base.queueActivationPolicy = kanariv::types::TrackPosition::TrackStart;
@@ -93,8 +129,9 @@ Service::Impl::handle(const kanariv::ipc::ConfigSet& cmd) {
         } else {
             return std::unexpected{kanariv::utils::makeError(
                 kanariv::utils::StatusCode::InvalidArg,
-                std::format("invalid queueActivationPolicy '{}' (expected track_start|saved_position)",
-                            cmd.value))};
+                std::format(
+                    "invalid queueActivationPolicy '{}' (expected track_start|saved_position)",
+                    cmd.value))};
         }
     } else if (cmd.key == "playingEntryPolicy") {
         using enum kanariv::types::PlayingEntryPolicy;
@@ -152,10 +189,67 @@ Service::Impl::handle(const kanariv::ipc::ConfigSet& cmd) {
             (void)engine_->queueManager().setShuffleCyclePolicy(
                 engine_->queueManager().activeQueueId(), config_.base.shuffleCyclePolicy);
         }
+    } else if (cmd.key == "replayGain") {
+        using enum kanariv::types::ReplayGainMode;
+        if (lowerVal == "off" || lowerVal == "none") {
+            config_.base.replayGain = Off;
+            storedValue = "off";
+        } else if (lowerVal == "track") {
+            config_.base.replayGain = Track;
+            storedValue = "track";
+        } else if (lowerVal == "album") {
+            config_.base.replayGain = Album;
+            storedValue = "album";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid replayGain '{}' (expected off|track|album)", cmd.value))};
+        }
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "crossfadeMs") {
+        if (auto e = parseMsValue(cmd.key, config_.base.crossfadeMs))
+            return std::unexpected{*e};
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "fadeInMs") {
+        if (auto e = parseMsValue(cmd.key, config_.base.fadeInMs))
+            return std::unexpected{*e};
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "fadeOutMs") {
+        if (auto e = parseMsValue(cmd.key, config_.base.fadeOutMs))
+            return std::unexpected{*e};
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "interTrackGapMs") {
+        if (auto e = parseMsValue(cmd.key, config_.base.interTrackGapMs))
+            return std::unexpected{*e};
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "clearStopsPlayback") {
+        if (auto e = parseBoolValue(cmd.key, config_.base.clearStopsPlayback))
+            return std::unexpected{*e};
+    } else if (cmd.key == "autoResumeOnPlay") {
+        if (auto e = parseBoolValue(cmd.key, config_.base.autoResumeOnPlay))
+            return std::unexpected{*e};
+    } else if (cmd.key == "repeatDefault") {
+        using enum kanariv::types::RepeatMode;
+        if (lowerVal == "off") {
+            config_.base.repeatDefault = Off;
+            storedValue = "off";
+        } else if (lowerVal == "one") {
+            config_.base.repeatDefault = One;
+            storedValue = "one";
+        } else if (lowerVal == "all") {
+            config_.base.repeatDefault = All;
+            storedValue = "all";
+        } else {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid repeatDefault '{}' (expected off|one|all)", cmd.value))};
+        }
     }
     auto sRes = kanariv::config::detail::configSetRaw(p, cmd.key, storedValue);
     if (!sRes)
         return std::unexpected{sRes.error()};
+    if (playbackPolicyDirty)
+        syncEnginePlaybackPolicy();
     if (isLevel && logger_) {
         logger_->setLevel(newLevel);
         logger_->info("log level set to {}", kanariv::utils::toString(newLevel));
@@ -325,6 +419,17 @@ Service::Impl::handle(const kanariv::ipc::ConfigImport& cmd) {
     if (ec)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Io, ec.message())};
+    if (auto reloaded = kanariv::config::loadConfig(dst); reloaded) {
+        reloaded->configPath = config_.base.configPath;
+        reloaded->dbPath = config_.base.dbPath;
+        reloaded->socketPath = config_.base.socketPath;
+        config_.base = std::move(*reloaded);
+        syncEnginePlaybackPolicy();
+        if (engine_) {
+            (void)engine_->queueManager().setShuffleCyclePolicy(
+                engine_->queueManager().activeQueueId(), config_.base.shuffleCyclePolicy);
+        }
+    }
     return Result{Empty{}};
 }
 
@@ -342,6 +447,18 @@ Service::Impl::handle(const kanariv::ipc::ConfigReset& cmd) {
         auto r = kanariv::config::detail::configResetAllRaw(p);
         if (!r)
             return std::unexpected{r.error()};
+    }
+    kanariv::config::Config refreshed{};
+    if (auto reloaded = kanariv::config::loadConfig(p); reloaded)
+        refreshed = std::move(*reloaded);
+    refreshed.configPath = config_.base.configPath;
+    refreshed.dbPath = config_.base.dbPath;
+    refreshed.socketPath = config_.base.socketPath;
+    config_.base = std::move(refreshed);
+    syncEnginePlaybackPolicy();
+    if (engine_) {
+        (void)engine_->queueManager().setShuffleCyclePolicy(engine_->queueManager().activeQueueId(),
+                                                            config_.base.shuffleCyclePolicy);
     }
     return Result{Empty{}};
 }

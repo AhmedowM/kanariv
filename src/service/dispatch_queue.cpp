@@ -18,8 +18,8 @@
 #include <kanariv/media/reader.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
@@ -311,8 +311,8 @@ Service::Impl::handle(const kanariv::ipc::QueueCreate& qc) {
     if (qc.name.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "queue create: missing name")};
-    auto id = engine_->queueManager().createQueue(
-        qc.name, false, config_.base.repeatDefault, config_.base.shuffleCyclePolicy);
+    auto id = engine_->queueManager().createQueue(qc.name, false, config_.base.repeatDefault,
+                                                  config_.base.shuffleCyclePolicy);
     if (!id)
         return std::unexpected{id.error()};
     return Result{kanariv::ipc::QueueCreated{*id, qc.name}};
@@ -328,6 +328,7 @@ Service::Impl::handle(const kanariv::ipc::QueueDelete& qd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
+    stopPreview();
     if (cmd.paths.empty())
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "play files: missing paths")};
@@ -375,13 +376,12 @@ Service::Impl::handle(const kanariv::ipc::PlayFiles& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
-    auto act =
-        engine_->queueManager().activateQueue(qs.qid, config_.base.queueActivationPolicy);
+    auto act = engine_->queueManager().activateQueue(qs.qid, config_.base.queueActivationPolicy);
     if (!act) {
         if (act.error().code == kanariv::utils::StatusCode::NotFound) {
-            return std::unexpected{kanariv::utils::makeError(
-                kanariv::utils::StatusCode::NotFound,
-                "queue not found: " + std::to_string(qs.qid))};
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
+                                          "queue not found: " + std::to_string(qs.qid))};
         }
         return std::unexpected{act.error()};
     }
@@ -390,6 +390,7 @@ Service::Impl::handle(const kanariv::ipc::QueueSwitch& qs) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueJump& qj) {
+    stopPreview();
     auto pr = engine_->playTrack(qj.track_id);
     if (!pr)
         return std::unexpected{pr.error()};

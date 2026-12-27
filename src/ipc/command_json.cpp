@@ -6,11 +6,11 @@
 #include <format>
 #include <ipc/protocol_internal.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/types/result.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/types/record.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
@@ -461,6 +461,8 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, Shutdown>) {
             } else if constexpr (std::is_same_v<T, Preview>) {
                 j["file"] = v.file;
+                if (v.stop)
+                    j["stop"] = true;
             } else if constexpr (std::is_same_v<T, DeviceList>) {
             } else if constexpr (std::is_same_v<T, DeviceSet>) {
                 j["id"] = v.id;
@@ -983,8 +985,17 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             return Shutdown{};
         else if constexpr (std::is_same_v<T, Preview>) {
             Preview v{};
-            if (auto r = detail::requiredString(j, "file", v.file); !r)
+            std::optional<bool> stopOpt;
+            if (auto r = detail::optionalBool(j, "stop", stopOpt); !r)
                 return std::unexpected{std::move(r.error())};
+            v.stop = stopOpt.value_or(false);
+            if (v.stop) {
+                if (auto r = detail::optionalString(j, "file", v.file); !r)
+                    return std::unexpected{std::move(r.error())};
+            } else {
+                if (auto r = detail::requiredString(j, "file", v.file); !r)
+                    return std::unexpected{std::move(r.error())};
+            }
             return v;
         } else if constexpr (std::is_same_v<T, DeviceList>)
             return DeviceList{};

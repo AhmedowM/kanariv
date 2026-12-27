@@ -153,9 +153,9 @@ void Engine::Impl::engineTick() {
         detail::NearEndInput in;
         in.remainingSec = snap.duration - snap.position;
         in.hasCurrent = snap.hasCurrent;
-        in.crossfadeMs = cfg_.crossfadeMs;
+        in.crossfadeMs = crossfadeMs_.load(std::memory_order_acquire);
         in.gaplessMs = cfg_.gaplessMs;
-        in.interTrackGapMs = cfg_.interTrackGapMs;
+        in.interTrackGapMs = interTrackGapMs_.load(std::memory_order_acquire);
         in.crossfadeActive = crossfadeActive_.load(std::memory_order_acquire);
         in.crossfadePending = crossfadePending_.load(std::memory_order_acquire);
         in.crossfadeRefused = snap.crossfadeRefused;
@@ -213,10 +213,12 @@ bool Engine::Impl::tryPublishCrossfade() {
         // Gain of the incoming track, before the move empties crossfadeTrack_.
         // The sink already runs on the outgoing track's gain; the incoming one
         // must take over on publication (user volume is untouched).
-        const float gain = detail::replayGainLinear(cfg_.replayGain, crossfadeTrack_);
+        const float gain = detail::replayGainLinear(replayGainMode_.load(std::memory_order_acquire),
+                                                    crossfadeTrack_);
 
         decoder_ = std::move(crossfadeDecoder_);
         reader_ = std::move(crossfadeReader_);
+        currentTrackGainMeta_ = crossfadeTrack_;
         crossfadeTrack_ = {};
         duration_ = trackDuration;
         // Gain of the incoming track takes over on the live sink (user volume
@@ -231,10 +233,11 @@ bool Engine::Impl::tryPublishCrossfade() {
         fadeInSamples_ = 0;
         fadeOutSamples_ = 0;
         fadeOutStart_ = 0;
-        if (cfg_.fadeOutMs > 0 && sampleRate > 0.0 && trackDuration > 0.0) {
+        const int liveFadeOutMs = fadeOutMs_.load(std::memory_order_acquire);
+        if (liveFadeOutMs > 0 && sampleRate > 0.0 && trackDuration > 0.0) {
             fadeOutSamples_ =
-                static_cast<uint64_t>(cfg_.fadeOutMs) * static_cast<uint64_t>(sampleRate) / 1000;
-            fadeOutStart_ = trackDuration - static_cast<double>(cfg_.fadeOutMs) / 1000.0;
+                static_cast<uint64_t>(liveFadeOutMs) * static_cast<uint64_t>(sampleRate) / 1000;
+            fadeOutStart_ = trackDuration - static_cast<double>(liveFadeOutMs) / 1000.0;
             if (fadeOutStart_ < 0.0)
                 fadeOutStart_ = 0.0;
         }
@@ -417,8 +420,9 @@ void Engine::Impl::preloadCrossfade() {
             uint32_t overlapRate = decoder_ ? decoder_->sampleRate() : 0;
             if (overlapRate == 0)
                 overlapRate = crossfadeDecoder_->sampleRate();
+            const int liveCrossfadeMs = crossfadeMs_.load(std::memory_order_acquire);
             crossfadeSamples_ =
-                static_cast<uint64_t>(cfg_.crossfadeMs) * static_cast<uint64_t>(overlapRate) / 1000;
+                static_cast<uint64_t>(liveCrossfadeMs) * static_cast<uint64_t>(overlapRate) / 1000;
             crossfadeSample_ = 0;
             armedTrackId = crossfadeTrack_.id;
             armed = true;
@@ -577,8 +581,10 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         detail::EofInput eof;
         eof.crossfadeActive = e.crossfadeActive_.load(std::memory_order_acquire);
         eof.crossfadeRefused = refused;
-        eof.crossfadeMs = e.cfg_.crossfadeMs;
-        eof.interTrackGapMs = e.cfg_.interTrackGapMs;
+        const int liveCrossfadeMs = e.crossfadeMs_.load(std::memory_order_acquire);
+        const int liveGapMs = e.interTrackGapMs_.load(std::memory_order_acquire);
+        eof.crossfadeMs = liveCrossfadeMs;
+        eof.interTrackGapMs = liveGapMs;
         if (!eof.crossfadeActive && eof.crossfadeMs == 0 && eof.interTrackGapMs > 0) {
             eof.gapArmed = e.interTrackGapArmed_.load(std::memory_order_acquire);
             if (!eof.gapArmed) {
@@ -586,8 +592,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
                 // zero-fills on underrun.
                 eof.gapTailDrained = e.pipeline_->bufferedFrames() == 0;
             } else {
-                eof.gapElapsed = detail::nowMs() - e.interTrackGapStartMs_ >=
-                                 static_cast<uint64_t>(e.cfg_.interTrackGapMs);
+                eof.gapElapsed =
+                    detail::nowMs() - e.interTrackGapStartMs_ >= static_cast<uint64_t>(liveGapMs);
             }
         }
         switch (detail::eofAction(eof)) {
@@ -658,8 +664,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
                 const std::size_t take = (std::min)(stretched.size(), out.size());
                 std::copy_n(stretched.begin(), take, out.begin());
                 if (stretched.size() > take) {
-                    e.stretchOverflow_.assign(
-                        stretched.begin() + static_cast<std::ptrdiff_t>(take), stretched.end());
+                    e.stretchOverflow_.assign(stretched.begin() + static_cast<std::ptrdiff_t>(take),
+                                              stretched.end());
                 }
                 return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
             }

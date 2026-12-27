@@ -50,8 +50,8 @@
  * cheap; the public API is unchanged.
  */
 
-#include <cstddef>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -355,6 +355,30 @@ class KANARIV_API Engine final {
 
     /** @brief Read the series parametric EQ enabled flag and bands. */
     void parametricEq(bool& enabled, std::vector<ParametricBand>& bands) const;
+
+    /**
+     * @brief Live-updatable playback transition & normalization policy.
+     * @ingroup kanariv_engine
+     */
+    struct PlaybackPolicy {
+        kanariv::types::ReplayGainMode replayGain{kanariv::types::ReplayGainMode::Off};
+        int fadeInMs{0};
+        int fadeOutMs{0};
+        int crossfadeMs{0};
+        int interTrackGapMs{0};
+    };
+
+    /**
+     * @brief Update ReplayGain, fade, crossfade, and inter-track gap settings live.
+     * @ingroup kanariv_engine
+     * @details Thread-safe; takes effect immediately for the active track's
+     * ReplayGain multiplier and fade-out window, and on subsequent transitions
+     * for crossfade / gap / fade-in.
+     */
+    void setPlaybackPolicy(const PlaybackPolicy& policy) noexcept;
+
+    /** @brief Read the currently active playback transition & normalization policy. */
+    [[nodiscard]] PlaybackPolicy playbackPolicy() const noexcept;
 
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.

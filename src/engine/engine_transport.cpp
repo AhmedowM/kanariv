@@ -9,8 +9,8 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/format.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/math.hpp>
@@ -55,7 +55,8 @@ Engine::ExpectedVoid Engine::Impl::play() {
                                       r.error());
                 const double curPos = position();
                 const double resumePos =
-                    curPos > 0.0 ? curPos : static_cast<double>(queue_.playback.position_ms) / 1000.0;
+                    curPos > 0.0 ? curPos
+                                 : static_cast<double>(queue_.playback.position_ms) / 1000.0;
                 const int64_t qid = activeQueueId();
                 kanariv::types::TrackRow reopenTrack{};
                 if (hasDb() && queue_.playback.current_entry_id > 0) {
@@ -267,8 +268,7 @@ Engine::ExpectedVoid Engine::Impl::resume() {
         const int64_t qid = activeQueueId();
         kanariv::types::TrackRow reopenTrack{};
         if (hasDb() && queue_.playback.current_entry_id > 0) {
-            if (auto tr =
-                    storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+            if (auto tr = storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
                 tr) {
                 reopenTrack = std::move(*tr);
             }
@@ -751,17 +751,20 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
                 std::lock_guard<std::mutex> lk(decodeMtx_);
                 decoder_ = std::move(decoder);
                 reader_ = std::move(reader);
+                currentTrackGainMeta_ = t;
                 duration_ = decodedDuration;
                 fadeSample_.store(static_cast<uint64_t>(startSec * static_cast<double>(sr)),
                                   std::memory_order_release);
                 fadeInSamples_ = 0;
                 fadeOutSamples_ = 0;
                 fadeOutStart_ = 0;
-                if (cfg_.fadeInMs > 0)
-                    fadeInSamples_ = static_cast<uint64_t>(cfg_.fadeInMs) * sr / 1000;
-                if (cfg_.fadeOutMs > 0 && duration_ > 0) {
-                    fadeOutSamples_ = static_cast<uint64_t>(cfg_.fadeOutMs) * sr / 1000;
-                    fadeOutStart_ = duration_ - static_cast<double>(cfg_.fadeOutMs) / 1000.0;
+                const int liveFadeInMs = fadeInMs_.load(std::memory_order_acquire);
+                const int liveFadeOutMs = fadeOutMs_.load(std::memory_order_acquire);
+                if (liveFadeInMs > 0)
+                    fadeInSamples_ = static_cast<uint64_t>(liveFadeInMs) * sr / 1000;
+                if (liveFadeOutMs > 0 && duration_ > 0) {
+                    fadeOutSamples_ = static_cast<uint64_t>(liveFadeOutMs) * sr / 1000;
+                    fadeOutStart_ = duration_ - static_cast<double>(liveFadeOutMs) / 1000.0;
                     if (fadeOutStart_ < 0.0)
                         fadeOutStart_ = 0.0;
                 }
@@ -793,7 +796,8 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
             cfg_.logger->warn("audio device unavailable file={} err={}", path, msg);
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
     }
-    pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
+    pipeline_->setGain(
+        detail::replayGainLinear(replayGainMode_.load(std::memory_order_acquire), t));
     pipeline_->requestPreroll();
 
     if (auto pr = pipeline_->play(); !pr) {

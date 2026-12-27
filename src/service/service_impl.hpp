@@ -23,6 +23,7 @@
 #endif
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/record.hpp>
@@ -82,6 +83,10 @@ struct Service::Impl {
     void noteStateChanged();
     /** Blocks until the sequence changes or the timeout elapses. */
     void waitForStatusChange(std::chrono::milliseconds timeout);
+    /** Stops and releases any active non-blocking Preview player. */
+    void stopPreview() noexcept;
+    /** Pushes config_.base ReplayGain/fade/crossfade/gap settings live into engine_. */
+    void syncEnginePlaybackPolicy() noexcept;
     kanariv::utils::Expected<kanariv::ipc::Result> dispatch(const kanariv::ipc::Command& cmd);
 
     /**
@@ -249,6 +254,10 @@ struct Service::Impl {
     std::atomic<uint64_t> status_seq_{0};
     std::mutex status_mtx_;
     std::condition_variable status_cv_;
+
+    // Active non-blocking Preview player (cancelled on next preview, playback, or shutdown).
+    std::mutex previewMtx_;
+    std::unique_ptr<kanariv::player::Player> previewPlayer_;
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;

@@ -27,8 +27,8 @@
 #include <kanariv/ipc/protocol.hpp>
 #endif
 #include <kanariv/service/service.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -456,6 +456,7 @@ void Service::Impl::shutdown() {
     }
     if (server_)
         server_->shutdown();
+    stopPreview();
     {
         std::lock_guard<std::mutex> dlk(dispatchMtx_);
         if (engine_)
@@ -801,6 +802,30 @@ bool commandRequiresDatabase(const kanariv::ipc::Command& cmd,
 }
 
 } // namespace
+
+void Service::Impl::stopPreview() noexcept {
+    std::unique_ptr<kanariv::player::Player> active;
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        active = std::move(previewPlayer_);
+    }
+    if (active) {
+        (void)active->stop();
+        active.reset();
+    }
+}
+
+void Service::Impl::syncEnginePlaybackPolicy() noexcept {
+    if (!engine_)
+        return;
+    engine_->setPlaybackPolicy(kanariv::engine::Engine::PlaybackPolicy{
+        .replayGain = config_.base.replayGain,
+        .fadeInMs = config_.base.fadeInMs,
+        .fadeOutMs = config_.base.fadeOutMs,
+        .crossfadeMs = config_.base.crossfadeMs,
+        .interTrackGapMs = config_.base.interTrackGapMs,
+    });
+}
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
