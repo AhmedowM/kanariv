@@ -5,6 +5,12 @@ description: kanariv release history and changelog
 
 # Release Notes
 
+## Unreleased (upcoming v3.0.0-rc4)
+
+- **Compose Multiplatform Android & Desktop GUI (`android/`):** Unified `:shared`, Android `:app`, and Desktop `:desktop` frontend with 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material`), 5 backdrop modes, live 60 fps Cava visualizer, interactive waveform seekbar, synced `.lrc` lyrics, live `AudioFeaturesReq` analysis, multi-queue inspection & drag-reorder, custom playlist drag-reorder & `.m3u`/`.pls`/`.json` import/export, batch tag editing (`TagBatchEdit`), non-blocking quick-audition `Preview`, Android `ACTION_VIEW` (`PlayFiles`), Graphic/Parametric EQ & DSP controls, and Desktop Named Pipe + Unix socket transport.
+- **Live engine policy reload & async `Preview`:** `ConfigSet`, `ConfigImport`, and `ConfigReset` now apply `replayGain`, `crossfadeMs`, `fadeInMs`, `fadeOutMs`, `interTrackGapMs`, and `clearStopsPlayback` live via `Engine::setPlaybackPolicy()`; `Preview` is non-blocking and cancellable (`Preview::stop`); Android JNI unlocks `dispatchCommand` for `StatusWait` and `WaveformGet`.
+- **Time-range Most Played analytics:** Added optional `since_ms` filter to `LibraryStats` (`history(started_at)`) powering `All Time | 30 Days | 7 Days` Most Played charts across tracks, artists, albums, and genres.
+
 ## v3.0.0-rc3 (latest)
 
 - **DSP & inline audio processing:** Added real-time `AudioAnalyzer` and `SmartSpectrumAnalyzer` (`Smart` visualizer backend), RBJ 10-band `GraphicEq10`, `ParametricEq`, `SoftLimiter`, Bauer `bs2b` headphone `Crossfeed`, balance/mono downmix, 8 ms start micro-fade-in, `waveform` overview generator, pure C++ WSOLA `timestretch`, `EqPresetStore` CRUD, `kanariv eq` CLI subcommands, and `[6] EQ` TUI tab.

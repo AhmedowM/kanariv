@@ -28,9 +28,14 @@ android {
         }
 
         ndk {
-            // Only the arm64-v8a prebuilt component libraries exist under
-            // build/android-arm64, so package that ABI alone for now.
-            abiFilters 'arm64-v8a'
+            // Default to arm64-v8a locally; override with -Pkanariv.abis=arm64-v8a,armeabi-v7a,x86_64
+            // when staging multi-ABI native libraries for release APKs/AABs.
+            def configuredAbis = (project.findProperty('kanariv.abis') ?: 'arm64-v8a')
+                    .toString()
+                    .split(',')
+                    .collect { it.trim() }
+                    .findAll { !it.isEmpty() }
+            abiFilters(*configuredAbis)
         }
         ndkVersion "30.0.16248370"
     }
@@ -39,10 +44,26 @@ android {
         compose true
     }
 
+    signingConfigs {
+        def ksPath = System.getenv('KANARIV_KEYSTORE_PATH')
+        if (ksPath) {
+            release {
+                storeFile file(ksPath)
+                storePassword System.getenv('KANARIV_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('KANARIV_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('KANARIV_KEY_PASSWORD') ?: ''
+            }
+        }
+    }
+
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

@@ -1,0 +1,182 @@
+name: Compose GUI CI (Android & Desktop)
+
+"on":
+  push:
+    branches: [master, feature/android-gui]
+    paths:
+      - "android/**"
+      - "include/**"
+      - "src/**"
+      - ".github/workflows/gui.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "android/**"
+      - "include/**"
+      - "src/**"
+      - ".github/workflows/gui.yml"
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "Comma-separated Android ABIs to package in APK"
+        required: false
+        default: "arm64-v8a"
+      ffmpeg_version:
+        description: "Trimmed FFmpeg release version"
+        required: false
+        default: "8.1.4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shared-and-desktop:
+    name: Shared KMP tests & Desktop JVM build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install headless X11/Skiko runtime dependencies
+        uses: ./.github/actions/configure-apt
+      - name: Install xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1 libfontconfig1
+
+      - name: Run Compose UI/Repo tests and compile Desktop JVM
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          xvfb-run -a ./gradlew :shared:desktopTest :desktop:compileKotlinJvm \
+            --no-daemon -Dorg.gradle.jvmargs=-Xmx2048m
+
+  android-apk:
+    name: Android native + Debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_API: "24"
+      FFMPEG_VERSION: ${{ inputs.ffmpeg_version || '8.1.4' }}
+      ABIS: ${{ inputs.abis || 'arm64-v8a' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Android NDK r30
+        id: setup-ndk
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r30
+
+      - name: Configure apt timeouts and IPv4
+        uses: ./.github/actions/configure-apt
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build make perl nasm pkg-config zlib1g-dev
+
+      - name: Build and stage native libraries for requested ABIs
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra ABI_LIST <<< "$ABIS"
+          STRIP_BIN="$(find "$ANDROID_NDK_HOME" \( -type f -o -type l \) -name llvm-strip | head -n 1)"
+          for ABI in "${ABI_LIST[@]}"; do
+            ABI="$(echo "$ABI" | xargs)"
+            echo "::group::Building native libs for $ABI"
+            FFMPEG_DIR="$PWD/build/ffmpeg-android-$ABI"
+            mkdir -p "$FFMPEG_DIR"
+            URL="https://github.com/AhmedowM/kanariv-ffmpeg/releases/download/ffmpeg-trimmed-${FFMPEG_VERSION}/ffmpeg-trimmed-${FFMPEG_VERSION}-android-${ABI}.tar.gz"
+            curl -fsSL "$URL" | tar -xz -C "$FFMPEG_DIR"
+            # Handle single top-level directory inside archive if present
+            if [ ! -d "$FFMPEG_DIR/lib" ]; then
+              SUB="$(find "$FFMPEG_DIR" -maxdepth 2 -type d -name lib | head -n 1)"
+              if [ -n "$SUB" ]; then
+                FFMPEG_DIR="$(dirname "$SUB")"
+              fi
+            fi
+
+            if [ "$ABI" = "arm64-v8a" ]; then
+              OUT_DIR="build/android-arm64"
+            else
+              OUT_DIR="build/android-$ABI"
+            fi
+            python3 scripts/configure.py android \
+              --ndk "$ANDROID_NDK_HOME" \
+              --android-abi "$ABI" \
+              --android-api "$ANDROID_API" \
+              --ffmpeg-root "$FFMPEG_DIR" \
+              --build-dir "$OUT_DIR" \
+              --jobs "$(nproc)" \
+              --build
+
+            cmake -S android -B "android/build/cmake-$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM="android-$ANDROID_API" \
+              -DANDROID_STL=c++_shared \
+              -DKANARIV_BUILD_DIR="$PWD/$OUT_DIR"
+            cmake --build "android/build/cmake-$ABI" -j "$(nproc)"
+
+            STAGE_DIR="android/app/src/main/jniLibs/$ABI"
+            mkdir -p "$STAGE_DIR"
+            cp "$OUT_DIR/libkanariv.so" "$STAGE_DIR/"
+            cp "android/build/cmake-$ABI/libkanariv_android.so" "$STAGE_DIR/"
+            cp "$FFMPEG_DIR"/lib/lib*.so "$STAGE_DIR/"
+            STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*/$ABI/libc++_shared.so" -o -path "*aarch64-linux-android/libc++_shared.so" | head -n 1)"
+            if [ "$ABI" = "arm64-v8a" ]; then
+              STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*aarch64-linux-android/libc++_shared.so" | head -n 1)"
+            elif [ "$ABI" = "armeabi-v7a" ]; then
+              STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*arm-linux-androideabi/libc++_shared.so" | head -n 1)"
+            elif [ "$ABI" = "x86_64" ]; then
+              STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*x86_64-linux-android/libc++_shared.so" | head -n 1)"
+            elif [ "$ABI" = "x86" ]; then
+              STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*i686-linux-android/libc++_shared.so" | head -n 1)"
+            fi
+            if [ -n "$STL_LIB" ]; then
+              cp "$STL_LIB" "$STAGE_DIR/"
+            fi
+            if [ -n "$STRIP_BIN" ]; then
+              "$STRIP_BIN" --strip-unneeded "$STAGE_DIR/libkanariv.so" "$STAGE_DIR/libkanariv_android.so"
+            fi
+            ls -lh "$STAGE_DIR"
+            echo "::endgroup::"
+          done
+
+      - name: Assemble Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug \
+            -Pkanariv.abis="$ABIS" \
+            --no-daemon -Dorg.gradle.jvmargs=-Xmx2048m
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kanariv-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

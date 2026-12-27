@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Compose Multiplatform Android & Desktop GUI (`android/`):**
+  - Unified Kotlin/Compose Multiplatform codebase (`:shared`, Android `:app`, Desktop `:desktop`) speaking Kanariv's full C++23 JSON IPC protocol (all user-facing IPC commands wired) with zero-recomposition `PlaybackTelemetry` (`StateFlow` bus), `MockKanarivTransport`, and `:shared:desktopTest` UI + repository test suite.
+  - 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material`), 5 backdrop modes (`Flat`, `Flat Texture`, `Cover Blur`, `Abstract 3D`, `Custom Image`), 4 color modes (`Dark`, `AMOLED`, `Light`, `System`), 3 shape geometries, adaptive cover accent extraction, unified motion physics (`MotionTokens`), and haptics.
+  - Now Playing (Card & Full-Bleed cover + 60 fps Cava visualizer, interactive waveform seekbar, `A-B` loop, hold Prev/Next for `±10s`, synced `.lrc` lyrics viewer/editor, live `AudioFeaturesReq` analyzer in Audio Info & Tags sheet, `Restart`/`Stop`), multi-queue inspection & drag-reorder + insertion/playback order toggle, Library collections/browse + Most Played charts with `All Time | 30 Days | 7 Days` time-range filters, custom playlist drag-reorder & `.m3u`/`.pls`/`.json` import/export, multi-select batch tag editor (`TagBatchEdit`), non-blocking quick-audition `Preview`, Android `ACTION_VIEW` (`PlayFiles`), 10-band graphic & parametric EQ + DSP controls, and Settings config backup/import/reset.
+  - Desktop JVM client (`DesktopIpcTransport`) supporting Windows Named Pipes and Linux/macOS Unix Domain Sockets, in-app volume/mute slider, and keyboard shortcuts.
+  - Added `.github/workflows/gui.yml` CI workflow, `android/app/proguard-rules.pro`, and configurable multi-ABI packaging (`-Pkanariv.abis=...`) + env-driven release signing.
+- **SDK live config reload, non-blocking Preview & time-range stats:**
+  - Added `Engine::setPlaybackPolicy()` / `playbackPolicy()` and wired `ConfigSet`, `ConfigImport`, and `ConfigReset` to apply `replayGain`, `crossfadeMs`, `fadeInMs`, `fadeOutMs`, `interTrackGapMs`, `clearStopsPlayback`, `autoResumeOnPlay`, and `repeatDefault` live without restarting the daemon.
+  - Made `ipc::Preview` non-blocking and cancellable (`Preview::stop`, plus automatic cancellation on `Play`/`Resume`/`Restart`/`Stop`/`QueueJump`/`PlayFiles`/`Shutdown`).
+  - Added optional `since_ms` (Unix epoch milliseconds) to `ipc::LibraryStats` and `storage::LibraryStore::libraryStats()` for windowed Most Played charts backed by the existing `history(started_at)` index.
 - **DSP controls & UI wiring (`8eedce60`):**
   - TUI EQ preset picker in `[6] EQ` (`p` to browse, `Enter` to load, `s` to save, `Del` to delete via `EqPreset*` IPC).
   - WSOLA `TimeStretch` (`0.5x–2.0x`) wired into `src/engine/engine_decode.cpp` (guarded by `KANARIV_ENABLE_DSP`), exposed via `speed` in `OutputDspSettings` / `DspSet` / `DspSettings`, `kanariv speed [rate]`, `kanariv eq speed <rate>`, and TUI `[6] EQ`.
