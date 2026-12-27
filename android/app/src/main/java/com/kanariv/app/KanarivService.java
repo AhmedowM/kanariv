@@ -58,6 +58,8 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private float mPreDuckVolume = 1.0f;
     private Handler mCallbackHandler;
     private HandlerThread mCallbackThread;
+    private Thread mStatusWatcherThread;
+    private volatile boolean mWatcherRunning = false;
     private NotificationActionReceiver mNotificationReceiver;
 
     // Cached now-playing state, mirrored from the native media-session backend.
@@ -237,48 +239,104 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         Log.d(TAG, "daemon started: hostPtr=" + hostPtr);
         if (hostPtr != 0 && mCallbackHandler != null) {
             mCallbackHandler.post(this::syncInitialStatusFromDaemon);
+            startBackgroundStatusWatcher();
         }
+    }
+
+    /**
+     * Background StatusWait observer so Android MediaSession & lockscreen notification
+     * update instantaneously on automatic track transitions even when MainActivity is
+     * paused/backgrounded or the screen is off (zero CPU while idle — blocks on C++ CV).
+     */
+    private void startBackgroundStatusWatcher() {
+        stopBackgroundStatusWatcher();
+        mWatcherRunning = true;
+        mStatusWatcherThread = new Thread(() -> {
+            while (mWatcherRunning && KanarivBridge.isDaemonRunning()) {
+                try {
+                    String raw = KanarivBridge.dispatchJson(
+                            "{\"type\":\"StatusWait\",\"timeout_ms\":15000,\"subscribe\":false}");
+                    if (!mWatcherRunning || raw == null || raw.isEmpty()) continue;
+                    applyRawStatusJson(raw, false);
+                } catch (Throwable t) {
+                    if (mWatcherRunning) {
+                        Log.w(TAG, "background status watcher error", t);
+                        try { Thread.sleep(1000); } catch (InterruptedException ignored) { break; }
+                    }
+                }
+            }
+        }, "KanarivStatusWatcher");
+        mStatusWatcherThread.setDaemon(true);
+        mStatusWatcherThread.start();
+    }
+
+    private void stopBackgroundStatusWatcher() {
+        mWatcherRunning = false;
+        Thread t = mStatusWatcherThread;
+        mStatusWatcherThread = null;
+        if (t != null) t.interrupt();
     }
 
     /**
      * Immediately hydrate MediaSession & lockscreen notification from persisted playback state
      * right after daemon startup, so One UI Now Bar / lockscreen never stays stuck on
-     * "Kanariv • No track" before MainActivity resumes.
+     * "Kanariv • No track" before MainActivity resumes. Also recovers internal SDK volume if
+     * a previous session crashed while transiently ducked by a notification chime.
      */
     private void syncInitialStatusFromDaemon() {
         try {
             String raw = KanarivBridge.dispatchJson("{\"type\":\"StatusReq\"}");
             if (raw == null || raw.isEmpty()) return;
-            org.json.JSONObject obj = new org.json.JSONObject(raw);
-            if (!"Status".equals(obj.optString("type"))) return;
-            long trackId = obj.optLong("track_id", 0L);
-            String path = obj.optString("path", "");
-            String title = obj.optString("title", "");
-            String artist = obj.optString("artist", "");
-            if (trackId == 0L && path.isEmpty() && title.isEmpty()) return;
-            if (title.isEmpty() && !path.isEmpty()) {
-                int slash = path.lastIndexOf('/');
-                title = slash >= 0 ? path.substring(slash + 1) : path;
-            }
-            int stateVal = obj.optInt("state_value", 0);
-            int androidState;
-            switch (stateVal) {
-                case 0: androidState = PlaybackState.STATE_STOPPED; break;
-                case 2: androidState = PlaybackState.STATE_PLAYING; break;
-                case 3: androidState = PlaybackState.STATE_PAUSED; break;
-                case 4: androidState = PlaybackState.STATE_ERROR; break;
-                default: androidState = PlaybackState.STATE_NONE; break;
-            }
-            double pos = obj.optDouble("pos", 0.0);
-            double dur = obj.optDouble("dur", 0.0);
-            mPreDuckVolume = (float) Math.max(0.05, Math.min(1.0, obj.optDouble("vol", 1.0)));
-            syncFromStatus(trackId, title, artist, "", path, androidState, pos, dur);
+            applyRawStatusJson(raw, true);
         } catch (Throwable t) {
             Log.w(TAG, "initial status sync skipped", t);
         }
     }
 
+    private void applyRawStatusJson(String raw, boolean recoverDuckedVolume) throws org.json.JSONException {
+        org.json.JSONObject obj = new org.json.JSONObject(raw);
+        if (!"Status".equals(obj.optString("type"))) return;
+        double vol = obj.optDouble("vol", 1.0);
+        if (recoverDuckedVolume) {
+            // Recover from previous transient-duck crashes that persisted 0.2f to state.json.
+            if (vol <= 0.25 && vol > 0.0) {
+                KanarivBridge.setVolume(1.0f);
+                mPreDuckVolume = 1.0f;
+            } else {
+                mPreDuckVolume = (float) Math.max(0.5, Math.min(1.0, vol));
+            }
+        } else if (!mDucked && vol > 0.25) {
+            mPreDuckVolume = (float) Math.max(0.1, Math.min(1.0, vol));
+        }
+        long trackId = obj.optLong("track_id", 0L);
+        String path = obj.optString("path", "");
+        String title = obj.optString("title", "");
+        String artist = obj.optString("artist", "");
+        if (trackId == 0L && path.isEmpty() && title.isEmpty()) return;
+        if (title.isEmpty() && !path.isEmpty()) {
+            int slash = path.lastIndexOf('/');
+            title = slash >= 0 ? path.substring(slash + 1) : path;
+        }
+        int stateVal = obj.optInt("state_value", 0);
+        int androidState;
+        switch (stateVal) {
+            case 0: androidState = PlaybackState.STATE_STOPPED; break;
+            case 2: androidState = PlaybackState.STATE_PLAYING; break;
+            case 3: androidState = PlaybackState.STATE_PAUSED; break;
+            case 4: androidState = PlaybackState.STATE_ERROR; break;
+            default: androidState = PlaybackState.STATE_NONE; break;
+        }
+        double pos = obj.optDouble("pos", 0.0);
+        double dur = obj.optDouble("dur", 0.0);
+        syncFromStatus(trackId, title, artist, "", path, androidState, pos, dur);
+    }
+
     private void stopDaemon() {
+        stopBackgroundStatusWatcher();
+        if (mDucked) {
+            mDucked = false;
+            KanarivBridge.setVolume(mPreDuckVolume);
+        }
         KanarivBridge.stopDaemon();
         KanarivStateBus.setRunning(false);
         Log.d(TAG, "daemon stopped");
@@ -565,18 +623,25 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             case AudioManager.AUDIOFOCUS_LOSS:
                 mAudioFocused = false;
                 mResumeOnFocusGain = false;
-                mDucked = false;
+                if (mDucked) {
+                    mDucked = false;
+                    KanarivBridge.setVolume(mPreDuckVolume);
+                }
                 KanarivBridge.pause();
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 mAudioFocused = false;
                 mResumeOnFocusGain = mPlaybackState == PlaybackState.STATE_PLAYING;
+                if (mDucked) {
+                    mDucked = false;
+                    KanarivBridge.setVolume(mPreDuckVolume);
+                }
                 KanarivBridge.pause();
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 if (!mDucked) {
                     mDucked = true;
-                    KanarivBridge.setVolume(0.2f);
+                    KanarivBridge.setVolume(Math.min(mPreDuckVolume, 0.25f));
                 }
                 break;
         }
