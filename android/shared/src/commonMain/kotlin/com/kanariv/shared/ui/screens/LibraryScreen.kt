@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +49,10 @@ import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -71,6 +76,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,12 +88,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.components.FloatingMiniPlayerDock
 import com.kanariv.shared.ui.components.GlassIconPill
@@ -128,6 +140,17 @@ interface LibraryActions {
     fun onRemoveTracksFromLibraryBatch(tracks: List<TrackItem>) {}
     fun onAddTrackToPlaylist(playlistId: Long, track: TrackItem)
     fun onAddTracksToPlaylistBatch(playlistId: Long, tracks: List<TrackItem>) {}
+    fun onBatchEditTags(
+        tracks: List<TrackItem>,
+        artist: String?,
+        album: String?,
+        albumArtist: String?,
+        genre: String?,
+        year: String?,
+    ) {}
+    fun onReorderPlaylistTrack(playlistId: Long, from: Int, to: Int) {}
+    fun onExportPlaylist(playlist: PlaylistItem, format: String) {}
+    fun onImportPlaylist() {}
     fun onAddFolder()
     fun onImportAudio() {}
     fun onRemoveFolder(path: String)
@@ -172,10 +195,17 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PlaylistItem?>(null) }
     var showCleanConfirm by remember { mutableStateOf(false) }
+    var showBatchTagDialog by remember { mutableStateOf(false) }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var batchPlaylistMenuOpen by remember { mutableStateOf(false) }
     var drillSortKey by remember { mutableStateOf("default") }
     var sortMenuOpen by remember { mutableStateOf(false) }
+
+    val density = LocalDensity.current
+    val plRowHeightPx = with(density) { 64.dp.toPx() }
+    var plDragFrom by remember { mutableIntStateOf(-1) }
+    var plDragCurrent by remember { mutableIntStateOf(-1) }
+    var plDragOffsetY by remember { mutableFloatStateOf(0f) }
 
     val selectionActive = selectedTrackIds.isNotEmpty()
 
@@ -253,6 +283,21 @@ fun LibraryScreen(
                 color = tokens.textMuted,
             )
         }
+    }
+
+    if (showBatchTagDialog && selectedTrackIds.isNotEmpty()) {
+        val batchTargets = remember(selectedTrackIds, allKnownTracksById) {
+            selectedTrackIds.mapNotNull { allKnownTracksById[it] }
+        }
+        BatchTagEditDialog(
+            trackCount = batchTargets.size,
+            onDismiss = { showBatchTagDialog = false },
+            onConfirm = { artist, album, albumArtist, genre, year ->
+                showBatchTagDialog = false
+                selectedTrackIds = emptySet()
+                actions.onBatchEditTags(batchTargets, artist, album, albumArtist, genre, year)
+            },
+        )
     }
 
     val drillTitle = state.activeCollection?.label ?: state.activePlaylist?.name ?: state.activeDrillTitle
@@ -427,7 +472,19 @@ fun LibraryScreen(
                             EmptyLibraryHint("No tracks in $currentDrill", hint)
                         }
                     } else {
-                        items(sortedCollectionTracks, key = { "col_${it.id}_${it.path}" }) { track ->
+                        val activeManualPl = state.activePlaylist?.takeIf { !it.isSmart }
+                        val canReorderPl = activeManualPl != null && drillSortKey == "default" && !selectionActive
+                        itemsIndexed(sortedCollectionTracks, key = { idx, it -> "col_${it.id}_${it.path}_$idx" }) { index, track ->
+                            val isDragging = canReorderPl && plDragFrom == index
+                            val neighborShiftPx = if (canReorderPl && plDragFrom >= 0 && !isDragging) {
+                                when {
+                                    plDragFrom < plDragCurrent && index in (plDragFrom + 1)..plDragCurrent -> -plRowHeightPx
+                                    plDragFrom > plDragCurrent && index in plDragCurrent until plDragFrom -> plRowHeightPx
+                                    else -> 0f
+                                }
+                            } else {
+                                0f
+                            }
                             LibraryTrackRow(
                                 track = track,
                                 isCurrent = state.currentTrack?.id == track.id && track.id != 0L,
@@ -441,7 +498,42 @@ fun LibraryScreen(
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
                                 },
-                                modifier = Modifier.animateItem(),
+                                canDragReorder = canReorderPl,
+                                isDragging = isDragging,
+                                onDragStart = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    plDragFrom = index
+                                    plDragCurrent = index
+                                    plDragOffsetY = 0f
+                                },
+                                onDragDelta = { dy ->
+                                    if (plDragFrom == index) {
+                                        plDragOffsetY += dy
+                                        val deltaSlots = (plDragOffsetY / plRowHeightPx).roundToInt()
+                                        val nextSlot = (plDragFrom + deltaSlots)
+                                            .coerceIn(0, (sortedCollectionTracks.size - 1).coerceAtLeast(0))
+                                        if (nextSlot != plDragCurrent) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            plDragCurrent = nextSlot
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    val from = plDragFrom
+                                    val to = plDragCurrent
+                                    plDragFrom = -1
+                                    plDragCurrent = -1
+                                    plDragOffsetY = 0f
+                                    if (activeManualPl != null && from >= 0 && to >= 0 && from != to) {
+                                        actions.onReorderPlaylistTrack(activeManualPl.id, from, to)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .zIndex(if (isDragging) 10f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) plDragOffsetY else neighborShiftPx
+                                    }
+                                    .then(if (plDragFrom < 0) Modifier.animateItem() else Modifier),
                             )
                         }
                     }
@@ -518,19 +610,35 @@ fun LibraryScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = tokens.textMuted,
                                     )
-                                    GlassSurface(
-                                        shape = tokens.pillShape,
-                                        prominentTint = tokens.accent,
-                                        onClick = { showCreatePlaylist = true },
-                                        modifier = Modifier.height(32.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        GlassSurface(
+                                            shape = tokens.pillShape,
+                                            onClick = actions::onImportPlaylist,
+                                            modifier = Modifier.height(32.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
-                                            Text("New", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = tokens.textPrimary, modifier = Modifier.size(15.dp))
+                                                Text("Import", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                                            }
+                                        }
+                                        GlassSurface(
+                                            shape = tokens.pillShape,
+                                            prominentTint = tokens.accent,
+                                            onClick = { showCreatePlaylist = true },
+                                            modifier = Modifier.height(32.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(16.dp))
+                                                Text("New", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                                            }
                                         }
                                     }
                                 }
@@ -548,6 +656,7 @@ fun LibraryScreen(
                                         onOpen = { actions.onOpenPlaylist(pl) },
                                         onPlay = { actions.onLoadPlaylist(pl) },
                                         onRename = { renameTarget = pl },
+                                        onExport = { fmt -> actions.onExportPlaylist(pl, fmt) },
                                         onDelete = { actions.onDeletePlaylist(pl) },
                                     )
                                 }
@@ -945,6 +1054,12 @@ fun LibraryScreen(
                                 }
                             }
                             IconButton(
+                                onClick = { showBatchTagDialog = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Batch edit tags", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
                                 onClick = {
                                     selectedTrackIds = emptySet()
                                     actions.onRemoveTracksFromLibraryBatch(selectedTracks)
@@ -1203,6 +1318,11 @@ private fun LibraryTrackRow(
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     playCountBadge: String? = null,
+    canDragReorder: Boolean = false,
+    isDragging: Boolean = false,
+    onDragStart: () -> Unit = {},
+    onDragDelta: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -1216,7 +1336,8 @@ private fun LibraryTrackRow(
 
     GlassSurface(
         shape = tokens.cardShape,
-        prominentTint = if (isSelected || isCurrent) tokens.accent else null,
+        isDock = isDragging,
+        prominentTint = if (isDragging || isSelected || isCurrent) tokens.accent else null,
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
@@ -1231,6 +1352,26 @@ private fun LibraryTrackRow(
                 .fillMaxWidth()
                 .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
         ) {
+            if (canDragReorder) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Reorder track",
+                    tint = if (isDragging) tokens.accent else tokens.textMuted,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .pointerInput(track.id) {
+                            detectDragGestures(
+                                onDragStart = { onDragStart() },
+                                onDragEnd = { onDragEnd() },
+                                onDragCancel = { onDragEnd() },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    onDragDelta(dragAmount.y)
+                                },
+                            )
+                        },
+                )
+            }
             if (selectionMode) {
                 Icon(
                     imageVector = if (isSelected) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
@@ -1367,6 +1508,7 @@ private fun PlaylistRow(
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     onRename: () -> Unit,
+    onExport: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -1397,9 +1539,53 @@ private fun PlaylistRow(
                 ThemedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     ThemedDropdownItem(text = "Play All", onClick = { menuOpen = false; onPlay() })
                     ThemedDropdownItem(text = "Rename", onClick = { menuOpen = false; onRename() })
+                    ThemedDropdownItem(text = "Export (.m3u)", onClick = { menuOpen = false; onExport("m3u") })
+                    ThemedDropdownItem(text = "Export (.pls)", onClick = { menuOpen = false; onExport("pls") })
+                    ThemedDropdownItem(text = "Export (.json)", onClick = { menuOpen = false; onExport("json") })
                     ThemedDropdownItem(text = "Delete", onClick = { menuOpen = false; onDelete() })
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BatchTagEditDialog(
+    trackCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (artist: String?, album: String?, albumArtist: String?, genre: String?, year: String?) -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    var artist by remember { mutableStateOf("") }
+    var album by remember { mutableStateOf("") }
+    var albumArtist by remember { mutableStateOf("") }
+    var genre by remember { mutableStateOf("") }
+    var year by remember { mutableStateOf("") }
+    ThemedDialog(
+        onDismissRequest = onDismiss,
+        title = "Batch Edit Tags ($trackCount tracks)",
+        confirmText = "Apply",
+        onConfirm = {
+            onConfirm(
+                artist.takeIf { it.isNotBlank() },
+                album.takeIf { it.isNotBlank() },
+                albumArtist.takeIf { it.isNotBlank() },
+                genre.takeIf { it.isNotBlank() },
+                year.takeIf { it.isNotBlank() },
+            )
+        },
+    ) {
+        Text(
+            text = "Leave fields blank to keep existing values.",
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.textMuted,
+        )
+        OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = albumArtist, onValueChange = { albumArtist = it }, label = { Text("Album Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.weight(1.4f))
+            OutlinedTextField(value = year, onValueChange = { year = it.filter(Char::isDigit).take(4) }, label = { Text("Year") }, singleLine = true, modifier = Modifier.weight(1f))
         }
     }
 }

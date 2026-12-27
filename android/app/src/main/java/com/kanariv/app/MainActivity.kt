@@ -61,11 +61,47 @@ class MainActivity : ComponentActivity() {
     private lateinit var controller: KanarivController
     private var scanJob: Job? = null
     private var autoScannedOnLaunch = false
+    private var pendingPlaylistExportContent: String? = null
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) importAudioFile(uri)
+    }
+
+    private val exportPlaylistLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri: Uri? ->
+        val content = pendingPlaylistExportContent
+        pendingPlaylistExportContent = null
+        if (uri != null && content != null) {
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } != null
+                    }.getOrDefault(false)
+                }
+                controller.showMessage(if (ok) "Playlist exported" else "Export failed")
+            }
+        }
+    }
+
+    private val importPlaylistLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) importPlaylistUri(uri)
+    }
+
+    private val exportConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri != null) exportConfigToUri(uri)
+    }
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) importConfigFromUri(uri)
     }
 
     private val pickFolderLauncher = registerForActivityResult(
@@ -334,6 +370,24 @@ class MainActivity : ComponentActivity() {
             pickAudioLauncher.launch(arrayOf("audio/*"))
         }
 
+        override fun onExportPlaylist(playlistName: String, format: String, content: String) {
+            pendingPlaylistExportContent = content
+            val safe = playlistName.replace(Regex("""[^\w\-. ]"""), "_").ifBlank { "playlist" }
+            exportPlaylistLauncher.launch("$safe.$format")
+        }
+
+        override fun onImportPlaylist() {
+            importPlaylistLauncher.launch(arrayOf("*/*"))
+        }
+
+        override fun onExportConfig() {
+            exportConfigLauncher.launch("kanariv-config.json")
+        }
+
+        override fun onImportConfig() {
+            importConfigLauncher.launch(arrayOf("application/json", "*/*"))
+        }
+
         override fun onStatusSynced(
             status: StatusReply,
             displayTitle: String,
@@ -476,6 +530,62 @@ class MainActivity : ComponentActivity() {
                 if (ok) "Playing: $displayName" else "Failed to import: $displayName",
                 Toast.LENGTH_SHORT,
             ).show()
+        }
+    }
+
+    private fun importPlaylistUri(uri: Uri) {
+        lifecycleScope.launch {
+            val localPath = withContext(Dispatchers.IO) {
+                val name = resolveDisplayName(uri)
+                val dir = File(cacheDir, "playlist_imports").apply { mkdirs() }
+                val target = File(dir, name)
+                val ok = runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(target).use { output -> input.copyTo(output) }
+                    } != null
+                }.getOrDefault(false)
+                if (ok) target.absolutePath else null
+            }
+            if (localPath != null) {
+                controller.importPlaylistFromPath(localPath)
+            } else {
+                controller.showMessage("Could not read playlist file")
+            }
+        }
+    }
+
+    private fun exportConfigToUri(uri: Uri) {
+        lifecycleScope.launch {
+            val tempFile = File(cacheDir, "config_export.json")
+            val exported = controller.repository.exportConfig(tempFile.absolutePath)
+            val ok = exported && withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        tempFile.inputStream().use { inp -> inp.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+            }
+            tempFile.delete()
+            controller.showMessage(if (ok) "Engine config exported" else "Config export failed")
+        }
+    }
+
+    private fun importConfigFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val tempFile = withContext(Dispatchers.IO) {
+                val target = File(cacheDir, "config_import.json")
+                val copied = runCatching {
+                    contentResolver.openInputStream(uri)?.use { inp ->
+                        FileOutputStream(target).use { out -> inp.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+                if (copied) target else null
+            }
+            if (tempFile != null) {
+                controller.importEngineConfigFromPath(tempFile.absolutePath)
+            } else {
+                controller.showMessage("Could not read config file")
+            }
         }
     }
 

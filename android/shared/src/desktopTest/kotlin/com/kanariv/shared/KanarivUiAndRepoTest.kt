@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.kanariv.shared.controller.KanarivController
+import com.kanariv.shared.data.BatchTagEditEntry
 import com.kanariv.shared.data.KanarivRepository
 import com.kanariv.shared.data.MockKanarivTransport
 import com.kanariv.shared.data.PlaybackTelemetry
@@ -97,10 +98,24 @@ class KanarivUiAndRepoTest {
         val pid = repo.createPlaylist("Focus Mix", smartQuery = "")
         assertNotNull(pid)
         assertTrue(repo.addTrackToPlaylist(pid, 3L))
-        assertEquals(1, repo.getPlaylistTracks(pid)?.size)
+        assertTrue(repo.addTrackToPlaylist(pid, 2L))
+        assertEquals(2, repo.getPlaylistTracks(pid)?.size)
+        assertTrue(repo.reorderPlaylistTrack(pid, 0, 1))
+        assertEquals(2L, repo.getPlaylistTracks(pid)?.first()?.id)
+        val m3u = repo.exportPlaylistContent(pid, "m3u")
+        assertNotNull(m3u)
+        assertTrue(m3u.startsWith("#EXTM3U"))
+        val pls = repo.exportPlaylistContent(pid, "pls")
+        assertNotNull(pls)
+        assertTrue(pls.contains("[playlist]"))
+        val imported = repo.importPlaylist("/tmp/imported_mix.m3u", "Imported Mix")
+        assertNotNull(imported)
+        assertEquals("Imported Mix", imported.name)
+        assertTrue(imported.matched >= 1)
         assertTrue(repo.renamePlaylist(pid, "Deep Focus"))
-        assertTrue(repo.listPlaylists(includeTrackCounts = true)?.any { it.name == "Deep Focus" && it.trackCount == 1 } == true)
+        assertTrue(repo.listPlaylists(includeTrackCounts = true)?.any { it.name == "Deep Focus" && it.trackCount == 2 } == true)
         assertTrue(repo.deletePlaylist(pid))
+        assertTrue(repo.deletePlaylist(imported.pid))
 
         // DSP & Parametric EQ & Presets CRUD
         val dsp0 = repo.getDsp()
@@ -126,10 +141,31 @@ class KanarivUiAndRepoTest {
         assertEquals(3f, loadedPreset.graphicBandsDb.first())
         assertTrue(repo.deleteEqPreset("My Custom"))
 
-        // Ratings, Tags, Lyrics, Bookmarks, Stats, History, Devices, Config, BuildInfo
+        // Ratings, Tags (single & batch), Lyrics, Bookmarks, Stats, History, Devices, Config, BuildInfo
         assertTrue(repo.rateTrack(1L, 5))
         assertTrue(repo.editTag(1L, "genre", "Downtempo"))
         assertEquals("Downtempo", repo.getTrackTag(1L)?.genre)
+        val batchSummary = repo.batchEditTags(
+            listOf(
+                BatchTagEditEntry(1L, "album", "Batch Album"),
+                BatchTagEditEntry(2L, "album", "Batch Album"),
+            ),
+        )
+        assertNotNull(batchSummary)
+        assertEquals(2, batchSummary.succeeded)
+        assertEquals("Batch Album", repo.getTrackTag(2L)?.album)
+
+        // QueueList insertion order vs playback order when shuffle is active
+        transport.setShuffle(true)
+        val playbackOrder = repo.listActiveQueueTracks(order = "playback")
+        val addedOrder = repo.listActiveQueueTracks(order = "added")
+        assertNotNull(playbackOrder)
+        assertNotNull(addedOrder)
+        assertEquals(playbackOrder.size, addedOrder.size)
+        if (playbackOrder.size > 1) {
+            assertEquals(addedOrder.first().id, playbackOrder.last().id)
+        }
+        transport.setShuffle(false)
 
         assertTrue(repo.setLyrics(1L, "[00:05.00]Hello world\n[00:10.00]Second line", isSynced = true))
         val lyr = repo.getLyrics(1L)
@@ -152,6 +188,12 @@ class KanarivUiAndRepoTest {
         assertTrue((repo.listDevices()?.size ?: 0) >= 2)
         assertTrue(repo.setDevice("dac-1"))
         assertEquals("album", repo.setConfig("replayGain", "album"))
+        assertEquals("album", repo.getConfig("replayGain"))
+        assertTrue(repo.exportConfig("/tmp/test_cfg.json"))
+        assertTrue(repo.resetConfig())
+        assertEquals("off", repo.getConfig("replayGain"))
+        assertTrue(repo.importConfig("/tmp/test_cfg.json"))
+        assertEquals("album", repo.getConfig("replayGain"))
         assertTrue(repo.getBuildInfoJson()?.contains("C++23") == true)
 
         // StatusWait, AudioFeaturesReq, non-blocking Preview, PlayFiles
@@ -299,6 +341,10 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Main Queue").assertIsDisplayed()
         onNodeWithText("5 tracks").assertIsDisplayed()
         onNodeWithText("Pause").assertIsDisplayed()
+        onNodeWithText("Order").assertIsDisplayed().performClick()
+        settle()
+        onNodeWithText("Added").assertIsDisplayed().performClick()
+        settle()
         snap("desktop_04_queue_active")
 
         // Inspect Late Night queue WITHOUT stopping playback!

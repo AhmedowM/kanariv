@@ -92,9 +92,14 @@ class MockKanarivTransport(
         "crossfadeMs" to "0",
         "fadeInMs" to "15",
         "fadeOutMs" to "15",
+        "interTrackGapMs" to "0",
+        "clearStopsPlayback" to "true",
+        "playingEntryPolicy" to "finish_current",
         "queueActivationPolicy" to "saved_position",
         "shuffleMode" to "upcoming",
+        "shuffleCyclePolicy" to "reshuffle",
     )
+    private val exportedConfigs = mutableMapOf<String, Map<String, String>>()
 
     private data class MockQueue(val id: Long, val name: String, val trackIds: MutableList<Long>)
     private data class MockPlaylist(val id: Long, var name: String, val trackIds: MutableList<Long>, val smartQuery: String = "")
@@ -321,7 +326,8 @@ class MockKanarivTransport(
             }.toString()
             "QueueList" -> {
                 val qid = cmd["qid"]?.jsonPrimitive?.longOrNull
-                queueTracksJson(qid).toString()
+                val order = cmd["order"]?.jsonPrimitive?.contentOrNull ?: "playback"
+                queueTracksJson(qid, reverseForShuffle = (order == "playback" && shuffle)).toString()
             }
             "QueueCreate" -> {
                 val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Queue"
@@ -527,6 +533,45 @@ class MockKanarivTransport(
                 playlists.firstOrNull { it.id == pid }?.trackIds?.remove(tid)
                 """{"type":"Empty"}"""
             }
+            "PlaylistReorder" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val from = cmd["from"]?.jsonPrimitive?.intOrNull ?: -1
+                val to = cmd["to"]?.jsonPrimitive?.intOrNull ?: -1
+                val pl = playlists.firstOrNull { it.id == pid }
+                if (pl != null && from in pl.trackIds.indices && to in pl.trackIds.indices) {
+                    val moved = pl.trackIds.removeAt(from)
+                    pl.trackIds.add(to, moved)
+                }
+                """{"type":"Empty"}"""
+            }
+            "PlaylistExport" -> {
+                val pid = cmd["pid"]?.jsonPrimitive?.longOrNull ?: -1L
+                val fmt = cmd["format"]?.jsonPrimitive?.contentOrNull ?: "m3u"
+                val pl = playlists.firstOrNull { it.id == pid }
+                val plTracks = pl?.trackIds?.mapNotNull { id -> tracks.firstOrNull { it.id == id } }.orEmpty()
+                buildJsonObject {
+                    put("type", "PlaylistData")
+                    put("format", fmt)
+                    put("tracks", buildJsonArray { plTracks.forEach { add(trackToJson(it)) } })
+                }.toString()
+            }
+            "PlaylistImport" -> {
+                val path = cmd["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val name = cmd["name"]?.jsonPrimitive?.contentOrNull
+                    ?: path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').ifBlank { "Imported" }
+                val id = nextPlaylistId++
+                val matchedIds = tracks.take(2).map { it.id }.toMutableList()
+                playlists.add(MockPlaylist(id, name, matchedIds))
+                buildJsonObject {
+                    put("type", "PlaylistImportReport")
+                    put("pid", id)
+                    put("name", name)
+                    put("matched", matchedIds.size)
+                    put("skipped", 0)
+                    put("duplicates", 0)
+                    put("tracks", buildJsonArray { tracks.take(2).forEach { add(trackToJson(it)) } })
+                }.toString()
+            }
             "PlaylistSave" -> {
                 val name = cmd["name"]?.jsonPrimitive?.contentOrNull ?: "Saved Queue"
                 playlists.add(MockPlaylist(nextPlaylistId++, name, activeQueue().trackIds.distinct().toMutableList()))
@@ -560,22 +605,33 @@ class MockKanarivTransport(
                 val tid = cmd["id"]?.jsonPrimitive?.longOrNull ?: 0L
                 val field = cmd["field"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val value = cmd["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val idx = tracks.indexOfFirst { it.id == tid }
-                if (idx >= 0) {
-                    val cur = tracks[idx]
-                    tracks[idx] = when (field) {
-                        "title" -> cur.copy(title = value)
-                        "artist" -> cur.copy(artist = value)
-                        "album" -> cur.copy(album = value)
-                        "album_artist" -> cur.copy(albumArtist = value)
-                        "genre" -> cur.copy(genre = value)
-                        "year" -> cur.copy(year = value.toIntOrNull() ?: cur.year)
-                        "track_number" -> cur.copy(trackNum = value.toIntOrNull() ?: cur.trackNum)
-                        "disc_number" -> cur.copy(discNum = value.toIntOrNull() ?: cur.discNum)
-                        else -> cur
+                applyTagEdit(tid, field, value)
+                """{"type":"Empty"}"""
+            }
+            "TagBatchEdit" -> {
+                val dryRun = cmd["dry_run"]?.jsonPrimitive?.booleanOrNull ?: false
+                val entries = (cmd["entries"] as? JsonArray).orEmpty()
+                var succeeded = 0
+                var failed = 0
+                for (el in entries) {
+                    val o = el as? JsonObject ?: continue
+                    val tid = o["id"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val field = o["field"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val value = o["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val exists = tracks.any { it.id == tid }
+                    if (exists && field.isNotBlank()) {
+                        if (!dryRun) applyTagEdit(tid, field, value)
+                        succeeded++
+                    } else {
+                        failed++
                     }
                 }
-                """{"type":"Empty"}"""
+                buildJsonObject {
+                    put("type", "TagBatchEditResult")
+                    put("succeeded", succeeded)
+                    put("failed", failed)
+                    put("results", buildJsonArray {})
+                }.toString()
             }
             "Info" -> {
                 val t = currentTrack()
@@ -700,11 +756,58 @@ class MockKanarivTransport(
                     },
                 )
             }.toString()
+            "ConfigGet" -> {
+                val k = cmd["key"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val v = config[k]
+                if (v == null) """{"type":"ErrNotFound","message":"key not found"}"""
+                else buildJsonObject { put("type", "ConfigValue"); put("key", k); put("value", v) }.toString()
+            }
             "ConfigSet" -> {
                 val k = cmd["key"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val v = cmd["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (k.isNotBlank()) config[k] = v
                 buildJsonObject { put("type", "ConfigValue"); put("key", k); put("value", v) }.toString()
+            }
+            "ConfigExport" -> {
+                val path = cmd["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (path.isBlank()) """{"type":"ErrInvalidArg","message":"missing path"}"""
+                else {
+                    exportedConfigs[path] = config.toMap()
+                    """{"type":"Empty"}"""
+                }
+            }
+            "ConfigImport" -> {
+                val path = cmd["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val saved = exportedConfigs[path]
+                if (saved != null) {
+                    config.clear()
+                    config.putAll(saved)
+                }
+                """{"type":"Empty"}"""
+            }
+            "ConfigReset" -> {
+                val key = cmd["key"]?.jsonPrimitive?.contentOrNull
+                if (key.isNullOrBlank()) {
+                    config.clear()
+                    config.putAll(
+                        mapOf(
+                            "device" to "auto",
+                            "replayGain" to "off",
+                            "crossfadeMs" to "0",
+                            "fadeInMs" to "0",
+                            "fadeOutMs" to "0",
+                            "interTrackGapMs" to "0",
+                            "clearStopsPlayback" to "true",
+                            "playingEntryPolicy" to "finish_current",
+                            "queueActivationPolicy" to "saved_position",
+                            "shuffleMode" to "upcoming",
+                            "shuffleCyclePolicy" to "reshuffle",
+                        ),
+                    )
+                } else {
+                    config.remove(key)
+                }
+                """{"type":"Empty"}"""
             }
             "BuildInfoReq" -> buildJsonObject {
                 put("type", "BuildInfo")
@@ -736,9 +839,27 @@ class MockKanarivTransport(
         }
     }
 
-    private fun queueTracksJson(qid: Long? = null): JsonObject {
+    private fun applyTagEdit(tid: Long, field: String, value: String) {
+        val idx = tracks.indexOfFirst { it.id == tid }
+        if (idx < 0) return
+        val cur = tracks[idx]
+        tracks[idx] = when (field) {
+            "title" -> cur.copy(title = value)
+            "artist" -> cur.copy(artist = value)
+            "album" -> cur.copy(album = value)
+            "album_artist" -> cur.copy(albumArtist = value)
+            "genre" -> cur.copy(genre = value)
+            "year" -> cur.copy(year = value.toIntOrNull() ?: cur.year)
+            "track_number" -> cur.copy(trackNum = value.toIntOrNull() ?: cur.trackNum)
+            "disc_number" -> cur.copy(discNum = value.toIntOrNull() ?: cur.discNum)
+            else -> cur
+        }
+    }
+
+    private fun queueTracksJson(qid: Long? = null, reverseForShuffle: Boolean = false): JsonObject {
         val target = if (qid != null) queues.firstOrNull { it.id == qid } ?: activeQueue() else activeQueue()
-        val list = target.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
+        val orderedIds = if (reverseForShuffle && target.trackIds.size > 1) target.trackIds.reversed() else target.trackIds
+        val list = orderedIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
         return buildJsonObject {
             put("type", "QueueTracks")
             put("tracks", buildJsonArray { list.forEach { add(trackToJson(it)) } })

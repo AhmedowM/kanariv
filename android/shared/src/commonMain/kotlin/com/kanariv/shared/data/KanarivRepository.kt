@@ -61,6 +61,25 @@ data class LyricsPayload(
     val source: String,
 )
 
+data class BatchTagEditEntry(
+    val trackId: Long,
+    val field: String,
+    val value: String,
+)
+
+data class BatchTagEditSummary(
+    val succeeded: Int,
+    val failed: Int,
+)
+
+data class PlaylistImportSummary(
+    val pid: Long,
+    val name: String,
+    val matched: Int,
+    val skipped: Int,
+    val duplicates: Int,
+)
+
 /**
  * Multiplatform coroutine repository speaking Kanariv's verified C++23 JSON IPC protocol
  * over any [KanarivTransport] (Android JNI, Desktop Named Pipe, or Mock test engine).
@@ -437,17 +456,18 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
-    suspend fun listActiveQueueTracks(): List<TrackItem>? = listQueueTracks(qid = null)
+    suspend fun listActiveQueueTracks(order: String = "playback"): List<TrackItem>? =
+        listQueueTracks(qid = null, order = order)
 
     /**
      * Lists tracks for a specific queue [qid] without switching the active queue or interrupting
-     * playback (uses `QueueList`'s optional `qid` field in `dispatch_queue.cpp`).
+     * playback (uses `QueueList`'s optional `qid` and `order` fields in `dispatch_queue.cpp`).
      */
-    suspend fun listQueueTracks(qid: Long? = null): List<TrackItem>? {
+    suspend fun listQueueTracks(qid: Long? = null, order: String = "playback"): List<TrackItem>? {
         val res = dispatch(
             buildJsonObject {
                 put("type", "QueueList")
-                put("order", "playback")
+                put("order", if (order == "added") "added" else "playback")
                 if (qid != null) put("qid", qid)
             },
         ) ?: return null
@@ -600,6 +620,95 @@ class KanarivRepository(val transport: KanarivTransport) {
     suspend fun removeTrackFromPlaylist(pid: Long, trackId: Long): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "PlaylistRemove"); put("pid", pid); put("track_id", trackId) }))
 
+    suspend fun reorderPlaylistTrack(pid: Long, from: Int, to: Int): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "PlaylistReorder")
+                    put("pid", pid)
+                    put("from", from)
+                    put("to", to)
+                },
+            ),
+        )
+
+    /**
+     * Requests playlist tracks via `PlaylistExport` and serializes them into `.m3u`, `.pls`, or `.json`.
+     */
+    suspend fun exportPlaylistContent(pid: Long, format: String = "m3u"): String? {
+        val normFmt = format.lowercase().takeIf { it in setOf("m3u", "pls", "json") } ?: "m3u"
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "PlaylistExport")
+                put("pid", pid)
+                put("path", "")
+                put("format", normFmt)
+            },
+        ) ?: return null
+        if (res.str("type") != "PlaylistData") return null
+        val tracks = parseTrackArray(res.arr("tracks"))
+        return formatPlaylistContent(tracks, normFmt)
+    }
+
+    fun formatPlaylistContent(tracks: List<TrackItem>, format: String): String = when (format.lowercase()) {
+        "pls" -> buildString {
+            appendLine("[playlist]")
+            tracks.forEachIndexed { idx, t ->
+                val n = idx + 1
+                appendLine("File$n=${t.path}")
+                appendLine("Title$n=${t.artist} - ${t.title}")
+                appendLine("Length$n=${t.durationSec.toInt()}")
+            }
+            appendLine("NumberOfEntries=${tracks.size}")
+            appendLine("Version=2")
+        }
+        "json" -> buildJsonObject {
+            put(
+                "tracks",
+                buildJsonArray {
+                    tracks.forEach { t ->
+                        add(
+                            buildJsonObject {
+                                put("id", t.id)
+                                put("title", t.title)
+                                put("artist", t.artist)
+                                put("album", t.album)
+                                put("duration", t.durationSec)
+                                put("path", t.path)
+                            },
+                        )
+                    }
+                },
+            )
+        }.toString()
+        else -> buildString {
+            appendLine("#EXTM3U")
+            tracks.forEach { t ->
+                appendLine("#EXTINF:${t.durationSec.toInt()},${t.artist} - ${t.title}")
+                appendLine(t.path)
+            }
+        }
+    }
+
+    suspend fun importPlaylist(path: String, name: String? = null): PlaylistImportSummary? {
+        if (path.isBlank()) return null
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "PlaylistImport")
+                put("path", path)
+                if (!name.isNullOrBlank()) put("name", name)
+            },
+        ) ?: return null
+        if (res.str("type") != "PlaylistImportReport") return null
+        return PlaylistImportSummary(
+            pid = res.long("pid", 0L),
+            name = res.str("name", "Imported"),
+            matched = res.int("matched", 0),
+            skipped = res.int("skipped", 0),
+            duplicates = res.int("duplicates", 0),
+        )
+    }
+
     suspend fun saveQueueAsPlaylist(name: String): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "PlaylistSave"); put("name", name) }))
 
@@ -716,6 +825,38 @@ class KanarivRepository(val transport: KanarivTransport) {
                 },
             ),
         )
+
+    suspend fun batchEditTags(
+        entries: List<BatchTagEditEntry>,
+        dryRun: Boolean = false,
+    ): BatchTagEditSummary? {
+        if (entries.isEmpty()) return BatchTagEditSummary(0, 0)
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "TagBatchEdit")
+                put("dry_run", dryRun)
+                put(
+                    "entries",
+                    buildJsonArray {
+                        entries.forEach { e ->
+                            add(
+                                buildJsonObject {
+                                    put("id", e.trackId)
+                                    put("field", e.field)
+                                    put("value", e.value)
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+        ) ?: return null
+        if (res.str("type") != "TagBatchEditResult") return null
+        return BatchTagEditSummary(
+            succeeded = res.int("succeeded", 0),
+            failed = res.int("failed", 0),
+        )
+    }
 
     suspend fun getTrackTag(trackId: Long? = null, path: String? = null): TrackItem? {
         val res = dispatch(
@@ -984,6 +1125,32 @@ class KanarivRepository(val transport: KanarivTransport) {
         ) ?: return null
         return if (res.str("type") == "ConfigValue") res.str("value") else null
     }
+
+    suspend fun getConfig(key: String): String? {
+        if (key.isBlank()) return null
+        val res = dispatch(buildJsonObject { put("type", "ConfigGet"); put("key", key) }) ?: return null
+        return if (res.str("type") == "ConfigValue") res.str("value") else null
+    }
+
+    suspend fun exportConfig(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isOk(dispatch(buildJsonObject { put("type", "ConfigExport"); put("path", path) }))
+    }
+
+    suspend fun importConfig(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isOk(dispatch(buildJsonObject { put("type", "ConfigImport"); put("path", path) }))
+    }
+
+    suspend fun resetConfig(key: String? = null): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "ConfigReset")
+                    if (!key.isNullOrBlank()) put("key", key)
+                },
+            ),
+        )
 
     suspend fun getBuildInfoJson(): String? {
         val res = dispatch(buildJsonObject { put("type", "BuildInfoReq") }) ?: return null

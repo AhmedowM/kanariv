@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -108,6 +109,7 @@ interface QueueActions {
     fun onDeleteQueue(queueId: Long)
     /** Toggles Play/Pause on the active queue, or activates & plays the inspected queue. */
     fun onResumeQueue()
+    fun onToggleQueueOrder() {}
     fun onToggleReorder() {}
     fun onMoveTrack(from: Int, to: Int)
     fun onRemoveTrack(index: Int)
@@ -154,7 +156,8 @@ fun QueueScreen(
 
     val displayedTracks = state.displayedQueueTracks
     val isInspectingOther = state.isInspectingOtherQueue
-    val canDragReorder = !isInspectingOther && state.queueSearchQuery.isBlank() && !selectionMode
+    val isAddedOrder = state.queueViewOrder == "added"
+    val canDragReorder = !isInspectingOther && state.queueSearchQuery.isBlank() && !selectionMode && !isAddedOrder
 
     LaunchedEffect(state.displayedQueueId) {
         selectionMode = false
@@ -535,6 +538,33 @@ fun QueueScreen(
                                             text = if (selectionMode) "Done" else "Select",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = if (selectionMode) tokens.accent else tokens.textPrimary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (displayedTracks.size > 1) {
+                                GlassSurface(
+                                    shape = tokens.pillShape,
+                                    prominentTint = if (isAddedOrder) tokens.accent else null,
+                                    onClick = actions::onToggleQueueOrder,
+                                    modifier = Modifier.height(34.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapVert,
+                                            contentDescription = "Toggle queue order",
+                                            tint = if (isAddedOrder) tokens.accent else tokens.textMuted,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = if (isAddedOrder) "Added" else "Order",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isAddedOrder) tokens.accent else tokens.textPrimary,
                                         )
                                     }
                                 }

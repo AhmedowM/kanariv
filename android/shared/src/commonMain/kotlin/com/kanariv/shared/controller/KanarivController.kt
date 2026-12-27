@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import com.kanariv.shared.data.BatchTagEditEntry
 import com.kanariv.shared.data.KanarivRepository
 import com.kanariv.shared.data.KanarivTransport
 import com.kanariv.shared.data.PlatformArtwork
@@ -47,6 +48,10 @@ interface KanarivPlatformHooks {
     fun onStartDaemon() {}
     fun onStopDaemon() {}
     fun onImportAudio() {}
+    fun onExportPlaylist(playlistName: String, format: String, content: String) {}
+    fun onImportPlaylist() {}
+    fun onExportConfig() {}
+    fun onImportConfig() {}
     fun onStatusSynced(status: StatusReply, displayTitle: String, displayArtist: String, album: String) {}
     fun onShowToast(message: String) {}
 }
@@ -343,6 +348,41 @@ class KanarivController(
         }
     }
 
+    /** Imports a `.m3u` / `.pls` / `.json` playlist file path via `PlaylistImport`. */
+    fun importPlaylistFromPath(path: String, name: String? = null) {
+        scope.launch {
+            val report = repository.importPlaylist(path, name)
+            if (report != null) {
+                refreshLibrary()
+                showMessage("Imported \"${report.name}\" (${report.matched} tracks)")
+            } else {
+                showMessage("Playlist import failed")
+            }
+        }
+    }
+
+    /** Exports engine configuration JSON to [path] via `ConfigExport`. */
+    fun exportEngineConfigToPath(path: String, onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            val ok = repository.exportConfig(path)
+            showMessage(if (ok) "Engine config exported" else "Config export failed")
+            onDone(ok)
+        }
+    }
+
+    /** Imports engine configuration JSON from [path] via `ConfigImport` and refreshes live config. */
+    fun importEngineConfigFromPath(path: String) {
+        scope.launch {
+            val ok = repository.importConfig(path)
+            if (ok) {
+                refreshSettingsData()
+                showMessage("Engine config imported & applied")
+            } else {
+                showMessage("Invalid config file")
+            }
+        }
+    }
+
     /** Stops any active quick-audition preview. */
     fun stopPreview() {
         uiState = uiState.copy(previewingTrackPath = null, previewingTrackTitle = null)
@@ -368,12 +408,12 @@ class KanarivController(
                 )
             }
         }
-        repository.listActiveQueueTracks()?.let { tracks ->
+        repository.listActiveQueueTracks(order = uiState.queueViewOrder)?.let { tracks ->
             uiState = uiState.copy(queueTracks = tracks)
         }
         val inspectedId = uiState.inspectedQueueId
         if (inspectedId != null && inspectedId != uiState.activeQueueId) {
-            repository.listQueueTracks(qid = inspectedId)?.let { tracks ->
+            repository.listQueueTracks(qid = inspectedId, order = uiState.queueViewOrder)?.let { tracks ->
                 uiState = uiState.copy(inspectedQueueTracks = tracks)
             }
         }
@@ -774,10 +814,16 @@ class KanarivController(
             } else {
                 uiState = uiState.copy(inspectedQueueId = queueId)
                 scope.launch {
-                    val tracks = repository.listQueueTracks(qid = queueId).orEmpty()
+                    val tracks = repository.listQueueTracks(qid = queueId, order = uiState.queueViewOrder).orEmpty()
                     uiState = uiState.copy(inspectedQueueTracks = tracks)
                 }
             }
+        }
+        override fun onToggleQueueOrder() {
+            val next = if (uiState.queueViewOrder == "added") "playback" else "added"
+            uiState = uiState.copy(queueViewOrder = next)
+            scope.launch { refreshQueues() }
+            showMessage(if (next == "added") "Showing insertion order" else "Showing playback order")
         }
         override fun onCreateQueue(name: String) {
             scope.launch {
@@ -1056,6 +1102,63 @@ class KanarivController(
                 showMessage("Added $added track${if (added == 1) "" else "s"} to playlist")
             }
         }
+        override fun onBatchEditTags(
+            tracks: List<TrackItem>,
+            artist: String?,
+            album: String?,
+            albumArtist: String?,
+            genre: String?,
+            year: String?,
+        ) {
+            val entries = buildList {
+                for (t in tracks) {
+                    if (t.id == 0L) continue
+                    if (!artist.isNullOrBlank()) add(BatchTagEditEntry(t.id, "artist", artist.trim()))
+                    if (!album.isNullOrBlank()) add(BatchTagEditEntry(t.id, "album", album.trim()))
+                    if (!albumArtist.isNullOrBlank()) add(BatchTagEditEntry(t.id, "album_artist", albumArtist.trim()))
+                    if (!genre.isNullOrBlank()) add(BatchTagEditEntry(t.id, "genre", genre.trim()))
+                    if (!year.isNullOrBlank()) add(BatchTagEditEntry(t.id, "year", year.trim()))
+                }
+            }
+            if (entries.isEmpty()) return
+            scope.launch {
+                val res = repository.batchEditTags(entries)
+                if (res != null) {
+                    refreshLibrary()
+                    showMessage("Updated ${res.succeeded} tag${if (res.succeeded == 1) "" else "s"}" +
+                        if (res.failed > 0) " (${res.failed} failed)" else "")
+                } else {
+                    showMessage("Batch tag edit failed")
+                }
+            }
+        }
+        override fun onReorderPlaylistTrack(playlistId: Long, from: Int, to: Int) {
+            val current = uiState.collectionTracks.toMutableList()
+            if (from in current.indices && to in current.indices && from != to) {
+                val moved = current.removeAt(from)
+                current.add(to, moved)
+                uiState = uiState.copy(collectionTracks = current)
+            }
+            scope.launch {
+                if (!repository.reorderPlaylistTrack(playlistId, from, to)) {
+                    repository.getPlaylistTracks(playlistId)?.let { fresh ->
+                        uiState = uiState.copy(collectionTracks = fresh)
+                    }
+                    showMessage("Reorder failed")
+                }
+            }
+        }
+        override fun onExportPlaylist(playlist: PlaylistItem, format: String) {
+            scope.launch {
+                val content = repository.exportPlaylistContent(playlist.id, format)
+                if (content != null) {
+                    hooks.onExportPlaylist(playlist.name, format, content)
+                } else {
+                    showMessage("Playlist export failed")
+                }
+            }
+        }
+        override fun onImportPlaylist() = hooks.onImportPlaylist()
         override fun onAddFolder() = hooks.onAddFolder()
         override fun onImportAudio() = hooks.onImportAudio()
         override fun onRemoveFolder(path: String) = hooks.onRemoveFolder(path)
@@ -1312,6 +1415,18 @@ class KanarivController(
                     val updated = uiState.engineConfig.toMutableMap().apply { put(key, stored) }
                     uiState = uiState.copy(engineConfig = updated)
                     showMessage("Saved $key = $stored")
+                }
+            }
+        }
+        override fun onExportConfig() = hooks.onExportConfig()
+        override fun onImportConfig() = hooks.onImportConfig()
+        override fun onResetEngineConfig() {
+            scope.launch {
+                if (repository.resetConfig(key = null)) {
+                    refreshSettingsData()
+                    showMessage("Engine settings reset to defaults")
+                } else {
+                    showMessage("Reset failed")
                 }
             }
         }

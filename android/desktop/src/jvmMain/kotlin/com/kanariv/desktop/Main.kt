@@ -57,6 +57,8 @@ import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.awt.FileDialog
+import java.awt.Frame
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -90,12 +92,35 @@ fun main(args: Array<String>) = application {
     val windowState = rememberWindowState(size = DpSize(520.dp, 920.dp))
 
     val scope = rememberCoroutineScope()
-    val controller = remember(transport) {
+    lateinit var controller: KanarivController
+    controller = remember(transport) {
         KanarivController(
             transport = transport,
             scope = scope,
             hooks = object : KanarivPlatformHooks {
                 override fun persistAppearance(settings: AppearanceSettings) = Unit
+                override fun onExportPlaylist(playlistName: String, format: String, content: String) {
+                    val safe = playlistName.replace(Regex("""[^\w\-. ]"""), "_").ifBlank { "playlist" }
+                    pickDesktopFile("Export Playlist", FileDialog.SAVE, "$safe.$format")?.let { file ->
+                        val ok = runCatching { file.writeText(content, Charsets.UTF_8); true }.getOrDefault(false)
+                        controller.showMessage(if (ok) "Exported to ${file.name}" else "Export failed")
+                    }
+                }
+                override fun onImportPlaylist() {
+                    pickDesktopFile("Import Playlist (.m3u / .pls / .json)", FileDialog.LOAD)?.let { file ->
+                        controller.importPlaylistFromPath(file.absolutePath)
+                    }
+                }
+                override fun onExportConfig() {
+                    pickDesktopFile("Export Engine Config", FileDialog.SAVE, "kanariv-config.json")?.let { file ->
+                        controller.exportEngineConfigToPath(file.absolutePath)
+                    }
+                }
+                override fun onImportConfig() {
+                    pickDesktopFile("Import Engine Config", FileDialog.LOAD)?.let { file ->
+                        controller.importEngineConfigFromPath(file.absolutePath)
+                    }
+                }
             },
             initialAppearance = AppearanceSettings(),
         )
@@ -283,6 +308,15 @@ private fun FpsBadge() {
         color = if (fps >= 55) Color(0xFF7CD4C0) else Color(0xFFF5B553),
         fontSize = 10.sp,
     )
+}
+
+private fun pickDesktopFile(title: String, mode: Int, defaultFile: String? = null): File? {
+    val dialog = FileDialog(null as Frame?, title, mode)
+    if (!defaultFile.isNullOrBlank()) dialog.file = defaultFile
+    dialog.isVisible = true
+    val dir = dialog.directory ?: return null
+    val name = dialog.file ?: return null
+    return File(dir, name)
 }
 
 @Composable

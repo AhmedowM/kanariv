@@ -36,6 +36,8 @@ data class KanarivUiState(
     val queueTracks: List<TrackItem> = emptyList(),
     val inspectedQueueTracks: List<TrackItem> = emptyList(),
     val queueSearchQuery: String = "",
+    /** `"playback"` (shuffle order) or `"added"` (insertion order). */
+    val queueViewOrder: String = "playback",
     val queueReorderMode: Boolean = false,
     val libraryCategory: LibraryCategory = LibraryCategory.PLAYLISTS,
     val activeCollection: LibraryCollection? = null,

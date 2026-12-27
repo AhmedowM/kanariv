@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.state.KanarivUiState
@@ -76,6 +77,9 @@ interface SettingsActions {
     fun onSelectDevice(deviceId: String)
     fun onTestDevice(deviceId: String?)
     fun onSetEngineConfig(key: String, value: String)
+    fun onExportConfig() {}
+    fun onImportConfig() {}
+    fun onResetEngineConfig() {}
     fun onLoadBuildInfo()
 }
 
@@ -94,6 +98,25 @@ fun SettingsScreen(
     val app = state.appearance
     var deviceMenuOpen by remember { mutableStateOf(false) }
     var showBuildInfo by remember { mutableStateOf(false) }
+    var showResetConfigConfirm by remember { mutableStateOf(false) }
+
+    if (showResetConfigConfirm) {
+        ThemedDialog(
+            onDismissRequest = { showResetConfigConfirm = false },
+            title = "Reset Engine Settings",
+            confirmText = "Reset",
+            onConfirm = {
+                showResetConfigConfirm = false
+                actions.onResetEngineConfig()
+            },
+        ) {
+            Text(
+                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, queue policies) to defaults?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textMuted,
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -389,6 +412,123 @@ fun SettingsScreen(
                             onClick = { actions.onSetEngineConfig("queueActivationPolicy", key) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+
+                val shuffleCycle = state.engineConfig["shuffleCyclePolicy"] ?: "reshuffle"
+                Text("Shuffle Cycle End", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("reshuffle" to "Reshuffle", "reuse" to "Keep Order").forEach { (key, label) ->
+                        GlassOptionPill(
+                            label = label,
+                            selected = shuffleCycle.equals(key, ignoreCase = true),
+                            onClick = { actions.onSetEngineConfig("shuffleCyclePolicy", key) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                val playingPolicy = state.engineConfig["playingEntryPolicy"] ?: "finish_current"
+                Text("On Removing Playing Track", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "finish_current" to "Finish",
+                        "stop_and_advance" to "Advance",
+                        "stop" to "Stop",
+                    ).forEach { (key, label) ->
+                        GlassOptionPill(
+                            label = label,
+                            selected = playingPolicy.equals(key, ignoreCase = true),
+                            onClick = { actions.onSetEngineConfig("playingEntryPolicy", key) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                val fadeInMs = state.engineConfig["fadeInMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
+                var localFadeIn by remember(fadeInMs) { mutableStateOf(fadeInMs.toFloat()) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Fade In", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                        Text(if (localFadeIn < 1f) "Off" else "${localFadeIn.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    }
+                    Slider(
+                        value = localFadeIn,
+                        onValueChange = { localFadeIn = it },
+                        onValueChangeFinished = { actions.onSetEngineConfig("fadeInMs", localFadeIn.roundToInt().toString()) },
+                        valueRange = 0f..2000f,
+                    )
+                }
+
+                val fadeOutMs = state.engineConfig["fadeOutMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
+                var localFadeOut by remember(fadeOutMs) { mutableStateOf(fadeOutMs.toFloat()) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Fade Out", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                        Text(if (localFadeOut < 1f) "Off" else "${localFadeOut.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    }
+                    Slider(
+                        value = localFadeOut,
+                        onValueChange = { localFadeOut = it },
+                        onValueChangeFinished = { actions.onSetEngineConfig("fadeOutMs", localFadeOut.roundToInt().toString()) },
+                        valueRange = 0f..2000f,
+                    )
+                }
+
+                val gapMs = state.engineConfig["interTrackGapMs"]?.toIntOrNull()?.coerceIn(0, 3000) ?: 0
+                var localGap by remember(gapMs) { mutableStateOf(gapMs.toFloat()) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Inter-Track Silence Gap", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                        Text(if (localGap < 1f) "Gapless" else "${localGap.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    }
+                    Slider(
+                        value = localGap,
+                        onValueChange = { localGap = it },
+                        onValueChangeFinished = { actions.onSetEngineConfig("interTrackGapMs", localGap.roundToInt().toString()) },
+                        valueRange = 0f..3000f,
+                    )
+                }
+
+                val clearStops = state.engineConfig["clearStopsPlayback"]?.equals("true", ignoreCase = true) ?: true
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Clear Queue Stops Playback", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                        Text("Stop audio immediately when clearing active queue", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    }
+                    Switch(
+                        checked = clearStops,
+                        onCheckedChange = { checked -> actions.onSetEngineConfig("clearStopsPlayback", checked.toString()) },
+                    )
+                }
+
+                Text("Configuration Backup", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = actions::onExportConfig,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    ) {
+                        Text("Export", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                    }
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = actions::onImportConfig,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    ) {
+                        Text("Import", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                    }
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = tokens.accent,
+                        onClick = { showResetConfigConfirm = true },
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    ) {
+                        Text("Reset", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
                     }
                 }
             }
