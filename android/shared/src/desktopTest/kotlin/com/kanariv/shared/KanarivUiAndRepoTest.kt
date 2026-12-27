@@ -153,6 +153,27 @@ class KanarivUiAndRepoTest {
         assertTrue(repo.setDevice("dac-1"))
         assertEquals("album", repo.setConfig("replayGain", "album"))
         assertTrue(repo.getBuildInfoJson()?.contains("C++23") == true)
+
+        // StatusWait, AudioFeaturesReq, non-blocking Preview, PlayFiles
+        val waited = repo.waitStatus(timeoutMs = 500)
+        assertNotNull(waited)
+        assertEquals("Midnight Tape", waited.title)
+
+        val features = repo.getAudioFeatures()
+        assertNotNull(features)
+        assertTrue(features.active)
+        assertTrue(features.bpm > 100f)
+        assertTrue(features.centroidHz > 500f)
+
+        assertTrue(repo.previewTrack("/music/Echoes/01_midnight_tape.flac"))
+        assertEquals("/music/Echoes/01_midnight_tape.flac", transport.previewingFile)
+        assertTrue(repo.stopPreview())
+        assertEquals(null, transport.previewingFile)
+
+        assertTrue(repo.playFiles(listOf("/external/demo_clip.flac"), save = false))
+        val afterPlayFiles = repo.getStatus()
+        assertNotNull(afterPlayFiles)
+        assertEquals("demo_clip", afterPlayFiles.title)
     }
 
     @Test
@@ -353,11 +374,13 @@ class KanarivUiAndRepoTest {
         controller.navigateTo(AppScreen.NOW_PLAYING)
         snap("desktop_11_now_playing_light")
 
-        // 8. Material theme comparison + Floating Squeeze Audio Info Sheet
+        // 8. Material theme comparison + Floating Squeeze Audio Info Sheet + Live Audio Analysis
         controller.updateAppearance { it.copy(colorMode = ColorMode.DARK, backdropMode = BackdropMode.COVER_BLUR, glassStyle = GlassStyle.MATERIAL) }
         controller.nowPlayingActions.onInspectCurrentTrack()
+        runBlocking { controller.pollAudioFeaturesTick() }
         settle()
         onNodeWithText("Rating").assertIsDisplayed()
+        onNodeWithText("Live Audio Analysis").performScrollTo().assertIsDisplayed()
         snap("desktop_12_audio_info_sheet")
         assertTrue(controller.handleBack())
         settle()

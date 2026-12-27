@@ -38,6 +38,7 @@ fun KanarivApp(
             onDismissLyricsEditor = { controller.showLyricsEditor = false },
             onSaveLyrics = controller::saveLyrics,
             onRemoveLyrics = controller::removeLyrics,
+            onStopPreview = controller::stopPreview,
             modifier = modifier,
         )
     }

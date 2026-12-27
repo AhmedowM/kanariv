@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +95,7 @@ fun KanarivAppShell(
     onDismissLyricsEditor: () -> Unit,
     onSaveLyrics: (String) -> Unit,
     onRemoveLyrics: () -> Unit,
+    onStopPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
@@ -282,6 +284,44 @@ fun KanarivAppShell(
             onRate = { rating -> state.inspectedTrack?.let { onRateInspectedTrack(it.id, rating) } },
             onSaveTags = { payload -> state.inspectedTrack?.let { onSaveInspectedTags(it.id, payload) } },
         )
+
+        // Active quick-audition preview banner (non-blocking Preview with 1-tap Stop)
+        AnimatedVisibility(
+            visible = !state.previewingTrackPath.isNullOrBlank(),
+            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
+                scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.88f),
+            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
+                scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.90f),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 136.dp, start = 20.dp, end = 20.dp),
+        ) {
+            GlassSurface(
+                shape = tokens.pillShape,
+                isDock = true,
+                prominentTint = tokens.accent,
+                onClick = onStopPreview,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.StopCircle,
+                        contentDescription = "Stop preview",
+                        tint = tokens.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Auditioning: ${state.previewingTrackTitle.orEmpty()} · Tap to stop",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = tokens.textPrimary,
+                    )
+                }
+            }
+        }
 
         // Transient glass status banner (cross-platform toast)
         AnimatedVisibility(

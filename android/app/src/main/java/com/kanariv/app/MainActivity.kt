@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
         requestRequiredPermissions()
         if (hasAudioReadPermission()) libraryWatcher.startObserving()
         ensureDaemonStarted()
+        handleIncomingAudioIntent(intent)
 
         // Collect live artwork pushed from KanarivService, deduplicating identical
         // Bitmap instances so playback position ticks never recreate ImageBitmap wrappers
@@ -162,12 +163,12 @@ class MainActivity : ComponentActivity() {
                             ensureDaemonStarted()
                         }
                     }
-                    controller.pollStatusTick()
+                    controller.pollStatusTick(useWaitWhenIdle = true)
                     if (!wasRunning && controller.uiState.daemonRunning && !autoScannedOnLaunch && hasAudioReadPermission()) {
                         autoScannedOnLaunch = true
                         triggerLibraryScan(quiet = true)
                     }
-                    delay(250L)
+                    delay(if (controller.uiState.isPlaying) 250L else 100L)
                 }
             }
         }
@@ -178,6 +179,16 @@ class MainActivity : ComponentActivity() {
                 while (isActive) {
                     val active = controller.pollSpectrumTick()
                     delay(if (active) 45L else 200L)
+                }
+            }
+        }
+
+        // Isolated live AudioFeatures polling loop (active only while inspecting playing track).
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    val active = controller.pollAudioFeaturesTick()
+                    delay(if (active) 250L else 400L)
                 }
             }
         }
@@ -213,6 +224,48 @@ class MainActivity : ComponentActivity() {
             }
 
             KanarivApp(controller = controller)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingAudioIntent(intent)
+    }
+
+    private fun handleIncomingAudioIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        lifecycleScope.launch {
+            // Wait up to 4 s for in-process daemon startup on cold launch.
+            var waited = 0
+            while (!KanarivBridge.isDaemonRunning() && waited < 4000) {
+                delay(100L)
+                waited += 100
+            }
+            if (!KanarivBridge.isDaemonRunning()) return@launch
+
+            val localPath = withContext(Dispatchers.IO) {
+                if (uri.scheme == "file" && !uri.path.isNullOrBlank() && File(uri.path!!).isFile) {
+                    uri.path!!
+                } else {
+                    val name = resolveDisplayName(uri)
+                    val tempDir = File(cacheDir, "opened_audio")
+                    if (!tempDir.exists()) tempDir.mkdirs()
+                    val target = File(tempDir, name)
+                    val copied = runCatching {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(target).use { output -> input.copyTo(output) }
+                        } != null
+                    }.getOrDefault(false)
+                    if (copied) target.absolutePath else null
+                }
+            }
+            if (localPath != null) {
+                controller.playAdHocFiles(listOf(localPath), save = false)
+            } else {
+                controller.showMessage("Could not read audio file")
+            }
         }
     }
 

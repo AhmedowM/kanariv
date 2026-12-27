@@ -189,11 +189,15 @@ class KanarivController(
     }
 
     /**
-     * One iteration of the 250 ms status poll loop.
+     * One iteration of the status sync loop.
      * Deliberately NEVER writes `positionSec` into `uiState` on steady playback ticks —
      * `PlaybackTelemetry` receives every tick so the root Compose tree incurs 0 recompositions.
+     *
+     * When [useWaitWhenIdle] is true and playback is paused/stopped, this long-polls via
+     * `StatusWait` (unlocked in both C++ Service and Android JNI) so idle CPU/battery usage
+     * drops dramatically while waking instantly on headset/notification/CLI state changes.
      */
-    suspend fun pollStatusTick() {
+    suspend fun pollStatusTick(useWaitWhenIdle: Boolean = false) {
         val running = transport.isDaemonRunning()
         if (running && !syncedOnce) {
             syncedOnce = true
@@ -209,7 +213,11 @@ class KanarivController(
             return
         }
 
-        val status = repository.getStatus() ?: return
+        val status = if (useWaitWhenIdle && !uiState.isPlaying) {
+            repository.waitStatus(timeoutMs = 2500) ?: repository.getStatus()
+        } else {
+            repository.getStatus()
+        } ?: return
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
         val trackKey = "${status.trackId}:${status.path}:${status.title}"
@@ -251,18 +259,24 @@ class KanarivController(
         PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
 
         val durChanged = status.durSec > 0.0 && abs(status.durSec - uiState.durationSec) > 0.25
+        val nextVol = status.volPct.toFloat().coerceIn(0f, 100f)
+        val volChanged = abs(nextVol - uiState.volumePct) >= 0.5f || status.muted != uiState.isMuted
         if (trackChanged || playing != uiState.isPlaying ||
             status.shuffle != uiState.shuffle ||
             status.repeatValue != uiState.repeat.nativeOrdinal ||
-            durChanged || !uiState.daemonRunning
+            durChanged || volChanged || !uiState.daemonRunning
         ) {
             uiState = uiState.copy(
                 daemonRunning = true,
                 currentTrack = track,
                 isPlaying = playing,
                 durationSec = if (status.durSec > 0.0) status.durSec else uiState.durationSec,
+                volumePct = nextVol,
+                isMuted = status.muted,
                 shuffle = status.shuffle,
                 repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
+                previewingTrackPath = if (playing) null else uiState.previewingTrackPath,
+                previewingTrackTitle = if (playing) null else uiState.previewingTrackTitle,
             )
         }
 
@@ -293,6 +307,47 @@ class KanarivController(
             repository.getSpectrum(bars = 28)?.let { PlaybackTelemetry.updateSpectrum(it) }
         }
         return active
+    }
+
+    /** Polls live `AudioFeaturesReq` into [PlaybackTelemetry] only while inspecting the active playing track. */
+    suspend fun pollAudioFeaturesTick(): Boolean {
+        val inspected = uiState.inspectedTrack
+        val cur = uiState.currentTrack
+        val inspectingActive = inspected != null && cur != null &&
+            ((inspected.id != 0L && inspected.id == cur.id) ||
+                (inspected.path.isNotBlank() && inspected.path == cur.path))
+        val active = transport.isDaemonRunning() && PlaybackTelemetry.isPlaying.value && inspectingActive
+        if (active) {
+            PlaybackTelemetry.updateAudioFeatures(repository.getAudioFeatures())
+        } else if (PlaybackTelemetry.audioFeatures.value != null) {
+            PlaybackTelemetry.updateAudioFeatures(null)
+        }
+        return active
+    }
+
+    /** Plays ad-hoc local audio files via `PlayFiles` (e.g. Android `ACTION_VIEW` intent). */
+    fun playAdHocFiles(paths: List<String>, save: Boolean = false) {
+        if (paths.isEmpty()) return
+        scope.launch {
+            if (repository.playFiles(paths, save = save)) {
+                uiState = uiState.copy(
+                    previewingTrackPath = null,
+                    previewingTrackTitle = null,
+                    activeScreen = AppScreen.NOW_PLAYING,
+                )
+                refreshQueues()
+                pollStatusTick(useWaitWhenIdle = false)
+            } else {
+                showMessage("Could not open audio file")
+            }
+        }
+    }
+
+    /** Stops any active quick-audition preview. */
+    fun stopPreview() {
+        uiState = uiState.copy(previewingTrackPath = null, previewingTrackTitle = null)
+        if (!uiState.daemonRunning) return
+        scope.launch { repository.stopPreview() }
     }
 
     suspend fun syncAll() {
@@ -534,8 +589,44 @@ class KanarivController(
             if (uiState.daemonRunning) {
                 transport.togglePlayPause()
                 val next = !uiState.isPlaying
-                uiState = uiState.copy(isPlaying = next)
+                uiState = uiState.copy(
+                    isPlaying = next,
+                    previewingTrackPath = if (next) null else uiState.previewingTrackPath,
+                    previewingTrackTitle = if (next) null else uiState.previewingTrackTitle,
+                )
                 PlaybackTelemetry.updatePlayback(PlaybackTelemetry.positionSec.value, uiState.durationSec, next)
+            }
+        }
+        override fun onRestartTrack() {
+            if (!uiState.daemonRunning) return
+            scope.launch {
+                if (repository.restartTrack()) {
+                    PlaybackTelemetry.updatePlayback(0.0, uiState.durationSec, true)
+                    uiState = uiState.copy(isPlaying = true, previewingTrackPath = null, previewingTrackTitle = null)
+                    showMessage("Track restarted")
+                }
+            }
+        }
+        override fun onStopPlayback() {
+            if (!uiState.daemonRunning) return
+            transport.stop()
+            PlaybackTelemetry.updatePlayback(0.0, uiState.durationSec, false)
+            uiState = uiState.copy(isPlaying = false, previewingTrackPath = null, previewingTrackTitle = null)
+            showMessage("Playback stopped")
+        }
+        override fun onSetVolume(levelPct: Float) {
+            val clamped = levelPct.coerceIn(0f, 100f)
+            uiState = uiState.copy(volumePct = clamped, isMuted = clamped <= 0.01f)
+            if (!uiState.daemonRunning) return
+            scope.launch { repository.setVolume(levelPct = clamped) }
+        }
+        override fun onToggleMute() {
+            val nextMute = !uiState.isMuted
+            uiState = uiState.copy(isMuted = nextMute)
+            if (!uiState.daemonRunning) return
+            scope.launch {
+                repository.setVolume(mute = nextMute)
+                pollStatusTick(useWaitWhenIdle = false)
             }
         }
         override fun onNext() { if (uiState.daemonRunning) transport.next() }
@@ -908,6 +999,25 @@ class KanarivController(
                 uiState = uiState.copy(inspectedTrack = full.copy(artwork = track.artwork))
             }
         }
+        override fun onPreviewTrack(track: TrackItem) {
+            if (!uiState.daemonRunning || track.path.isBlank()) return
+            if (uiState.previewingTrackPath == track.path) {
+                stopPreview()
+                return
+            }
+            scope.launch {
+                if (repository.previewTrack(track.path)) {
+                    uiState = uiState.copy(
+                        previewingTrackPath = track.path,
+                        previewingTrackTitle = track.title,
+                    )
+                    showMessage("Auditioning: ${track.title}")
+                } else {
+                    showMessage("Preview unavailable for this track")
+                }
+            }
+        }
+        override fun onStopPreview() = stopPreview()
         override fun onToggleTrackFavorite(track: TrackItem) = toggleFavoriteForTrack(track.id)
         override fun onRemoveTrackFromLibrary(track: TrackItem) {
             scope.launch {

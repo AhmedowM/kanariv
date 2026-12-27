@@ -121,6 +121,8 @@ interface LibraryActions {
     fun onQueueTrack(track: TrackItem)
     fun onQueueTracksBatch(tracks: List<TrackItem>) {}
     fun onInspectTrack(track: TrackItem)
+    fun onPreviewTrack(track: TrackItem) {}
+    fun onStopPreview() {}
     fun onToggleTrackFavorite(track: TrackItem)
     fun onRemoveTrackFromLibrary(track: TrackItem)
     fun onRemoveTracksFromLibraryBatch(tracks: List<TrackItem>) {}
@@ -1299,6 +1301,7 @@ private fun LibraryTrackRow(
                     }
                     ThemedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         ThemedDropdownItem(text = "Play Now", onClick = { menuOpen = false; actions.onPlayTrack(track) })
+                        ThemedDropdownItem(text = "Audition Preview", onClick = { menuOpen = false; actions.onPreviewTrack(track) })
                         ThemedDropdownItem(text = "Add to Queue", onClick = { menuOpen = false; actions.onQueueTrack(track) })
                         ThemedDropdownItem(
                             text = if (isFavorite) "Remove from Favorites" else "Add to Favorites",

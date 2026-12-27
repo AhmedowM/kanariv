@@ -46,6 +46,8 @@ class MockKanarivTransport(
     private var volumePct: Double = 100.0
     private var muted: Boolean = false
     private var spectrumTick: Int = 0
+    var previewingFile: String? = null
+        private set
 
     private val playlists = mutableListOf(
         MockPlaylist(1L, "Favorites", mutableListOf(1L, 4L)),
@@ -142,6 +144,72 @@ class MockKanarivTransport(
                     posSec = (posSec + 0.25).let { if (it >= dur) 0.0 else it }
                 }
                 statusJson().toString()
+            }
+            "StatusWait" -> {
+                statusJson().toString()
+            }
+            "AudioFeaturesReq" -> buildJsonObject {
+                val active = stateValue == 2
+                put("type", "AudioFeatures")
+                put("active", active)
+                put("bpm", if (active) 118.4 else 0.0)
+                put("beat_confidence", if (active) 0.86 else 0.0)
+                put("beat_phase", 0.42)
+                put("rms", if (active) 0.24 else 0.0)
+                put("peak", if (active) 0.82 else 0.0)
+                put("crest_factor", if (active) 3.42 else 0.0)
+                put("centroid_hz", if (active) 1840.0 else 0.0)
+                put("rolloff_hz", if (active) 6420.0 else 0.0)
+                put("flatness", if (active) 0.14 else 0.0)
+                put("harmonic_ratio", if (active) 0.68 else 0.5)
+                put("harmonic_energy", if (active) 0.61 else 0.0)
+                put("percussive_energy", if (active) 0.29 else 0.0)
+                put("kick_triggered", active && (spectrumTick % 4 == 0))
+                put("snare_triggered", active && (spectrumTick % 4 == 2))
+                put("hat_triggered", active && (spectrumTick % 2 == 1))
+                put("frame_index", spectrumTick.toLong())
+            }.toString()
+            "Preview" -> {
+                val stop = cmd["stop"]?.jsonPrimitive?.booleanOrNull ?: false
+                val file = cmd["file"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (stop) {
+                    previewingFile = null
+                    """{"type":"Empty"}"""
+                } else if (file.isBlank()) {
+                    """{"type":"ErrInvalidArg","message":"preview: missing file path"}"""
+                } else {
+                    previewingFile = file
+                    """{"type":"Empty"}"""
+                }
+            }
+            "PlayFiles" -> {
+                previewingFile = null
+                val paths = (cmd["paths"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull }
+                val save = cmd["save"]?.jsonPrimitive?.booleanOrNull ?: false
+                if (paths.isEmpty()) {
+                    """{"type":"ErrInvalidArg","message":"play files: missing paths"}"""
+                } else {
+                    val matchedIds = mutableListOf<Long>()
+                    for (p in paths) {
+                        val existing = tracks.firstOrNull { it.path == p }
+                        if (existing != null) {
+                            matchedIds.add(existing.id)
+                        } else {
+                            val newId = (tracks.maxOfOrNull { it.id } ?: 0L) + 1L
+                            val title = p.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').ifBlank { "Track $newId" }
+                            tracks.add(TrackItem(newId, title, "External File", "Ad-hoc", 210.0, path = p))
+                            matchedIds.add(newId)
+                        }
+                    }
+                    val qid = nextQueueId++
+                    val label = if (save) "Opened Files" else "temp: ${paths.first().replace('\\', '/').substringAfterLast('/')}"
+                    queues.add(MockQueue(qid, label, matchedIds))
+                    activeQueueId = qid
+                    currentTrackId = matchedIds.first()
+                    posSec = 0.0
+                    stateValue = 2
+                    statusJson().toString()
+                }
             }
             "SeekBy" -> {
                 val delta = cmd["delta"]?.jsonPrimitive?.doubleOrNull ?: 0.0

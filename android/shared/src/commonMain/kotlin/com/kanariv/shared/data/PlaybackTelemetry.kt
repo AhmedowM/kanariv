@@ -1,14 +1,15 @@
 package com.kanariv.shared.data
 
+import com.kanariv.shared.ui.state.AudioFeaturesSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * High-frequency playback telemetry isolated from [com.kanariv.shared.ui.state.KanarivUiState]
- * so position ticks and 60 FPS Cava visualizer frames only recompose the specific
- * seekbar/time, mini-player progress strip, synced lyrics, and visualizer composables —
- * never the backdrop or navigation shell.
+ * so position ticks, live audio analysis frames, and 60 FPS Cava visualizer frames only recompose
+ * the specific seekbar/time, mini-player progress strip, synced lyrics, analyzer, and visualizer
+ * composables — never the backdrop or navigation shell.
  */
 object PlaybackTelemetry {
     private val _positionSec = MutableStateFlow(0.0)
@@ -23,6 +24,9 @@ object PlaybackTelemetry {
     private val _spectrumBands = MutableStateFlow(FloatArray(28) { 0.04f })
     val spectrumBands: StateFlow<FloatArray> = _spectrumBands.asStateFlow()
 
+    private val _audioFeatures = MutableStateFlow<AudioFeaturesSnapshot?>(null)
+    val audioFeatures: StateFlow<AudioFeaturesSnapshot?> = _audioFeatures.asStateFlow()
+
     fun updatePlayback(positionSec: Double, durationSec: Double, isPlaying: Boolean) {
         _positionSec.value = positionSec.coerceAtLeast(0.0)
         if (durationSec > 0.0) _durationSec.value = durationSec
@@ -33,10 +37,15 @@ object PlaybackTelemetry {
         _spectrumBands.value = bands
     }
 
+    fun updateAudioFeatures(snapshot: AudioFeaturesSnapshot?) {
+        _audioFeatures.value = snapshot
+    }
+
     fun reset() {
         _positionSec.value = 0.0
         _durationSec.value = 0.0
         _isPlaying.value = false
         _spectrumBands.value = FloatArray(28) { 0.04f }
+        _audioFeatures.value = null
     }
 }

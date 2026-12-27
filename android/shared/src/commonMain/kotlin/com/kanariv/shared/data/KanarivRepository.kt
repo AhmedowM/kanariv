@@ -1,6 +1,7 @@
 package com.kanariv.shared.data
 
 import com.kanariv.shared.ui.state.AudioDeviceItem
+import com.kanariv.shared.ui.state.AudioFeaturesSnapshot
 import com.kanariv.shared.ui.state.BookmarkItem
 import com.kanariv.shared.ui.state.CrossfeedPreset
 import com.kanariv.shared.ui.state.DspState
@@ -126,10 +127,9 @@ class KanarivRepository(val transport: KanarivTransport) {
         }.getOrNull()
     }
 
-    // ---- Status, Spectrum, Waveform --------------------------------------
+    // ---- Status, Spectrum, Waveform, AudioFeatures, Preview, PlayFiles ---
 
-    suspend fun getStatus(): StatusReply? {
-        val res = dispatch(buildJsonObject { put("type", "StatusReq") }) ?: return null
+    private fun parseStatusReply(res: JsonObject): StatusReply? {
         if (res.str("type") != "Status") return null
         return StatusReply(
             stateValue = res.int("state_value", 0),
@@ -146,6 +146,92 @@ class KanarivRepository(val transport: KanarivTransport) {
             path = res.str("path", ""),
             qSize = res.int("q_size", 0),
             qIdx = res.int("q_idx", 0),
+        )
+    }
+
+    suspend fun getStatus(): StatusReply? {
+        val res = dispatch(buildJsonObject { put("type", "StatusReq") }) ?: return null
+        return parseStatusReply(res)
+    }
+
+    /**
+     * Long-polls the daemon via `StatusWait` until playback state changes or [timeoutMs] elapses.
+     * Both `Service::Impl::dispatch` and `android/jni_bridge.cpp` run this outside their command
+     * locks so interactive transport commands remain immediately responsive.
+     */
+    suspend fun waitStatus(timeoutMs: Int = 2500): StatusReply? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "StatusWait")
+                put("timeout_ms", timeoutMs.coerceIn(100, 30_000))
+                put("subscribe", false)
+            },
+        ) ?: return null
+        return parseStatusReply(res)
+    }
+
+    suspend fun getAudioFeatures(): AudioFeaturesSnapshot? {
+        val res = dispatch(buildJsonObject { put("type", "AudioFeaturesReq") }) ?: return null
+        if (res.str("type") != "AudioFeatures") return null
+        return AudioFeaturesSnapshot(
+            active = res.bool("active", false),
+            bpm = res.dbl("bpm", 0.0).toFloat(),
+            beatConfidence = res.dbl("beat_confidence", 0.0).toFloat().coerceIn(0f, 1f),
+            beatPhase = res.dbl("beat_phase", 0.0).toFloat(),
+            rms = res.dbl("rms", 0.0).toFloat(),
+            peak = res.dbl("peak", 0.0).toFloat(),
+            crestFactor = res.dbl("crest_factor", 0.0).toFloat(),
+            centroidHz = res.dbl("centroid_hz", 0.0).toFloat(),
+            rolloffHz = res.dbl("rolloff_hz", 0.0).toFloat(),
+            flatness = res.dbl("flatness", 0.0).toFloat().coerceIn(0f, 1f),
+            harmonicRatio = res.dbl("harmonic_ratio", 0.5).toFloat().coerceIn(0f, 1f),
+            harmonicEnergy = res.dbl("harmonic_energy", 0.0).toFloat(),
+            percussiveEnergy = res.dbl("percussive_energy", 0.0).toFloat(),
+            kickTriggered = res.bool("kick_triggered", false),
+            snareTriggered = res.bool("snare_triggered", false),
+            hatTriggered = res.bool("hat_triggered", false),
+        )
+    }
+
+    /** Starts a non-blocking quick audition of [filePath] without altering queues. */
+    suspend fun previewTrack(filePath: String): Boolean {
+        if (filePath.isBlank()) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "Preview")
+                    put("file", filePath)
+                    put("stop", false)
+                },
+            ),
+        )
+    }
+
+    /** Stops any active non-blocking audio preview. */
+    suspend fun stopPreview(): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "Preview")
+                    put("file", "")
+                    put("stop", true)
+                },
+            ),
+        )
+
+    /** Plays ad-hoc local audio files in a temporary (or saved) queue via `PlayFiles`. */
+    suspend fun playFiles(paths: List<String>, save: Boolean = false): Boolean {
+        val clean = paths.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "PlayFiles")
+                    put("paths", buildJsonArray { clean.forEach { add(JsonPrimitive(it)) } })
+                    put("save", save)
+                },
+            ),
+            "Status",
         )
     }
 

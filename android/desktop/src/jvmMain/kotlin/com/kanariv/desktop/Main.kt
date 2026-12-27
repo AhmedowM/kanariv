@@ -9,11 +9,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -29,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
@@ -44,32 +53,41 @@ import com.kanariv.shared.data.KanarivTransport
 import com.kanariv.shared.data.MockKanarivTransport
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.KanarivApp
+import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.io.File
-
-private const val DEFAULT_DESKTOP_PIPE = """\\.\pipe\kanariv-desktop"""
+import kotlin.math.roundToInt
 
 fun main(args: Array<String>) = application {
     val pipeArg = args.firstOrNull { it.startsWith("--pipe=") }?.removePrefix("--pipe=")
         ?: System.getProperty("kanariv.pipe")
-        ?: DEFAULT_DESKTOP_PIPE
+        ?: DesktopIpcTransport.defaultEndpoint()
     val forceMock = args.contains("--mock") || System.getProperty("kanariv.mock") == "true"
 
     val transport: KanarivTransport = remember {
         if (!forceMock) {
             val ipc = DesktopIpcTransport(pipeArg)
-            if (ipc.probeAlive()) ipc else MockKanarivTransport()
+            if (ipc.probeAlive()) ipc else {
+                ipc.close()
+                MockKanarivTransport()
+            }
         } else {
             MockKanarivTransport()
         }
     }
     val isLiveEngine = transport is DesktopIpcTransport
 
-    var phoneFrame by remember { mutableStateOf(true) }
-    var showPerfHud by remember { mutableStateOf(true) }
-    val windowState = rememberWindowState(size = DpSize(448.dp, 960.dp))
+    DisposableEffect(transport) {
+        onDispose {
+            (transport as? DesktopIpcTransport)?.close()
+        }
+    }
+
+    var phoneFrame by remember { mutableStateOf(false) }
+    var showPerfHud by remember { mutableStateOf(false) }
+    val windowState = rememberWindowState(size = DpSize(520.dp, 920.dp))
 
     val scope = rememberCoroutineScope()
     val controller = remember(transport) {
@@ -89,11 +107,11 @@ fun main(args: Array<String>) = application {
         }
     }
 
-    // Status poll loop (zero parent recompositions during playback)
+    // Status sync loop (uses unlocked StatusWait when idle against live daemon)
     LaunchedEffect(controller) {
         while (isActive) {
-            controller.pollStatusTick()
-            delay(250L)
+            controller.pollStatusTick(useWaitWhenIdle = isLiveEngine)
+            delay(if (controller.uiState.isPlaying || !isLiveEngine) 250L else 100L)
         }
     }
 
@@ -105,8 +123,19 @@ fun main(args: Array<String>) = application {
         }
     }
 
+    // Isolated live AudioFeatures poll loop (active only while inspecting playing track)
+    LaunchedEffect(controller) {
+        while (isActive) {
+            val active = controller.pollAudioFeaturesTick()
+            delay(if (active) 250L else 400L)
+        }
+    }
+
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            (transport as? DesktopIpcTransport)?.close()
+            exitApplication()
+        },
         state = windowState,
         title = if (isLiveEngine) "Kanariv Desktop · Live C++23 Engine" else "Kanariv Desktop · Interactive Preview",
         onPreviewKeyEvent = { event ->
@@ -114,6 +143,31 @@ fun main(args: Array<String>) = application {
                 when (event.key) {
                     Key.Spacebar -> { controller.nowPlayingActions.onTogglePlayPause(); true }
                     Key.Escape -> controller.handleBack()
+                    Key.DirectionRight -> {
+                        if (event.isShiftPressed) controller.nowPlayingActions.onNext()
+                        else controller.nowPlayingActions.onSeekBy(10.0)
+                        true
+                    }
+                    Key.DirectionLeft -> {
+                        if (event.isShiftPressed) controller.nowPlayingActions.onPrev()
+                        else controller.nowPlayingActions.onSeekBy(-10.0)
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        controller.nowPlayingActions.onSetVolume(controller.uiState.volumePct + 5f)
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        controller.nowPlayingActions.onSetVolume(controller.uiState.volumePct - 5f)
+                        true
+                    }
+                    Key.M -> { controller.nowPlayingActions.onToggleMute(); true }
+                    Key.R -> { controller.nowPlayingActions.onRestartTrack(); true }
+                    Key.One -> { controller.navigateTo(AppScreen.NOW_PLAYING); true }
+                    Key.Two -> { controller.navigateTo(AppScreen.QUEUE); true }
+                    Key.Three -> { controller.navigateTo(AppScreen.LIBRARY); true }
+                    Key.Four -> { controller.navigateTo(AppScreen.EQ); true }
+                    Key.Five -> { controller.navigateTo(AppScreen.SETTINGS); true }
                     else -> false
                 }
             } else {
@@ -121,28 +175,58 @@ fun main(args: Array<String>) = application {
             }
         },
     ) {
+        val state = controller.uiState
         Column(modifier = Modifier.fillMaxSize().background(Color(0xFF101216))) {
-            // Compact desktop harness toolbar
+            // Compact desktop toolbar with live Volume/Mute control + frame toggle
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(34.dp)
+                    .height(38.dp)
                     .background(Color(0xFF161920))
                     .padding(horizontal = 10.dp),
             ) {
                 Text(
-                    text = if (isLiveEngine) "ENGINE: LIVE C++23 ($pipeArg)" else "ENGINE: MOCK (${File(".").name})",
+                    text = if (isLiveEngine) "LIVE ($pipeArg)" else "MOCK (${File(".").name})",
                     color = if (isLiveEngine) Color(0xFF7CD4C0) else Color(0xFFF5B553),
                     fontSize = 11.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { controller.nowPlayingActions.onToggleMute() },
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (state.isMuted || state.volumePct <= 0.5f) {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            },
+                            contentDescription = "Mute toggle",
+                            tint = Color(0xFFE8EAED),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Slider(
+                        value = if (state.isMuted) 0f else state.volumePct,
+                        onValueChange = { controller.nowPlayingActions.onSetVolume(it) },
+                        valueRange = 0f..100f,
+                        modifier = Modifier.width(92.dp).height(24.dp),
+                    )
+                    Text(
+                        text = if (state.isMuted) "Mute" else "${state.volumePct.roundToInt()}%",
+                        color = Color(0xFFB8C0CC),
+                        fontSize = 10.sp,
+                    )
                     if (showPerfHud) {
                         FpsBadge()
                     }
-                    ToolbarPill(if (phoneFrame) "Phone 412dp" else "Full Width") { phoneFrame = !phoneFrame }
-                    ToolbarPill(if (showPerfHud) "FPS On" else "FPS Off") { showPerfHud = !showPerfHud }
+                    ToolbarPill(if (phoneFrame) "Phone" else "Wide") { phoneFrame = !phoneFrame }
+                    ToolbarPill(if (showPerfHud) "FPS" else "HUD") { showPerfHud = !showPerfHud }
                 }
             }
 
@@ -195,9 +279,9 @@ private fun FpsBadge() {
         }
     }
     Text(
-        text = "$fps FPS (max ${"%.1f".format(worstMs)}ms)",
+        text = "$fps FPS (${"%.1f".format(worstMs)}ms)",
         color = if (fps >= 55) Color(0xFF7CD4C0) else Color(0xFFF5B553),
-        fontSize = 11.sp,
+        fontSize = 10.sp,
     )
 }
 
@@ -212,7 +296,7 @@ private fun ToolbarPill(label: String, onClick: () -> Unit) {
             text = label,
             color = Color(0xFFE8EAED),
             fontSize = 11.sp,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
         )
     }
 }

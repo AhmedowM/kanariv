@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -131,6 +133,10 @@ interface NowPlayingActions {
     fun onOpenEq()
     fun onInspectCurrentTrack()
     fun onTogglePlayPause()
+    fun onRestartTrack() {}
+    fun onStopPlayback() {}
+    fun onSetVolume(levelPct: Float) {}
+    fun onToggleMute() {}
     fun onNext()
     fun onPrev()
     fun onSeekFraction(fraction: Float)
@@ -413,6 +419,16 @@ fun NowPlayingScreen(
                             text = "Audio Info & Tags",
                             leadingIcon = Icons.Rounded.Info,
                             onClick = { menuExpanded = false; actions.onInspectCurrentTrack() },
+                        )
+                        ThemedDropdownItem(
+                            text = "Restart Track",
+                            leadingIcon = Icons.Rounded.Replay,
+                            onClick = { menuExpanded = false; actions.onRestartTrack() },
+                        )
+                        ThemedDropdownItem(
+                            text = "Stop Playback",
+                            leadingIcon = Icons.Rounded.Stop,
+                            onClick = { menuExpanded = false; actions.onStopPlayback() },
                         )
 
                         val userPlaylists = state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) || it.isSmart }

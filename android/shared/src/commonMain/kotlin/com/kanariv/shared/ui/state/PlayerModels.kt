@@ -243,3 +243,26 @@ data class AbRepeatState(
     val pointASec: Double? = null,
     val pointBSec: Double? = null,
 )
+
+/**
+ * Live real-time audio analysis snapshot returned by `AudioFeaturesReq`.
+ */
+@Immutable
+data class AudioFeaturesSnapshot(
+    val active: Boolean = false,
+    val bpm: Float = 0f,
+    val beatConfidence: Float = 0f,
+    val beatPhase: Float = 0f,
+    val rms: Float = 0f,
+    val peak: Float = 0f,
+    val crestFactor: Float = 0f,
+    val centroidHz: Float = 0f,
+    val rolloffHz: Float = 0f,
+    val flatness: Float = 0f,
+    val harmonicRatio: Float = 0.5f,
+    val harmonicEnergy: Float = 0f,
+    val percussiveEnergy: Float = 0f,
+    val kickTriggered: Boolean = false,
+    val snareTriggered: Boolean = false,
+    val hatTriggered: Boolean = false,
+)

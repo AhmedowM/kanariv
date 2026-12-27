@@ -1,33 +1,62 @@
 package com.kanariv.shared.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.Closeable
+import java.io.EOFException
 import java.io.RandomAccessFile
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.SocketChannel
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Native Windows Named Pipe IPC transport speaking Kanariv's exact 4-byte big-endian
+ * Cross-platform Desktop JVM IPC transport speaking Kanariv's exact 4-byte big-endian
  * length-prefixed JSON envelope (`{"id": <n>, "cmd": {...}}` -> `{"id": <n>, "ok": true, "result": {...}}`)
- * directly to a running `kanariv.exe` C++23 daemon.
+ * directly to a running `kanarivd` C++23 daemon over:
+ * - Windows Named Pipes (`\\.\pipe\...`)
+ * - Linux / macOS Unix Domain Sockets (`/run/user/.../kanariv.sock`, `/tmp/kanariv.sock`, etc.)
+ *
+ * Each request opens its own short-lived connection (matching Kanariv's per-connection
+ * daemon model), so long-polling `StatusWait` calls never block concurrent `Play`/`Pause`/`Seek`
+ * commands.
  */
 class DesktopIpcTransport(
     val pipePath: String,
-) : KanarivTransport {
+) : KanarivTransport, Closeable {
+
+    companion object {
+        private const val MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+        /** Resolves the OS-appropriate default IPC endpoint when none is supplied on CLI. */
+        fun defaultEndpoint(): String {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            return if (os.contains("win")) {
+                """\\.\pipe\kanariv-desktop"""
+            } else {
+                val xdg = System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }
+                if (xdg != null) "$xdg/kanariv.sock" else "/tmp/kanariv.sock"
+            }
+        }
+    }
+
+    private val isNamedPipe: Boolean = pipePath.startsWith("""\\.\pipe\""") ||
+        System.getProperty("os.name").orEmpty().lowercase().contains("win") && pipePath.startsWith("""\\""")
 
     private val reqId = AtomicInteger(1)
-    private val ioMutex = Mutex()
     private val fireScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -36,7 +65,15 @@ class DesktopIpcTransport(
 
     fun probeAlive(): Boolean {
         val ok = runCatching {
-            RandomAccessFile(pipePath, "rw").use { true }
+            if (isNamedPipe) {
+                RandomAccessFile(pipePath, "rw").use { true }
+            } else {
+                val addr = UnixDomainSocketAddress.of(Path.of(pipePath))
+                SocketChannel.open(StandardProtocolFamily.UNIX).use { ch ->
+                    ch.connect(addr)
+                    true
+                }
+            }
         }.getOrDefault(false)
         alive = ok
         return ok
@@ -45,40 +82,78 @@ class DesktopIpcTransport(
     override fun isDaemonRunning(): Boolean = alive
 
     override suspend fun dispatchJson(commandJson: String): String? = withContext(Dispatchers.IO) {
-        ioMutex.withLock {
-            runCatching {
-                val id = reqId.getAndIncrement()
-                val envelope = """{"id":$id,"cmd":$commandJson}"""
-                val payload = envelope.toByteArray(Charsets.UTF_8)
-                val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(payload.size).array()
+        try {
+            val id = reqId.getAndIncrement()
+            val envelope = """{"id":$id,"cmd":$commandJson}"""
+            val payload = envelope.toByteArray(Charsets.UTF_8)
+            val header = ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(payload.size).array()
 
-                RandomAccessFile(pipePath, "rw").use { pipe ->
-                    pipe.write(header)
-                    pipe.write(payload)
+            val respStr = if (isNamedPipe) {
+                exchangeNamedPipe(header, payload)
+            } else {
+                exchangeUnixSocket(header, payload)
+            } ?: return@withContext null
 
-                    val respHeader = ByteArray(4)
-                    pipe.readFully(respHeader)
-                    val rawLen = ByteBuffer.wrap(respHeader).order(ByteOrder.BIG_ENDIAN).int
-                    val len = rawLen and 0x7FFFFFFF
-                    if (len <= 0 || len > 16 * 1024 * 1024) return@use null
-                    val respBytes = ByteArray(len)
-                    pipe.readFully(respBytes)
-                    val respStr = respBytes.toString(Charsets.UTF_8)
-                    val root = json.parseToJsonElement(respStr).jsonObject
-                    val ok = root["ok"]?.jsonPrimitive?.booleanOrNull ?: true
-                    alive = true
-                    if (ok) {
-                        (root["result"] as? JsonObject)?.toString() ?: respStr
-                    } else {
-                        val err = root["error"] as? JsonObject
-                        val msg = err?.get("message")?.jsonPrimitive?.content ?: "IPC error"
-                        val code = err?.get("code")?.jsonPrimitive?.content ?: "Error"
-                        """{"type":"Err$code","message":${Json.encodeToString(kotlinx.serialization.serializer<String>(), msg)}}"""
-                    }
-                }
-            }.onFailure {
-                alive = false
-            }.getOrNull()
+            val root = json.parseToJsonElement(respStr).jsonObject
+            val ok = root["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+            alive = true
+            if (ok) {
+                (root["result"] as? JsonObject)?.toString() ?: respStr
+            } else {
+                val err = root["error"] as? JsonObject
+                val msg = err?.get("message")?.jsonPrimitive?.content ?: "IPC error"
+                val code = err?.get("code")?.jsonPrimitive?.content ?: "Error"
+                """{"type":"Err$code","message":${Json.encodeToString(kotlinx.serialization.serializer<String>(), msg)}}"""
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            alive = false
+            null
+        }
+    }
+
+    private fun exchangeNamedPipe(header: ByteArray, payload: ByteArray): String? =
+        RandomAccessFile(pipePath, "rw").use { pipe ->
+            pipe.write(header)
+            pipe.write(payload)
+
+            val respHeader = ByteArray(4)
+            pipe.readFully(respHeader)
+            val len = ByteBuffer.wrap(respHeader).order(ByteOrder.BIG_ENDIAN).int and 0x7FFFFFFF
+            if (len <= 0 || len > MAX_FRAME_BYTES) return@use null
+            val respBytes = ByteArray(len)
+            pipe.readFully(respBytes)
+            respBytes.toString(Charsets.UTF_8)
+        }
+
+    private fun exchangeUnixSocket(header: ByteArray, payload: ByteArray): String? {
+        val addr = UnixDomainSocketAddress.of(Path.of(pipePath))
+        return SocketChannel.open(StandardProtocolFamily.UNIX).use { ch ->
+            ch.connect(addr)
+            writeFully(ch, ByteBuffer.wrap(header))
+            writeFully(ch, ByteBuffer.wrap(payload))
+
+            val respHeader = ByteBuffer.allocate(4)
+            readFully(ch, respHeader)
+            respHeader.flip()
+            val len = respHeader.order(ByteOrder.BIG_ENDIAN).int and 0x7FFFFFFF
+            if (len <= 0 || len > MAX_FRAME_BYTES) return@use null
+            val respBuf = ByteBuffer.allocate(len)
+            readFully(ch, respBuf)
+            respBuf.array().toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun writeFully(ch: SocketChannel, buf: ByteBuffer) {
+        while (buf.hasRemaining()) {
+            if (ch.write(buf) < 0) throw EOFException("IPC socket closed during write")
+        }
+    }
+
+    private fun readFully(ch: SocketChannel, buf: ByteBuffer) {
+        while (buf.hasRemaining()) {
+            if (ch.read(buf) < 0) throw EOFException("IPC socket closed during read")
         }
     }
 
@@ -113,5 +188,9 @@ class DesktopIpcTransport(
 
     override fun logWarning(tag: String, message: String) {
         System.err.println("[$tag] $message")
+    }
+
+    override fun close() {
+        fireScope.cancel()
     }
 }

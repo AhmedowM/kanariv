@@ -36,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
+import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
@@ -60,6 +62,8 @@ import com.kanariv.shared.ui.state.formatBytes
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import kotlin.math.log10
+import kotlin.math.roundToInt
 
 data class TagEditPayload(
     val title: String,
@@ -320,7 +324,86 @@ private fun AudioInfoSheetBody(
                 }
             }
 
+            LiveAudioFeaturesCard()
+
             Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun LiveAudioFeaturesCard() {
+    val features by PlaybackTelemetry.audioFeatures.collectAsState()
+    val snap = features ?: return
+    if (!snap.active) return
+    val tokens = LocalKanarivTokens.current
+
+    fun linearToDbfs(v: Float): String {
+        if (v <= 1e-5f) return "-∞ dBFS"
+        val db = (20f * log10(v.toDouble())).toFloat()
+        return "${formatDecimal(db, 1)} dBFS"
+    }
+
+    GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "Live Audio Analysis",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.accent,
+                )
+                val beatBadge = buildString {
+                    if (snap.kickTriggered) append("K ")
+                    if (snap.snareTriggered) append("S ")
+                    if (snap.hatTriggered) append("H")
+                }.trim()
+                if (beatBadge.isNotEmpty()) {
+                    Text(
+                        beatBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.accent,
+                    )
+                }
+            }
+            if (snap.bpm > 0f) {
+                InfoRow(
+                    "Tempo (Live BPM)",
+                    "${snap.bpm.roundToInt()} BPM (${(snap.beatConfidence * 100f).roundToInt()}% conf)",
+                )
+            }
+            InfoRow("RMS / Peak", "${linearToDbfs(snap.rms)} / ${linearToDbfs(snap.peak)}")
+            if (snap.crestFactor > 0f) {
+                val crestDb = (20f * log10(snap.crestFactor.toDouble().coerceAtLeast(1.0))).toFloat()
+                InfoRow("Dynamic Crest", "${formatDecimal(crestDb, 1)} dB")
+            }
+            if (snap.centroidHz > 0f) {
+                InfoRow("Spectral Centroid", "${snap.centroidHz.roundToInt()} Hz")
+            }
+            if (snap.rolloffHz > 0f) {
+                InfoRow("Spectral Rolloff", "${snap.rolloffHz.roundToInt()} Hz")
+            }
+            InfoRow("Spectral Flatness", "${(snap.flatness * 100f).roundToInt()}%")
+            val harmonicPct = (snap.harmonicRatio.coerceIn(0f, 1f) * 100f).roundToInt()
+            InfoRow("Harmonic / Percussive", "$harmonicPct% / ${100 - harmonicPct}%")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(tokens.pillBorder),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(snap.harmonicRatio.coerceIn(0.05f, 0.95f))
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(tokens.accent),
+                )
+            }
         }
     }
 }
