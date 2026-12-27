@@ -318,7 +318,7 @@ pub enum Command {
         #[serde(default)]
         rating: Option<i32>,
     },
-    /// Run library maintenance (`"check"`, `"prune"`, `"dedup"`, etc.).
+    /// Run library maintenance (`"report"`, `"prune"`).
     LibraryMaintenance {
         /// Maintenance action name.
         action: String,
@@ -326,6 +326,16 @@ pub enum Command {
         dry_run: bool,
         /// Target library identifier.
         library_id: i64,
+    },
+    /// Export the full library catalog to a JSON file.
+    LibraryExport {
+        /// Destination JSON file path.
+        path: String,
+    },
+    /// Import library catalog entries from a JSON export file.
+    LibraryImport {
+        /// Source JSON file path.
+        path: String,
     },
     /// Edit a single tag field on a track and persist it to disk and DB.
     TagEdit {
@@ -346,6 +356,17 @@ pub enum Command {
         path: Option<String>,
         /// Include base64-encoded front cover art in the reply.
         cover: bool,
+    },
+    /// Embed or remove front-cover artwork inside an audio file's metadata tags.
+    TagSetCover {
+        /// Track identifier (`None` if `path` is given).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<i64>,
+        /// Track file path (`None` if `id` is given).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// Path to JPEG/PNG image file, or empty string to remove embedded cover.
+        image_path: String,
     },
     /// Apply multiple tag edits in a single batch.
     TagBatchEdit {
@@ -437,14 +458,17 @@ pub enum Command {
     },
     /// Gracefully shut down the daemon.
     Shutdown,
-    /// Preview a local audio file non-blockingly without modifying queues, or stop an active preview.
+    /// Preview a local audio file non-blockingly without modifying queues, seek, or stop an active preview.
     Preview {
-        /// Path to the audio file (empty when `stop` is true).
+        /// Path to the audio file (empty when `stop` or `seek_sec` is set).
         #[serde(default)]
         file: String,
         /// Stop any active preview playback when `true`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stop: bool,
+        /// Optional seek target in seconds for an active preview clip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seek_sec: Option<f64>,
     },
     /// List available audio output devices.
     DeviceList,

@@ -287,14 +287,27 @@ fn dispatch(app: &App, command: Command) -> i32 {
         Command::Preview {
             file,
             stop,
+            seek,
             keep_playing,
-        } => run_preview(app, file.as_deref(), stop, keep_playing),
+        } => run_preview(app, file.as_deref(), stop, seek, keep_playing),
     }
 }
 
-fn run_preview(app: &App, file: Option<&str>, stop: bool, keep_playing: bool) -> i32 {
+fn run_preview(
+    app: &App,
+    file: Option<&str>,
+    stop: bool,
+    seek: Option<f64>,
+    keep_playing: bool,
+) -> i32 {
     if stop {
         return match app.preview_stop() {
+            Ok(outcome) => render_outcome(&outcome, false),
+            Err(err) => render_error(&err),
+        };
+    }
+    if let Some(seconds) = seek {
+        return match app.preview_seek(seconds) {
             Ok(outcome) => render_outcome(&outcome, false),
             Err(err) => render_error(&err),
         };
@@ -395,12 +408,13 @@ fn is_mutating(command: &Command) -> bool {
                     | LibraryCommand::Add { .. }
                     | LibraryCommand::Remove { .. }
                     | LibraryCommand::Maintenance { .. }
+                    | LibraryCommand::Import { .. }
             )
         ),
         // `tag get` reads; `tag batch --dry-run` still counts as a write.
         Command::Tag { command } => matches!(
             command,
-            Some(TagCommand::Edit { .. } | TagCommand::Batch { .. })
+            Some(TagCommand::Edit { .. } | TagCommand::Cover { .. } | TagCommand::Batch { .. })
         ),
         Command::Track { command } => matches!(command, Some(TrackCommand::Rate { .. })),
         Command::History { command } => {
@@ -870,6 +884,8 @@ fn dispatch_library(app: &App, command: LibraryCommand) -> i32 {
             dry_run,
             json,
         } => render(app.library_maintenance(&action, dry_run, library), json),
+        LibraryCommand::Export { path, json } => render(app.library_export(&path), json),
+        LibraryCommand::Import { path, json } => render(app.library_import(&path), json),
     }
 }
 
@@ -903,6 +919,19 @@ fn dispatch_tag(app: &App, command: TagCommand) -> i32 {
             value,
             json,
         } => render(app.tag_edit(&id, &field, &value), json),
+        TagCommand::Cover {
+            id,
+            image,
+            clear,
+            json,
+        } => {
+            let img = if clear {
+                ""
+            } else {
+                image.as_deref().unwrap_or("")
+            };
+            render(app.tag_set_cover(&id, img), json)
+        }
         TagCommand::Get {
             id,
             field,
@@ -1512,11 +1541,13 @@ mod tests {
         assert!(!is_mutating(&Command::Preview {
             file: Some("clip.wav".into()),
             stop: false,
+            seek: None,
             keep_playing: false,
         }));
         assert!(!is_mutating(&Command::Preview {
             file: None,
             stop: true,
+            seek: None,
             keep_playing: false,
         }));
     }

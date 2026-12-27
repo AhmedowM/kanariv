@@ -183,6 +183,9 @@ pub enum Command {
         /// Stop any currently playing preview
         #[arg(long)]
         stop: bool,
+        /// Seek active preview playback to target seconds
+        #[arg(long)]
+        seek: Option<f64>,
         /// Do not pause a playing daemon while previewing
         #[arg(long)]
         keep_playing: bool,
@@ -851,6 +854,20 @@ pub enum LibraryCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Export the library catalog to a JSON file
+    Export {
+        /// Destination JSON file path
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a library catalog JSON file
+    Import {
+        /// Source JSON file path
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -866,6 +883,18 @@ pub enum TagCommand {
         field: String,
         /// New value
         value: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Embed or remove front-cover artwork on a track
+    Cover {
+        /// Track id or file path
+        id: String,
+        /// Image file path (omit or pass --clear to remove embedded cover)
+        image: Option<String>,
+        /// Remove embedded front cover
+        #[arg(long)]
+        clear: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1104,6 +1133,7 @@ mod tests {
             Some(Command::Preview {
                 file: Some(ref file),
                 stop: false,
+                seek: None,
                 keep_playing: true
             }) if file == "clip.wav"
         ));
@@ -1114,6 +1144,7 @@ mod tests {
             Some(Command::Preview {
                 file: None,
                 stop: true,
+                seek: None,
                 keep_playing: false
             })
         ));

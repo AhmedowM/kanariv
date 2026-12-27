@@ -25,6 +25,8 @@ pub fn deadline_for(command: &Command) -> Duration {
         | Command::PlaylistImport { .. }
         | Command::LibraryAdd { .. }
         | Command::LibraryMaintenance { .. }
+        | Command::LibraryExport { .. }
+        | Command::LibraryImport { .. }
         | Command::TagBatchEdit { .. } => BATCH_TIMEOUT,
         Command::LibraryScan { .. } | Command::LibraryAnalyze { .. } => LONG_TIMEOUT,
         _ => DEFAULT_TIMEOUT,

@@ -48,6 +48,14 @@ pub struct Status {
     /// `"resumed"|"started"|"already_playing"`, empty when the daemon did not
     /// transition anything; the wire omits the key entirely when empty.
     pub transition: String,
+    /// True while a non-blocking Preview audition clip is actively playing.
+    pub preview_active: bool,
+    /// Current playback position of the active Preview clip in seconds.
+    pub preview_pos: f64,
+    /// Total duration of the active Preview clip in seconds.
+    pub preview_dur: f64,
+    /// File path of the active Preview clip.
+    pub preview_file: String,
 }
 
 impl Default for Status {
@@ -68,6 +76,10 @@ impl Default for Status {
             q_idx: 0,
             version: String::new(),
             transition: String::new(),
+            preview_active: false,
+            preview_pos: 0.0,
+            preview_dur: 0.0,
+            preview_file: String::new(),
         }
     }
 }
@@ -134,6 +146,16 @@ impl Status {
         status.path = string_field(j, "path").unwrap_or_default();
         status.version = string_field(j, "version").unwrap_or_default();
         status.transition = string_field(j, "transition").unwrap_or_default();
+        if let Some(value) = j.get("preview_active").and_then(Value::as_bool) {
+            status.preview_active = value;
+        }
+        if let Some(value) = j.get("preview_pos").and_then(Value::as_f64) {
+            status.preview_pos = value;
+        }
+        if let Some(value) = j.get("preview_dur").and_then(Value::as_f64) {
+            status.preview_dur = value;
+        }
+        status.preview_file = string_field(j, "preview_file").unwrap_or_default();
         Ok(status)
     }
 }

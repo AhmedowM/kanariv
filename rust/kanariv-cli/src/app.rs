@@ -204,6 +204,7 @@ impl App {
         let _ = self.send_play(&Command::Preview {
             file: file.to_string(),
             stop: false,
+            seek_sec: None,
         })?;
         Ok(Outcome::ok(None, Some(format!("previewing {file}"))))
     }
@@ -212,8 +213,59 @@ impl App {
         let _ = self.send(&Command::Preview {
             file: String::new(),
             stop: true,
+            seek_sec: None,
         })?;
         Ok(Outcome::ok(None, Some("preview stopped".to_string())))
+    }
+
+    pub fn preview_seek(&self, seconds: f64) -> Result<Outcome> {
+        let _ = self.send(&Command::Preview {
+            file: String::new(),
+            stop: false,
+            seek_sec: Some(seconds),
+        })?;
+        Ok(Outcome::ok(
+            None,
+            Some(format!("preview seeked to {seconds:.1}s")),
+        ))
+    }
+
+    pub fn library_export(&self, path: &str) -> Result<Outcome> {
+        self.confirm(
+            &Command::LibraryExport {
+                path: path.to_string(),
+            },
+            Some(format!("Exported library to {path}")),
+        )
+    }
+
+    pub fn library_import(&self, path: &str) -> Result<Outcome> {
+        self.confirm(
+            &Command::LibraryImport {
+                path: path.to_string(),
+            },
+            Some(format!("Imported library from {path}")),
+        )
+    }
+
+    pub fn tag_set_cover(&self, id: &str, image_path: &str) -> Result<Outcome> {
+        let (track_id, path) = if let Some(parsed) = crate::parse::parse_id(id) {
+            (Some(parsed), None)
+        } else {
+            (None, Some(id.to_string()))
+        };
+        self.confirm(
+            &Command::TagSetCover {
+                id: track_id,
+                path,
+                image_path: image_path.to_string(),
+            },
+            Some(if image_path.is_empty() {
+                "Cleared embedded cover art".to_string()
+            } else {
+                format!("Embedded cover art from {image_path}")
+            }),
+        )
     }
 
     pub fn set_volume(

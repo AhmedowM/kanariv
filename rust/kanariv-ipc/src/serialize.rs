@@ -293,6 +293,14 @@ pub fn status_json(status: &Status) -> Value {
     if !status.transition.is_empty() {
         body.insert("transition".to_string(), json!(&status.transition));
     }
+    if status.preview_active {
+        body.insert("preview_active".to_string(), json!(true));
+        body.insert("preview_pos".to_string(), json!(status.preview_pos));
+        body.insert("preview_dur".to_string(), json!(status.preview_dur));
+        if !status.preview_file.is_empty() {
+            body.insert("preview_file".to_string(), json!(&status.preview_file));
+        }
+    }
     Value::Object(body)
 }
 

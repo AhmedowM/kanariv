@@ -518,6 +518,7 @@ fn device_and_preview_commands_match_cpp_schema() {
         Command::Preview {
             file: "/a.wav".to_string(),
             stop: false,
+            seek_sec: None,
         },
         json!({"type": "Preview", "file": "/a.wav"}),
     );
@@ -525,8 +526,37 @@ fn device_and_preview_commands_match_cpp_schema() {
         Command::Preview {
             file: String::new(),
             stop: true,
+            seek_sec: None,
         },
         json!({"type": "Preview", "file": "", "stop": true}),
+    );
+    check(
+        Command::Preview {
+            file: String::new(),
+            stop: false,
+            seek_sec: Some(15.5),
+        },
+        json!({"type": "Preview", "file": "", "seek_sec": 15.5}),
+    );
+    check(
+        Command::TagSetCover {
+            id: Some(7),
+            path: None,
+            image_path: "/tmp/cover.jpg".to_string(),
+        },
+        json!({"type": "TagSetCover", "id": 7, "image_path": "/tmp/cover.jpg"}),
+    );
+    check(
+        Command::LibraryExport {
+            path: "/tmp/lib.json".to_string(),
+        },
+        json!({"type": "LibraryExport", "path": "/tmp/lib.json"}),
+    );
+    check(
+        Command::LibraryImport {
+            path: "/tmp/lib.json".to_string(),
+        },
+        json!({"type": "LibraryImport", "path": "/tmp/lib.json"}),
     );
     check(Command::DeviceList, json!({"type": "DeviceList"}));
     check(
