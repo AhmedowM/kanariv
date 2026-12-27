@@ -1058,6 +1058,7 @@ fn execute_effect(
                     top_albums: Some(10),
                     top_genres: Some(10),
                     top_artists: Some(10),
+                    since_ms: None,
                 },
                 DEFAULT_TIMEOUT,
             );

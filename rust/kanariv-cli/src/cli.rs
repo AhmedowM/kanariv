@@ -175,10 +175,14 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<LyricsCommand>,
     },
-    /// Preview file (ephemeral)
+    /// Preview file (non-blocking ephemeral audition) or stop active preview
     Preview {
-        /// Audio file path
-        file: String,
+        /// Audio file path (required unless --stop is passed)
+        #[arg(required_unless_present = "stop")]
+        file: Option<String>,
+        /// Stop any currently playing preview
+        #[arg(long)]
+        stop: bool,
         /// Do not pause a playing daemon while previewing
         #[arg(long)]
         keep_playing: bool,
@@ -751,6 +755,9 @@ pub enum LibraryCommand {
         /// Top-N artists by total plays (0 = not requested)
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         top_artists: i32,
+        /// Restrict top charts and play time to the last N days
+        #[arg(long, value_name = "DAYS")]
+        since_days: Option<u32>,
         /// Queue overview: all or id (repeatable)
         #[arg(long = "queue", value_name = "QUEUE")]
         queues: Vec<String>,
@@ -1095,9 +1102,20 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Command::Preview {
-                ref file,
+                file: Some(ref file),
+                stop: false,
                 keep_playing: true
             }) if file == "clip.wav"
+        ));
+
+        let stop_cli = Cli::try_parse_from(["kanariv", "preview", "--stop"]).expect("parse");
+        assert!(matches!(
+            stop_cli.command,
+            Some(Command::Preview {
+                file: None,
+                stop: true,
+                keep_playing: false
+            })
         ));
     }
 
@@ -1207,6 +1225,8 @@ mod tests {
             "stats",
             "--top-tracks",
             "5",
+            "--since-days",
+            "7",
             "--queue",
             "all",
             "--queue",
@@ -1219,6 +1239,7 @@ mod tests {
             command:
                 Some(LibraryCommand::Stats {
                     top_tracks,
+                    since_days,
                     queues,
                     playlists,
                     ..
@@ -1228,6 +1249,7 @@ mod tests {
             panic!("expected library stats");
         };
         assert_eq!(top_tracks, 5);
+        assert_eq!(since_days, Some(7));
         assert_eq!(queues, ["all", "3"]);
         assert_eq!(playlists, [2]);
     }

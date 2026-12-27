@@ -268,6 +268,9 @@ pub enum Command {
         /// Maximum top artists to include (`None` omits).
         #[serde(skip_serializing_if = "Option::is_none")]
         top_artists: Option<i32>,
+        /// Optional Unix epoch milliseconds lower bound (`history.started_at >= since_ms`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_ms: Option<i64>,
     },
     /// Add a file or directory directly to the library.
     LibraryAdd {
@@ -434,10 +437,14 @@ pub enum Command {
     },
     /// Gracefully shut down the daemon.
     Shutdown,
-    /// Preview a local audio file without modifying queues or the library.
+    /// Preview a local audio file non-blockingly without modifying queues, or stop an active preview.
     Preview {
-        /// Path to the audio file.
+        /// Path to the audio file (empty when `stop` is true).
+        #[serde(default)]
         file: String,
+        /// Stop any active preview playback when `true`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stop: bool,
     },
     /// List available audio output devices.
     DeviceList,

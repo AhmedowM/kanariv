@@ -53,6 +53,7 @@ fn command_list() -> Vec<(&'static str, Command)> {
                 top_albums: Some(3),
                 top_genres: Some(3),
                 top_artists: Some(3),
+                since_ms: None,
             },
         ),
         (

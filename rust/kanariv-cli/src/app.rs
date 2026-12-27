@@ -22,6 +22,18 @@ pub struct App {
     config: Config,
 }
 
+/// Options for `App::library_stats`.
+#[derive(Debug, Default)]
+pub struct LibraryStatsQuery<'a> {
+    pub top_tracks: Option<i32>,
+    pub top_albums: Option<i32>,
+    pub top_genres: Option<i32>,
+    pub top_artists: Option<i32>,
+    pub since_ms: Option<i64>,
+    pub queues: &'a [String],
+    pub playlists: &'a [i64],
+}
+
 impl App {
     #[must_use]
     pub fn new(config: Config) -> Self {
@@ -191,8 +203,17 @@ impl App {
     pub fn preview(&self, file: &str) -> Result<Outcome> {
         let _ = self.send_play(&Command::Preview {
             file: file.to_string(),
+            stop: false,
         })?;
-        Ok(Outcome::ok(None, Some(format!("previewed {file}"))))
+        Ok(Outcome::ok(None, Some(format!("previewing {file}"))))
+    }
+
+    pub fn preview_stop(&self) -> Result<Outcome> {
+        let _ = self.send(&Command::Preview {
+            file: String::new(),
+            stop: true,
+        })?;
+        Ok(Outcome::ok(None, Some("preview stopped".to_string())))
     }
 
     pub fn set_volume(
@@ -863,37 +884,30 @@ impl App {
 
     /// Port of `App::libraryStats`: the totals plus the optional queue and
     /// playlist overview sections, accumulated into one stdout blob.
-    pub fn library_stats(
-        &self,
-        top_tracks: Option<i32>,
-        top_albums: Option<i32>,
-        top_genres: Option<i32>,
-        top_artists: Option<i32>,
-        queues: &[String],
-        playlists: &[i64],
-    ) -> Result<BatchReport> {
+    pub fn library_stats(&self, q: &LibraryStatsQuery<'_>) -> Result<BatchReport> {
         let stats = self.send(&Command::LibraryStats {
-            top_tracks,
-            top_albums,
-            top_genres,
-            top_artists,
+            top_tracks: q.top_tracks,
+            top_albums: q.top_albums,
+            top_genres: q.top_genres,
+            top_artists: q.top_artists,
+            since_ms: q.since_ms,
         })?;
         let mut report = BatchReport::default();
         report.out_block(&crate::output::render_payload(&stats, 0, false));
         report.json = Some(stats.json.clone());
-        if !queues.is_empty() || !playlists.is_empty() {
+        if !q.queues.is_empty() || !q.playlists.is_empty() {
             report.out.push('\n');
         }
-        if !queues.is_empty() {
+        if !q.queues.is_empty() {
             let response = self.send(&Command::QueueQueues)?;
             let Reply::Queues(entries) = &response.reply else {
                 report.out_block(&crate::output::render_payload(&response, 0, false));
                 return Ok(report);
             };
-            if queues.iter().any(|selector| selector == "all") {
+            if q.queues.iter().any(|selector| selector == "all") {
                 report.out_block(&crate::output::render_payload(&response, 0, false));
             } else {
-                for selector in queues {
+                for selector in q.queues {
                     let Some(id) = crate::parse::parse_id(selector) else {
                         return Ok(BatchReport::fail(format!(
                             "library stats: bad queue selector '{selector}'"
@@ -915,7 +929,7 @@ impl App {
                 }
             }
         }
-        if !playlists.is_empty() {
+        if !q.playlists.is_empty() {
             let playlist_names: Vec<(i64, String)> = match self.send(&Command::PlaylistList) {
                 Ok(Payload {
                     reply: Reply::Playlists(entries),
@@ -923,7 +937,7 @@ impl App {
                 }) => entries.into_iter().map(|p| (p.id, p.name)).collect(),
                 _ => Vec::new(),
             };
-            for &pid in playlists {
+            for &pid in q.playlists {
                 let response = self.send(&Command::PlaylistTracks { pid })?;
                 let Reply::PlaylistData { tracks, .. } = &response.reply else {
                     report.out_block(&crate::output::render_payload(&response, 0, false));

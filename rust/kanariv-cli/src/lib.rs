@@ -284,11 +284,24 @@ fn dispatch(app: &App, command: Command) -> i32 {
             buckets,
             json,
         } => render(app.waveform(file, buckets), json),
-        Command::Preview { file, keep_playing } => run_preview(app, &file, keep_playing),
+        Command::Preview {
+            file,
+            stop,
+            keep_playing,
+        } => run_preview(app, file.as_deref(), stop, keep_playing),
     }
 }
 
-fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
+fn run_preview(app: &App, file: Option<&str>, stop: bool, keep_playing: bool) -> i32 {
+    if stop {
+        return match app.preview_stop() {
+            Ok(outcome) => render_outcome(&outcome, false),
+            Err(err) => render_error(&err),
+        };
+    }
+    let Some(file) = file else {
+        return render_outcome(&Outcome::fail("preview: missing file path"), false);
+    };
     if !std::path::Path::new(file).exists() {
         return render_outcome(
             &Outcome::fail(format!("preview: file not found {file}")),
@@ -306,16 +319,12 @@ fn run_preview(app: &App, file: &str, keep_playing: bool) -> i32 {
         payload.status().map(|st| st.state)
     };
 
-    let ducked =
+    // Pause active playback when ducking; because daemon Preview is now
+    // non-blocking, do not immediately resume (which would cancel the preview).
+    let _ducked =
         !keep_playing && daemon_state() == Some(ipc::PlaybackState::Playing) && app.pause().is_ok();
 
-    let res = app.preview(file);
-
-    if ducked && daemon_state() == Some(ipc::PlaybackState::Paused) {
-        let _ = app.resume();
-    }
-
-    match res {
+    match app.preview(file) {
         Ok(outcome) => render_outcome(&outcome, false),
         Err(err) => render_error(&err),
     }
@@ -792,6 +801,7 @@ fn dispatch_library(app: &App, command: LibraryCommand) -> i32 {
             top_albums,
             top_genres,
             top_artists,
+            since_days,
             queues,
             playlists,
             json,
@@ -800,14 +810,22 @@ fn dispatch_library(app: &App, command: LibraryCommand) -> i32 {
                 eprintln!("library stats: --json takes no --queue or --playlist");
                 return EXIT_USAGE;
             }
-            let report = app.library_stats(
-                (top_tracks >= 0).then_some(top_tracks),
-                (top_albums > 0).then_some(top_albums),
-                (top_genres > 0).then_some(top_genres),
-                (top_artists > 0).then_some(top_artists),
-                &queues,
-                &playlists,
-            );
+            let since_ms = since_days.filter(|&d| d > 0).and_then(|days| {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_millis() as i64;
+                Some(now_ms.saturating_sub(i64::from(days) * 86_400_000))
+            });
+            let report = app.library_stats(&app::LibraryStatsQuery {
+                top_tracks: (top_tracks >= 0).then_some(top_tracks),
+                top_albums: (top_albums > 0).then_some(top_albums),
+                top_genres: (top_genres > 0).then_some(top_genres),
+                top_artists: (top_artists > 0).then_some(top_artists),
+                since_ms,
+                queues: &queues,
+                playlists: &playlists,
+            });
             match report {
                 Err(err) => render_error(&err),
                 Ok(report) => render_batch(&report, json),
@@ -1447,6 +1465,7 @@ mod tests {
                 top_albums: 0,
                 top_genres: 0,
                 top_artists: 0,
+                since_days: None,
                 queues: Vec::new(),
                 playlists: Vec::new(),
                 json: false,
@@ -1486,8 +1505,18 @@ mod tests {
         }));
         assert!(!is_mutating(&Command::Tag { command: None }));
         assert!(!is_mutating(&Command::Track { command: None }));
+    }
+
+    #[test]
+    fn preview_is_not_mutating() {
         assert!(!is_mutating(&Command::Preview {
-            file: "clip.wav".into(),
+            file: Some("clip.wav".into()),
+            stop: false,
+            keep_playing: false,
+        }));
+        assert!(!is_mutating(&Command::Preview {
+            file: None,
+            stop: true,
             keep_playing: false,
         }));
     }
