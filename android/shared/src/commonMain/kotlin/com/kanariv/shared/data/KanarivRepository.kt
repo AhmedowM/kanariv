@@ -926,7 +926,7 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     // ---- Stats & History -------------------------------------------------
 
-    suspend fun getLibraryStats(topN: Int = 50): LibraryStatsState? {
+    suspend fun getLibraryStats(topN: Int = 50, sinceMs: Long? = null): LibraryStatsState? {
         val res = dispatch(
             buildJsonObject {
                 put("type", "LibraryStats")
@@ -934,6 +934,7 @@ class KanarivRepository(val transport: KanarivTransport) {
                 put("top_albums", topN)
                 put("top_artists", topN)
                 put("top_genres", topN)
+                if (sinceMs != null && sinceMs > 0L) put("since_ms", sinceMs)
             },
         ) ?: return null
         if (res.str("type") != "LibraryStats") return null

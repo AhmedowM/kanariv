@@ -183,6 +183,9 @@ class KanarivUiAndRepoTest {
         assertTrue(repo.removeBookmark(bridgeId))
 
         assertTrue((repo.getLibraryStats()?.totalTracks ?: 0) >= 5)
+        val windowedStats = repo.getLibraryStats(topN = 10, sinceMs = 1_700_000_000_000L)
+        assertNotNull(windowedStats)
+        assertEquals(3, windowedStats.topTracks.size)
         assertTrue((repo.listHistory()?.size ?: 0) >= 1)
         assertTrue(repo.clearHistory())
         assertTrue((repo.listDevices()?.size ?: 0) >= 2)
@@ -379,8 +382,12 @@ class KanarivUiAndRepoTest {
         assertTrue(controller.handleBack(), "Back from All Songs returns to Library root")
         settle()
 
-        // Open Most Played -> verify 4 swipeable/tappable sub-tabs (Tracks | Artists | Albums | Genres)
+        // Open Most Played -> verify 4 swipeable/tappable sub-tabs + time-range filter chips
         onNodeWithText("Most Played").performClick()
+        settle()
+        onNodeWithText("All Time").assertIsDisplayed()
+        onNodeWithText("30 Days").assertIsDisplayed()
+        onNodeWithText("7 Days").assertIsDisplayed().performClick()
         settle()
         onNodeWithText("Tracks").assertIsDisplayed()
         onNodeWithText("Artists").assertIsDisplayed()

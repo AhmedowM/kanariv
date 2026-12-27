@@ -143,6 +143,15 @@ data class StatRankItem(
 )
 
 /**
+ * Time-range filter for Most Played charts (`LibraryStats.since_ms`).
+ */
+enum class StatsTimeRange(val label: String, val days: Int?) {
+    ALL_TIME("All Time", null),
+    LAST_30_DAYS("30 Days", 30),
+    LAST_7_DAYS("7 Days", 7),
+}
+
+/**
  * Snapshot returned by `LibraryStats`.
  */
 @Immutable

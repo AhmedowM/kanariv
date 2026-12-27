@@ -173,7 +173,8 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryStats& cmd) {
     auto st = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                   ->library()
-                  .libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres, cmd.top_artists);
+                  .libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres, cmd.top_artists,
+                                cmd.since_ms);
     if (!st)
         return std::unexpected{st.error()};
     return Result{std::move(*st)};

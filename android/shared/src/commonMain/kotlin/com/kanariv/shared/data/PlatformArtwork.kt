@@ -2,6 +2,9 @@ package com.kanariv.shared.data
 
 import androidx.compose.ui.graphics.ImageBitmap
 
+/** Returns current Unix epoch time in milliseconds (platform-neutral). */
+expect fun currentEpochMillis(): Long
+
 /**
  * Multiplatform artwork decoder, bounded thumbnail cache, and pre-blurred backdrop provider.
  */

@@ -1290,3 +1290,108 @@ TEST_CASE("Preview stop protocol roundtrip and non-blocking cancel", "[ipc][serv
     svc.reset();
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("LibraryStats since_ms filters top charts by history timestamp",
+          "[ipc][storage][stats]") {
+    Command statsCmd{LibraryStats{.top_tracks = 10,
+                                  .top_albums = 10,
+                                  .top_genres = 10,
+                                  .top_artists = 10,
+                                  .since_ms = 1700000000000LL}};
+    auto parsed = commandFromJson(toJson(statsCmd));
+    REQUIRE(parsed.has_value());
+    auto* parsedStats = std::get_if<LibraryStats>(&*parsed);
+    REQUIRE(parsedStats != nullptr);
+    REQUIRE(parsedStats->since_ms.has_value());
+    CHECK(*parsedStats->since_ms == 1700000000000LL);
+
+    std::filesystem::path dir = tempDirPath("ipc_windowed_stats");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    auto dbRes = Storage::open((dir / "library.db").generic_string());
+    REQUIRE(dbRes.has_value());
+    auto db = std::shared_ptr<Storage>(std::move(*dbRes));
+
+    kanariv::types::TrackRow oldTrack{};
+    oldTrack.path = (dir / "old.flac").generic_string();
+    oldTrack.fingerprint.fill(0x11);
+    oldTrack.title = "Old Classic";
+    oldTrack.artist = "Vintage Band";
+    oldTrack.album = "Archive";
+    oldTrack.genre = "Jazz";
+    oldTrack.duration = 200.0;
+    auto oldId = db->tracks().insertTrack(oldTrack);
+    REQUIRE(oldId.has_value());
+
+    kanariv::types::TrackRow recentTrack{};
+    recentTrack.path = (dir / "recent.flac").generic_string();
+    recentTrack.fingerprint.fill(0x22);
+    recentTrack.title = "Fresh Track";
+    recentTrack.artist = "Modern Artist";
+    recentTrack.album = "New Release";
+    recentTrack.genre = "Ambient";
+    recentTrack.duration = 180.0;
+    auto recentId = db->tracks().insertTrack(recentTrack);
+    REQUIRE(recentId.has_value());
+
+    const int64_t tOld = 1'000'000'000'000LL;
+    const int64_t tCutoff = 1'700'000'000'000LL;
+    const int64_t tRecent = 1'750'000'000'000LL;
+
+    // Play oldTrack 3 times before cutoff, recentTrack 2 times after cutoff.
+    for (int i = 0; i < 3; ++i)
+        REQUIRE(db->history()
+                    .markPlayed(*oldId, tOld + i * 1000, tOld + i * 1000 + 180000, 180000, 90.0, 1)
+                    .has_value());
+    for (int i = 0; i < 2; ++i)
+        REQUIRE(db->history()
+                    .markPlayed(*recentId, tRecent + i * 1000, tRecent + i * 1000 + 150000, 150000,
+                                85.0, 1)
+                    .has_value());
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+    auto svcRes = Service::create(cfg, makeStorage(db));
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(*svcRes);
+
+    // All-time stats rank oldTrack #1 (3 plays > 2 plays).
+    auto allRes = svc->dispatchCommand(
+        LibraryStats{.top_tracks = 10, .top_albums = 10, .top_genres = 10, .top_artists = 10});
+    REQUIRE(allRes.has_value());
+    const auto& allStats = std::get<kanariv::types::LibraryStats>(*allRes);
+    REQUIRE(allStats.top_tracks.has_value());
+    REQUIRE(allStats.top_tracks->size() == 2);
+    CHECK(allStats.top_tracks->front().id == *oldId);
+
+    // Windowed stats (>= tCutoff) include ONLY recentTrack (2 plays) and exclude oldTrack.
+    auto winRes = svc->dispatchCommand(LibraryStats{.top_tracks = 10,
+                                                    .top_albums = 10,
+                                                    .top_genres = 10,
+                                                    .top_artists = 10,
+                                                    .since_ms = tCutoff});
+    REQUIRE(winRes.has_value());
+    const auto& winStats = std::get<kanariv::types::LibraryStats>(*winRes);
+    REQUIRE(winStats.top_tracks.has_value());
+    REQUIRE(winStats.top_tracks->size() == 1);
+    CHECK(winStats.top_tracks->front().id == *recentId);
+    CHECK(winStats.top_tracks->front().play_count == 2);
+    REQUIRE(winStats.top_artists.has_value());
+    REQUIRE(winStats.top_artists->size() == 1);
+    CHECK(winStats.top_artists->front().name == "Modern Artist");
+    CHECK(winStats.top_artists->front().total_plays == 2);
+    REQUIRE(winStats.top_albums.has_value());
+    REQUIRE(winStats.top_albums->size() == 1);
+    CHECK(winStats.top_albums->front().name == "New Release");
+    REQUIRE(winStats.top_genres.has_value());
+    REQUIRE(winStats.top_genres->size() == 1);
+    CHECK(winStats.top_genres->front().name == "Ambient");
+    CHECK(winStats.total_play_time_ms == 300000);
+
+    svc.reset();
+    db.reset();
+    std::filesystem::remove_all(dir, ec);
+}

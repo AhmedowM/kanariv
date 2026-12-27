@@ -270,12 +270,15 @@ kanariv::utils::Expected<void> LibraryStore::deleteLibrary(int64_t id) {
 
 kanariv::utils::Expected<kanariv::types::LibraryStats>
 LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topAlbums,
-                           std::optional<int> topGenres, std::optional<int> topArtists) {
+                           std::optional<int> topGenres, std::optional<int> topArtists,
+                           std::optional<int64_t> sinceMs) {
     std::unique_lock lk{conn_->dbMutex_};
     if (!conn_->db_)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::Internal, "no db")};
     kanariv::types::LibraryStats d{};
+    const bool windowed = sinceMs.has_value() && *sinceMs > 0;
+    const int64_t cutoffMs = windowed ? *sinceMs : 0;
 
     // Total tracks, queues, playlists
     auto one = [&](std::string_view sql, auto& out) {
@@ -300,14 +303,28 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
         st.reset();
     }
 
-    // Total play time (sum of play_count * duration)
-    if (auto sRes =
-            conn_->getCachedForUse("SELECT COALESCE(SUM(play_count * duration),0) FROM tracks");
-        sRes) {
-        SqliteStatement& st = *(*sRes);
-        if (st.step())
-            d.total_play_time_ms = static_cast<int64_t>((st.columnDouble(0) * 1000));
-        st.reset();
+    // Total play time (windowed over history when sinceMs is set, else all-time tracks sum).
+    if (windowed) {
+        if (auto sRes = conn_->getCachedForUse(
+                "SELECT COALESCE(SUM(CASE WHEN h.position_ms > 0 THEN h.position_ms "
+                "ELSE CAST(t.duration * 1000 AS INTEGER) END), 0) "
+                "FROM history h JOIN tracks t ON t.id = h.track_id WHERE h.started_at >= ?");
+            sRes) {
+            SqliteStatement& st = *(*sRes);
+            st.bindInt(1, cutoffMs);
+            if (st.step())
+                d.total_play_time_ms = st.columnInt(0);
+            st.reset();
+        }
+    } else {
+        if (auto sRes =
+                conn_->getCachedForUse("SELECT COALESCE(SUM(play_count * duration),0) FROM tracks");
+            sRes) {
+            SqliteStatement& st = *(*sRes);
+            if (st.step())
+                d.total_play_time_ms = static_cast<int64_t>((st.columnDouble(0) * 1000));
+            st.reset();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -318,18 +335,44 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
     if (topTracks) {
         d.top_tracks.emplace();
         if (*topTracks > 0) {
-            std::string sql = std::string(internal::selectTracksCols) +
-                              " WHERE play_count > 0 ORDER BY play_count DESC LIMIT " +
-                              std::to_string(*topTracks);
-            auto sRes = conn_->getCachedForUse(sql);
-            if (sRes) {
-                SqliteStatement& st = *(*sRes);
-                while (st.step()) {
-                    kanariv::types::TrackRow t;
-                    internal::fillTrackFromStmt(st.get(), t);
-                    d.top_tracks->push_back(std::move(t));
+            if (windowed) {
+                auto sRes = conn_->getCachedForUse(
+                    "SELECT t.id, t.fingerprint, t.path, t.size, t.mtime, t.duration, "
+                    "t.sample_rate, t.channels, t.bitrate, t.title, t.artist, t.album, "
+                    "t.album_artist, t.genre, t.year, t.track_num, t.disc_num, "
+                    "t.cover_art_path, t.rating, COUNT(h.id), MAX(h.started_at), t.date_added, "
+                    "t.last_scanned, t.dirty, t.library_id, t.source_kind, t.source_key, "
+                    "t.source_available, t.source_display_name, t.replay_gain_track, "
+                    "t.replay_gain_album "
+                    "FROM history h JOIN tracks t ON t.id = h.track_id "
+                    "WHERE h.started_at >= ? "
+                    "GROUP BY t.id "
+                    "ORDER BY COUNT(h.id) DESC, MAX(h.started_at) DESC LIMIT ?");
+                if (sRes) {
+                    SqliteStatement& st = *(*sRes);
+                    st.bindInt(1, cutoffMs);
+                    st.bindInt(2, static_cast<int64_t>(*topTracks));
+                    while (st.step()) {
+                        kanariv::types::TrackRow t;
+                        internal::fillTrackFromStmt(st.get(), t);
+                        d.top_tracks->push_back(std::move(t));
+                    }
+                    st.reset();
                 }
-                st.reset();
+            } else {
+                std::string sql = std::string(internal::selectTracksCols) +
+                                  " WHERE play_count > 0 ORDER BY play_count DESC LIMIT " +
+                                  std::to_string(*topTracks);
+                auto sRes = conn_->getCachedForUse(sql);
+                if (sRes) {
+                    SqliteStatement& st = *(*sRes);
+                    while (st.step()) {
+                        kanariv::types::TrackRow t;
+                        internal::fillTrackFromStmt(st.get(), t);
+                        d.top_tracks->push_back(std::move(t));
+                    }
+                    st.reset();
+                }
             }
         }
     }
@@ -337,14 +380,26 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
     // Top albums by total plays (GROUP BY album, excluding unplayed albums).
     if (topAlbums && *topAlbums > 0) {
         d.top_albums.emplace();
-        auto sRes = conn_->getCachedForUse("SELECT album, COUNT(*), COALESCE(SUM(play_count),0) "
-                                           "FROM tracks WHERE album IS NOT NULL AND album != '' "
-                                           "GROUP BY album "
-                                           "HAVING COALESCE(SUM(play_count),0) > 0 "
-                                           "ORDER BY SUM(play_count) DESC, album ASC LIMIT ?");
+        auto sRes =
+            windowed ? conn_->getCachedForUse(
+                           "SELECT t.album, COUNT(DISTINCT t.id), COUNT(h.id) "
+                           "FROM history h JOIN tracks t ON t.id = h.track_id "
+                           "WHERE h.started_at >= ? AND t.album IS NOT NULL AND t.album != '' "
+                           "GROUP BY t.album "
+                           "ORDER BY COUNT(h.id) DESC, t.album ASC LIMIT ?")
+                     : conn_->getCachedForUse("SELECT album, COUNT(*), COALESCE(SUM(play_count),0) "
+                                              "FROM tracks WHERE album IS NOT NULL AND album != '' "
+                                              "GROUP BY album "
+                                              "HAVING COALESCE(SUM(play_count),0) > 0 "
+                                              "ORDER BY SUM(play_count) DESC, album ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
-            st.bindInt(1, static_cast<int64_t>(*topAlbums));
+            if (windowed) {
+                st.bindInt(1, cutoffMs);
+                st.bindInt(2, static_cast<int64_t>(*topAlbums));
+            } else {
+                st.bindInt(1, static_cast<int64_t>(*topAlbums));
+            }
             while (st.step()) {
                 kanariv::types::TopEntity e;
                 e.name = st.columnText(0);
@@ -359,14 +414,26 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
     // Top genres by total plays (GROUP BY genre, excluding unplayed genres).
     if (topGenres && *topGenres > 0) {
         d.top_genres.emplace();
-        auto sRes = conn_->getCachedForUse("SELECT genre, COUNT(*), COALESCE(SUM(play_count),0) "
-                                           "FROM tracks WHERE genre IS NOT NULL AND genre != '' "
-                                           "GROUP BY genre "
-                                           "HAVING COALESCE(SUM(play_count),0) > 0 "
-                                           "ORDER BY SUM(play_count) DESC, genre ASC LIMIT ?");
+        auto sRes =
+            windowed ? conn_->getCachedForUse(
+                           "SELECT t.genre, COUNT(DISTINCT t.id), COUNT(h.id) "
+                           "FROM history h JOIN tracks t ON t.id = h.track_id "
+                           "WHERE h.started_at >= ? AND t.genre IS NOT NULL AND t.genre != '' "
+                           "GROUP BY t.genre "
+                           "ORDER BY COUNT(h.id) DESC, t.genre ASC LIMIT ?")
+                     : conn_->getCachedForUse("SELECT genre, COUNT(*), COALESCE(SUM(play_count),0) "
+                                              "FROM tracks WHERE genre IS NOT NULL AND genre != '' "
+                                              "GROUP BY genre "
+                                              "HAVING COALESCE(SUM(play_count),0) > 0 "
+                                              "ORDER BY SUM(play_count) DESC, genre ASC LIMIT ?");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
-            st.bindInt(1, static_cast<int64_t>(*topGenres));
+            if (windowed) {
+                st.bindInt(1, cutoffMs);
+                st.bindInt(2, static_cast<int64_t>(*topGenres));
+            } else {
+                st.bindInt(1, static_cast<int64_t>(*topGenres));
+            }
             while (st.step()) {
                 kanariv::types::TopEntity e;
                 e.name = st.columnText(0);
@@ -383,12 +450,19 @@ LibraryStore::libraryStats(std::optional<int> topTracks, std::optional<int> topA
     // separately with the full play_count of the track.
     if (topArtists && *topArtists > 0) {
         d.top_artists.emplace();
-        // Fetch all (artist, play_count) pairs for live tracks with play_count > 0.
-        std::string sql = "SELECT artist, play_count FROM tracks "
-                          "WHERE artist IS NOT NULL AND artist != '' AND play_count > 0";
-        auto sRes = conn_->getCachedForUse(sql);
+        auto sRes = windowed
+                        ? conn_->getCachedForUse(
+                              "SELECT t.artist, COUNT(h.id) "
+                              "FROM history h JOIN tracks t ON t.id = h.track_id "
+                              "WHERE h.started_at >= ? AND t.artist IS NOT NULL AND t.artist != '' "
+                              "GROUP BY t.id")
+                        : conn_->getCachedForUse(
+                              "SELECT artist, play_count FROM tracks "
+                              "WHERE artist IS NOT NULL AND artist != '' AND play_count > 0");
         if (sRes) {
             SqliteStatement& st = *(*sRes);
+            if (windowed)
+                st.bindInt(1, cutoffMs);
             // Accumulate per-artist play counts.
             std::map<std::string, std::pair<std::size_t, std::int64_t>> artistStats;
             while (st.step()) {

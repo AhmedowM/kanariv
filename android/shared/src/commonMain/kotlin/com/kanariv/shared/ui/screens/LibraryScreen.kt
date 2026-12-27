@@ -113,6 +113,7 @@ import com.kanariv.shared.ui.state.LibraryCategory
 import com.kanariv.shared.ui.state.LibraryCollection
 import com.kanariv.shared.ui.state.PlaylistItem
 import com.kanariv.shared.ui.state.StatRankItem
+import com.kanariv.shared.ui.state.StatsTimeRange
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
@@ -156,6 +157,7 @@ interface LibraryActions {
     fun onRemoveFolder(path: String)
     fun onRescanLibrary()
     fun onOpenCollection(collection: LibraryCollection)
+    fun onSelectStatsTimeRange(range: StatsTimeRange) {}
     fun onOpenDrillGroup(title: String, tracks: List<TrackItem>)
     fun onCloseCollection()
     fun onOpenPlaylist(playlist: PlaylistItem)
@@ -1119,6 +1121,34 @@ private fun MostPlayedTabbedContent(
             .fillMaxSize()
             .padding(top = topPadding),
     ) {
+        // Time-range chips (`All Time | 30 Days | 7 Days`) powered by LibraryStats(since_ms)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+        ) {
+            StatsTimeRange.entries.forEach { range ->
+                val selected = state.statsTimeRange == range
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = if (selected) tokens.accent else null,
+                    onClick = { actions.onSelectStatsTimeRange(range) },
+                    modifier = Modifier.weight(1f).height(30.dp),
+                ) {
+                    Text(
+                        text = range.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (selected) tokens.accent else tokens.textMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
         // Glass tab bar (tap OR swipe left/right between pages!)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),

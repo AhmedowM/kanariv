@@ -10,6 +10,7 @@ import com.kanariv.shared.data.KanarivTransport
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.data.StatusReply
+import com.kanariv.shared.data.currentEpochMillis
 import com.kanariv.shared.ui.screens.EqActions
 import com.kanariv.shared.ui.screens.LibraryActions
 import com.kanariv.shared.ui.screens.NowPlayingActions
@@ -26,6 +27,7 @@ import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.PlaylistItem
 import com.kanariv.shared.ui.state.RepeatMode
 import com.kanariv.shared.ui.state.SleepTimerOption
+import com.kanariv.shared.ui.state.StatsTimeRange
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.parseLrcLines
 import com.kanariv.shared.ui.theme.AppearanceSettings
@@ -1168,11 +1170,16 @@ class KanarivController(
                 val tracks = when (collection) {
                     LibraryCollection.ALL_SONGS -> repository.listTracks(limit = 0, sort = "title", order = "asc")
                     LibraryCollection.MOST_PLAYED -> {
-                        repository.getLibraryStats(topN = 50)?.let { st ->
-                            uiState = uiState.copy(stats = st)
+                        val days = uiState.statsTimeRange.days
+                        val sinceMs = days?.let { currentEpochMillis() - it.toLong() * 86_400_000L }
+                        val st = repository.getLibraryStats(topN = 50, sinceMs = sinceMs)
+                        if (st != null) uiState = uiState.copy(stats = st)
+                        if (sinceMs != null && st != null) {
+                            st.topTracks.filter { it.playCount > 0L }
+                        } else {
+                            repository.listTracks(limit = 0, sort = "play_count", order = "desc")
+                                ?.filter { it.playCount > 0L }
                         }
-                        repository.listTracks(limit = 0, sort = "play_count", order = "desc")
-                            ?.filter { it.playCount > 0L }
                     }
                     LibraryCollection.RECENTLY_PLAYED -> repository.listTracks(limit = 0, sort = "last_played", order = "desc")
                         ?.filter { it.lastPlayedEpoch > 0L || it.playCount > 0L }
@@ -1189,6 +1196,27 @@ class KanarivController(
                     activeDrillTitle = null,
                     collectionTracks = tracks,
                 )
+            }
+        }
+        override fun onSelectStatsTimeRange(range: StatsTimeRange) {
+            if (uiState.statsTimeRange == range) return
+            uiState = uiState.copy(statsTimeRange = range)
+            scope.launch {
+                val sinceMs = range.days?.let { currentEpochMillis() - it.toLong() * 86_400_000L }
+                val st = repository.getLibraryStats(topN = 50, sinceMs = sinceMs)
+                if (st != null) {
+                    val tracks = if (sinceMs != null) {
+                        st.topTracks.filter { it.playCount > 0L }
+                    } else {
+                        repository.listTracks(limit = 0, sort = "play_count", order = "desc")
+                            ?.filter { it.playCount > 0L }
+                            ?: st.topTracks
+                    }
+                    uiState = uiState.copy(
+                        stats = st,
+                        collectionTracks = if (uiState.activeCollection == LibraryCollection.MOST_PLAYED) tracks else uiState.collectionTracks,
+                    )
+                }
             }
         }
         override fun onOpenDrillGroup(title: String, tracks: List<TrackItem>) {

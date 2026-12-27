@@ -344,6 +344,8 @@ Json toJson(const Command& cmd) {
                     j["top_genres"] = *v.top_genres;
                 if (v.top_artists)
                     j["top_artists"] = *v.top_artists;
+                if (v.since_ms)
+                    j["since_ms"] = *v.since_ms;
             } else if constexpr (std::is_same_v<T, LibraryAdd>) {
                 j["path"] = v.path;
                 j["recursive"] = v.recursive;
@@ -792,6 +794,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::optionalNumber(j, "top_genres", v.top_genres); !r)
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::optionalNumber(j, "top_artists", v.top_artists); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "since_ms", v.since_ms); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, LibraryAdd>) {

@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Collections
 
+actual fun currentEpochMillis(): Long = System.currentTimeMillis()
+
 actual object PlatformArtwork {
     private const val MAX_THUMBS = 180
     private val thumbCache = object : LruCache<String, ImageBitmap>(MAX_THUMBS) {}

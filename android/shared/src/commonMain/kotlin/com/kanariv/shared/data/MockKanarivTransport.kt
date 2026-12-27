@@ -452,30 +452,34 @@ class MockKanarivTransport(
                 put("missing_tracks", buildJsonArray {})
                 put("duplicate_groups", 0)
             }.toString()
-            "LibraryStats" -> buildJsonObject {
-                put("type", "LibraryStats")
-                put("tracks", tracks.size)
-                put("queues", queues.size)
-                put("playlists", playlists.size)
-                put("total_duration_ms", tracks.sumOf { (it.durationSec * 1000).toLong() })
-                put("total_play_time_ms", tracks.sumOf { (it.durationSec * 1000).toLong() * it.playCount.coerceAtLeast(1) })
-                put("top_tracks", buildJsonArray { tracks.sortedByDescending { it.playCount }.take(5).forEach { add(trackToJson(it)) } })
-                put("top_artists", buildJsonArray {
-                    tracks.groupBy { it.artist }.entries.take(5).forEach { (k, v) ->
-                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
-                    }
-                })
-                put("top_albums", buildJsonArray {
-                    tracks.groupBy { it.album }.entries.take(5).forEach { (k, v) ->
-                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
-                    }
-                })
-                put("top_genres", buildJsonArray {
-                    tracks.groupBy { it.genre.ifBlank { "Ambient" } }.entries.take(5).forEach { (k, v) ->
-                        add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
-                    }
-                })
-            }.toString()
+            "LibraryStats" -> {
+                val sinceMs = cmd["since_ms"]?.jsonPrimitive?.longOrNull
+                val scopedTracks = if (sinceMs != null && sinceMs > 0L) tracks.take(3) else tracks
+                buildJsonObject {
+                    put("type", "LibraryStats")
+                    put("tracks", tracks.size)
+                    put("queues", queues.size)
+                    put("playlists", playlists.size)
+                    put("total_duration_ms", tracks.sumOf { (it.durationSec * 1000).toLong() })
+                    put("total_play_time_ms", scopedTracks.sumOf { (it.durationSec * 1000).toLong() * it.playCount.coerceAtLeast(1) })
+                    put("top_tracks", buildJsonArray { scopedTracks.sortedByDescending { it.playCount }.take(5).forEach { add(trackToJson(it)) } })
+                    put("top_artists", buildJsonArray {
+                        scopedTracks.groupBy { it.artist }.entries.take(5).forEach { (k, v) ->
+                            add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                        }
+                    })
+                    put("top_albums", buildJsonArray {
+                        scopedTracks.groupBy { it.album }.entries.take(5).forEach { (k, v) ->
+                            add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                        }
+                    })
+                    put("top_genres", buildJsonArray {
+                        scopedTracks.groupBy { it.genre.ifBlank { "Ambient" } }.entries.take(5).forEach { (k, v) ->
+                            add(buildJsonObject { put("name", k); put("track_count", v.size); put("total_plays", v.sumOf { it.playCount }) })
+                        }
+                    })
+                }.toString()
+            }
             "PlaylistList" -> buildJsonObject {
                 put("type", "Playlists")
                 put(

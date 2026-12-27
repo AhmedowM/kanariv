@@ -13,6 +13,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Collections
 
+actual fun currentEpochMillis(): Long = System.currentTimeMillis()
+
 actual object PlatformArtwork {
     private const val MAX_THUMBS = 180
     private val thumbCache = Collections.synchronizedMap(

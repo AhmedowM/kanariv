@@ -905,6 +905,12 @@ struct LibraryStats final {
      * @details Multi-artist tracks are split so each individual artist is counted separately.
      */
     std::optional<int> top_artists{};
+    /**
+     * @brief Optional Unix epoch milliseconds lower bound (`history.started_at >= since_ms`).
+     * @details When set, top tracks/albums/genres/artists and total_play_time_ms are computed
+     * over playback history within `[since_ms, now]` instead of all-time `tracks.play_count`.
+     */
+    std::optional<int64_t> since_ms{};
 };
 
 /**
