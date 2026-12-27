@@ -52,6 +52,13 @@ Json toJson(const Result& r) {
                 j["version"] = v.version;
                 if (!v.transition.empty())
                     j["transition"] = v.transition;
+                if (v.preview_active) {
+                    j["preview_active"] = true;
+                    j["preview_pos"] = v.preview_pos;
+                    j["preview_dur"] = v.preview_dur;
+                    if (!v.preview_file.empty())
+                        j["preview_file"] = v.preview_file;
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, QueueTracks>) {
                 Json j;
@@ -534,6 +541,14 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.version = j["version"].getOrThrow<std::string>();
             if (j.contains("transition") && j["transition"].isString())
                 s.transition = j["transition"].getOrThrow<std::string>();
+            if (j.contains("preview_active") && j["preview_active"].isBoolean())
+                s.preview_active = j["preview_active"].getOrThrow<bool>();
+            if (j.contains("preview_pos") && j["preview_pos"].isNumber())
+                s.preview_pos = j["preview_pos"].getOrThrow<double>();
+            if (j.contains("preview_dur") && j["preview_dur"].isNumber())
+                s.preview_dur = j["preview_dur"].getOrThrow<double>();
+            if (j.contains("preview_file") && j["preview_file"].isString())
+                s.preview_file = j["preview_file"].getOrThrow<std::string>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {

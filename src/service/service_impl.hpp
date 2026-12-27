@@ -83,8 +83,10 @@ struct Service::Impl {
     void noteStateChanged();
     /** Blocks until the sequence changes or the timeout elapses. */
     void waitForStatusChange(std::chrono::milliseconds timeout);
-    /** Stops and releases any active non-blocking Preview player. */
-    void stopPreview() noexcept;
+    /** Stops and releases any active non-blocking Preview player; optionally resumes ducked queue. */
+    void stopPreview(bool resumeDuckedQueue = false) noexcept;
+    /** Checks if preview ended naturally and populates preview status fields. */
+    void populatePreviewStatus(kanariv::ipc::Status& status) noexcept;
     /** Pushes config_.base ReplayGain/fade/crossfade/gap settings live into engine_. */
     void syncEnginePlaybackPolicy() noexcept;
     kanariv::utils::Expected<kanariv::ipc::Result> dispatch(const kanariv::ipc::Command& cmd);
@@ -137,6 +139,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Info&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryAdd& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryAnalyze& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryExport& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryImport& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryList& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result>
     handle(const kanariv::ipc::LibraryMaintenance& cmd);
@@ -197,6 +201,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Stop&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagEdit& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagGet& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagSetCover& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagBatchEdit& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TrackRate& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::VolumeSet& v);
@@ -258,6 +263,9 @@ struct Service::Impl {
     // Active non-blocking Preview player (cancelled on next preview, playback, or shutdown).
     std::mutex previewMtx_;
     std::unique_ptr<kanariv::player::Player> previewPlayer_;
+    std::string previewFile_;
+    double previewDuration_{0.0};
+    bool previewPausedQueue_{false};
     // Serializes heavy LibraryScan / LibraryAnalyze outside dispatchMtx_.
     std::mutex scanAnalyzeMtx_;
 

@@ -566,6 +566,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::statusResult() {
     auto st = detail::buildStatus(*engine_, storage_);
     if (!st)
         return std::unexpected{st.error()};
+    populatePreviewStatus(*st);
     return kanariv::ipc::Result{*st};
 }
 
@@ -806,15 +807,63 @@ bool commandRequiresDatabase(const kanariv::ipc::Command& cmd,
 
 } // namespace
 
-void Service::Impl::stopPreview() noexcept {
+void Service::Impl::stopPreview(bool resumeDuckedQueue) noexcept {
     std::unique_ptr<kanariv::player::Player> active;
+    bool shouldResume = false;
     {
         std::lock_guard<std::mutex> lk(previewMtx_);
         active = std::move(previewPlayer_);
+        previewFile_.clear();
+        previewDuration_ = 0.0;
+        if (resumeDuckedQueue) {
+            shouldResume = std::exchange(previewPausedQueue_, false);
+        } else {
+            previewPausedQueue_ = false;
+        }
     }
     if (active) {
         (void)active->stop();
         active.reset();
+    }
+    if (shouldResume && engine_ &&
+        engine_->playbackState() == kanariv::types::PlaybackState::Paused) {
+        if (engine_->resume()) {
+            requestMediaSessionRefresh();
+            noteStateChanged();
+        }
+    }
+}
+
+void Service::Impl::populatePreviewStatus(kanariv::ipc::Status& status) noexcept {
+    std::unique_ptr<kanariv::player::Player> finished;
+    bool shouldResume = false;
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        if (!previewPlayer_)
+            return;
+        const auto pState = previewPlayer_->playbackState();
+        if (pState == kanariv::types::PlaybackState::Stopped ||
+            pState == kanariv::types::PlaybackState::Error) {
+            finished = std::move(previewPlayer_);
+            previewFile_.clear();
+            previewDuration_ = 0.0;
+            shouldResume = std::exchange(previewPausedQueue_, false);
+        } else {
+            status.preview_active = true;
+            status.preview_pos = previewPlayer_->position().count();
+            status.preview_dur = previewDuration_;
+            status.preview_file = previewFile_;
+            return;
+        }
+    }
+    finished.reset();
+    if (shouldResume && engine_ &&
+        engine_->playbackState() == kanariv::types::PlaybackState::Paused) {
+        if (engine_->resume()) {
+            status.state = engine_->playbackState();
+            requestMediaSessionRefresh();
+            noteStateChanged();
+        }
     }
 }
 

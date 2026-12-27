@@ -6,15 +6,20 @@
 #include <asfattribute.h>
 #include <asffile.h>
 #include <asftag.h>
+#include <attachedpictureframe.h>
 #include <fileref.h>
 #include <flacfile.h>
+#include <flacpicture.h>
 #include <id3v2tag.h>
+#include <mp4coverart.h>
+#include <mp4file.h>
 #include <mp4item.h>
 #include <mp4tag.h>
 #include <mpcfile.h>
 #include <mpegfile.h>
 #include <opusfile.h>
 #include <tag.h>
+#include <tbytevector.h>
 #include <textidentificationframe.h>
 #include <tstring.h>
 #include <vorbisfile.h>
@@ -47,6 +52,13 @@ bool canWriteFileTags(const std::filesystem::path&) {
 
 kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path&,
                                              const kanariv::types::TrackRow&) {
+    return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "file tag writing is disabled in this build"));
+}
+
+kanariv::utils::Expected<void> writeEmbeddedCoverArt(const std::filesystem::path&,
+                                                     std::span<const std::byte>,
+                                                     std::string_view) {
     return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
                                                      "file tag writing is disabled in this build"));
 }
@@ -189,6 +201,103 @@ kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
     if (!f.save()) {
         return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
                                                          "taglib failed to save file tags"));
+    }
+    return {};
+}
+
+kanariv::utils::Expected<void> writeEmbeddedCoverArt(const std::filesystem::path& p,
+                                                     std::span<const std::byte> imageBytes,
+                                                     std::string_view mimeType) {
+    if (!canWriteFileTags(p)) {
+        return std::unexpected(kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg,
+            std::format("cover art write not supported for this format: {}",
+                        p.extension().string())));
+    }
+    TagLib::FileRef f(p.c_str());
+    if (f.isNull() || !f.file()) {
+        return std::unexpected(kanariv::utils::makeError(kanariv::utils::StatusCode::Io,
+                                                         "taglib cannot open file for cover write"));
+    }
+    const std::string mime = mimeType.empty() ? std::string{"image/jpeg"} : std::string{mimeType};
+    TagLib::ByteVector bv;
+    if (!imageBytes.empty()) {
+        bv = TagLib::ByteVector(reinterpret_cast<const char*>(imageBytes.data()),
+                                static_cast<unsigned int>(imageBytes.size()));
+    }
+
+    auto setId3v2Cover = [&](TagLib::ID3v2::Tag* t2) {
+        if (!t2)
+            return false;
+        t2->removeFrames("APIC");
+        if (!bv.isEmpty()) {
+            auto* frame = new TagLib::ID3v2::AttachedPictureFrame();
+            frame->setType(TagLib::ID3v2::AttachedPictureFrame::FrontCover);
+            frame->setMimeType(toTagString(mime));
+            frame->setDescription("Cover");
+            frame->setPicture(bv);
+            t2->addFrame(frame);
+        }
+        return true;
+    };
+
+    auto makeFlacPicture = [&]() {
+        auto* pic = new TagLib::FLAC::Picture();
+        pic->setType(TagLib::FLAC::Picture::FrontCover);
+        pic->setMimeType(toTagString(mime));
+        pic->setDescription("Cover");
+        pic->setData(bv);
+        return pic;
+    };
+
+    auto* file = f.file();
+    bool handled = false;
+    if (auto* mpeg = dynamic_cast<TagLib::MPEG::File*>(file)) {
+        handled = setId3v2Cover(mpeg->ID3v2Tag(true));
+    } else if (auto* wav = dynamic_cast<TagLib::RIFF::WAV::File*>(file)) {
+        handled = setId3v2Cover(wav->ID3v2Tag());
+    } else if (auto* flac = dynamic_cast<TagLib::FLAC::File*>(file)) {
+        flac->removePictures();
+        if (!bv.isEmpty())
+            flac->addPicture(makeFlacPicture());
+        handled = true;
+    } else if (auto* mp4 = dynamic_cast<TagLib::MP4::File*>(file)) {
+        if (auto* m4 = mp4->tag()) {
+            if (bv.isEmpty()) {
+                m4->removeItem("covr");
+            } else {
+                const auto fmt = (mime == "image/png") ? TagLib::MP4::CoverArt::PNG
+                                                       : TagLib::MP4::CoverArt::JPEG;
+                TagLib::MP4::CoverArtList list;
+                list.append(TagLib::MP4::CoverArt(fmt, bv));
+                m4->setItem("covr", TagLib::MP4::Item(list));
+            }
+            handled = true;
+        }
+    } else if (auto* vf = dynamic_cast<TagLib::Ogg::Vorbis::File*>(file)) {
+        if (auto* xc = vf->tag()) {
+            xc->removeAllPictures();
+            if (!bv.isEmpty())
+                xc->addPicture(makeFlacPicture());
+            handled = true;
+        }
+    } else if (auto* of = dynamic_cast<TagLib::Ogg::Opus::File*>(file)) {
+        if (auto* xc = of->tag()) {
+            xc->removeAllPictures();
+            if (!bv.isEmpty())
+                xc->addPicture(makeFlacPicture());
+            handled = true;
+        }
+    }
+
+    if (!handled) {
+        return std::unexpected(kanariv::utils::makeError(
+            kanariv::utils::StatusCode::Unsupported,
+            std::format("embedded cover art write not supported for {}", p.extension().string())));
+    }
+    if (!f.save()) {
+        return std::unexpected(kanariv::utils::makeError(
+            kanariv::utils::StatusCode::Io, "taglib failed to save embedded cover art"));
     }
     return {};
 }

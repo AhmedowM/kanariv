@@ -157,6 +157,9 @@ constexpr std::array commandSchemas{
     commandSchema<EqPresetDelete>("EqPresetDelete"),
     commandSchema<BuildInfoReq>("BuildInfoReq"),
     commandSchema<WaveformGet>("WaveformGet"),
+    commandSchema<TagSetCover>("TagSetCover"),
+    commandSchema<LibraryExport>("LibraryExport", TransportPolicy::Batch),
+    commandSchema<LibraryImport>("LibraryImport", TransportPolicy::Batch),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -465,6 +468,18 @@ Json toJson(const Command& cmd) {
                 j["file"] = v.file;
                 if (v.stop)
                     j["stop"] = true;
+                if (v.seek_sec.has_value())
+                    j["seek_sec"] = *v.seek_sec;
+            } else if constexpr (std::is_same_v<T, TagSetCover>) {
+                if (v.id.has_value())
+                    j["id"] = *v.id;
+                if (v.path.has_value())
+                    j["path"] = *v.path;
+                j["image_path"] = v.image_path;
+            } else if constexpr (std::is_same_v<T, LibraryExport>) {
+                j["path"] = v.path;
+            } else if constexpr (std::is_same_v<T, LibraryImport>) {
+                j["path"] = v.path;
             } else if constexpr (std::is_same_v<T, DeviceList>) {
             } else if constexpr (std::is_same_v<T, DeviceSet>) {
                 j["id"] = v.id;
@@ -993,13 +1008,34 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::optionalBool(j, "stop", stopOpt); !r)
                 return std::unexpected{std::move(r.error())};
             v.stop = stopOpt.value_or(false);
-            if (v.stop) {
+            if (auto r = detail::optionalNumber(j, "seek_sec", v.seek_sec); !r)
+                return std::unexpected{std::move(r.error())};
+            if (v.stop || v.seek_sec.has_value()) {
                 if (auto r = detail::optionalString(j, "file", v.file); !r)
                     return std::unexpected{std::move(r.error())};
             } else {
                 if (auto r = detail::requiredString(j, "file", v.file); !r)
                     return std::unexpected{std::move(r.error())};
             }
+            return v;
+        } else if constexpr (std::is_same_v<T, TagSetCover>) {
+            TagSetCover v{};
+            if (auto r = detail::optionalNumber(j, "id", v.id); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredString(j, "image_path", v.image_path); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryExport>) {
+            LibraryExport v{};
+            if (auto r = detail::requiredString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryImport>) {
+            LibraryImport v{};
+            if (auto r = detail::requiredString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, DeviceList>)
             return DeviceList{};

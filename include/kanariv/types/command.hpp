@@ -1584,6 +1584,48 @@ struct Preview final {
      * @brief Stop active preview playback when true.
      */
     bool stop{false};
+    /**
+     * @brief Optional seek target in seconds for an active preview clip.
+     */
+    std::optional<double> seek_sec{};
+};
+
+/**
+ * @struct TagSetCover
+ * @brief Embed or clear front-cover artwork inside an audio file's metadata tags.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "TagSetCover", "id": 12, "image_path": "/tmp/cover.jpg"}
+ */
+struct TagSetCover final {
+    /// Track ID (optional if @p path is provided).
+    std::optional<int64_t> id{};
+    /// Audio file path (optional if @p id is provided).
+    std::optional<std::string> path{};
+    /// Path to JPEG/PNG/WebP image file, or empty to remove embedded front cover.
+    std::string image_path{};
+};
+
+/**
+ * @struct LibraryExport
+ * @brief Export the full library catalog (libraries, tracks, playlists) to a JSON file.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "LibraryExport", "path": "/backup/library.json"}
+ */
+struct LibraryExport final {
+    std::string path{};
+};
+
+/**
+ * @struct LibraryImport
+ * @brief Import library catalog entries from a JSON export file.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "LibraryImport", "path": "/backup/library.json"}
+ */
+struct LibraryImport final {
+    std::string path{};
 };
 
 /**
@@ -1737,7 +1779,8 @@ using Command = std::variant<
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
     LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq, DspGet,
-    DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq, WaveformGet>;
+    DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq, WaveformGet,
+    TagSetCover, LibraryExport, LibraryImport>;
 
 // helper concepts
 namespace detail {

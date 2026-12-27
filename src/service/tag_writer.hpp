@@ -9,9 +9,12 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <span>
+#include <string_view>
 
 namespace kanariv::storage {
 class TrackStore;
@@ -34,6 +37,16 @@ bool canWriteFileTags(const std::filesystem::path& p);
  */
 kanariv::utils::Expected<void> writeFileTags(const std::filesystem::path& p,
                                              const kanariv::types::TrackRow& t);
+
+/**
+ * @brief Embeds or removes front-cover artwork in an audio file via TagLib.
+ * @param p Audio file path (MP3, WAV, FLAC, M4A/MP4, OGG/Vorbis, Opus).
+ * @param imageBytes Raw image bytes (empty clears the embedded front cover).
+ * @param mimeType MIME type (e.g. "image/jpeg", "image/png").
+ */
+kanariv::utils::Expected<void> writeEmbeddedCoverArt(const std::filesystem::path& p,
+                                                     std::span<const std::byte> imageBytes,
+                                                     std::string_view mimeType);
 
 /**
  * @brief Re-registers a track row after its file was tag-edited.

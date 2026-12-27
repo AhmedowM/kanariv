@@ -816,6 +816,52 @@ TEST_CASE("track rate and smart playlist protocol roundtrip", "[ipc]") {
     REQUIRE(plVal != nullptr);
     CHECK(plVal->name == "top rated");
     CHECK(plVal->smart_query == "rating=5");
+
+    // Preview seek, TagSetCover, LibraryExport/Import, and Status preview fields roundtrip.
+    Command pvSeek{Preview{.file = "", .stop = false, .seek_sec = 42.5}};
+    auto pvBack = commandFromJson(toJson(pvSeek));
+    REQUIRE(pvBack.has_value());
+    auto* pvVal = std::get_if<Preview>(&*pvBack);
+    REQUIRE(pvVal != nullptr);
+    REQUIRE(pvVal->seek_sec.has_value());
+    CHECK(std::abs(*pvVal->seek_sec - 42.5) < 1e-6);
+
+    Command setCover{TagSetCover{.id = 12, .path = std::nullopt, .image_path = "/tmp/cover.png"}};
+    auto covBack = commandFromJson(toJson(setCover));
+    REQUIRE(covBack.has_value());
+    auto* covVal = std::get_if<TagSetCover>(&*covBack);
+    REQUIRE(covVal != nullptr);
+    REQUIRE(covVal->id.has_value());
+    CHECK(*covVal->id == 12);
+    CHECK(covVal->image_path == "/tmp/cover.png");
+
+    Command libExp{LibraryExport{.path = "/tmp/lib.json"}};
+    auto expBack = commandFromJson(toJson(libExp));
+    REQUIRE(expBack.has_value());
+    auto* expVal = std::get_if<LibraryExport>(&*expBack);
+    REQUIRE(expVal != nullptr);
+    CHECK(expVal->path == "/tmp/lib.json");
+
+    Command libImp{LibraryImport{.path = "/tmp/lib.json"}};
+    auto impBack = commandFromJson(toJson(libImp));
+    REQUIRE(impBack.has_value());
+    auto* impVal = std::get_if<LibraryImport>(&*impBack);
+    REQUIRE(impVal != nullptr);
+    CHECK(impVal->path == "/tmp/lib.json");
+
+    Status st{};
+    st.preview_active = true;
+    st.preview_pos = 12.25;
+    st.preview_dur = 180.0;
+    st.preview_file = "/tmp/sample.flac";
+    auto stBack = resultFromJson(toJson(Result{st}));
+    REQUIRE(stBack.has_value());
+    auto* stVal = std::get_if<Status>(&*stBack);
+    REQUIRE(stVal != nullptr);
+    CHECK(stVal->preview_active);
+    CHECK(std::abs(stVal->preview_pos - 12.25) < 1e-6);
+    CHECK(std::abs(stVal->preview_dur - 180.0) < 1e-6);
+    CHECK(stVal->preview_file == "/tmp/sample.flac");
 }
 
 TEST_CASE("daemon track rate and smart playlist roundtrip", "[ipc][cli]") {

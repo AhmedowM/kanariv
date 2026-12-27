@@ -119,6 +119,14 @@ struct Status final {
      * no wording, so a client never probes before acting to choose a message.
      */
     std::string transition;
+    /// True while a non-blocking Preview audition clip is actively playing.
+    bool preview_active{false};
+    /// Current playback position of the active Preview clip in seconds.
+    double preview_pos{0.0};
+    /// Total duration of the active Preview clip in seconds.
+    double preview_dur{0.0};
+    /// File path of the active Preview clip.
+    std::string preview_file{};
 };
 
 // ---------------------------------------------------------------------------
