@@ -220,9 +220,11 @@ void Engine::Impl::shutdown() {
 
 Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_{}, queue_{} {
     cfg_.pollMs = cfg.pollMs ? cfg.pollMs : 10;
-    cfg_.gaplessMs = cfg.gaplessMs ? cfg.gaplessMs : 300;
-    cfg_.historyThresholdPct = cfg.historyThresholdPct ? cfg.historyThresholdPct : 60;
-    cfg_.historyThresholdSecs = cfg.historyThresholdSecs ? cfg.historyThresholdSecs : 90;
+    cfg_.gaplessMs = std::clamp(cfg.gaplessMs > 0 ? cfg.gaplessMs : 300, 0, 2000);
+    cfg_.historyThresholdPct =
+        std::clamp(cfg.historyThresholdPct > 0 ? cfg.historyThresholdPct : 60, 1, 100);
+    cfg_.historyThresholdSecs =
+        std::clamp(cfg.historyThresholdSecs > 0 ? cfg.historyThresholdSecs : 90, 1, 3600);
     cfg_.fadeInMs = std::clamp(cfg.fadeInMs, 0, 30000);
     cfg_.fadeOutMs = std::clamp(cfg.fadeOutMs, 0, 30000);
     cfg_.crossfadeMs = std::clamp(cfg.crossfadeMs, 0, 30000);
@@ -232,6 +234,9 @@ Engine::Impl::Impl(const kanariv::engine::EngineConfig& cfg) : cfg_(cfg), state_
     fadeOutMs_.store(cfg_.fadeOutMs, std::memory_order_relaxed);
     crossfadeMs_.store(cfg_.crossfadeMs, std::memory_order_relaxed);
     interTrackGapMs_.store(cfg_.interTrackGapMs, std::memory_order_relaxed);
+    gaplessMs_.store(cfg_.gaplessMs, std::memory_order_relaxed);
+    historyThresholdPct_.store(cfg_.historyThresholdPct, std::memory_order_relaxed);
+    historyThresholdSecs_.store(cfg_.historyThresholdSecs, std::memory_order_relaxed);
     state_.volume = 1.0f;
     volume_.store(1.0f, std::memory_order_relaxed);
     state_.repeatMode = kanariv::types::RepeatMode::Off;
@@ -287,11 +292,17 @@ void Engine::Impl::setPlaybackPolicy(const Engine::PlaybackPolicy& policy) noexc
     const int fadeOut = std::clamp(policy.fadeOutMs, 0, 30000);
     const int crossfade = std::clamp(policy.crossfadeMs, 0, 30000);
     const int gap = std::clamp(policy.interTrackGapMs, 0, 30000);
+    const int gapless = std::clamp(policy.gaplessMs, 0, 2000);
+    const int histPct = std::clamp(policy.historyThresholdPct, 1, 100);
+    const int histSecs = std::clamp(policy.historyThresholdSecs, 1, 3600);
     replayGainMode_.store(policy.replayGain, std::memory_order_release);
     fadeInMs_.store(fadeIn, std::memory_order_release);
     fadeOutMs_.store(fadeOut, std::memory_order_release);
     crossfadeMs_.store(crossfade, std::memory_order_release);
     interTrackGapMs_.store(gap, std::memory_order_release);
+    gaplessMs_.store(gapless, std::memory_order_release);
+    historyThresholdPct_.store(histPct, std::memory_order_release);
+    historyThresholdSecs_.store(histSecs, std::memory_order_release);
     if (crossfade == 0) {
         crossfadePending_.store(false, std::memory_order_release);
     }
@@ -301,6 +312,9 @@ void Engine::Impl::setPlaybackPolicy(const Engine::PlaybackPolicy& policy) noexc
     cfg_.fadeOutMs = fadeOut;
     cfg_.crossfadeMs = crossfade;
     cfg_.interTrackGapMs = gap;
+    cfg_.gaplessMs = gapless;
+    cfg_.historyThresholdPct = histPct;
+    cfg_.historyThresholdSecs = histSecs;
     if (decoder_) {
         const uint32_t sr = decoder_->sampleRate();
         fadeInSamples_ = fadeIn > 0 && sr > 0 ? static_cast<uint64_t>(fadeIn) * sr / 1000 : 0;
@@ -326,6 +340,9 @@ Engine::PlaybackPolicy Engine::Impl::playbackPolicy() const noexcept {
         .fadeOutMs = fadeOutMs_.load(std::memory_order_acquire),
         .crossfadeMs = crossfadeMs_.load(std::memory_order_acquire),
         .interTrackGapMs = interTrackGapMs_.load(std::memory_order_acquire),
+        .gaplessMs = gaplessMs_.load(std::memory_order_acquire),
+        .historyThresholdPct = historyThresholdPct_.load(std::memory_order_acquire),
+        .historyThresholdSecs = historyThresholdSecs_.load(std::memory_order_acquire),
     };
 }
 

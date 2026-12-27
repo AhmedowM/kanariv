@@ -258,6 +258,8 @@ struct Service::Impl {
     // Active non-blocking Preview player (cancelled on next preview, playback, or shutdown).
     std::mutex previewMtx_;
     std::unique_ptr<kanariv::player::Player> previewPlayer_;
+    // Serializes heavy LibraryScan / LibraryAnalyze outside dispatchMtx_.
+    std::mutex scanAnalyzeMtx_;
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;

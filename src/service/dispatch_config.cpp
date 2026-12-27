@@ -222,11 +222,76 @@ Service::Impl::handle(const kanariv::ipc::ConfigSet& cmd) {
         if (auto e = parseMsValue(cmd.key, config_.base.interTrackGapMs))
             return std::unexpected{*e};
         playbackPolicyDirty = true;
+    } else if (cmd.key == "gaplessMs") {
+        auto parseRange = [&](int lo, int hi, int& target) -> std::optional<kanariv::utils::Error> {
+            try {
+                std::size_t idx = 0;
+                const int parsed = std::stoi(cmd.value, &idx);
+                if (idx != cmd.value.size() || parsed < lo || parsed > hi) {
+                    return kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::InvalidArg,
+                        std::format("invalid {} '{}' (expected integer {}..{})", cmd.key, cmd.value,
+                                    lo, hi));
+                }
+                target = parsed;
+                storedValue = std::to_string(parsed);
+                return std::nullopt;
+            } catch (...) {
+                return kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg,
+                    std::format("invalid {} '{}' (expected integer {}..{})", cmd.key, cmd.value, lo,
+                                hi));
+            }
+        };
+        if (auto e = parseRange(0, 2000, config_.base.gaplessMs))
+            return std::unexpected{*e};
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "historyThresholdPct") {
+        try {
+            std::size_t idx = 0;
+            const int parsed = std::stoi(cmd.value, &idx);
+            if (idx != cmd.value.size() || parsed < 1 || parsed > 100) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg,
+                    std::format("invalid historyThresholdPct '{}' (expected integer 1..100)",
+                                cmd.value))};
+            }
+            config_.base.historyThresholdPct = parsed;
+            storedValue = std::to_string(parsed);
+        } catch (...) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid historyThresholdPct '{}' (expected integer 1..100)",
+                            cmd.value))};
+        }
+        playbackPolicyDirty = true;
+    } else if (cmd.key == "historyThresholdSecs") {
+        try {
+            std::size_t idx = 0;
+            const int parsed = std::stoi(cmd.value, &idx);
+            if (idx != cmd.value.size() || parsed < 1 || parsed > 3600) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg,
+                    std::format("invalid historyThresholdSecs '{}' (expected integer 1..3600)",
+                                cmd.value))};
+            }
+            config_.base.historyThresholdSecs = parsed;
+            storedValue = std::to_string(parsed);
+        } catch (...) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                std::format("invalid historyThresholdSecs '{}' (expected integer 1..3600)",
+                            cmd.value))};
+        }
+        playbackPolicyDirty = true;
     } else if (cmd.key == "clearStopsPlayback") {
         if (auto e = parseBoolValue(cmd.key, config_.base.clearStopsPlayback))
             return std::unexpected{*e};
     } else if (cmd.key == "autoResumeOnPlay") {
         if (auto e = parseBoolValue(cmd.key, config_.base.autoResumeOnPlay))
+            return std::unexpected{*e};
+    } else if (cmd.key == "autostart") {
+        if (auto e = parseBoolValue(cmd.key, config_.base.autostart))
             return std::unexpected{*e};
     } else if (cmd.key == "repeatDefault") {
         using enum kanariv::types::RepeatMode;
@@ -341,6 +406,9 @@ Service::Impl::handle(const kanariv::ipc::ConfigList&) {
     ensureDefault("fadeOutMs", std::to_string(config_.base.fadeOutMs));
     ensureDefault("interTrackGapMs", std::to_string(config_.base.interTrackGapMs));
     ensureDefault("crossfadeMs", std::to_string(config_.base.crossfadeMs));
+    ensureDefault("gaplessMs", std::to_string(config_.base.gaplessMs));
+    ensureDefault("historyThresholdPct", std::to_string(config_.base.historyThresholdPct));
+    ensureDefault("historyThresholdSecs", std::to_string(config_.base.historyThresholdSecs));
     ensureDefault("queueActivationPolicy", activationStr(config_.base.queueActivationPolicy));
     ensureDefault("playingEntryPolicy", playingPolicyStr(config_.base.playingEntryPolicy));
     ensureDefault("shuffleMode", shuffleModeStr(config_.base.shuffleMode));

@@ -366,6 +366,9 @@ class KANARIV_API Engine final {
         int fadeOutMs{0};
         int crossfadeMs{0};
         int interTrackGapMs{0};
+        int gaplessMs{300};
+        int historyThresholdPct{60};
+        int historyThresholdSecs{90};
     };
 
     /**

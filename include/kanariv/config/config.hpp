@@ -126,6 +126,12 @@ struct Config {
      *  keep their old behaviour: a non-zero interTrackGapMs is read as the
      *  crossfade overlap. */
     int interTrackGapMs{0};
+    /** @brief Gapless transition lookahead window in ms (0..2000). Default: 300. */
+    int gaplessMs{300};
+    /** @brief Minimum track completion percentage (1..100) to record play history. Default: 60. */
+    int historyThresholdPct{60};
+    /** @brief Minimum elapsed seconds (1..3600) to record play history. Default: 90. */
+    int historyThresholdSecs{90};
     /** @brief Queue activation position policy when switching queues. Default: TrackStart. */
     kanariv::types::TrackPosition queueActivationPolicy{kanariv::types::TrackPosition::TrackStart};
     /** @brief Policy when removing the currently playing queue entry. Default: FinishCurrent. */

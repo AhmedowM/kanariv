@@ -466,6 +466,9 @@ struct Engine::Impl {
     std::atomic<int> fadeOutMs_{0};
     std::atomic<int> crossfadeMs_{0};
     std::atomic<int> interTrackGapMs_{0};
+    std::atomic<int> gaplessMs_{300};
+    std::atomic<int> historyThresholdPct_{60};
+    std::atomic<int> historyThresholdSecs_{90};
     kanariv::types::TrackRow currentTrackGainMeta_{}; ///< decodeMtx_ only.
     LivePlaybackAtomics state_{};
     QueueState queue_{};

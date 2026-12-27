@@ -315,6 +315,11 @@ void Engine::Impl::stopPlaybackResourcesLocked(bool clearSavedPosition) {
         decoder_.reset();
         reader_.reset();
         resetCrossfadeLocked();
+#ifdef KANARIV_ENABLE_DSP
+        if (stretcher_.has_value())
+            stretcher_->reset();
+        stretchOverflow_.clear();
+#endif
         interTrackGapArmed_.store(false, std::memory_order_release);
         suspendPos_ = 0;
     }
@@ -571,8 +576,10 @@ void Engine::dspSettings(bool& eqEnabled, bool& limiterEnabled, double& preampDb
 void Engine::setPlaybackSpeed(double speed) noexcept {
     if (!impl_)
         return;
-    const double clamped = std::clamp(speed, 0.5, 2.0);
+    const double clamped = std::isfinite(speed) ? std::clamp(speed, 0.5, 2.0) : 1.0;
     impl_->playbackSpeed_.store(clamped, std::memory_order_release);
+    if (impl_->pipeline_)
+        impl_->pipeline_->setPlaybackRate(clamped);
 }
 
 double Engine::playbackSpeed() const noexcept {
@@ -705,6 +712,11 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         // stale preloaded decoder would keep mixing into the new track and
         // later be published over it.
         resetCrossfadeLocked();
+#ifdef KANARIV_ENABLE_DSP
+        if (stretcher_.has_value())
+            stretcher_->reset();
+        stretchOverflow_.clear();
+#endif
     }
 
     // Open outside the decode lock: reading a large or unreadable file must not
@@ -798,6 +810,7 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     }
     pipeline_->setGain(
         detail::replayGainLinear(replayGainMode_.load(std::memory_order_acquire), t));
+    pipeline_->setPlaybackRate(playbackSpeed_.load(std::memory_order_acquire));
     pipeline_->requestPreroll();
 
     if (auto pr = pipeline_->play(); !pr) {

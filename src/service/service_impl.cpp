@@ -199,6 +199,9 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
     ecfg.fadeOutMs = cfg.base.fadeOutMs;
     ecfg.crossfadeMs = cfg.base.crossfadeMs;
     ecfg.interTrackGapMs = cfg.base.interTrackGapMs;
+    ecfg.gaplessMs = cfg.base.gaplessMs;
+    ecfg.historyThresholdPct = cfg.base.historyThresholdPct;
+    ecfg.historyThresholdSecs = cfg.base.historyThresholdSecs;
     ecfg.device = cfg.base.device;
     ecfg.deviceName = cfg.base.deviceName;
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
@@ -824,6 +827,9 @@ void Service::Impl::syncEnginePlaybackPolicy() noexcept {
         .fadeOutMs = config_.base.fadeOutMs,
         .crossfadeMs = config_.base.crossfadeMs,
         .interTrackGapMs = config_.base.interTrackGapMs,
+        .gaplessMs = config_.base.gaplessMs,
+        .historyThresholdPct = config_.base.historyThresholdPct,
+        .historyThresholdSecs = config_.base.historyThresholdSecs,
     });
 }
 
@@ -851,16 +857,47 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
         }
         // StatusWait blocks on a condition variable; holding the dispatch lock
         // while waiting would serialize every other client behind a long poll.
-        // The snapshot is taken under the lock (so it cannot race a mutating
-        // handler) but does not bump the sequence (S5).
+        // StatusReq, SpectrumReq and AudioFeaturesReq are pure reads against
+        // lock-free engine atomics, SQLite's own mutex, or per-analyzer mutexes,
+        // so running them outside dispatchMtx_ guarantees status/visualizers
+        // never freeze behind long-running commands (e.g. LibraryScan/Analyze).
         if (const auto* wait = std::get_if<kanariv::ipc::StatusWait>(&cmd)) {
             waitForStatusChange(std::chrono::milliseconds(wait->timeout_ms));
             if (shuttingDown_.load(std::memory_order_acquire)) {
                 return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
                                                                  "service is shutting down")};
             }
-            std::lock_guard<std::mutex> lk(dispatchMtx_);
             return statusResult();
+        }
+        if (const auto* statusReq = std::get_if<kanariv::ipc::StatusReq>(&cmd)) {
+            return handle(*statusReq);
+        }
+        if (const auto* specReq = std::get_if<kanariv::ipc::SpectrumReq>(&cmd)) {
+            return handle(*specReq);
+        }
+        if (const auto* featReq = std::get_if<kanariv::ipc::AudioFeaturesReq>(&cmd)) {
+            return handle(*featReq);
+        }
+        // LibraryScan and LibraryAnalyze perform heavy disk/decoder I/O; serialize
+        // them on scanAnalyzeMtx_ instead of dispatchMtx_ so transport controls
+        // (Play/Pause/Next/Prev/Seek) stay instantaneous while scanning/analyzing.
+        if (const auto* scanCmd = std::get_if<kanariv::ipc::LibraryScan>(&cmd)) {
+            if (commandRequiresDatabase(cmd, storage_)) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::State,
+                    "database unavailable: command requires a database")};
+            }
+            std::lock_guard<std::mutex> slk(scanAnalyzeMtx_);
+            return handle(*scanCmd);
+        }
+        if (const auto* analyzeCmd = std::get_if<kanariv::ipc::LibraryAnalyze>(&cmd)) {
+            if (commandRequiresDatabase(cmd, storage_)) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::State,
+                    "database unavailable: command requires a database")};
+            }
+            std::lock_guard<std::mutex> slk(scanAnalyzeMtx_);
+            return handle(*analyzeCmd);
         }
         // WaveformGet decodes the entire track file on cache miss; running that
         // outside dispatchMtx_ keeps Play/Pause/Seek/StatusReq/SpectrumReq
