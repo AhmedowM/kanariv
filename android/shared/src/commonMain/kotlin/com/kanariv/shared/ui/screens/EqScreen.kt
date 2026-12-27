@@ -32,13 +32,12 @@ import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -61,6 +60,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.KanarivSlider
+import com.kanariv.shared.ui.components.KanarivSliderRow
+import com.kanariv.shared.ui.components.KanarivSwitch
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
@@ -385,23 +387,14 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
         ) {
             GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("-15 dB", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted)
-                        Text(
-                            text = "Preamp ${formatDecimal(dsp.preampDb, 1, signed = true)} dB",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.textPrimary,
-                            modifier = Modifier.clickable { actions.onSetPreamp(0f) },
-                        )
-                        Text("+15 dB", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted)
-                    }
-                    Slider(
+                    KanarivSliderRow(
+                        label = "Preamp (-15 to +15 dB)",
+                        valueText = "${formatDecimal(dsp.preampDb, 1, signed = true)} dB",
                         value = dsp.preampDb,
+                        range = -15f..15f,
+                        step = 0.5f,
+                        defaultValue = 0f,
                         onValueChange = actions::onSetPreamp,
-                        valueRange = -15f..15f,
                     )
                 }
             }
@@ -515,31 +508,46 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         dsp.graphicBandsDb.forEachIndexed { index, db ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
                                     text = EQ_LABELS.getOrElse(index) { "${index + 1}" },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = tokens.textMuted,
-                                    modifier = Modifier.width(34.dp),
+                                    modifier = Modifier.width(32.dp),
                                 )
-                                Slider(
+                                GlassSurface(
+                                    shape = tokens.buttonShape,
+                                    onClick = { actions.onSetBand(index, (db - 0.5f).coerceIn(-12f, 12f)) },
+                                    modifier = Modifier.size(26.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease band", tint = tokens.textPrimary, modifier = Modifier.size(14.dp))
+                                }
+                                KanarivSlider(
                                     value = db,
                                     onValueChange = { actions.onSetBand(index, it) },
                                     valueRange = -12f..12f,
+                                    defaultValue = 0f,
                                     modifier = Modifier.weight(1f),
                                 )
+                                GlassSurface(
+                                    shape = tokens.buttonShape,
+                                    onClick = { actions.onSetBand(index, (db + 0.5f).coerceIn(-12f, 12f)) },
+                                    modifier = Modifier.size(26.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Increase band", tint = tokens.textPrimary, modifier = Modifier.size(14.dp))
+                                }
                                 Text(
                                     text = formatDecimal(db, 1, signed = true),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = tokens.textPrimary,
+                                    color = if (abs(db) > 0.05f) tokens.accent else tokens.textPrimary,
                                     textAlign = TextAlign.End,
-                                    modifier = Modifier.width(42.dp).clickable { actions.onSetBand(index, 0f) },
+                                    modifier = Modifier.width(40.dp).clickable { actions.onSetBand(index, 0f) },
                                 )
                             }
                         }
@@ -593,7 +601,7 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text("Series Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                Switch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
+                KanarivSwitch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
             }
         }
 
@@ -626,8 +634,8 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                                 )
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            KanarivSwitch(
                                 checked = band.enabled,
                                 onCheckedChange = { actions.onUpdateParametricBand(idx, band.copy(enabled = it)) },
                             )
@@ -637,37 +645,37 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Freq", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                        Text("${band.freqHz.roundToInt()} Hz", style = MaterialTheme.typography.labelSmall, color = tokens.textPrimary)
-                    }
-                    Slider(
+                    KanarivSliderRow(
+                        label = "Freq",
+                        valueText = "${band.freqHz.roundToInt()} Hz",
                         value = freqNorm,
+                        range = 0f..1f,
+                        step = 0.01f,
+                        defaultValue = 0.5f,
                         onValueChange = { norm ->
                             val hz = 20.0 * (20000.0 / 20.0).pow(norm.toDouble())
                             actions.onUpdateParametricBand(idx, band.copy(freqHz = hz.toFloat()))
                         },
-                        valueRange = 0f..1f,
                     )
 
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Gain", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                        Text("${formatDecimal(band.gainDb, 1, signed = true)} dB", style = MaterialTheme.typography.labelSmall, color = tokens.accent)
-                    }
-                    Slider(
+                    KanarivSliderRow(
+                        label = "Gain",
+                        valueText = "${formatDecimal(band.gainDb, 1, signed = true)} dB",
                         value = band.gainDb,
+                        range = -12f..12f,
+                        step = 0.5f,
+                        defaultValue = 0f,
                         onValueChange = { actions.onUpdateParametricBand(idx, band.copy(gainDb = it)) },
-                        valueRange = -12f..12f,
                     )
 
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Q", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                        Text(formatDecimal(band.q, 2), style = MaterialTheme.typography.labelSmall, color = tokens.textPrimary)
-                    }
-                    Slider(
+                    KanarivSliderRow(
+                        label = "Q",
+                        valueText = formatDecimal(band.q, 2),
                         value = band.q,
+                        range = 0.2f..10f,
+                        step = 0.1f,
+                        defaultValue = 1.0f,
                         onValueChange = { actions.onUpdateParametricBand(idx, band.copy(q = it)) },
-                        valueRange = 0.2f..10f,
                     )
                 }
             }
@@ -733,34 +741,32 @@ private fun OutputDspTab(
             Column(modifier = Modifier.padding(14.dp)) {
                 val balLabel = when {
                     abs(dsp.balance) < 0.02f -> "Center"
-                    dsp.balance < 0f -> "L ${(abs(dsp.balance) * 100).toInt()}%"
-                    else -> "R ${(dsp.balance * 100).toInt()}%"
+                    dsp.balance < 0f -> "L ${(abs(dsp.balance) * 100).roundToInt()}%"
+                    else -> "R ${(dsp.balance * 100).roundToInt()}%"
                 }
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Balance", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                    Text(
-                        balLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.accent,
-                        modifier = Modifier.clickable { actions.onSetBalance(0f) },
-                    )
-                }
-                Slider(value = dsp.balance, onValueChange = actions::onSetBalance, valueRange = -1f..1f)
+                KanarivSliderRow(
+                    label = "Balance",
+                    valueText = balLabel,
+                    value = dsp.balance,
+                    range = -1f..1f,
+                    step = 0.05f,
+                    defaultValue = 0f,
+                    onValueChange = actions::onSetBalance,
+                )
             }
         }
 
         GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("WSOLA Speed", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                    Text(
-                        "${formatDecimal(dsp.speed, 2)}x",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.accent,
-                        modifier = Modifier.clickable { actions.onSetSpeed(1.0f) },
-                    )
-                }
-                Slider(value = dsp.speed, onValueChange = actions::onSetSpeed, valueRange = 0.5f..2.0f)
+                KanarivSliderRow(
+                    label = "WSOLA Speed",
+                    valueText = "${formatDecimal(dsp.speed, 2)}x",
+                    value = dsp.speed,
+                    range = 0.5f..2.0f,
+                    step = 0.05f,
+                    defaultValue = 1.0f,
+                    onValueChange = actions::onSetSpeed,
+                )
             }
         }
 
@@ -817,7 +823,7 @@ private fun OutputDspTab(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text("Soft Limiter", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                Switch(checked = dsp.limiterEnabled, onCheckedChange = { actions.onToggleLimiter() })
+                KanarivSwitch(checked = dsp.limiterEnabled, onCheckedChange = { actions.onToggleLimiter() })
             }
         }
     }

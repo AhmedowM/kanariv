@@ -278,6 +278,7 @@ class KanarivUiAndRepoTest {
             },
         )
         controller.pollStatusTick()
+        controller.syncAll()
 
         // Cover gesture dispatching (system volume, play/pause, next/prev)
         controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +2)
@@ -286,7 +287,11 @@ class KanarivUiAndRepoTest {
 
         val initialTrackId = controller.uiState.currentTrack?.id
         controller.nowPlayingActions.onCoverGesture(CoverGestureAction.NEXT_TRACK)
-        controller.pollStatusTick()
+        repeat(20) {
+            controller.pollStatusTick()
+            if (controller.uiState.currentTrack?.id != initialTrackId) return@repeat
+            kotlinx.coroutines.delay(15L)
+        }
         assertTrue(controller.uiState.currentTrack?.id != initialTrackId)
 
         // 2-level Settings Hub back navigation
@@ -392,13 +397,23 @@ class KanarivUiAndRepoTest {
         onNodeWithText("A-B").assertIsDisplayed()
         snap("desktop_01_now_playing_card")
 
-        // 1b. Open Squeeze-Animated Floating Top Menu via menu button
+        // 1b. Open Floating Settings & About Dock via ☰ menu button and drill into About inline
         onNodeWithContentDescription("Open menu").performClick()
         settle()
-        onNodeWithText("Appearance & Settings").assertIsDisplayed()
-        snap("desktop_01b_floating_top_menu")
-        onNodeWithContentDescription("Close menu").performClick()
+        onNodeWithText("Appearance & Visuals").assertIsDisplayed()
+        onNodeWithText("About").assertIsDisplayed().performClick()
         settle()
+        onNodeWithContentDescription("Back to settings menu").assertIsDisplayed().performClick()
+        settle()
+        snap("desktop_01b_floating_top_menu")
+        // Dismiss floating overlay by tapping backdrop area below it
+        onNodeWithText("A-B").performClick()
+        settle()
+        // Close A-B if toggled, or just ensure Now Playing is clean
+        if (controller.uiState.abRepeat.visible) {
+            controller.nowPlayingActions.onToggleAbCard()
+            settle()
+        }
 
         // 2. Toggle Full-Bleed + Cava Bars + Liquid Metal + Squircles
         controller.updateAppearance {
@@ -524,15 +539,24 @@ class KanarivUiAndRepoTest {
         controller.navigateTo(AppScreen.NOW_PLAYING)
         snap("desktop_11_now_playing_light")
 
-        // 8. Material theme comparison + Floating Squeeze Audio Info Sheet + Live Audio Analysis
+        // 8. Material theme comparison + Floating Squeeze Audio Info Sheet + extracted Live Audio Analysis
         controller.updateAppearance { it.copy(colorMode = ColorMode.DARK, backdropMode = BackdropMode.COVER_BLUR, glassStyle = GlassStyle.MATERIAL) }
         controller.nowPlayingActions.onInspectCurrentTrack()
         runBlocking { controller.pollAudioFeaturesTick() }
         settle()
         onNodeWithText("Rating").assertIsDisplayed()
-        onNodeWithText("Live Audio Analysis").performScrollTo().assertIsDisplayed()
         snap("desktop_12_audio_info_sheet")
         assertTrue(controller.handleBack())
+        settle()
+
+        // Verify extracted Live Audio Analysis toggle from Track Options menu
+        onNodeWithContentDescription("Track options").performClick()
+        settle()
+        onNodeWithText("Live Audio Analysis").assertIsDisplayed().performClick()
+        settle()
+        onNodeWithText("Harmonic / Percussive").assertIsDisplayed()
+        // Dismiss Live Audio Analysis via Track Options toggle or backdrop
+        onNodeWithText("Midnight Tape").performClick()
         settle()
 
         // 9. Predictive Back behavior
@@ -642,12 +666,14 @@ class KanarivUiAndRepoTest {
             assertEquals(MotionMode.OFF, controller.uiState.appearance.motionMode)
             assertTrue(controller.uiState.appearance.noMotion)
 
-            // Exercise navigation & menu toggles under No Motion (instant 0 ms cut)
+            // Exercise navigation & floating settings dock under No Motion (instant 0 ms cut)
             controller.navigateTo(AppScreen.NOW_PLAYING)
             settle()
             onNodeWithContentDescription("Open menu").performClick()
             settle()
-            onNodeWithContentDescription("Close menu").performClick()
+            onNodeWithText("About").assertIsDisplayed().performClick()
+            settle()
+            onNodeWithContentDescription("Back to settings menu").assertIsDisplayed().performClick()
             settle()
         } finally {
             scope.cancel()

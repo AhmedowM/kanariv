@@ -44,8 +44,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.KanarivSliderRow
+import com.kanariv.shared.ui.components.KanarivSwitch
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
@@ -308,7 +308,7 @@ private fun SettingsHubContent(
             subtitle = if (app.coverGesturesEnabled) {
                 "Enabled · ${app.gestureSwipeLeft.label} / ${app.gestureSwipeRight.label} / ${app.gestureSwipeVertical.label}"
             } else {
-                "Disabled · Tap to configure AIMP-style cover gestures"
+                "Disabled · Tap to configure cover gestures"
             },
             onClick = { onSelectCategory(SettingsCategory.GESTURES) },
         )
@@ -386,15 +386,36 @@ private fun SettingsCategoryTile(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BuildInfoCard(
+internal fun BuildInfoCard(
     daemonRunning: Boolean,
     rawBuildInfoJson: String,
     onRefresh: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
     val parsed = remember(rawBuildInfoJson) { parseBuildInfo(rawBuildInfoJson) }
+    val cppStd = parsed["std"]?.takeIf(String::isNotBlank) ?: "C++23"
+    val shortCompiler = remember(parsed["compiler"]) { formatShortCompiler(parsed["compiler"].orEmpty()) }
+    val buildCapsules = remember(parsed, shortCompiler, cppStd) {
+        buildList {
+            add("Frontend" to "Compose MP")
+            add("Standard" to cppStd)
+            if (shortCompiler.isNotBlank()) add("Compiler" to shortCompiler)
+            parsed["runtime"]?.takeIf(String::isNotBlank)?.let { add("Runtime" to it) }
+            val platform = listOfNotNull(
+                parsed["os"]?.takeIf(String::isNotBlank),
+                parsed["arch"]?.takeIf(String::isNotBlank),
+            ).joinToString(" · ")
+            if (platform.isNotBlank()) add("Platform" to platform)
+            val buildDesc = listOfNotNull(
+                parsed["build"]?.takeIf(String::isNotBlank),
+                parsed["linkage"]?.takeIf(String::isNotBlank),
+            ).joinToString(" · ")
+            if (buildDesc.isNotBlank()) add("Build" to buildDesc)
+            parsed["commit"]?.takeIf(String::isNotBlank)?.let { add("Commit" to it.take(8)) }
+        }
+    }
+    val libCapsules = remember(parsed) { parseBundledComponents(parsed) }
 
     GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -427,7 +448,7 @@ private fun BuildInfoCard(
                         )
                         Text(
                             text = if (daemonRunning) {
-                                "Native C++23 Audio Engine · Active"
+                                "Native $cppStd Audio Engine · Active"
                             } else {
                                 "Starting audio engine..."
                             },
@@ -450,70 +471,124 @@ private fun BuildInfoCard(
 
             HorizontalDivider(color = tokens.pillBorder)
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BuildInfoRow("Frontend", "Kotlin + Compose Multiplatform")
-                parsed["commit"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Git Commit", it) }
-                val platform = listOfNotNull(
-                    parsed["os"]?.takeIf(String::isNotBlank),
-                    parsed["arch"]?.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
-                if (platform.isNotBlank()) BuildInfoRow("Platform", platform)
-                parsed["backend"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Audio Backend", it) }
-                val buildDesc = listOfNotNull(
-                    parsed["build"]?.takeIf(String::isNotBlank),
-                    parsed["linkage"]?.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
-                if (buildDesc.isNotBlank()) BuildInfoRow("Build / Linkage", buildDesc)
-                val toolchain = listOfNotNull(
-                    parsed["compiler"]?.takeIf(String::isNotBlank),
-                    parsed["std"]?.takeIf(String::isNotBlank),
-                    parsed["runtime"]?.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
-                if (toolchain.isNotBlank()) BuildInfoRow("Toolchain", toolchain)
-                parsed["mode"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Runtime Mode", it) }
-            }
+            CapsuleInfoGrid(items = buildCapsules, accentHighlight = false)
 
-            val libs = remember(parsed) {
-                val rawLibs = parsed["libs"].orEmpty()
-                if (rawLibs.isNotBlank()) {
-                    rawLibs.split(',', ';', ' ')
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                } else {
-                    buildList {
-                        if (parsed["dsp"] == "true") add("DSP")
-                        if (parsed["cava"] == "true") add("Cava")
-                    }
-                }
-            }
-
-            if (libs.isNotEmpty()) {
+            if (libCapsules.isNotEmpty()) {
                 HorizontalDivider(color = tokens.pillBorder)
                 Text(
                     text = "Bundled Components",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = tokens.textMuted,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    libs.forEach { lib ->
-                        GlassSurface(shape = tokens.pillShape, prominentTint = tokens.accent) {
+                CapsuleInfoGrid(items = libCapsules, accentHighlight = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapsuleInfoGrid(
+    items: List<Pair<String, String>>,
+    accentHighlight: Boolean,
+) {
+    val tokens = LocalKanarivTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        items.chunked(2).forEach { rowItems ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                rowItems.forEach { (name, version) ->
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = if (accentHighlight) tokens.accent else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp),
+                        ) {
                             Text(
-                                text = lib,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                text = name,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = tokens.textPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            if (version.isNotBlank()) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = version,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                                    color = if (accentHighlight) tokens.accent else tokens.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                )
+                            }
                         }
                     }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
     }
+}
+
+private fun formatShortCompiler(raw: String): String {
+    if (raw.isBlank()) return ""
+    // Strip verbose "(https://android.googlesource.com/...)" suffix while preserving Clang & NDK info
+    val beforeParen = raw.substringBefore('(').trim()
+    val hasAndroidNdk = raw.contains("android", ignoreCase = true) || raw.contains("ndk", ignoreCase = true)
+    val ndkMatch = Regex("""r\d+[a-z]?""", RegexOption.IGNORE_CASE).find(raw)?.value
+    return when {
+        beforeParen.isNotBlank() && ndkMatch != null && hasAndroidNdk -> "$beforeParen · NDK $ndkMatch"
+        beforeParen.isNotBlank() && hasAndroidNdk -> "$beforeParen · NDK"
+        beforeParen.isNotBlank() -> beforeParen
+        else -> raw.take(24)
+    }
+}
+
+private fun parseBundledComponents(parsed: Map<String, String>): List<Pair<String, String>> {
+    val rawLibs = parsed["libs"].orEmpty()
+    if (rawLibs.isBlank()) {
+        return buildList {
+            if (parsed["dsp"] == "true") add("DSP" to "enabled")
+            if (parsed["cava"] == "true") add("Cava" to "enabled")
+        }
+    }
+    return rawLibs.split(',', ';')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .map { entry ->
+            val parts = entry.split(Regex("\\s+"), limit = 2)
+            val rawName = parts[0]
+            val displayName = when (rawName.lowercase()) {
+                "cava" -> "Cava"
+                "ffmpeg" -> "FFmpeg"
+                "sqlite" -> "SQLite"
+                "blake3" -> "BLAKE3"
+                "taglib" -> "TagLib"
+                "kissfft" -> "KissFFT"
+                else -> rawName
+            }
+            val rawVer = parts.getOrNull(1)?.trim().orEmpty()
+            val displayVer = when {
+                rawVer.isBlank() -> "bundled"
+                rawName.equals("ffmpeg", ignoreCase = true) && rawVer.all(Char::isDigit) -> "libav $rawVer"
+                else -> rawVer
+            }
+            displayName to displayVer
+        }
 }
 
 private fun parseBuildInfo(rawJson: String): Map<String, String> {
@@ -527,35 +602,10 @@ private fun parseBuildInfo(rawJson: String): Map<String, String> {
 }
 
 @Composable
-private fun BuildInfoRow(label: String, value: String) {
-    val tokens = LocalKanarivTokens.current
-    Row(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textMuted,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = tokens.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun AppearanceSectionContent(
+internal fun AppearanceSectionContent(
     state: KanarivUiState,
     actions: SettingsActions,
+    inFloatingDock: Boolean = false,
 ) {
     val tokens = LocalKanarivTokens.current
     val app = state.appearance
@@ -575,7 +625,12 @@ private fun AppearanceSectionContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+            .padding(
+                start = if (inFloatingDock) 0.dp else 14.dp,
+                end = if (inFloatingDock) 0.dp else 14.dp,
+                top = if (inFloatingDock) 4.dp else 78.dp,
+                bottom = if (inFloatingDock) 8.dp else 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsSection("Color Mode") {
@@ -705,23 +760,33 @@ private fun AppearanceSectionContent(
                 enter = sectionEnter,
                 exit = sectionExit,
             ) {
+                val isSpectrumPrimary = app.cavaStyle == CavaStyle.BARS ||
+                    app.cavaStyle == CavaStyle.LIQUID_WAVE ||
+                    app.cavaStyle == CavaStyle.SILK_WAVES
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        CavaStyle.entries.forEach { style ->
-                            GlassOptionPill(
-                                label = style.label,
-                                selected = app.cavaStyle == style,
-                                onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                modifier = Modifier.weight(1f),
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CavaStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.cavaStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
-                    SwitchRow(
-                        title = "Mirrored Reflection",
-                        subtitle = "Symmetric glass reflection below horizon (works on Bars, Liquid Wave & Silk Waves)",
-                        checked = app.primaryVisualizerMirror,
-                        onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerMirror = v) } },
-                    )
+                    if (isSpectrumPrimary) {
+                        SwitchRow(
+                            title = "Mirrored Reflection",
+                            subtitle = "Reflect bars & waves downward into the blended cover edge",
+                            checked = app.primaryVisualizerMirror,
+                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerMirror = v) } },
+                        )
+                    }
                     if (app.cavaStyle == CavaStyle.BARS) {
                         SwitchRow(
                             title = "Floating Peak Caps",
@@ -730,7 +795,14 @@ private fun AppearanceSectionContent(
                             onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerPeaks = v) } },
                         )
                     }
-                    SliderRow("Primary visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
+                    SliderRow(
+                        label = "Primary visualizer opacity",
+                        valueText = "${(app.cavaAlpha * 100).roundToInt()}%",
+                        value = app.cavaAlpha,
+                        range = 0.2f..1f,
+                        step = 0.05f,
+                        defaultValue = 0.85f,
+                    ) { v ->
                         actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
                     }
                 }
@@ -781,9 +853,11 @@ private fun AppearanceSectionContent(
                     }
                     SliderRow(
                         label = "Secondary DSP intensity",
-                        valueText = "${(app.secondaryVisualizerIntensity * 100).toInt()}%",
+                        valueText = "${(app.secondaryVisualizerIntensity * 100).roundToInt()}%",
                         value = app.secondaryVisualizerIntensity,
                         range = 0.2f..1f,
+                        step = 0.05f,
+                        defaultValue = 0.75f,
                     ) { v ->
                         actions.onUpdateAppearance { it.copy(secondaryVisualizerIntensity = v) }
                     }
@@ -834,9 +908,11 @@ private fun AppearanceSectionContent(
                     }
                     SliderRow(
                         label = "Navigation optical veil",
-                        valueText = "${(app.navOpticalVeilAlpha * 100).toInt()}%",
+                        valueText = "${(app.navOpticalVeilAlpha * 100).roundToInt()}%",
                         value = app.navOpticalVeilAlpha,
                         range = 0f..1f,
+                        step = 0.05f,
+                        defaultValue = 0.55f,
                     ) { v ->
                         actions.onUpdateAppearance { it.copy(navOpticalVeilAlpha = v) }
                     }
@@ -895,13 +971,13 @@ private fun AppearanceSectionContent(
         }
 
         SettingsSection("Backdrop Tuning") {
-            SliderRow("Blur radius", "${app.blurDp.toInt()} dp", app.blurDp, 0f..80f) { v ->
+            SliderRow("Blur radius", "${app.blurDp.roundToInt()} dp", app.blurDp, 0f..80f, step = 2f, defaultValue = 44f) { v ->
                 actions.onUpdateAppearance { it.copy(blurDp = v) }
             }
-            SliderRow("Readability scrim", "${(app.scrimAlpha * 100).toInt()}%", app.scrimAlpha, 0f..0.95f) { v ->
+            SliderRow("Readability scrim", "${(app.scrimAlpha * 100).roundToInt()}%", app.scrimAlpha, 0f..0.95f, step = 0.05f, defaultValue = 0.62f) { v ->
                 actions.onUpdateAppearance { it.copy(scrimAlpha = v) }
             }
-            SliderRow("Texture intensity", "${(app.textureIntensity * 100).toInt()}%", app.textureIntensity, 0f..1f) { v ->
+            SliderRow("Texture intensity", "${(app.textureIntensity * 100).roundToInt()}%", app.textureIntensity, 0f..1f, step = 0.05f, defaultValue = 0.55f) { v ->
                 actions.onUpdateAppearance { it.copy(textureIntensity = v) }
             }
         }
@@ -909,9 +985,10 @@ private fun AppearanceSectionContent(
 }
 
 @Composable
-private fun PlaybackSectionContent(
+internal fun PlaybackSectionContent(
     state: KanarivUiState,
     actions: SettingsActions,
+    inFloatingDock: Boolean = false,
 ) {
     val tokens = LocalKanarivTokens.current
     val app = state.appearance
@@ -921,7 +998,12 @@ private fun PlaybackSectionContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+            .padding(
+                start = if (inFloatingDock) 0.dp else 14.dp,
+                end = if (inFloatingDock) 0.dp else 14.dp,
+                top = if (inFloatingDock) 4.dp else 78.dp,
+                bottom = if (inFloatingDock) 8.dp else 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Audio Output Device & Internal Engine Volume
@@ -987,41 +1069,20 @@ private fun PlaybackSectionContent(
             HorizontalDivider(color = tokens.pillBorder)
 
             var localEngineVol by remember(state.volumePct) { mutableStateOf(state.volumePct.coerceIn(0f, 100f)) }
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Internal SDK Volume", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                    Text("Keep at 100% on Android to control full volume with phone buttons", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                }
-                if (localEngineVol < 99.5f) {
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        prominentTint = tokens.accent,
-                        onClick = {
-                            localEngineVol = 100f
-                            actions.onSetEngineVolume(100f)
-                        },
-                        modifier = Modifier.height(30.dp),
-                    ) {
-                        Text(
-                            "Reset 100%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.accent,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                    }
-                } else {
-                    Text("100%", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-                }
-            }
-            Slider(
+            Text(
+                text = "Keep at 100% on Android to control full volume with phone buttons",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
+            ConfigSliderRow(
+                label = "Internal Engine Volume",
+                valueText = "${localEngineVol.roundToInt()}%",
                 value = localEngineVol,
+                range = 0f..100f,
+                step = 1f,
+                defaultValue = 100f,
                 onValueChange = { localEngineVol = it },
-                onValueChangeFinished = { actions.onSetEngineVolume(localEngineVol) },
-                valueRange = 0f..100f,
+                onFinished = { actions.onSetEngineVolume(localEngineVol) },
             )
         }
 
@@ -1034,6 +1095,8 @@ private fun PlaybackSectionContent(
                 valueText = if (localCrossfadeSec < 0.1f) "Off (Gapless)" else "${(localCrossfadeSec * 10f).roundToInt() / 10f}s",
                 value = localCrossfadeSec,
                 range = 0f..8f,
+                step = 0.5f,
+                defaultValue = 0f,
                 onValueChange = { localCrossfadeSec = it },
                 onFinished = { actions.onSetEngineConfig("crossfadeMs", (localCrossfadeSec * 1000f).roundToInt().toString()) },
             )
@@ -1045,6 +1108,8 @@ private fun PlaybackSectionContent(
                 valueText = "${localGapless.roundToInt()} ms",
                 value = localGapless,
                 range = 0f..1500f,
+                step = 50f,
+                defaultValue = 300f,
                 onValueChange = { localGapless = it },
                 onFinished = { actions.onSetEngineConfig("gaplessMs", localGapless.roundToInt().toString()) },
             )
@@ -1056,6 +1121,8 @@ private fun PlaybackSectionContent(
                 valueText = if (localFadeIn < 1f) "Off" else "${localFadeIn.roundToInt()} ms",
                 value = localFadeIn,
                 range = 0f..2000f,
+                step = 50f,
+                defaultValue = 0f,
                 onValueChange = { localFadeIn = it },
                 onFinished = { actions.onSetEngineConfig("fadeInMs", localFadeIn.roundToInt().toString()) },
             )
@@ -1067,6 +1134,8 @@ private fun PlaybackSectionContent(
                 valueText = if (localFadeOut < 1f) "Off" else "${localFadeOut.roundToInt()} ms",
                 value = localFadeOut,
                 range = 0f..2000f,
+                step = 50f,
+                defaultValue = 0f,
                 onValueChange = { localFadeOut = it },
                 onFinished = { actions.onSetEngineConfig("fadeOutMs", localFadeOut.roundToInt().toString()) },
             )
@@ -1078,6 +1147,8 @@ private fun PlaybackSectionContent(
                 valueText = if (localGap < 1f) "Gapless" else "${localGap.roundToInt()} ms",
                 value = localGap,
                 range = 0f..3000f,
+                step = 100f,
+                defaultValue = 0f,
                 onValueChange = { localGap = it },
                 onFinished = { actions.onSetEngineConfig("interTrackGapMs", localGap.roundToInt().toString()) },
             )
@@ -1202,6 +1273,8 @@ private fun PlaybackSectionContent(
                 valueText = "${localHistPct.roundToInt()}%",
                 value = localHistPct,
                 range = 10f..100f,
+                step = 5f,
+                defaultValue = 60f,
                 onValueChange = { localHistPct = it },
                 onFinished = { actions.onSetEngineConfig("historyThresholdPct", localHistPct.roundToInt().toString()) },
             )
@@ -1213,6 +1286,8 @@ private fun PlaybackSectionContent(
                 valueText = "${localHistSecs.roundToInt()}s",
                 value = localHistSecs,
                 range = 10f..300f,
+                step = 5f,
+                defaultValue = 90f,
                 onValueChange = { localHistSecs = it },
                 onFinished = { actions.onSetEngineConfig("historyThresholdSecs", localHistSecs.roundToInt().toString()) },
             )
@@ -1242,9 +1317,10 @@ private fun PlaybackSectionContent(
 }
 
 @Composable
-private fun CoverGesturesSectionContent(
+internal fun CoverGesturesSectionContent(
     state: KanarivUiState,
     actions: SettingsActions,
+    inFloatingDock: Boolean = false,
 ) {
     val tokens = LocalKanarivTokens.current
     val app = state.appearance
@@ -1254,10 +1330,15 @@ private fun CoverGesturesSectionContent(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+            .padding(
+                start = if (inFloatingDock) 0.dp else 14.dp,
+                end = if (inFloatingDock) 0.dp else 14.dp,
+                top = if (inFloatingDock) 4.dp else 78.dp,
+                bottom = if (inFloatingDock) 8.dp else 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SettingsSection("AIMP-Style Cover Gestures") {
+        SettingsSection("Cover Gestures") {
             SwitchRow(
                 title = "Enable Cover Art Gestures",
                 subtitle = "Swipe or double-tap the Now Playing cover art for fast one-handed control",
@@ -1324,7 +1405,7 @@ private fun CoverGesturesSectionContent(
                         },
                         modifier = Modifier.fillMaxWidth().height(38.dp),
                     ) {
-                        Text("Reset to AIMP Defaults", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                        Text("Reset to Defaults", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
                     }
                 }
             }
@@ -1384,16 +1465,22 @@ private fun GestureMappingRow(
 }
 
 @Composable
-private fun BackupSectionContent(
+internal fun BackupSectionContent(
     actions: SettingsActions,
     onRequestResetConfig: () -> Unit,
+    inFloatingDock: Boolean = false,
 ) {
     val tokens = LocalKanarivTokens.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+            .padding(
+                start = if (inFloatingDock) 0.dp else 14.dp,
+                end = if (inFloatingDock) 0.dp else 14.dp,
+                top = if (inFloatingDock) 4.dp else 78.dp,
+                bottom = if (inFloatingDock) 8.dp else 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsSection("Library Catalog Backup") {
@@ -1472,7 +1559,7 @@ private fun SwitchRow(
             Text(title, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        KanarivSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1533,16 +1620,19 @@ private fun SliderRow(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    step: Float = (range.endInclusive - range.start) / 20f,
+    defaultValue: Float? = null,
     onChange: (Float) -> Unit,
 ) {
-    val tokens = LocalKanarivTokens.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-        }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
-    }
+    KanarivSliderRow(
+        label = label,
+        valueText = valueText,
+        value = value,
+        range = range,
+        step = step,
+        defaultValue = defaultValue,
+        onValueChange = onChange,
+    )
 }
 
 @Composable
@@ -1551,20 +1641,19 @@ private fun ConfigSliderRow(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    step: Float = (range.endInclusive - range.start) / 20f,
+    defaultValue: Float? = null,
     onValueChange: (Float) -> Unit,
     onFinished: () -> Unit,
 ) {
-    val tokens = LocalKanarivTokens.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-        }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onFinished,
-            valueRange = range,
-        )
-    }
+    KanarivSliderRow(
+        label = label,
+        valueText = valueText,
+        value = value,
+        range = range,
+        step = step,
+        defaultValue = defaultValue,
+        onValueChange = onValueChange,
+        onFinished = onFinished,
+    )
 }

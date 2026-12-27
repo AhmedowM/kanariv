@@ -28,25 +28,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -71,6 +75,7 @@ import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
+import com.kanariv.shared.ui.components.KanarivSlider
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.state.AppScreen
@@ -116,6 +121,8 @@ fun KanarivAppShell(
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
+    var dockSettingsSection by remember { mutableStateOf<FloatingDockSection?>(null) }
+    var showDockResetConfigConfirm by remember { mutableStateOf(false) }
     val motionMode = LocalMotionMode.current
     val tokens = LocalKanarivTokens.current
     val app = tokens.appearance
@@ -369,20 +376,34 @@ fun KanarivAppShell(
             }
         }
 
-        // Compact Squeeze-Animated Floating Top Menu (accessible from any screen)
+        // Floating Settings & About Dock (accessible from ☰ on any screen; opens sections inline!)
         ThemedFloatingOverlay(
             visible = showTopMenu,
-            onDismiss = { showTopMenu = false },
+            onDismiss = {
+                showTopMenu = false
+                dockSettingsSection = null
+            },
             anchor = Alignment.TopCenter,
-            maxWidthDp = 312,
+            maxWidthDp = 376,
         ) {
-            FloatingTopNavigationMenuContent(
-                activeScreen = state.activeScreen,
-                onSelect = { target ->
-                    showTopMenu = false
-                    onNavigate(target)
+            FloatingSettingsDockContent(
+                state = state,
+                activeSection = dockSettingsSection,
+                settingsActions = wrappedSettings,
+                onSelectSection = { section ->
+                    dockSettingsSection = section
+                    if (section == FloatingDockSection.ABOUT && state.daemonRunning && state.buildInfoText.isBlank()) {
+                        wrappedSettings.onLoadBuildInfo()
+                    } else if (section == FloatingDockSection.PLAYBACK) {
+                        wrappedSettings.onSelectCategory(com.kanariv.shared.ui.state.SettingsCategory.PLAYBACK)
+                    }
                 },
-                onDismiss = { showTopMenu = false },
+                onBackToHub = { dockSettingsSection = null },
+                onRequestResetConfig = { showDockResetConfigConfirm = true },
+                onDismiss = {
+                    showTopMenu = false
+                    dockSettingsSection = null
+                },
             )
         }
 
@@ -433,6 +454,25 @@ fun KanarivAppShell(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
             }
+        }
+    }
+
+    // Themed Reset Engine Settings confirmation (from Floating Settings Dock)
+    if (showDockResetConfigConfirm) {
+        ThemedDialog(
+            onDismissRequest = { showDockResetConfigConfirm = false },
+            title = "Reset Engine Settings",
+            confirmText = "Reset",
+            onConfirm = {
+                showDockResetConfigConfirm = false
+                wrappedSettings.onResetEngineConfig()
+            },
+        ) {
+            Text(
+                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, gapless, history thresholds, queue policies) to defaults?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textMuted,
+            )
         }
     }
 
@@ -547,7 +587,7 @@ private fun SeekablePreviewBanner(
                 }
             }
             if (dur > 0.5) {
-                Slider(
+                KanarivSlider(
                     value = displayPos.toFloat().coerceIn(0f, dur.toFloat()),
                     onValueChange = { v ->
                         scrubbing = true
@@ -558,67 +598,91 @@ private fun SeekablePreviewBanner(
                         onSeek(scrubValue.toDouble())
                     },
                     valueRange = 0f..dur.toFloat(),
-                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
     }
 }
 
+private enum class FloatingDockSection(val title: String, val icon: ImageVector) {
+    APPEARANCE("Appearance & Visuals", Icons.Rounded.Palette),
+    PLAYBACK("Playback & Engine", Icons.Rounded.Tune),
+    GESTURES("Cover Gestures", Icons.Rounded.TouchApp),
+    BACKUP("Library & Backup", Icons.Rounded.Backup),
+    ABOUT("About", Icons.Rounded.Info),
+}
+
 @Composable
-private fun FloatingTopNavigationMenuContent(
-    activeScreen: AppScreen,
-    onSelect: (AppScreen) -> Unit,
+private fun FloatingSettingsDockContent(
+    state: KanarivUiState,
+    activeSection: FloatingDockSection?,
+    settingsActions: SettingsActions,
+    onSelectSection: (FloatingDockSection) -> Unit,
+    onBackToHub: () -> Unit,
+    onRequestResetConfig: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
+    val motionMode = LocalMotionMode.current
     var dismissDragY by remember { mutableFloatStateOf(0f) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { dismissDragY = 0f },
-                    onVerticalDrag = { _, dy ->
-                        dismissDragY += dy
-                        if (dismissDragY < -52f) {
-                            onDismiss()
-                            dismissDragY = 0f
-                        }
-                    },
-                    onDragEnd = { dismissDragY = 0f },
-                )
-            }
+            .heightIn(max = 580.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Header (drag up to dismiss; back chevron when inside a settings section — no redundant X button)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dismissDragY = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dismissDragY += dy
+                            if (dismissDragY < -48f) {
+                                onDismiss()
+                                dismissDragY = 0f
+                            }
+                        },
+                        onDragEnd = { dismissDragY = 0f },
+                    )
+                }
+                .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
-            Column {
+            if (activeSection != null) {
+                GlassIconPill(modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onBackToHub) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowBackIosNew,
+                            contentDescription = "Back to settings menu",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = "kanariv",
+                    text = activeSection.title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = tokens.textPrimary,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "v3.0.0 · Engine C++23",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textMuted,
-                )
-            }
-            GlassIconPill(modifier = Modifier.size(34.dp)) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close menu",
-                        tint = tokens.textPrimary,
-                        modifier = Modifier.size(18.dp),
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = "Kanariv · Native Audio Engine",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
                     )
                 }
             }
@@ -626,44 +690,83 @@ private fun FloatingTopNavigationMenuContent(
 
         HorizontalDivider(color = tokens.pillBorder)
 
-        FloatingMenuRow(
-            label = "Now Playing",
-            icon = Icons.Rounded.PlayCircle,
-            selected = activeScreen == AppScreen.NOW_PLAYING,
-            onClick = { onSelect(AppScreen.NOW_PLAYING) },
-        )
-        FloatingMenuRow(
-            label = "Queues",
-            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-            selected = activeScreen == AppScreen.QUEUE,
-            onClick = { onSelect(AppScreen.QUEUE) },
-        )
-        FloatingMenuRow(
-            label = "Library",
-            icon = Icons.Rounded.LibraryMusic,
-            selected = activeScreen == AppScreen.LIBRARY,
-            onClick = { onSelect(AppScreen.LIBRARY) },
-        )
-        FloatingMenuRow(
-            label = "EQ & DSP",
-            icon = Icons.Rounded.GraphicEq,
-            selected = activeScreen == AppScreen.EQ,
-            onClick = { onSelect(AppScreen.EQ) },
-        )
+        AnimatedContent(
+            targetState = activeSection,
+            transitionSpec = {
+                when (motionMode) {
+                    MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                    MotionMode.REDUCED ->
+                        MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
+                    MotionMode.FULL -> if (targetState != null) {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.BASE_MS)) { it / 4 } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS))) togetherWith
+                            (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.FAST_MS)) { -it / 5 } +
+                                fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS)))
+                    } else {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.BASE_MS)) { -it / 4 } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS))) togetherWith
+                            (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.FAST_MS)) { it / 5 } +
+                                fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS)))
+                    }
+                }
+            },
+            label = "floatingSettingsDockSection",
+            modifier = Modifier.weight(1f, fill = false),
+        ) { section ->
+            when (section) {
+                null -> Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FloatingDockSection.entries.forEach { entry ->
+                        FloatingMenuRow(
+                            label = entry.title,
+                            icon = entry.icon,
+                            onClick = { onSelectSection(entry) },
+                        )
+                    }
+                }
 
-        HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
+                FloatingDockSection.APPEARANCE -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    AppearanceSectionContent(state = state, actions = settingsActions, inFloatingDock = true)
+                }
 
-        FloatingMenuRow(
-            label = "Appearance & Settings",
-            icon = Icons.Rounded.Settings,
-            selected = activeScreen == AppScreen.SETTINGS,
-            onClick = { onSelect(AppScreen.SETTINGS) },
-        )
+                FloatingDockSection.PLAYBACK -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    PlaybackSectionContent(state = state, actions = settingsActions, inFloatingDock = true)
+                }
+
+                FloatingDockSection.GESTURES -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    CoverGesturesSectionContent(state = state, actions = settingsActions, inFloatingDock = true)
+                }
+
+                FloatingDockSection.BACKUP -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    BackupSectionContent(
+                        actions = settingsActions,
+                        onRequestResetConfig = onRequestResetConfig,
+                        inFloatingDock = true,
+                    )
+                }
+
+                FloatingDockSection.ABOUT -> Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                ) {
+                    BuildInfoCard(
+                        daemonRunning = state.daemonRunning,
+                        rawBuildInfoJson = state.buildInfoText,
+                        onRefresh = settingsActions::onLoadBuildInfo,
+                    )
+                }
+            }
+        }
 
         Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(top = 4.dp)
+                .padding(top = 2.dp)
                 .width(36.dp)
                 .height(4.dp)
                 .clip(CircleShape)
@@ -676,17 +779,15 @@ private fun FloatingTopNavigationMenuContent(
 private fun FloatingMenuRow(
     label: String,
     icon: ImageVector,
-    selected: Boolean,
     onClick: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
     GlassSurface(
         shape = tokens.pillShape,
-        prominentTint = if (selected) tokens.accent else null,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp),
+            .height(46.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -698,25 +799,21 @@ private fun FloatingMenuRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) tokens.accent else tokens.textMuted,
+                tint = tokens.accent,
                 modifier = Modifier.size(20.dp),
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (selected) tokens.accent else tokens.textPrimary,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = tokens.textPrimary,
                 modifier = Modifier.weight(1f),
             )
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(tokens.accent),
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = tokens.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

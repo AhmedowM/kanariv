@@ -130,7 +130,9 @@ enum class TrackTransitionStyle(val label: String) {
 }
 
 /**
- * Live primary audio visualizer style rendered in Full-Bleed mode (all 3 support mirrored reflections).
+ * Live primary audio visualizer style rendered in Full-Bleed mode.
+ * Spectrum/wave styles support optional mirrored reflections; ambient shaders
+ * ([EDGE_HALO] and [FLUID_MESH]) wrap the full-bleed hero frame smoothly.
  */
 enum class CavaStyle(val label: String) {
     /** Full-width rounded vertical spectrum pillars with optional peak caps & reflection. */
@@ -141,6 +143,12 @@ enum class CavaStyle(val label: String) {
 
     /** Three phase-shifted translucent glowing harmonic ribbons (fast dual-pass glow). */
     SILK_WAVES("Silk Waves"),
+
+    /** Curved vibrant left/right edge aura reacting smoothly to live spectrum energy. */
+    EDGE_HALO("Edge Halo"),
+
+    /** Lush swirling chromatic fluid mesh blobs driven by bass, mids & highs. */
+    FLUID_MESH("Fluid Mesh"),
 }
 
 /**

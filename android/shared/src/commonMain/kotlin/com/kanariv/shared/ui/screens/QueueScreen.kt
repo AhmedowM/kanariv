@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
@@ -381,12 +380,6 @@ fun QueueScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        GlassIconPill(modifier = Modifier.size(38.dp)) {
-                            IconButton(onClick = actions::onBack) {
-                                Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back to Now Playing", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-
                         Box(modifier = Modifier.weight(1f)) {
                             GlassSurface(
                                 shape = tokens.pillShape,

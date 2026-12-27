@@ -122,7 +122,9 @@ fun WaveformSeekbar(
             val x = index * (barWidth + gap)
             val y = (size.height - barHeight) / 2f
             val fraction = index.toFloat() / count.coerceAtLeast(1)
-            val color = if (fraction <= clampedProgress) tokens.accent else tokens.waveformInactive
+            val isPassed = clampedProgress > 0.0005f &&
+                (clampedProgress >= 0.999f || fraction < clampedProgress)
+            val color = if (isPassed) tokens.accent else tokens.waveformInactive
 
             drawRoundRect(
                 color = color,

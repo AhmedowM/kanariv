@@ -29,14 +29,17 @@ import com.kanariv.shared.ui.theme.LocalMotionMode
 import com.kanariv.shared.ui.theme.MotionMode
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * 60 FPS GPU-composited primary audio visualizer supporting all 3 finalist forms
- * with optional mirrored glass reflection and floating peak-hold caps:
- * - [CavaStyle.BARS]: Full-width rounded spectrum pillars + optional peak caps & reflection.
- * - [CavaStyle.LIQUID_WAVE]: Dual-layer cubic spline wave with gradient fill & optional reflection.
+ * 60 FPS GPU-composited primary audio visualizer supporting all 5 styles:
+ * - [CavaStyle.BARS]: Full-width rounded spectrum pillars + optional peak caps & reflection below baseline.
+ * - [CavaStyle.LIQUID_WAVE]: Dual-layer cubic spline wave with gradient fill & optional reflection below baseline.
  * - [CavaStyle.SILK_WAVES]: 3 phase-shifted glowing harmonic ribbons (fast dual-pass glow, zero blur stall).
+ * - [CavaStyle.EDGE_HALO]: Smooth, vibrant curved left/right edge aura driven by live spectrum bands.
+ * - [CavaStyle.FLUID_MESH]: Lush swirling chromatic harmonic blobs driven by bass, mids & highs.
  *
  * Reads directly from [PlaybackTelemetry.spectrumBands] inside `withFrameNanos` so
  * the parent Compose tree suffers zero recompositions. Reuses [Path] buffers for zero GC churn.
@@ -58,8 +61,9 @@ fun CavaVisualizer(
     val reducedMotion = motionMode != MotionMode.FULL
     val clampedAlpha = alpha.coerceIn(0.15f, 1f)
     val accent = tokens.accent
-    val warmColor = if (tokens.isDark) Color(0xFFF5B553) else Color(0xFFD97706)
-    val coolColor = if (tokens.isDark) Color(0xFF7EA6FF) else Color(0xFF2563EB)
+    val warmColor = if (tokens.isDark) Color(0xFFFF9F43) else Color(0xFFEA580C)
+    val coolColor = if (tokens.isDark) Color(0xFF64A6FF) else Color(0xFF2563EB)
+    val violetColor = if (tokens.isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
     val secondaryTint = lerp(accent, coolColor, 0.45f)
 
     val barCount = if (bands.isEmpty()) 28 else bands.size
@@ -69,13 +73,15 @@ fun CavaVisualizer(
     val peakCaps = remember(barCount) {
         FloatArray(barCount) { i -> bands.getOrElse(i) { 0.08f } }
     }
+    // Smooth ambient energy scalars (0=bass, 1=mids, 2=highs) for Edge Halo & Fluid Mesh
+    val ambientSmooth = remember { FloatArray(3) { 0.18f } }
     val phaseHolder = remember { FloatArray(1) }
     var frameTick by remember { mutableIntStateOf(0) }
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
 
     if (liveFromTelemetry && !reducedMotion) {
-        LaunchedEffect(barCount) {
+        LaunchedEffect(barCount, style) {
             var lastNanos = 0L
             while (true) {
                 withFrameNanos { nanos ->
@@ -84,19 +90,46 @@ fun CavaVisualizer(
                     val target = PlaybackTelemetry.spectrumBands.value
                     val playing = PlaybackTelemetry.isPlaying.value
                     var changed = false
+
+                    var bassAcc = 0f
+                    var midAcc = 0f
+                    var highAcc = 0f
+                    val third = (displayBands.size / 3).coerceAtLeast(1)
+
                     for (i in displayBands.indices) {
                         val t = if (playing && i < target.size) target[i].coerceIn(0.04f, 1f) else 0.04f
                         val cur = displayBands[i]
-                        val rate = if (t > cur) 22f else 9f
+                        val rate = if (t > cur) 20f else 8.5f
                         val next = cur + (t - cur) * (dt * rate).coerceIn(0f, 1f)
                         if (abs(next - cur) > 0.001f) changed = true
                         displayBands[i] = next
                         val nextPeak = maxOf(next, (peakCaps[i] - dt * 0.48f).coerceAtLeast(0.04f))
                         if (abs(nextPeak - peakCaps[i]) > 0.001f) changed = true
                         peakCaps[i] = nextPeak
+
+                        when {
+                            i < third -> bassAcc += next
+                            i < third * 2 -> midAcc += next
+                            else -> highAcc += next
+                        }
                     }
+
+                    // Responsive musical EMA for ambient primary styles (Edge Halo / Fluid Mesh):
+                    // punchy contrast on beats & swells without harsh binary flicker
+                    val bTarget = if (playing) (bassAcc / third).coerceIn(0f, 1f) else 0f
+                    val mTarget = if (playing) (midAcc / third).coerceIn(0f, 1f) else 0f
+                    val hTarget = if (playing) (highAcc / (displayBands.size - third * 2).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
+                    val targets = floatArrayOf(bTarget, mTarget, hTarget)
+                    for (k in 0..2) {
+                        val rate = if (targets[k] > ambientSmooth[k]) 13.5f else 4.0f
+                        val next = ambientSmooth[k] + (targets[k] - ambientSmooth[k]) * (dt * rate).coerceIn(0f, 1f)
+                        if (abs(next - ambientSmooth[k]) > 0.0005f) changed = true
+                        ambientSmooth[k] = next
+                    }
+
                     if (playing) {
-                        phaseHolder[0] = (phaseHolder[0] + dt * 1.85f) % (200f * PI.toFloat())
+                        val phaseSpeed = if (style == CavaStyle.EDGE_HALO || style == CavaStyle.FLUID_MESH) 1.45f else 1.85f
+                        phaseHolder[0] = (phaseHolder[0] + dt * phaseSpeed) % (200f * PI.toFloat())
                         changed = true
                     }
                     if (changed) frameTick++
@@ -113,29 +146,61 @@ fun CavaVisualizer(
         fun ampAt(i: Int): Float = if (live) displayBands[i] else bands.getOrElse(i) { 0.08f }
         fun peakAt(i: Int): Float = if (live) peakCaps[i] else bands.getOrElse(i) { 0.08f }
 
-        drawSpectrumForm(
-            style = style,
-            bandCount = n,
-            ampAt = ::ampAt,
-            peakAt = ::peakAt,
-            mirrored = mirrored,
-            showPeakCaps = showPeakCaps,
-            phase = phaseHolder[0],
-            primaryColor = accent,
-            secondaryColor = secondaryTint,
-            warmColor = warmColor,
-            alpha = clampedAlpha,
-            isSecondaryLayer = false,
-            linePath = linePath,
-            fillPath = fillPath,
-        )
+        when (style) {
+            CavaStyle.EDGE_HALO -> drawCurvedEdgeHalo(
+                leftEnergy = if (live) ambientSmooth[0] else 0.45f,
+                rightEnergy = if (live) (ambientSmooth[1] * 0.65f + ambientSmooth[2] * 0.35f) else 0.42f,
+                phase = phaseHolder[0],
+                accent = accent,
+                warmColor = warmColor,
+                coolColor = coolColor,
+                violetColor = violetColor,
+                intensity = clampedAlpha,
+                isDark = tokens.isDark,
+                leftPath = linePath,
+                rightPath = fillPath,
+            )
+
+            CavaStyle.FLUID_MESH -> drawVibrantFluidMesh(
+                bass = if (live) ambientSmooth[0] else 0.45f,
+                mids = if (live) ambientSmooth[1] else 0.40f,
+                highs = if (live) ambientSmooth[2] else 0.36f,
+                phase = phaseHolder[0],
+                accent = accent,
+                warmColor = warmColor,
+                coolColor = coolColor,
+                violetColor = violetColor,
+                intensity = clampedAlpha,
+                isDark = tokens.isDark,
+            )
+
+            else -> drawSpectrumForm(
+                style = style,
+                bandCount = n,
+                ampAt = ::ampAt,
+                peakAt = ::peakAt,
+                mirrored = mirrored,
+                showPeakCaps = showPeakCaps,
+                phase = phaseHolder[0],
+                primaryColor = accent,
+                secondaryColor = secondaryTint,
+                warmColor = warmColor,
+                alpha = clampedAlpha,
+                isSecondaryLayer = false,
+                linePath = linePath,
+                fillPath = fillPath,
+            )
+        }
     }
 }
 
 /**
  * Shared high-FPS spectrum/wave renderer reused by both [CavaVisualizer] and
  * [SmartAudioVisualizer] (when secondary is configured to Bars / Liquid Wave / Silk Waves).
- * Uses zero per-frame allocations and zero expensive `BlurMaskFilter` / `shadowBlur` passes.
+ *
+ * Baseline (`axisY`) is fixed at the same vertical position whether [mirrored] is true or false;
+ * enabling [mirrored] extends reflections **below** `axisY` into the darkened cover-to-background
+ * transition zone without ever shifting the main visualizer upward.
  */
 internal fun DrawScope.drawSpectrumForm(
     style: CavaStyle,
@@ -152,15 +217,18 @@ internal fun DrawScope.drawSpectrumForm(
     isSecondaryLayer: Boolean,
     linePath: Path,
     fillPath: Path,
+    regionHeight: Float = size.height,
 ) {
     val w = size.width
-    val h = size.height
+    val h = regionHeight
     if (w <= 1f || h <= 1f || bandCount <= 1) return
 
-    val bottomY = h - (if (isSecondaryLayer) 4.dp else 6.dp).toPx()
-    val axisY = if (mirrored) h * 0.64f else bottomY
-    val upMaxH = if (mirrored) (axisY - 6.dp.toPx()).coerceAtLeast(10f) else (bottomY - 6.dp.toPx()).coerceAtLeast(10f)
-    val downMaxH = if (mirrored) (h - axisY - 4.dp.toPx()).coerceAtLeast(6f) else 0f
+    // Fixed horizon baseline: main visualizer sits above `axisY` (at cover bottom),
+    // reflections extend below `axisY` into the background without shifting the main visualizer.
+    val reflectionZonePx = 46.dp.toPx().coerceAtMost(h * 0.34f)
+    val axisY = (h - reflectionZonePx).coerceAtLeast(h * 0.55f)
+    val upMaxH = (axisY - 6.dp.toPx()).coerceAtLeast(12f)
+    val downMaxH = (h - axisY - 2.dp.toPx()).coerceAtLeast(6f)
 
     when (style) {
         CavaStyle.BARS -> {
@@ -172,7 +240,7 @@ internal fun DrawScope.drawSpectrumForm(
 
             if (mirrored) {
                 drawLine(
-                    color = primaryColor.copy(alpha = alpha * 0.24f),
+                    color = primaryColor.copy(alpha = alpha * 0.22f),
                     start = Offset(0f, axisY),
                     end = Offset(w, axisY),
                     strokeWidth = 1.dp.toPx(),
@@ -189,7 +257,7 @@ internal fun DrawScope.drawSpectrumForm(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             primaryColor.copy(alpha = alpha),
-                            (if (mirrored) secondaryColor else primaryColor).copy(alpha = alpha * (if (mirrored) 0.56f else 0.34f)),
+                            (if (mirrored) secondaryColor else primaryColor).copy(alpha = alpha * (if (mirrored) 0.56f else 0.36f)),
                         ),
                         startY = topY,
                         endY = axisY,
@@ -216,7 +284,7 @@ internal fun DrawScope.drawSpectrumForm(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                primaryColor.copy(alpha = alpha * 0.42f),
+                                primaryColor.copy(alpha = alpha * 0.44f),
                                 Color.Transparent,
                             ),
                             startY = startDn,
@@ -266,15 +334,10 @@ internal fun DrawScope.drawSpectrumForm(
 
                 val gradTop = if (dirSign < 0f) axisY - maxAmpPx else axisY
                 val gradBot = if (dirSign < 0f) axisY else axisY + maxAmpPx
-                val gradColors = if (dirSign < 0f) {
-                    listOf(col.copy(alpha = fillAlpha), Color.Transparent)
-                } else {
-                    listOf(col.copy(alpha = fillAlpha), Color.Transparent)
-                }
                 drawPath(
                     path = fillPath,
                     brush = Brush.verticalGradient(
-                        colors = gradColors,
+                        colors = listOf(col.copy(alpha = fillAlpha), Color.Transparent),
                         startY = gradTop,
                         endY = gradBot,
                     ),
@@ -296,15 +359,16 @@ internal fun DrawScope.drawSpectrumForm(
                     end = Offset(w, axisY),
                     strokeWidth = 1.dp.toPx(),
                 )
-                drawSplinePass(1f, downMaxH, 0.85f, primaryColor, alpha * 0.42f, alpha * 0.18f, 0, 1.6f)
+                drawSplinePass(1f, downMaxH, 0.85f, primaryColor, alpha * 0.44f, alpha * 0.18f, 0, 1.6f)
                 drawSplinePass(1f, downMaxH, 0.60f, secondaryColor, alpha * 0.28f, alpha * 0.10f, 3, 1.2f)
             }
         }
 
         CavaStyle.SILK_WAVES -> {
-            val centerY = if (mirrored) axisY else h * 0.52f
-            val waveUpPx = if (mirrored) upMaxH * 0.92f else (h * 0.44f)
-            val waveDnPx = if (mirrored) downMaxH * 0.90f else waveUpPx
+            // Keep baseline anchored at `axisY` so toggling mirror never jumps the waves upward.
+            val centerY = axisY
+            val waveUpPx = upMaxH * 0.92f
+            val waveDnPx = downMaxH * 0.92f
             val pts = 44
 
             if (mirrored) {
@@ -331,16 +395,11 @@ internal fun DrawScope.drawSpectrumForm(
                     val bIdx = ((frac * bandCount).toInt()).coerceIn(0, bandCount - 1)
                     val energy = (0.14f + ampAt(bIdx).coerceIn(0.04f, 1f) * 0.92f) * ampMuls[wi]
                     val osc = sin((frac * 2.0 * PI * freqs[wi]) + phase * speeds[wi] + wi).toFloat()
-                    val dy = if (mirrored) {
-                        signY * (0.26f + 0.74f * abs(osc)) * maxAmpPx * energy * env
-                    } else {
-                        osc * maxAmpPx * energy * env
-                    }
+                    val dy = signY * (0.24f + 0.76f * abs(osc)) * maxAmpPx * energy * env
                     val y = centerY + dy
                     if (i == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
                 }
                 val baseA = (alphas[wi] * alphaScale).coerceIn(0f, 1f)
-                // Fast dual-pass glow stroke (no BlurMaskFilter / shadowBlur overhead)
                 drawPath(
                     path = linePath,
                     color = colors[wi].copy(alpha = baseA * 0.26f),
@@ -356,9 +415,182 @@ internal fun DrawScope.drawSpectrumForm(
             for (wi in 0..2) {
                 drawRibbon(wi, -1f, waveUpPx, 1.0f)
                 if (mirrored && waveDnPx > 2f) {
-                    drawRibbon(wi, 1f, waveDnPx, 0.48f)
+                    drawRibbon(wi, 1f, waveDnPx, 0.46f)
                 }
             }
         }
+
+        CavaStyle.EDGE_HALO, CavaStyle.FLUID_MESH -> Unit
     }
+}
+
+/**
+ * Borderless, undulating **left & right edge-only** soft light halo.
+ * Uses overlapping edge-anchored soft radial plumes whose reach undulates smoothly like waves
+ * with strong musical dynamic range (subtle at quiet passages, vivid on kicks/snares/swells).
+ */
+internal fun DrawScope.drawCurvedEdgeHalo(
+    leftEnergy: Float,
+    rightEnergy: Float,
+    phase: Float,
+    accent: Color,
+    warmColor: Color,
+    coolColor: Color,
+    violetColor: Color,
+    intensity: Float,
+    isDark: Boolean,
+    leftPath: Path,
+    rightPath: Path,
+) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedL = leftPath
+    @Suppress("UNUSED_VARIABLE")
+    val unusedR = rightPath
+
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return
+
+    // Expand musical dynamic range so quiet vs loud beats are unmistakably distinct
+    val eL = leftEnergy.coerceIn(0f, 1f)
+    val eR = rightEnergy.coerceIn(0f, 1f)
+    val dynL = (eL * eL * 0.55f + eL * 0.45f).coerceIn(0f, 1f)
+    val dynR = (eR * eR * 0.55f + eR * 0.45f).coerceIn(0f, 1f)
+
+    val maxAlpha = if (isDark) 0.92f else 0.78f
+    val leftPrimary = lerp(accent, violetColor, 0.25f)
+    val leftSecondary = lerp(accent, coolColor, 0.40f)
+    val rightPrimary = lerp(warmColor, accent, 0.28f)
+    val rightSecondary = lerp(coolColor, violetColor, 0.35f)
+
+    val plumes = 5
+    for (k in 0 until plumes) {
+        val t = (k + 0.5f) / plumes.toFloat() // 0.10 .. 0.90 along vertical edge
+        val env = sin(t * PI).toFloat() // softer near top/bottom corners, fullest in middle
+        val waveL = 0.5f + 0.5f * sin(phase * 1.35f + k * 1.15f)
+        val waveR = 0.5f + 0.5f * cos(phase * 1.25f + k * 1.20f + 0.8f)
+
+        // Left edge undulating soft halo plume (zero border, pure radial light)
+        val reachL = w * (0.10f + dynL * 0.26f + waveL * dynL * 0.10f) * (0.65f + 0.35f * env)
+        val radiusL = maxOf(reachL * 1.45f, h * 0.22f)
+        val alphaL = ((0.04f + dynL * 0.84f * (0.72f + 0.28f * waveL)) * env * intensity).coerceIn(0f, maxAlpha)
+        if (alphaL > 0.01f) {
+            val colL = lerp(leftPrimary, leftSecondary, waveL * 0.65f)
+            val centerL = Offset(-radiusL * 0.36f, h * t)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colL.copy(alpha = alphaL),
+                        colL.copy(alpha = alphaL * 0.38f),
+                        Color.Transparent,
+                    ),
+                    center = centerL,
+                    radius = radiusL,
+                ),
+                radius = radiusL,
+                center = centerL,
+            )
+        }
+
+        // Right edge undulating soft halo plume
+        val reachR = w * (0.10f + dynR * 0.26f + waveR * dynR * 0.10f) * (0.65f + 0.35f * env)
+        val radiusR = maxOf(reachR * 1.45f, h * 0.22f)
+        val alphaR = ((0.04f + dynR * 0.84f * (0.72f + 0.28f * waveR)) * env * intensity).coerceIn(0f, maxAlpha)
+        if (alphaR > 0.01f) {
+            val colR = lerp(rightPrimary, rightSecondary, waveR * 0.65f)
+            val centerR = Offset(w + radiusR * 0.36f, h * t)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colR.copy(alpha = alphaR),
+                        colR.copy(alpha = alphaR * 0.38f),
+                        Color.Transparent,
+                    ),
+                    center = centerR,
+                    radius = radiusR,
+                ),
+                radius = radiusR,
+                center = centerR,
+            )
+        }
+    }
+}
+
+/**
+ * Vibrant, dynamically pulsing 4-blob chromatic Fluid Mesh shared by both
+ * [CavaVisualizer] (primary) and [SmartAudioVisualizer] (secondary).
+ * Strong contrast between quiet passages and energetic beats/swells.
+ */
+internal fun DrawScope.drawVibrantFluidMesh(
+    bass: Float,
+    mids: Float,
+    highs: Float,
+    phase: Float,
+    accent: Color,
+    warmColor: Color,
+    coolColor: Color,
+    violetColor: Color,
+    intensity: Float,
+    isDark: Boolean,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 1f || h <= 1f) return
+
+    val b = bass.coerceIn(0f, 1f)
+    val m = mids.coerceIn(0f, 1f)
+    val hi = highs.coerceIn(0f, 1f)
+    val dynB = (b * b * 0.5f + b * 0.5f).coerceIn(0f, 1f)
+    val dynM = (m * m * 0.5f + m * 0.5f).coerceIn(0f, 1f)
+    val dynH = (hi * hi * 0.5f + hi * 0.5f).coerceIn(0f, 1f)
+
+    val baseDim = min(w, h)
+    val boost = if (isDark) 1.0f else 0.84f
+
+    fun blob(cx: Float, cy: Float, radius: Float, color: Color, peakAlpha: Float) {
+        val a = (peakAlpha * intensity * boost).coerceIn(0f, 0.88f)
+        if (a <= 0.01f) return
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    color.copy(alpha = a),
+                    color.copy(alpha = a * 0.42f),
+                    Color.Transparent,
+                ),
+                center = Offset(cx, cy),
+                radius = radius.coerceAtLeast(16f),
+            ),
+            radius = radius.coerceAtLeast(16f),
+            center = Offset(cx, cy),
+        )
+    }
+
+    blob(
+        cx = w * (0.24f + sin(phase * 0.55f) * 0.20f),
+        cy = h * (0.34f + cos(phase * 0.42f) * 0.16f),
+        radius = baseDim * (0.26f + dynB * 0.40f),
+        color = accent,
+        peakAlpha = 0.08f + dynB * 0.78f,
+    )
+    blob(
+        cx = w * (0.76f + cos(phase * 0.48f) * 0.18f),
+        cy = h * (0.46f + sin(phase * 0.56f) * 0.16f),
+        radius = baseDim * (0.24f + dynM * 0.38f),
+        color = warmColor,
+        peakAlpha = 0.07f + dynM * 0.74f,
+    )
+    blob(
+        cx = w * (0.46f + sin(phase * 0.38f + 2.1f) * 0.22f),
+        cy = h * (0.68f + cos(phase * 0.50f) * 0.14f),
+        radius = baseDim * (0.24f + dynH * 0.36f),
+        color = coolColor,
+        peakAlpha = 0.07f + dynH * 0.72f,
+    )
+    blob(
+        cx = w * (0.62f + cos(phase * 0.42f + 4.2f) * 0.20f),
+        cy = h * (0.26f + sin(phase * 0.46f + 1.4f) * 0.14f),
+        radius = baseDim * (0.22f + (dynB + dynH) * 0.22f),
+        color = violetColor,
+        peakAlpha = 0.06f + (dynM * 0.6f + dynB * 0.4f) * 0.66f,
+    )
 }

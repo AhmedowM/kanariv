@@ -53,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -141,6 +143,7 @@ import com.kanariv.shared.ui.state.SyncedLyricLine
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.formatDuration
+import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.CoverTransitionStyle
@@ -153,8 +156,10 @@ import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import com.kanariv.shared.ui.theme.pressScale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
  * Callbacks emitted by [NowPlayingScreen].
@@ -220,13 +225,14 @@ fun NowPlayingScreen(
     val wantsFullBleed = app.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
     // Auto-minimize Full-Bleed cover back to Card when paused or no playback is active.
     val isFullBleed = wantsFullBleed && (!app.autoMinimizeOnPause || (state.isPlaying && track != null))
-    val effectiveFullBleed = isFullBleed && !state.showLyrics
-    val showVisualizer = effectiveFullBleed && app.visualizerEnabled && motionMode != MotionMode.OFF
-    val showSecondaryVisualizer = effectiveFullBleed &&
+    val effectiveFullBleed = isFullBleed
+    val showVisualizer = effectiveFullBleed && !state.showLyrics && app.visualizerEnabled && motionMode != MotionMode.OFF
+    val showSecondaryVisualizer = effectiveFullBleed && !state.showLyrics &&
         app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
         motionMode == MotionMode.FULL
     var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
+    var showLiveAnalysis by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
@@ -243,13 +249,13 @@ fun NowPlayingScreen(
         if (currentQueueIndex >= 0) lastQueueIndex = currentQueueIndex
     }
 
-    // Pre-blurred artwork cache for Blur Curtain & Blur Through (zero live GPU blur cost)
+    // Pre-blurred artwork cache for Blur Curtain, Blur Through & Maximized Lyrics frosted overlay
     var preBlurredCover by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(track?.id, track?.artwork, app.coverTransitionStyle, app.trackTransitionStyle, motionMode) {
-        val needsBlur = motionMode == MotionMode.FULL && (
+    LaunchedEffect(track?.id, track?.artwork, app.coverTransitionStyle, app.trackTransitionStyle, motionMode, isFullBleed, state.showLyrics) {
+        val needsBlur = (isFullBleed && state.showLyrics) || (motionMode == MotionMode.FULL && (
             app.coverTransitionStyle == CoverTransitionStyle.BLUR_CURTAIN ||
                 app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH
-            )
+            ))
         if (needsBlur && track?.artwork != null) {
             preBlurredCover = PlatformArtwork.getBlurredBackdrop(
                 key = "cover_veil:${track.id}:${track.album}",
@@ -442,9 +448,9 @@ fun NowPlayingScreen(
         val cardSizeDp = cardSlotBounds?.let { with(density) { minOf(it.width, it.height).toDp() } }?.takeIf { it > 40.dp }
             ?: fallbackCardSize
 
-        // Isolated MorphingCoverLayer: reads expand/breathing/vinyl/blur animation values ONLY here
-        // so the rest of NowPlayingScreen (top bar, metadata, waveform, transport) suffers 0 recompositions!
-        if (!state.showLyrics) {
+        // Isolated MorphingCoverLayer: stays visible behind maximized lyrics (and whenever lyrics are off).
+        // When minimized (card mode) and lyrics are shown, lyrics cleanly replace the cover card slot.
+        if (!state.showLyrics || isFullBleed) {
             MorphingCoverLayer(
                 track = track,
                 spectrumBands = state.spectrumBands,
@@ -463,6 +469,108 @@ fun NowPlayingScreen(
                 fullHeroH = fullHeroH,
                 coverGestureModifier = coverGestureModifier,
             )
+        }
+
+        // Unclipped cover-bottom horizon visualizers (Bars / Liquid Wave / Silk Waves):
+        // Horizon (`axisY`) sits right at `fullHeroH` (the bottom of the maximized cover) so main
+        // bars/waves rise into the cover bottom and mirrored reflections extend cleanly BELOW the cover!
+        val useLiveTelemetry = !LocalInspectionMode.current
+        val isSpectrumPrimary = app.cavaStyle == CavaStyle.BARS ||
+            app.cavaStyle == CavaStyle.LIQUID_WAVE ||
+            app.cavaStyle == CavaStyle.SILK_WAVES
+        val isSpectrumSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.BARS ||
+            app.secondaryVisualizerStyle == SecondaryVisualizerStyle.LIQUID_WAVE ||
+            app.secondaryVisualizerStyle == SecondaryVisualizerStyle.SILK_WAVES
+        val horizonVizVisible = (showVisualizer && isSpectrumPrimary) || (showSecondaryVisualizer && isSpectrumSecondary)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = horizonVizVisible,
+            enter = MotionTokens.cheapFadeEnter(motionMode),
+            exit = MotionTokens.cheapFadeExit(motionMode),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset(y = (fullHeroH - 108.dp).coerceAtLeast(0.dp))
+                .height(154.dp),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (showSecondaryVisualizer && isSpectrumSecondary) {
+                    SmartAudioVisualizer(
+                        style = app.secondaryVisualizerStyle,
+                        intensity = app.secondaryVisualizerIntensity,
+                        mirrored = app.secondaryVisualizerMirror,
+                        liveFromTelemetry = useLiveTelemetry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (showVisualizer && isSpectrumPrimary) {
+                    CavaVisualizer(
+                        bands = state.spectrumBands,
+                        style = app.cavaStyle,
+                        alpha = app.cavaAlpha,
+                        mirrored = app.primaryVisualizerMirror,
+                        showPeakCaps = app.primaryVisualizerPeaks,
+                        liveFromTelemetry = useLiveTelemetry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        // Maximized Full-Bleed Lyrics Overlay: keeps the maximized cover behind a blurred, darkened see-through scrim.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.showLyrics && isFullBleed,
+            enter = MotionTokens.cheapFadeEnter(motionMode),
+            exit = MotionTokens.cheapFadeExit(motionMode),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(fullHeroH),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Black,
+                                0.72f to Color.Black,
+                                0.92f to Color.Black.copy(alpha = 0.35f),
+                                1.0f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
+            ) {
+                if (preBlurredCover != null) {
+                    Image(
+                        bitmap = preBlurredCover!!,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 0.42f },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (tokens.isDark) Color.Black.copy(alpha = 0.56f)
+                            else Color.Black.copy(alpha = 0.48f),
+                        )
+                        .statusBarsPadding()
+                        .padding(top = 66.dp, start = 16.dp, end = 16.dp, bottom = 26.dp),
+                ) {
+                    SyncedLyricsOverlayCard(
+                        lines = state.lyricsLines,
+                        fallbackPositionSec = state.positionSec,
+                        onSeekSeconds = actions::onSeekSeconds,
+                        onEditLyrics = actions::onEditLyrics,
+                        onCloseLyrics = actions::onToggleLyrics,
+                        isHeroOverlay = true,
+                    )
+                }
+            }
         }
 
         Column(
@@ -491,45 +599,73 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
 
-                GlassSurface(
-                    shape = tokens.pillShape,
-                    isDock = isFullBleed,
-                    onClick = actions::onOpenQueue,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp),
+                // Two crisp side-by-side navigation panels: Queue & Library
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        isDock = isFullBleed,
+                        onClick = actions::onOpenQueue,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
                     ) {
-                        Text(
-                            text = state.activeQueueName,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val idx = state.queueTracks.indexOfFirst { it.id == track?.id }.takeIf { it >= 0 }?.plus(1)
-                            ?: if (track != null) 1 else 0
-                        val total = maxOf(
-                            state.queueTracks.size,
-                            state.queues.firstOrNull { it.id == state.activeQueueId }?.trackCount ?: 0,
-                        )
-                        Text(
-                            text = if (total > 0) "$idx / $total · queue → · ← library" else "queue → · ← library",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = null,
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Queue",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        isDock = isFullBleed,
+                        onClick = actions::onOpenLibrary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Library",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
 
                 // Top-right track operations menu (themed, squeeze-animated, strictly track-scoped)
                 Box {
@@ -592,6 +728,12 @@ fun NowPlayingScreen(
                             onClick = { menuExpanded = false; actions.onInspectCurrentTrack() },
                         )
                         ThemedDropdownItem(
+                            text = if (showLiveAnalysis) "Hide Live Analysis" else "Live Audio Analysis",
+                            leadingIcon = Icons.Rounded.GraphicEq,
+                            selected = showLiveAnalysis,
+                            onClick = { menuExpanded = false; showLiveAnalysis = !showLiveAnalysis },
+                        )
+                        ThemedDropdownItem(
                             text = "Restart Track",
                             leadingIcon = Icons.Rounded.Replay,
                             onClick = { menuExpanded = false; actions.onRestartTrack() },
@@ -647,7 +789,7 @@ fun NowPlayingScreen(
                         },
                 ) {
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = state.showLyrics,
+                        visible = state.showLyrics && !isFullBleed,
                         enter = MotionTokens.squeezeEnter(TransformOrigin.Center, initialScale = 0.94f, motionMode = motionMode),
                         exit = MotionTokens.squeezeExit(TransformOrigin.Center, targetScale = 0.94f, motionMode = motionMode),
                         modifier = Modifier.fillMaxSize(),
@@ -661,8 +803,7 @@ fun NowPlayingScreen(
                                     ambientColor = Color.Black.copy(alpha = 0.25f),
                                 )
                                 .clip(RoundedCornerShape(30.dp))
-                                .background(tokens.elevatedSurface)
-                                .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp)),
+                                .background(tokens.elevatedSurface),
                         ) {
                             SyncedLyricsOverlayCard(
                                 lines = state.lyricsLines,
@@ -670,6 +811,7 @@ fun NowPlayingScreen(
                                 onSeekSeconds = actions::onSeekSeconds,
                                 onEditLyrics = actions::onEditLyrics,
                                 onCloseLyrics = actions::onToggleLyrics,
+                                isHeroOverlay = false,
                             )
                         }
                     }
@@ -706,7 +848,6 @@ fun NowPlayingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = actions::onInspectCurrentTrack)
                         .padding(vertical = 6.dp),
                 ) {
                     Text(
@@ -719,7 +860,7 @@ fun NowPlayingScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = artist ?: "Swipe left to browse library",
+                        text = artist ?: "No artist",
                         style = MaterialTheme.typography.bodyMedium,
                         color = tokens.textMuted,
                         maxLines = 1,
@@ -763,29 +904,16 @@ fun NowPlayingScreen(
                 }
 
                 val eqIx = remember { MutableInteractionSource() }
-                GlassSurface(
-                    shape = tokens.pillShape,
+                GlassIconPill(
                     prominentTint = if (state.dsp.eqEnabled) tokens.accent else null,
-                    modifier = Modifier
-                        .height(42.dp)
-                        .pressScale(eqIx, 0.94f)
-                        .clickable(interactionSource = eqIx, indication = null, onClick = actions::onOpenEq),
+                    modifier = Modifier.size(42.dp).pressScale(eqIx),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                    ) {
+                    IconButton(onClick = actions::onOpenEq, interactionSource = eqIx) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = "Open EQ and DSP",
                             tint = if (state.dsp.eqEnabled) tokens.accent else tokens.textPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "EQ",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (state.dsp.eqEnabled) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -985,6 +1113,12 @@ fun NowPlayingScreen(
             )
         }
 
+        // Floating Real-Time Audio Analysis overlay (toggled from Track Options menu)
+        LiveAudioAnalysisSheet(
+            visible = showLiveAnalysis,
+            onDismiss = { showLiveAnalysis = false },
+        )
+
         // Floating squeeze-animated Sleep Timer overlay (matches Top Menu & Audio Info theme!)
         ThemedFloatingOverlay(
             visible = showSleepSheet,
@@ -1006,22 +1140,11 @@ fun NowPlayingScreen(
                         .clip(CircleShape)
                         .background(tokens.textMuted.copy(alpha = 0.45f)),
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Sleep Timer",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.textPrimary,
-                    )
-                    GlassIconPill(modifier = Modifier.size(32.dp)) {
-                        IconButton(onClick = { showSleepSheet = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close sleep timer", tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
+                Text(
+                    text = "Sleep Timer",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.textPrimary,
+                )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -1204,16 +1327,6 @@ private fun MorphingCoverLayer(
                     alpha = 0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
                 }
             }
-            .then(
-                if (clampedT < 0.92f) {
-                    Modifier.border(
-                        BorderStroke(1.dp, tokens.pillBorder.copy(alpha = (1f - clampedT).coerceIn(0f, 1f))),
-                        RoundedCornerShape(curCorner),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .then(coverGestureModifier),
     ) {
         // Bottom edge fade mask (ramps smoothly in Full-Bleed mode)
@@ -1351,32 +1464,33 @@ private fun MorphingCoverLayer(
             }
         }
 
-        // Dual-layer live visualizers (fade in smoothly on Full-Bleed Hero)
+        // Ambient full-bleed visualizers (Edge Halo / Fluid Mesh) fade in smoothly on the Hero cover.
+        // Spectrum/wave visualizers (Bars / Liquid Wave / Silk Waves) render outside this clipped Box
+        // centered on the cover's bottom edge (`fullHeroH`) so reflections extend cleanly below the cover!
         val vizRevealAlpha = ((clampedT - 0.15f) / 0.85f).coerceIn(0f, 1f)
         val useLiveTelemetry = !LocalInspectionMode.current
         if (vizRevealAlpha > 0.02f) {
-            if (showSecondaryVisualizer) {
+            val isAmbientSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.EDGE_HALO ||
+                app.secondaryVisualizerStyle == SecondaryVisualizerStyle.FLUID_MESH
+            if (showSecondaryVisualizer && isAmbientSecondary) {
                 SmartAudioVisualizer(
                     style = app.secondaryVisualizerStyle,
                     intensity = app.secondaryVisualizerIntensity * vizRevealAlpha,
-                    mirrored = app.secondaryVisualizerMirror,
+                    mirrored = false,
                     liveFromTelemetry = useLiveTelemetry,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (showVisualizer) {
+            val isAmbientPrimary = app.cavaStyle == CavaStyle.EDGE_HALO || app.cavaStyle == CavaStyle.FLUID_MESH
+            if (showVisualizer && isAmbientPrimary) {
                 CavaVisualizer(
                     bands = spectrumBands,
                     style = app.cavaStyle,
                     alpha = app.cavaAlpha * vizRevealAlpha,
-                    mirrored = app.primaryVisualizerMirror,
-                    showPeakCaps = app.primaryVisualizerPeaks,
+                    mirrored = false,
+                    showPeakCaps = false,
                     liveFromTelemetry = useLiveTelemetry,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(116.dp)
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
@@ -1418,6 +1532,7 @@ private fun SyncedLyricsOverlayCard(
     onSeekSeconds: (Double) -> Unit,
     onEditLyrics: () -> Unit,
     onCloseLyrics: () -> Unit,
+    isHeroOverlay: Boolean = false,
 ) {
     val tokens = LocalKanarivTokens.current
     val previewMode = LocalInspectionMode.current
@@ -1441,11 +1556,16 @@ private fun SyncedLyricsOverlayCard(
         }
     }
 
+    val lyricInactiveColor = if (isHeroOverlay) Color.White.copy(alpha = 0.86f) else tokens.textMuted
+    val lyricPastColor = if (isHeroOverlay) Color.White.copy(alpha = 0.52f) else tokens.textMuted.copy(alpha = 0.58f)
+    val controlTint = if (isHeroOverlay) Color.White.copy(alpha = 0.85f) else tokens.textMuted
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(tokens.scrimBase.copy(alpha = 0.88f))
-            .padding(16.dp),
+            .then(
+                if (isHeroOverlay) Modifier else Modifier.background(tokens.scrimBase.copy(alpha = 0.88f)).padding(16.dp),
+            ),
     ) {
         if (lines.isEmpty()) {
             Column(
@@ -1453,7 +1573,7 @@ private fun SyncedLyricsOverlayCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.align(Alignment.Center),
             ) {
-                Text("No lyrics available", style = MaterialTheme.typography.bodyMedium, color = tokens.textMuted)
+                Text("No lyrics available", style = MaterialTheme.typography.bodyMedium, color = lyricInactiveColor)
                 TextButton(onClick = onEditLyrics) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1478,7 +1598,7 @@ private fun SyncedLyricsOverlayCard(
                         } else {
                             MaterialTheme.typography.bodyMedium
                         },
-                        color = if (active) tokens.accent else tokens.textMuted.copy(alpha = if (hasTimestamps && index < activeIdx) 0.58f else 0.90f),
+                        color = if (active) tokens.accent else if (hasTimestamps && index < activeIdx) lyricPastColor else lyricInactiveColor,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1500,12 +1620,198 @@ private fun SyncedLyricsOverlayCard(
             modifier = Modifier.align(Alignment.TopEnd),
         ) {
             IconButton(onClick = onEditLyrics, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics", tint = tokens.textMuted, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Edit, contentDescription = "Edit lyrics", tint = controlTint, modifier = Modifier.size(16.dp))
             }
             IconButton(onClick = onCloseLyrics, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Hide lyrics", tint = tokens.textMuted, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Close, contentDescription = "Hide lyrics", tint = controlTint, modifier = Modifier.size(16.dp))
             }
         }
+    }
+}
+
+/**
+ * Dedicated floating Real-Time Audio Analysis overlay (toggled from Track Options menu).
+ * Applies exponential moving-average smoothing and a calm ~4.5 Hz UI refresh cadence so
+ * numeric readouts stay steady and readable without rapid flickering.
+ */
+@Composable
+private fun LiveAudioAnalysisSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    var smoothRms by remember { mutableFloatStateOf(0f) }
+    var smoothPeak by remember { mutableFloatStateOf(0f) }
+    var smoothCrest by remember { mutableFloatStateOf(1f) }
+    var smoothCentroid by remember { mutableFloatStateOf(0f) }
+    var smoothRolloff by remember { mutableFloatStateOf(0f) }
+    var smoothFlatness by remember { mutableFloatStateOf(0f) }
+    var smoothHarmonic by remember { mutableFloatStateOf(0.5f) }
+    var smoothBpm by remember { mutableFloatStateOf(0f) }
+    var smoothBeatConf by remember { mutableFloatStateOf(0f) }
+    var active by remember(visible) { mutableStateOf(PlaybackTelemetry.audioFeatures.value?.active == true) }
+    var kickLit by remember { mutableStateOf(false) }
+    var snareLit by remember { mutableStateOf(false) }
+    var hatLit by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
+        var initialized = false
+        while (true) {
+            val snap = PlaybackTelemetry.audioFeatures.value
+            val isLive = snap != null && snap.active && PlaybackTelemetry.isPlaying.value
+            active = snap != null && snap.active
+            if (snap != null && snap.active) {
+                val a = if (!initialized) 1f else 0.28f
+                val aSlow = if (!initialized) 1f else 0.16f
+                initialized = true
+                smoothRms += (snap.rms - smoothRms) * a
+                smoothPeak += (snap.peak - smoothPeak) * a
+                smoothCrest += (snap.crestFactor.coerceAtLeast(1f) - smoothCrest) * a
+                smoothCentroid += (snap.centroidHz - smoothCentroid) * aSlow
+                smoothRolloff += (snap.rolloffHz - smoothRolloff) * aSlow
+                smoothFlatness += (snap.flatness - smoothFlatness) * aSlow
+                smoothHarmonic += (snap.harmonicRatio.coerceIn(0f, 1f) - smoothHarmonic) * aSlow
+                if (snap.bpm > 0f) {
+                    smoothBpm = if (smoothBpm <= 0f) snap.bpm else smoothBpm + (snap.bpm - smoothBpm) * 0.22f
+                    smoothBeatConf += (snap.beatConfidence - smoothBeatConf) * 0.22f
+                }
+                kickLit = isLive && (snap.kickTriggered || snap.kickStrength > 0.55f)
+                snareLit = isLive && (snap.snareTriggered || snap.snareStrength > 0.50f)
+                hatLit = isLive && (snap.hatTriggered || snap.hatStrength > 0.45f)
+            } else {
+                kickLit = false
+                snareLit = false
+                hatLit = false
+            }
+            delay(220L)
+        }
+    }
+
+    fun linearToDbfs(v: Float): String {
+        if (v <= 1e-5f) return "-∞ dBFS"
+        val db = (20f * log10(v.toDouble())).toFloat()
+        return "${formatDecimal(db, 1)} dBFS"
+    }
+
+    ThemedFloatingOverlay(
+        visible = visible,
+        onDismiss = onDismiss,
+        anchor = Alignment.BottomCenter,
+        maxWidthDp = 368,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(tokens.textMuted.copy(alpha = 0.45f)),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.GraphicEq,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(19.dp),
+                )
+                Text(
+                    text = "Live Audio Analysis",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.textPrimary,
+                )
+            }
+
+            if (!active) {
+                Text(
+                    text = "Play a track to inspect live DSP loudness, spectral centroid, tempo, and harmonic balance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textMuted,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                // Onset badges row (Kick / Snare / Hi-Hat)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("Kick" to kickLit, "Snare" to snareLit, "Hi-Hat" to hatLit).forEach { (name, lit) ->
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = if (lit) tokens.accent else null,
+                            modifier = Modifier.weight(1f).height(30.dp),
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (lit) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (lit) tokens.accent else tokens.textMuted,
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = tokens.pillBorder)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (smoothBpm > 0f) {
+                        AnalysisRow(
+                            "Tempo",
+                            "${smoothBpm.roundToInt()} BPM (${(smoothBeatConf * 100f).roundToInt()}%)",
+                        )
+                    }
+                    AnalysisRow("RMS / Peak", "${linearToDbfs(smoothRms)} / ${linearToDbfs(smoothPeak)}")
+                    val crestDb = (20f * log10(smoothCrest.toDouble().coerceAtLeast(1.0))).toFloat()
+                    AnalysisRow("Dynamic Crest", "${formatDecimal(crestDb, 1)} dB")
+                    if (smoothCentroid > 0f) {
+                        AnalysisRow("Spectral Centroid", "${smoothCentroid.roundToInt()} Hz")
+                    }
+                    if (smoothRolloff > 0f) {
+                        AnalysisRow("Spectral Rolloff", "${smoothRolloff.roundToInt()} Hz")
+                    }
+                    AnalysisRow("Spectral Flatness", "${(smoothFlatness * 100f).roundToInt()}%")
+                    val harmonicPct = (smoothHarmonic.coerceIn(0f, 1f) * 100f).roundToInt()
+                    AnalysisRow("Harmonic / Percussive", "$harmonicPct% / ${100 - harmonicPct}%")
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(CircleShape)
+                        .background(tokens.pillBorder),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(smoothHarmonic.coerceIn(0.05f, 0.95f))
+                            .height(7.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accent),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnalysisRow(label: String, value: String) {
+    val tokens = LocalKanarivTokens.current
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
+        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
     }
 }
 
