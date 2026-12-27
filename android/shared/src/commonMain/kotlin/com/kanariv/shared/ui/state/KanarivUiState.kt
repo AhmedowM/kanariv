@@ -62,6 +62,7 @@ data class KanarivUiState(
     val sleepTimer: SleepTimerOption = SleepTimerOption.OFF,
     val abRepeat: AbRepeatState = AbRepeatState(),
     val appearance: AppearanceSettings = AppearanceSettings(),
+    val activeSettingsCategory: SettingsCategory? = null,
     val devices: List<AudioDeviceItem> = emptyList(),
     val engineConfig: Map<String, String> = emptyMap(),
     val buildInfoText: String = "",

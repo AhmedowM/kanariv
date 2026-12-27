@@ -117,6 +117,40 @@ enum class AccentMode(val label: String) {
 }
 
 /**
+ * Secondary Smart Audio DSP visualizer style running alongside primary Cava.
+ */
+enum class SecondaryVisualizerStyle(val label: String) {
+    /** Disable the secondary DSP visualizer layer. */
+    OFF("Off"),
+
+    /** Ambient beat/kick-reactive harmonic aurora and percussive pulse halo behind/around the cover. */
+    AURORA_PULSE("Aurora + Pulse"),
+
+    /** Dual-layer bottom harmonic ribbon wave and percussive onset sparks alongside Cava. */
+    RIBBON_SPARKS("Ribbon + Sparks"),
+
+    /** Combines ambient harmonic aurora with the bottom harmonic/percussive ribbon layer. */
+    BOTH("Both Layers"),
+}
+
+/**
+ * Configurable AIMP-style actions assignable to Now Playing cover art gestures.
+ */
+enum class CoverGestureAction(val label: String) {
+    NONE("Disabled"),
+    NEXT_TRACK("Next Track"),
+    PREV_TRACK("Previous Track"),
+    PLAY_PAUSE("Play / Pause"),
+    SYSTEM_VOLUME("System Volume"),
+    TOGGLE_FULL_BLEED("Expand / Minimize Cover"),
+    TOGGLE_LYRICS("Toggle Lyrics"),
+    TOGGLE_FAVORITE("Toggle Favorite"),
+    SEEK_FORWARD("Seek Forward"),
+    SEEK_BACKWARD("Seek Backward"),
+    OPEN_INFO("Audio Info & Tags"),
+}
+
+/**
  * Persisted visual appearance configuration editable in Settings.
  */
 @Immutable
@@ -132,6 +166,21 @@ data class AppearanceSettings(
     val cavaStyle: CavaStyle = CavaStyle.BARS,
     /** Cava visualizer opacity in `[0.2f, 1f]`. */
     val cavaAlpha: Float = 0.80f,
+    /** Secondary Smart Audio DSP visualizer working alongside primary Cava. */
+    val secondaryVisualizerStyle: SecondaryVisualizerStyle = SecondaryVisualizerStyle.AURORA_PULSE,
+    /** Secondary Smart DSP visualizer reactivity/intensity in `[0.2f, 1f]`. */
+    val secondaryVisualizerIntensity: Float = 0.75f,
+    /** Automatically minimize Full-Bleed hero cover back to Card when paused or stopped. */
+    val autoMinimizeOnPause: Boolean = true,
+    /** Master toggle for AIMP-style cover gestures on Now Playing. */
+    val coverGesturesEnabled: Boolean = true,
+    val gestureSwipeLeft: CoverGestureAction = CoverGestureAction.NEXT_TRACK,
+    val gestureSwipeRight: CoverGestureAction = CoverGestureAction.PREV_TRACK,
+    val gestureSwipeVertical: CoverGestureAction = CoverGestureAction.SYSTEM_VOLUME,
+    val gestureDoubleTap: CoverGestureAction = CoverGestureAction.PLAY_PAUSE,
+    val gestureLongPress: CoverGestureAction = CoverGestureAction.OPEN_INFO,
+    /** Hold-to-seek and gesture seek interval in seconds (5, 10, 15, or 30). */
+    val holdSeekSeconds: Int = 10,
     /** Blur radius in dp (applied to Cover Blur, Abstract 3D, and Custom Image modes). */
     val blurDp: Float = 44f,
     /** Readability scrim opacity in `[0f, 0.95f]`. */

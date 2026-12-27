@@ -27,10 +27,21 @@ object PlaybackTelemetry {
     private val _audioFeatures = MutableStateFlow<AudioFeaturesSnapshot?>(null)
     val audioFeatures: StateFlow<AudioFeaturesSnapshot?> = _audioFeatures.asStateFlow()
 
+    private val _previewPositionSec = MutableStateFlow(0.0)
+    val previewPositionSec: StateFlow<Double> = _previewPositionSec.asStateFlow()
+
+    private val _previewDurationSec = MutableStateFlow(0.0)
+    val previewDurationSec: StateFlow<Double> = _previewDurationSec.asStateFlow()
+
     fun updatePlayback(positionSec: Double, durationSec: Double, isPlaying: Boolean) {
         _positionSec.value = positionSec.coerceAtLeast(0.0)
         if (durationSec > 0.0) _durationSec.value = durationSec
         _isPlaying.value = isPlaying
+    }
+
+    fun updatePreview(positionSec: Double, durationSec: Double) {
+        _previewPositionSec.value = positionSec.coerceAtLeast(0.0)
+        _previewDurationSec.value = durationSec.coerceAtLeast(0.0)
     }
 
     fun updateSpectrum(bands: FloatArray) {
@@ -47,5 +58,7 @@ object PlaybackTelemetry {
         _isPlaying.value = false
         _spectrumBands.value = FloatArray(28) { 0.04f }
         _audioFeatures.value = null
+        _previewPositionSec.value = 0.0
+        _previewDurationSec.value = 0.0
     }
 }

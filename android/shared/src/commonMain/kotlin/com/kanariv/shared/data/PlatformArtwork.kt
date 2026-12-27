@@ -16,6 +16,7 @@ expect object PlatformArtwork {
     suspend fun decodeCustomImage(uriOrPath: String): ImageBitmap?
     fun decodeEncodedBytes(bytes: ByteArray): ImageBitmap?
     fun putCachedThumbnail(path: String, bitmap: ImageBitmap)
+    fun evictCachedCover(path: String)
 }
 
 /**

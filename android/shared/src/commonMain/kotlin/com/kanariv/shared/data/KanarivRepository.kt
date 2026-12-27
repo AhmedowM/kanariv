@@ -52,6 +52,10 @@ data class StatusReply(
     val path: String,
     val qSize: Int,
     val qIdx: Int,
+    val previewActive: Boolean = false,
+    val previewPosSec: Double = 0.0,
+    val previewDurSec: Double = 0.0,
+    val previewFile: String = "",
 )
 
 data class LyricsPayload(
@@ -150,12 +154,14 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     private fun parseStatusReply(res: JsonObject): StatusReply? {
         if (res.str("type") != "Status") return null
+        val rawVol = res.dbl("vol", 1.0)
+        val normalizedVolPct = if (rawVol <= 1.0001) rawVol * 100.0 else rawVol
         return StatusReply(
             stateValue = res.int("state_value", 0),
             stateName = res.str("state", ""),
             posSec = res.dbl("pos", 0.0).coerceAtLeast(0.0),
             durSec = res.dbl("dur", 0.0).coerceAtLeast(0.0),
-            volPct = res.dbl("vol", 100.0),
+            volPct = normalizedVolPct.coerceIn(0.0, 100.0),
             muted = res.bool("muted", false),
             shuffle = res.bool("shuffle", false),
             repeatValue = res.int("repeat_value", 0),
@@ -165,6 +171,10 @@ class KanarivRepository(val transport: KanarivTransport) {
             path = res.str("path", ""),
             qSize = res.int("q_size", 0),
             qIdx = res.int("q_idx", 0),
+            previewActive = res.bool("preview_active", false),
+            previewPosSec = res.dbl("preview_pos", 0.0).coerceAtLeast(0.0),
+            previewDurSec = res.dbl("preview_dur", 0.0).coerceAtLeast(0.0),
+            previewFile = res.str("preview_file", ""),
         )
     }
 
@@ -192,6 +202,8 @@ class KanarivRepository(val transport: KanarivTransport) {
     suspend fun getAudioFeatures(): AudioFeaturesSnapshot? {
         val res = dispatch(buildJsonObject { put("type", "AudioFeaturesReq") }) ?: return null
         if (res.str("type") != "AudioFeatures") return null
+        fun floatList(key: String): List<Float> =
+            res.arr(key)?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull?.toFloat()?.coerceIn(0f, 1f) }.orEmpty()
         return AudioFeaturesSnapshot(
             active = res.bool("active", false),
             bpm = res.dbl("bpm", 0.0).toFloat(),
@@ -209,6 +221,14 @@ class KanarivRepository(val transport: KanarivTransport) {
             kickTriggered = res.bool("kick_triggered", false),
             snareTriggered = res.bool("snare_triggered", false),
             hatTriggered = res.bool("hat_triggered", false),
+            kickStrength = res.dbl("kick_strength", 0.0).toFloat().coerceIn(0f, 1f),
+            snareStrength = res.dbl("snare_strength", 0.0).toFloat().coerceIn(0f, 1f),
+            hatStrength = res.dbl("hat_strength", 0.0).toFloat().coerceIn(0f, 1f),
+            overallStrength = res.dbl("overall_strength", 0.0).toFloat().coerceIn(0f, 1f),
+            bands = floatList("bands"),
+            envelopes = floatList("envelopes"),
+            harmonicBands = floatList("harmonic_bands"),
+            percussiveBands = floatList("percussive_bands"),
         )
     }
 
@@ -226,7 +246,7 @@ class KanarivRepository(val transport: KanarivTransport) {
         )
     }
 
-    /** Stops any active non-blocking audio preview. */
+    /** Stops any active non-blocking audio preview (and auto-resumes ducked queue). */
     suspend fun stopPreview(): Boolean =
         isOk(
             dispatch(
@@ -237,6 +257,59 @@ class KanarivRepository(val transport: KanarivTransport) {
                 },
             ),
         )
+
+    /** Seeks the active non-blocking preview clip to [seconds]. */
+    suspend fun seekPreview(seconds: Double): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "Preview")
+                    put("file", "")
+                    put("stop", false)
+                    put("seek_sec", seconds.coerceAtLeast(0.0))
+                },
+            ),
+        )
+
+    /** Embeds [imagePath] as front-cover art on [trackId] (or clears it when [imagePath] is blank). */
+    suspend fun setTrackCover(trackId: Long, imagePath: String): Boolean {
+        if (trackId == 0L) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "TagSetCover")
+                    put("id", trackId)
+                    put("image_path", imagePath)
+                },
+            ),
+        )
+    }
+
+    /** Exports the full library catalog to a JSON file at [path]. */
+    suspend fun exportLibrary(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "LibraryExport")
+                    put("path", path)
+                },
+            ),
+        )
+    }
+
+    /** Imports library catalog data from a JSON file at [path]. */
+    suspend fun importLibrary(path: String): Boolean {
+        if (path.isBlank()) return false
+        return isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "LibraryImport")
+                    put("path", path)
+                },
+            ),
+        )
+    }
 
     /** Plays ad-hoc local audio files in a temporary (or saved) queue via `PlayFiles`. */
     suspend fun playFiles(paths: List<String>, save: Boolean = false): Boolean {
@@ -907,20 +980,25 @@ class KanarivRepository(val transport: KanarivTransport) {
         return "Analyzed ${res.int("analyzed")}/${res.int("tracks")} (skipped ${res.int("skipped")}, failed ${res.int("failed")})"
     }
 
-    suspend fun runLibraryMaintenance(action: String = "check", dryRun: Boolean = true): String {
+    suspend fun runLibraryMaintenance(clean: Boolean = false, libraryId: Long = 1L): String {
+        val action = if (clean) "prune" else "report"
         val res = dispatch(
             buildJsonObject {
                 put("type", "LibraryMaintenance")
                 put("action", action)
-                put("dry_run", dryRun)
-                put("library_id", 0)
+                put("dry_run", !clean)
+                put("library_id", libraryId.coerceAtLeast(1L))
             },
         ) ?: return "Maintenance failed"
-        if (res.str("type") != "LibraryMaintenanceReport") return "Maintenance failed"
+        val type = res.str("type")
+        if (clean && (type == "Empty" || type == "Ok")) {
+            return "Library cleaned (pruned missing files)"
+        }
+        if (type != "LibraryMaintenanceReport") return "Maintenance failed"
         val missing = res.arr("missing_tracks")?.size ?: 0
         val dupGroups = res.int("duplicate_groups", 0)
         val checked = res.int("tracks_checked", 0)
-        val verb = if (dryRun) "Checked" else "Cleaned"
+        val verb = if (!clean) "Checked" else "Cleaned"
         return "$verb $checked tracks · $missing missing · $dupGroups duplicate groups"
     }
 

@@ -40,8 +40,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
@@ -65,6 +68,7 @@ import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.LibraryCollection
+import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalReducedMotion
 import com.kanariv.shared.ui.theme.MotionTokens
@@ -88,6 +92,8 @@ fun KanarivAppShell(
     onToggleInspectedFavorite: (Long) -> Unit,
     onRateInspectedTrack: (Long, Int) -> Unit,
     onSaveInspectedTags: (Long, TagEditPayload) -> Unit,
+    onPickInspectedCover: (Long) -> Unit = {},
+    onClearInspectedCover: (Long) -> Unit = {},
     showBookmarkDialog: Boolean,
     onDismissBookmarkDialog: () -> Unit,
     onSaveBookmark: (String) -> Unit,
@@ -96,6 +102,7 @@ fun KanarivAppShell(
     onSaveLyrics: (String) -> Unit,
     onRemoveLyrics: () -> Unit,
     onStopPreview: () -> Unit = {},
+    onSeekPreview: (Double) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
@@ -283,9 +290,11 @@ fun KanarivAppShell(
             onToggleFavorite = { state.inspectedTrack?.let { onToggleInspectedFavorite(it.id) } },
             onRate = { rating -> state.inspectedTrack?.let { onRateInspectedTrack(it.id, rating) } },
             onSaveTags = { payload -> state.inspectedTrack?.let { onSaveInspectedTags(it.id, payload) } },
+            onPickCover = { state.inspectedTrack?.let { onPickInspectedCover(it.id) } },
+            onClearCover = { state.inspectedTrack?.let { onClearInspectedCover(it.id) } },
         )
 
-        // Active quick-audition preview banner (non-blocking Preview with 1-tap Stop)
+        // Active quick-audition preview card (seekable progress + auto-resume on Stop)
         AnimatedVisibility(
             visible = !state.previewingTrackPath.isNullOrBlank(),
             enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
@@ -295,32 +304,13 @@ fun KanarivAppShell(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 136.dp, start = 20.dp, end = 20.dp),
+                .padding(bottom = 136.dp, start = 16.dp, end = 16.dp),
         ) {
-            GlassSurface(
-                shape = tokens.pillShape,
-                isDock = true,
-                prominentTint = tokens.accent,
-                onClick = onStopPreview,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.StopCircle,
-                        contentDescription = "Stop preview",
-                        tint = tokens.accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Auditioning: ${state.previewingTrackTitle.orEmpty()} · Tap to stop",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = tokens.textPrimary,
-                    )
-                }
-            }
+            SeekablePreviewBanner(
+                title = state.previewingTrackTitle.orEmpty(),
+                onSeek = onSeekPreview,
+                onStop = onStopPreview,
+            )
         }
 
         // Transient glass status banner (cross-platform toast)
@@ -388,6 +378,89 @@ fun KanarivAppShell(
                 maxLines = 12,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+@Composable
+private fun SeekablePreviewBanner(
+    title: String,
+    onSeek: (Double) -> Unit,
+    onStop: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    val pos by PlaybackTelemetry.previewPositionSec.collectAsState()
+    val dur by PlaybackTelemetry.previewDurationSec.collectAsState()
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableFloatStateOf(0f) }
+    val displayPos = if (scrubbing) scrubValue.toDouble() else pos
+
+    GlassSurface(
+        shape = tokens.cardShape,
+        isDock = true,
+        prominentTint = tokens.accent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayCircle,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Previewing: ${title.ifBlank { "Audio clip" }}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = if (dur > 0.0) {
+                            "${formatDuration(displayPos)} / ${formatDuration(dur)} · Queue paused"
+                        } else {
+                            "Queue paused · Auditioning"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
+                }
+                GlassIconPill(modifier = Modifier.size(34.dp), prominentTint = tokens.accent) {
+                    IconButton(onClick = onStop) {
+                        Icon(
+                            imageVector = Icons.Rounded.StopCircle,
+                            contentDescription = "Stop preview",
+                            tint = tokens.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            if (dur > 0.5) {
+                Slider(
+                    value = displayPos.toFloat().coerceIn(0f, dur.toFloat()),
+                    onValueChange = { v ->
+                        scrubbing = true
+                        scrubValue = v
+                    },
+                    onValueChangeFinished = {
+                        scrubbing = false
+                        onSeek(scrubValue.toDouble())
+                    },
+                    valueRange = 0f..dur.toFloat(),
+                    modifier = Modifier.fillMaxWidth().height(28.dp),
+                )
+            }
         }
     }
 }

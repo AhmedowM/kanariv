@@ -86,6 +86,8 @@ fun AudioInfoSheet(
     onToggleFavorite: () -> Unit,
     onRate: (Int) -> Unit,
     onSaveTags: (TagEditPayload) -> Unit,
+    onPickCover: () -> Unit = {},
+    onClearCover: () -> Unit = {},
 ) {
     // Remember last non-null track briefly so squeeze-out animation doesn't flash blank content.
     var lastTrack by remember { mutableStateOf(track) }
@@ -106,6 +108,8 @@ fun AudioInfoSheet(
                 onToggleFavorite = onToggleFavorite,
                 onRate = onRate,
                 onSaveTags = onSaveTags,
+                onPickCover = onPickCover,
+                onClearCover = onClearCover,
             )
         }
     }
@@ -119,11 +123,17 @@ private fun AudioInfoSheetBody(
     onToggleFavorite: () -> Unit,
     onRate: (Int) -> Unit,
     onSaveTags: (TagEditPayload) -> Unit,
+    onPickCover: () -> Unit,
+    onClearCover: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
-    var cover by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
-    LaunchedEffect(track.path) {
-        if (cover == null && track.path.isNotBlank()) {
+    var cover by remember(track.path, track.artwork) {
+        mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path))
+    }
+    LaunchedEffect(track.path, track.artwork) {
+        if (track.artwork != null) {
+            cover = track.artwork
+        } else if (cover == null && track.path.isNotBlank()) {
             cover = PlatformArtwork.loadFullCover(track.path)
         }
     }
@@ -176,7 +186,8 @@ private fun AudioInfoSheetBody(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(14.dp)),
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(enabled = track.id != 0L, onClick = onPickCover),
             ) {
                 if (cover != null) {
                     Image(
@@ -261,6 +272,23 @@ private fun AudioInfoSheetBody(
             }
 
             if (editing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = tokens.accent,
+                        onClick = onPickCover,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                    ) {
+                        Text("Change Cover Art", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                    }
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = onClearCover,
+                        modifier = Modifier.height(36.dp),
+                    ) {
+                        Text("Remove", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted, modifier = Modifier.padding(horizontal = 12.dp))
+                    }
+                }
                 OutlinedTextField(value = editTitle, onValueChange = { editTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = editArtist, onValueChange = { editArtist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = editAlbum, onValueChange = { editAlbum = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.fillMaxWidth())

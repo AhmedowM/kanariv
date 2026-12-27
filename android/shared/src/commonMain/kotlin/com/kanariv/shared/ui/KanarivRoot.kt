@@ -31,6 +31,8 @@ fun KanarivApp(
             onToggleInspectedFavorite = controller::toggleFavoriteForTrack,
             onRateInspectedTrack = controller::rateInspectedTrack,
             onSaveInspectedTags = controller::saveInspectedTags,
+            onPickInspectedCover = controller::requestPickTrackCover,
+            onClearInspectedCover = { trackId -> controller.setTrackCoverFromPath(trackId, "") },
             showBookmarkDialog = controller.showBookmarkDialog,
             onDismissBookmarkDialog = { controller.showBookmarkDialog = false },
             onSaveBookmark = controller::saveBookmark,
@@ -39,6 +41,7 @@ fun KanarivApp(
             onSaveLyrics = controller::saveLyrics,
             onRemoveLyrics = controller::removeLyrics,
             onStopPreview = controller::stopPreview,
+            onSeekPreview = controller::seekPreview,
             modifier = modifier,
         )
     }

@@ -45,6 +45,15 @@ actual object PlatformArtwork {
         }
     }
 
+    actual fun evictCachedCover(path: String) {
+        if (path.isNotBlank()) {
+            thumbCache.remove(path)
+            missingPaths.remove(path)
+        }
+        lastBlurKey = ""
+        lastBlurredBitmap = null
+    }
+
     actual suspend fun loadThumbnail(path: String): ImageBitmap? {
         if (path.isBlank() || path in missingPaths) return null
         thumbCache.get(path)?.let { return it }

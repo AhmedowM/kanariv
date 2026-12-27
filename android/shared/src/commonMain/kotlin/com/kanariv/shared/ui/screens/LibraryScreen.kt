@@ -1322,7 +1322,7 @@ private fun LibraryStatsSummaryCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 GlassSurface(shape = tokens.pillShape, onClick = onAnalyze, modifier = Modifier.weight(1f).height(34.dp)) {
-                    Text("Analyze", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    Text("Analyze RG", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
                 }
                 GlassSurface(shape = tokens.pillShape, onClick = onCheck, modifier = Modifier.weight(1f).height(34.dp)) {
                     Text("Check", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
@@ -1331,6 +1331,11 @@ private fun LibraryStatsSummaryCard(
                     Text("Clean", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
                 }
             }
+            Text(
+                text = "Analyze RG measures ReplayGain loudness · Check audits missing files · Clean prunes stale rows",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
         }
     }
 }

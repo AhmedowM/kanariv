@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -103,6 +104,7 @@ import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
+import com.kanariv.shared.ui.components.SmartAudioVisualizer
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
@@ -116,10 +118,12 @@ import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.CavaStyle
+import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalReducedMotion
 import com.kanariv.shared.ui.theme.MotionTokens
+import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.pressScale
 import kotlin.math.abs
 
@@ -157,6 +161,7 @@ interface NowPlayingActions {
     fun onSetAbPointA()
     fun onSetAbPointB()
     fun onClearAbPoints()
+    fun onCoverGesture(action: com.kanariv.shared.ui.theme.CoverGestureAction, verticalDeltaSteps: Int = 0) {}
     fun onToggleCoverLayout()
 }
 
@@ -177,16 +182,129 @@ fun NowPlayingScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
+    val app = tokens.appearance
     val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
     val track = state.currentTrack
-    val isFullBleed = tokens.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
-    val showVisualizer = isFullBleed && tokens.appearance.visualizerEnabled
-    val isRoundCava = tokens.appearance.cavaStyle == CavaStyle.ROUND_BARS || tokens.appearance.cavaStyle == CavaStyle.ROUND_SMOOTH
+    val wantsFullBleed = app.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
+    // Auto-minimize Full-Bleed cover back to Card when paused or no playback is active.
+    val isFullBleed = wantsFullBleed && (!app.autoMinimizeOnPause || (state.isPlaying && track != null))
+    val showVisualizer = isFullBleed && app.visualizerEnabled
+    val showSecondaryVisualizer = isFullBleed && app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF
+    val isRoundCava = app.cavaStyle == CavaStyle.ROUND_BARS || app.cavaStyle == CavaStyle.ROUND_SMOOTH
     var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+
+    // Reusable AIMP-style cover gesture modifier (Swipe Left/Right, Swipe Up/Down system volume,
+    // Tap to expand/minimize, Double-Tap, Long-Press).
+    val coverGestureModifier = Modifier
+        .pointerInput(
+            app.coverGesturesEnabled,
+            app.gestureDoubleTap,
+            app.gestureLongPress,
+            app.autoMinimizeOnPause,
+            wantsFullBleed,
+            state.isPlaying,
+            state.showLyrics,
+        ) {
+            detectTapGestures(
+                onTap = {
+                    if (!state.showLyrics) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (wantsFullBleed && app.autoMinimizeOnPause && !state.isPlaying) {
+                            actions.onTogglePlayPause()
+                        } else {
+                            actions.onToggleCoverLayout()
+                        }
+                    }
+                },
+                onDoubleTap = {
+                    if (!state.showLyrics && app.coverGesturesEnabled && app.gestureDoubleTap != CoverGestureAction.NONE) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        actions.onCoverGesture(app.gestureDoubleTap)
+                    }
+                },
+                onLongPress = {
+                    if (!state.showLyrics && app.coverGesturesEnabled && app.gestureLongPress != CoverGestureAction.NONE) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        actions.onCoverGesture(app.gestureLongPress)
+                    }
+                },
+            )
+        }
+        .then(
+            if (app.coverGesturesEnabled && !state.showLyrics) {
+                Modifier.pointerInput(
+                    app.gestureSwipeLeft,
+                    app.gestureSwipeRight,
+                    app.gestureSwipeVertical,
+                ) {
+                    val horizontalThresholdPx = 68.dp.toPx()
+                    val verticalStepPx = 28.dp.toPx()
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var verticalStepAccum = 0f
+                    var axis = 0 // 0=undecided, 1=horizontal, 2=vertical
+                    detectDragGestures(
+                        onDragStart = {
+                            totalDx = 0f
+                            totalDy = 0f
+                            verticalStepAccum = 0f
+                            axis = 0
+                        },
+                        onDrag = { change, dragAmount ->
+                            totalDx += dragAmount.x
+                            totalDy += dragAmount.y
+                            if (axis == 0 && (abs(totalDx) > 16f || abs(totalDy) > 16f)) {
+                                axis = if (abs(totalDx) >= abs(totalDy) * 1.15f) 1 else 2
+                            }
+                            if (axis == 1 && (app.gestureSwipeLeft != CoverGestureAction.NONE || app.gestureSwipeRight != CoverGestureAction.NONE)) {
+                                change.consume()
+                            } else if (axis == 2 && app.gestureSwipeVertical != CoverGestureAction.NONE) {
+                                change.consume()
+                                if (app.gestureSwipeVertical == CoverGestureAction.SYSTEM_VOLUME) {
+                                    verticalStepAccum += dragAmount.y
+                                    while (verticalStepAccum <= -verticalStepPx) {
+                                        verticalStepAccum += verticalStepPx
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        actions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +1)
+                                    }
+                                    while (verticalStepAccum >= verticalStepPx) {
+                                        verticalStepAccum -= verticalStepPx
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        actions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
+                                    }
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (axis == 1 && abs(totalDx) >= horizontalThresholdPx) {
+                                val action = if (totalDx < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
+                                if (action != CoverGestureAction.NONE) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    actions.onCoverGesture(action)
+                                }
+                            } else if (axis == 2 &&
+                                app.gestureSwipeVertical != CoverGestureAction.SYSTEM_VOLUME &&
+                                app.gestureSwipeVertical != CoverGestureAction.NONE &&
+                                abs(totalDy) >= horizontalThresholdPx
+                            ) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                actions.onCoverGesture(app.gestureSwipeVertical)
+                            }
+                            totalDx = 0f
+                            totalDy = 0f
+                            verticalStepAccum = 0f
+                            axis = 0
+                        },
+                    )
+                }
+            } else {
+                Modifier
+            },
+        )
 
     // Subtle Apple Music-style cover breathing scale: 1.0f playing vs 0.94f paused (GPU-only).
     val coverRestScale by animateFloatAsState(
@@ -265,13 +383,21 @@ fun NowPlayingScreen(
                             ),
                     )
                 }
+                val useLiveTelemetry = !LocalInspectionMode.current
+                if (showSecondaryVisualizer) {
+                    SmartAudioVisualizer(
+                        style = app.secondaryVisualizerStyle,
+                        intensity = app.secondaryVisualizerIntensity,
+                        liveFromTelemetry = useLiveTelemetry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 if (showVisualizer) {
-                    val useLiveTelemetry = !LocalInspectionMode.current
                     if (isRoundCava) {
                         CavaVisualizer(
                             bands = state.spectrumBands,
-                            style = tokens.appearance.cavaStyle,
-                            alpha = tokens.appearance.cavaAlpha,
+                            style = app.cavaStyle,
+                            alpha = app.cavaAlpha,
                             liveFromTelemetry = useLiveTelemetry,
                             modifier = Modifier
                                 .size(260.dp)
@@ -280,8 +406,8 @@ fun NowPlayingScreen(
                     } else {
                         CavaVisualizer(
                             bands = state.spectrumBands,
-                            style = tokens.appearance.cavaStyle,
-                            alpha = tokens.appearance.cavaAlpha,
+                            style = app.cavaStyle,
+                            alpha = app.cavaAlpha,
                             liveFromTelemetry = useLiveTelemetry,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -455,29 +581,19 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Artwork / Synced Lyrics area: tap cover to maximize / minimize!
+            // Artwork / Synced Lyrics area: tap to maximize/minimize + AIMP cover gestures!
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 8.dp)
-                    .then(
-                        if (isFullBleed && !state.showLyrics) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = actions::onToggleCoverLayout,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .padding(vertical = 6.dp)
+                    .then(if (isFullBleed && !state.showLyrics) coverGestureModifier else Modifier),
             ) {
                 if (!isFullBleed || state.showLyrics) {
                     Box(
                         modifier = Modifier
-                            .widthIn(max = 316.dp)
+                            .widthIn(max = 356.dp)
                             .fillMaxWidth()
                             .aspectRatio(1f)
                             .graphicsLayer {
@@ -492,12 +608,7 @@ fun NowPlayingScreen(
                             .clip(RoundedCornerShape(30.dp))
                             .background(tokens.elevatedSurface)
                             .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
-                            .clickable {
-                                if (!state.showLyrics) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    actions.onToggleCoverLayout()
-                                }
-                            },
+                            .then(if (!state.showLyrics) coverGestureModifier else Modifier),
                     ) {
                         AnimatedContent(
                             targetState = Triple(state.showLyrics, track?.id, track?.artwork),
@@ -713,7 +824,7 @@ fun NowPlayingScreen(
                             },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                actions.onSeekBy(-10.0)
+                                actions.onSeekBy(-app.holdSeekSeconds.toDouble())
                             },
                         ),
                 ) {
@@ -769,7 +880,7 @@ fun NowPlayingScreen(
                             },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                actions.onSeekBy(10.0)
+                                actions.onSeekBy(app.holdSeekSeconds.toDouble())
                             },
                         ),
                 ) {

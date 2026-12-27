@@ -121,6 +121,24 @@ fun main(args: Array<String>) = application {
                         controller.importEngineConfigFromPath(file.absolutePath)
                     }
                 }
+                override fun onExportLibrary() {
+                    pickDesktopFile("Export Library JSON", FileDialog.SAVE, "kanariv-library.json")?.let { file ->
+                        controller.exportLibraryToPath(file.absolutePath)
+                    }
+                }
+                override fun onImportLibrary() {
+                    pickDesktopFile("Import Library JSON", FileDialog.LOAD)?.let { file ->
+                        controller.importLibraryFromPath(file.absolutePath)
+                    }
+                }
+                override fun onPickTrackCover(trackId: Long) {
+                    pickDesktopFile("Choose Embedded Cover Image", FileDialog.LOAD)?.let { file ->
+                        controller.setTrackCoverFromPath(trackId, file.absolutePath)
+                    }
+                }
+                override fun onAdjustSystemVolume(deltaSteps: Int) {
+                    controller.nowPlayingActions.onSetVolume(controller.uiState.volumePct + deltaSteps * 5f)
+                }
             },
             initialAppearance = AppearanceSettings(),
         )
@@ -136,7 +154,8 @@ fun main(args: Array<String>) = application {
     LaunchedEffect(controller) {
         while (isActive) {
             controller.pollStatusTick(useWaitWhenIdle = isLiveEngine)
-            delay(if (controller.uiState.isPlaying || !isLiveEngine) 250L else 100L)
+            val activePlayback = controller.uiState.isPlaying || !controller.uiState.previewingTrackPath.isNullOrBlank()
+            delay(if (activePlayback || !isLiveEngine) 250L else 100L)
         }
     }
 
@@ -148,11 +167,12 @@ fun main(args: Array<String>) = application {
         }
     }
 
-    // Isolated live AudioFeatures poll loop (active only while inspecting playing track)
+    // Isolated live AudioFeatures poll loop (high FPS when secondary Smart DSP visualizer is active)
     LaunchedEffect(controller) {
         while (isActive) {
             val active = controller.pollAudioFeaturesTick()
-            delay(if (active) 250L else 400L)
+            val highRate = active && controller.isSecondaryVisualizerActive()
+            delay(if (highRate) 55L else if (active) 250L else 350L)
         }
     }
 

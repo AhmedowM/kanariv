@@ -48,6 +48,9 @@ class MockKanarivTransport(
     private var spectrumTick: Int = 0
     var previewingFile: String? = null
         private set
+    private var previewPosSec: Double = 0.0
+    private var previewDurSec: Double = 180.0
+    private var previewPausedQueue: Boolean = false
 
     private val playlists = mutableListOf(
         MockPlaylist(1L, "Favorites", mutableListOf(1L, 4L)),
@@ -148,6 +151,9 @@ class MockKanarivTransport(
                     val dur = currentTrack()?.durationSec ?: 240.0
                     posSec = (posSec + 0.25).let { if (it >= dur) 0.0 else it }
                 }
+                if (previewingFile != null) {
+                    previewPosSec = (previewPosSec + 0.25).coerceAtMost(previewDurSec)
+                }
                 statusJson().toString()
             }
             "StatusWait" -> {
@@ -159,7 +165,7 @@ class MockKanarivTransport(
                 put("active", active)
                 put("bpm", if (active) 118.4 else 0.0)
                 put("beat_confidence", if (active) 0.86 else 0.0)
-                put("beat_phase", 0.42)
+                put("beat_phase", ((spectrumTick % 16) / 16.0))
                 put("rms", if (active) 0.24 else 0.0)
                 put("peak", if (active) 0.82 else 0.0)
                 put("crest_factor", if (active) 3.42 else 0.0)
@@ -172,18 +178,45 @@ class MockKanarivTransport(
                 put("kick_triggered", active && (spectrumTick % 4 == 0))
                 put("snare_triggered", active && (spectrumTick % 4 == 2))
                 put("hat_triggered", active && (spectrumTick % 2 == 1))
+                put("kick_strength", if (active && spectrumTick % 4 == 0) 0.88 else 0.12)
+                put("snare_strength", if (active && spectrumTick % 4 == 2) 0.72 else 0.08)
+                put("hat_strength", if (active && spectrumTick % 2 == 1) 0.58 else 0.10)
+                put("overall_strength", if (active) 0.54 else 0.0)
+                put("bands", buildJsonArray { repeat(6) { i -> add(JsonPrimitive(if (active) (0.35 + 0.45 * sin(spectrumTick * 0.3 + i)).coerceIn(0.05, 1.0) else 0.0)) } })
+                put("envelopes", buildJsonArray { repeat(6) { i -> add(JsonPrimitive(if (active) (0.3 + 0.4 * sin(spectrumTick * 0.22 + i)).coerceIn(0.05, 1.0) else 0.0)) } })
+                put("harmonic_bands", buildJsonArray { repeat(6) { i -> add(JsonPrimitive(if (active) (0.4 + 0.4 * sin(spectrumTick * 0.18 + i * 0.7)).coerceIn(0.05, 1.0) else 0.0)) } })
+                put("percussive_bands", buildJsonArray { repeat(6) { i -> add(JsonPrimitive(if (active) (0.25 + 0.5 * sin(spectrumTick * 0.55 + i)).coerceIn(0.05, 1.0) else 0.0)) } })
                 put("frame_index", spectrumTick.toLong())
             }.toString()
             "Preview" -> {
                 val stop = cmd["stop"]?.jsonPrimitive?.booleanOrNull ?: false
+                val seekSec = cmd["seek_sec"]?.jsonPrimitive?.doubleOrNull
                 val file = cmd["file"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (stop) {
                     previewingFile = null
+                    previewPosSec = 0.0
+                    if (previewPausedQueue) {
+                        previewPausedQueue = false
+                        if (stateValue == 3) stateValue = 2
+                    }
                     """{"type":"Empty"}"""
+                } else if (seekSec != null) {
+                    if (previewingFile == null) {
+                        """{"type":"ErrState","message":"preview: no active preview"}"""
+                    } else {
+                        previewPosSec = seekSec.coerceIn(0.0, previewDurSec)
+                        """{"type":"Empty"}"""
+                    }
                 } else if (file.isBlank()) {
                     """{"type":"ErrInvalidArg","message":"preview: missing file path"}"""
                 } else {
+                    if (stateValue == 2) {
+                        stateValue = 3
+                        previewPausedQueue = true
+                    }
                     previewingFile = file
+                    previewPosSec = 0.0
+                    previewDurSec = tracks.firstOrNull { it.path == file }?.durationSec ?: 180.0
                     """{"type":"Empty"}"""
                 }
             }
@@ -446,12 +479,21 @@ class MockKanarivTransport(
                 put("skipped", 0)
                 put("failed", 0)
             }.toString()
-            "LibraryMaintenance" -> buildJsonObject {
-                put("type", "LibraryMaintenanceReport")
-                put("tracks_checked", tracks.size)
-                put("missing_tracks", buildJsonArray {})
-                put("duplicate_groups", 0)
-            }.toString()
+            "LibraryMaintenance" -> {
+                val action = cmd["action"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val dryRun = cmd["dry_run"]?.jsonPrimitive?.booleanOrNull ?: true
+                if (action == "prune" && !dryRun) {
+                    """{"type":"Empty"}"""
+                } else {
+                    buildJsonObject {
+                        put("type", "LibraryMaintenanceReport")
+                        put("tracks_checked", tracks.size)
+                        put("missing_tracks", buildJsonArray {})
+                        put("duplicate_groups", 0)
+                    }.toString()
+                }
+            }
+            "LibraryExport", "LibraryImport", "TagSetCover" -> """{"type":"Empty"}"""
             "LibraryStats" -> {
                 val sinceMs = cmd["since_ms"]?.jsonPrimitive?.longOrNull
                 val scopedTracks = if (sinceMs != null && sinceMs > 0L) tracks.take(3) else tracks
@@ -840,6 +882,12 @@ class MockKanarivTransport(
             put("path", t?.path.orEmpty())
             put("q_size", ids.size)
             put("q_idx", ids.indexOf(currentTrackId).coerceAtLeast(0))
+            if (previewingFile != null) {
+                put("preview_active", true)
+                put("preview_pos", previewPosSec)
+                put("preview_dur", previewDurSec)
+                put("preview_file", previewingFile)
+            }
         }
     }
 

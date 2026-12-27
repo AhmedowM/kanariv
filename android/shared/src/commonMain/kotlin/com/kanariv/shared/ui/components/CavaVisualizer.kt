@@ -94,14 +94,13 @@ fun CavaVisualizer(
 
         when (style) {
             CavaStyle.BARS -> {
-                val hPad = 16.dp.toPx()
-                val gap = 4.dp.toPx()
-                val barW = ((w - hPad * 2f - gap * (n - 1)) / n).coerceAtLeast(2f)
+                val gap = 3.dp.toPx()
+                val barW = ((w - gap * (n - 1)) / n).coerceAtLeast(2f)
                 val radius = CornerRadius(barW / 2f, barW / 2f)
                 for (i in 0 until n) {
                     val amp = ampAt(i).coerceIn(0.05f, 1f)
-                    val bh = (h - 8.dp.toPx()) * amp
-                    val x = hPad + i * (barW + gap)
+                    val bh = (h - 6.dp.toPx()) * amp
+                    val x = i * (barW + gap)
                     drawRoundRect(
                         color = accent.copy(alpha = clampedAlpha),
                         topLeft = Offset(x, h - bh),
@@ -112,28 +111,27 @@ fun CavaVisualizer(
             }
 
             CavaStyle.SMOOTH -> {
-                val hPad = 12.dp.toPx()
-                val step = if (n > 1) (w - hPad * 2f) / (n - 1) else w
+                val step = if (n > 1) w / (n - 1) else w
                 linePath.reset()
                 fillPath.reset()
                 for (i in 0 until n) {
                     val amp = ampAt(i).coerceIn(0.04f, 1f)
-                    val x = hPad + i * step
-                    val y = h - 4.dp.toPx() - (h - 14.dp.toPx()) * amp
+                    val x = i * step
+                    val y = h - 4.dp.toPx() - (h - 12.dp.toPx()) * amp
                     if (i == 0) {
                         linePath.moveTo(x, y)
                         fillPath.moveTo(x, h)
                         fillPath.lineTo(x, y)
                     } else {
-                        val prevX = hPad + (i - 1) * step
+                        val prevX = (i - 1) * step
                         val midX = (prevX + x) / 2f
                         val prevAmp = ampAt(i - 1).coerceIn(0.04f, 1f)
-                        val prevY = h - 4.dp.toPx() - (h - 14.dp.toPx()) * prevAmp
+                        val prevY = h - 4.dp.toPx() - (h - 12.dp.toPx()) * prevAmp
                         linePath.cubicTo(midX, prevY, midX, y, x, y)
                         fillPath.cubicTo(midX, prevY, midX, y, x, y)
                     }
                 }
-                fillPath.lineTo(w - hPad, h)
+                fillPath.lineTo(w, h)
                 fillPath.close()
                 drawPath(path = fillPath, color = accent.copy(alpha = clampedAlpha * 0.28f))
                 drawPath(

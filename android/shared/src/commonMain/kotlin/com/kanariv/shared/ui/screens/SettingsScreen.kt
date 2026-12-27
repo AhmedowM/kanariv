@@ -1,14 +1,20 @@
 package com.kanariv.shared.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,16 +30,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,16 +65,23 @@ import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.state.KanarivUiState
+import com.kanariv.shared.ui.state.SettingsCategory
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
+import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalReducedMotion
 import com.kanariv.shared.ui.theme.MotionTokens
+import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlin.math.roundToInt
 
 /**
@@ -69,6 +90,7 @@ import kotlin.math.roundToInt
 interface SettingsActions {
     fun onBack()
     fun onOpenMenu() {}
+    fun onSelectCategory(category: SettingsCategory?) {}
     fun onUpdateAppearance(transform: (AppearanceSettings) -> AppearanceSettings)
     fun onPickCustomBackdropImage()
     fun onStartDaemon()
@@ -77,16 +99,21 @@ interface SettingsActions {
     fun onSelectDevice(deviceId: String)
     fun onTestDevice(deviceId: String?)
     fun onSetEngineConfig(key: String, value: String)
+    fun onSetEngineVolume(levelPct: Float) {}
     fun onExportConfig() {}
     fun onImportConfig() {}
     fun onResetEngineConfig() {}
+    fun onExportLibrary() {}
+    fun onImportLibrary() {}
     fun onLoadBuildInfo()
 }
 
+private val buildInfoParser = Json { ignoreUnknownKeys = true; isLenient = true }
+
 /**
- * Appearance & engine settings screen with truly floating top glass dock, all 4 Surface Themes
- * (Frosted Glass, Liquid Glass, Liquid Metal, Material), Shape Geometry, Fixed vs Adaptive Cover
- * Accent, Live Visualizer toggle + Cava styling, Backdrop Tuning, Audio Device, and Build Info.
+ * Grouped Settings screen with a clean top-level section hub (Appearance & Visuals,
+ * Playback & Engine, Cover Gestures, Library & Backup, and a rich human-readable
+ * Build Info card) plus animated drill-down into each section.
  */
 @Composable
 fun SettingsScreen(
@@ -95,10 +122,15 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val app = state.appearance
-    var deviceMenuOpen by remember { mutableStateOf(false) }
-    var showBuildInfo by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
+    val activeCategory = state.activeSettingsCategory
     var showResetConfigConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.daemonRunning, state.buildInfoText) {
+        if (state.daemonRunning && state.buildInfoText.isBlank()) {
+            actions.onLoadBuildInfo()
+        }
+    }
 
     if (showResetConfigConfirm) {
         ThemedDialog(
@@ -111,7 +143,7 @@ fun SettingsScreen(
             },
         ) {
             Text(
-                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, queue policies) to defaults?",
+                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, gapless, history thresholds, queue policies) to defaults?",
                 style = MaterialTheme.typography.bodyMedium,
                 color = tokens.textMuted,
             )
@@ -124,461 +156,52 @@ fun SettingsScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Scrollable content genuinely glides behind the floating top glass header!
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Color Mode
-            SettingsSection("Color Mode") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    ColorMode.entries.forEach { mode ->
-                        GlassOptionPill(
-                            label = mode.label,
-                            selected = app.colorMode == mode,
-                            onClick = { actions.onUpdateAppearance { it.copy(colorMode = mode) } },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+        AnimatedContent(
+            targetState = activeCategory,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(MotionTokens.enterTween(reducedMotion = true)) togetherWith
+                        fadeOut(MotionTokens.exitTween(reducedMotion = true))
+                } else if (targetState != null) {
+                    (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 3 } +
+                        fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
+                        (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { -it / 4 } +
+                            fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                } else {
+                    (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it / 3 } +
+                        fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
+                        (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { it / 4 } +
+                            fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
                 }
-            }
-
-            // Surface Theme (Frosted Glass · Liquid Glass · Liquid Metal · Material) & Shape
-            SettingsSection("Surface Theme & Geometry") {
-                Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlassStyle.entries.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowItems.forEach { style ->
-                                GlassOptionPill(
-                                    label = style.label,
-                                    selected = app.glassStyle == style,
-                                    onClick = { actions.onUpdateAppearance { it.copy(glassStyle = style) } },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text("Buttons & Cards Shape", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    ShapeStyle.entries.forEach { shape ->
-                        GlassOptionPill(
-                            label = shape.label,
-                            selected = app.shapeStyle == shape,
-                            onClick = { actions.onUpdateAppearance { it.copy(shapeStyle = shape) } },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-
-            // 5 Backdrop Modes
-            SettingsSection("Backdrop Mode") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BackdropMode.entries.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowItems.forEach { mode ->
-                                GlassOptionPill(
-                                    label = mode.label,
-                                    selected = app.backdropMode == mode,
-                                    onClick = { actions.onUpdateAppearance { it.copy(backdropMode = mode) } },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-
-                val reducedMotion = LocalReducedMotion.current
-                AnimatedVisibility(
-                    visible = app.backdropMode == BackdropMode.CUSTOM_IMAGE,
-                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
-                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
-                ) {
-                    Column {
-                        Spacer(Modifier.height(6.dp))
-                        GlassSurface(
-                            shape = tokens.pillShape,
-                            onClick = actions::onPickCustomBackdropImage,
-                            modifier = Modifier.fillMaxWidth().height(40.dp),
-                        ) {
-                            Text(
-                                text = if (app.customImageUri != null) "Change custom image" else "Choose custom image",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = tokens.accent,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Accent Mode (Fixed vs Adaptive Cover Art)
-            SettingsSection("Accent Color") {
-                Text(
-                    text = if (app.accentMode == AccentMode.ADAPTIVE_COVER) {
-                        "Adapts dynamically to the current track's album art"
-                    } else {
-                        "Locked to a consistent accent across all tracks"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.textMuted,
+            },
+            label = "settingsCategoryTransition",
+        ) { category ->
+            when (category) {
+                null -> SettingsHubContent(
+                    state = state,
+                    onSelectCategory = { actions.onSelectCategory(it) },
+                    onRefreshBuildInfo = actions::onLoadBuildInfo,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AccentMode.entries.chunked(2).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            rowItems.forEach { mode ->
-                                GlassOptionPill(
-                                    label = mode.label,
-                                    selected = app.accentMode == mode,
-                                    onClick = { actions.onUpdateAppearance { it.copy(accentMode = mode) } },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
 
-            // Live Visualizer (tap cover on Now Playing to maximize/minimize!)
-            SettingsSection("Visualizer") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Live Cava Visualizer", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
-                        Text("Shown when cover art is maximized (tap cover to expand)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                    }
-                    Switch(
-                        checked = app.visualizerEnabled,
-                        onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
-                    )
-                }
-                val visReduced = LocalReducedMotion.current
-                AnimatedVisibility(
-                    visible = app.visualizerEnabled,
-                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = visReduced)) + expandVertically(),
-                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = visReduced)) + shrinkVertically(),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            CavaStyle.entries.chunked(2).forEach { rowItems ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                    rowItems.forEach { style ->
-                                        GlassOptionPill(
-                                            label = style.label,
-                                            selected = app.cavaStyle == style,
-                                            onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        SliderRow("Visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
-                            actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
-                        }
-                    }
-                }
-            }
+                SettingsCategory.APPEARANCE -> AppearanceSectionContent(
+                    state = state,
+                    actions = actions,
+                )
 
-            // Backdrop Tuning & Motion Accessibility
-            SettingsSection("Backdrop Tuning & Motion") {
-                SliderRow("Blur radius", "${app.blurDp.toInt()} dp", app.blurDp, 0f..80f) { v ->
-                    actions.onUpdateAppearance { it.copy(blurDp = v) }
-                }
-                SliderRow("Readability scrim", "${(app.scrimAlpha * 100).toInt()}%", app.scrimAlpha, 0f..0.95f) { v ->
-                    actions.onUpdateAppearance { it.copy(scrimAlpha = v) }
-                }
-                SliderRow("Texture intensity", "${(app.textureIntensity * 100).toInt()}%", app.textureIntensity, 0f..1f) { v ->
-                    actions.onUpdateAppearance { it.copy(textureIntensity = v) }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Reduced Motion", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text("Replace slides and orb drift with subtle fades", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                    }
-                    Switch(
-                        checked = app.reducedMotion,
-                        onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(reducedMotion = enabled) } },
-                    )
-                }
-            }
+                SettingsCategory.PLAYBACK -> PlaybackSectionContent(
+                    state = state,
+                    actions = actions,
+                )
 
-            // Audio Output Device & Engine Playback Policy (ReplayGain lives in EQ & DSP)
-            SettingsSection("Audio Device & Engine Policy") {
-                val activeDeviceId = state.engineConfig["device"].orEmpty().ifBlank { "auto" }
-                val activeDeviceName = state.devices.firstOrNull { it.id == activeDeviceId }?.name
-                    ?: if (activeDeviceId == "auto") "System Default Audio" else activeDeviceId
+                SettingsCategory.GESTURES -> CoverGesturesSectionContent(
+                    state = state,
+                    actions = actions,
+                )
 
-                Box {
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = { deviceMenuOpen = true },
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                        ) {
-                            Text(activeDeviceName, style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Select device", tint = tokens.textMuted)
-                        }
-                    }
-                    ThemedDropdownMenu(
-                        expanded = deviceMenuOpen,
-                        onDismissRequest = { deviceMenuOpen = false },
-                        alignment = Alignment.TopStart,
-                    ) {
-                        state.devices.forEach { dev ->
-                            ThemedDropdownItem(
-                                text = "${dev.name}${if (dev.isDefault) " (Default)" else ""}",
-                                selected = dev.id == activeDeviceId,
-                                onClick = {
-                                    deviceMenuOpen = false
-                                    actions.onSelectDevice(dev.id)
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (state.devices.isNotEmpty()) {
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = if (state.daemonRunning) {
-                            { actions.onTestDevice(activeDeviceId.takeIf { it != "auto" }) }
-                        } else null,
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                    ) {
-                        Text("Play 440 Hz Test Tone", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-                    }
-                }
-
-                val shuffleMode = state.engineConfig["shuffleMode"] ?: "upcoming"
-                Text("Shuffle Mode", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("upcoming" to "Upcoming", "all" to "All", "next_cycle" to "Next Cycle").forEach { (key, label) ->
-                        GlassOptionPill(
-                            label = label,
-                            selected = shuffleMode.equals(key, ignoreCase = true),
-                            onClick = { actions.onSetEngineConfig("shuffleMode", key) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull()?.coerceIn(0, 8000) ?: 0
-                var localCrossfadeSec by remember(crossfadeMs) { mutableStateOf(crossfadeMs / 1000f) }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Track Crossfade", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text(
-                            text = if (localCrossfadeSec < 0.1f) "Off (Gapless)" else "${(localCrossfadeSec * 10f).roundToInt() / 10f}s",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.accent,
-                        )
-                    }
-                    Slider(
-                        value = localCrossfadeSec,
-                        onValueChange = { localCrossfadeSec = it },
-                        onValueChangeFinished = {
-                            actions.onSetEngineConfig("crossfadeMs", (localCrossfadeSec * 1000f).roundToInt().toString())
-                        },
-                        valueRange = 0f..8f,
-                    )
-                }
-
-                val activation = state.engineConfig["queueActivationPolicy"] ?: "saved_position"
-                Text("Queue Switch Resume", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("saved_position" to "Saved Position", "track_start" to "Track Start").forEach { (key, label) ->
-                        GlassOptionPill(
-                            label = label,
-                            selected = activation.equals(key, ignoreCase = true),
-                            onClick = { actions.onSetEngineConfig("queueActivationPolicy", key) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                val shuffleCycle = state.engineConfig["shuffleCyclePolicy"] ?: "reshuffle"
-                Text("Shuffle Cycle End", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("reshuffle" to "Reshuffle", "reuse" to "Keep Order").forEach { (key, label) ->
-                        GlassOptionPill(
-                            label = label,
-                            selected = shuffleCycle.equals(key, ignoreCase = true),
-                            onClick = { actions.onSetEngineConfig("shuffleCyclePolicy", key) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                val playingPolicy = state.engineConfig["playingEntryPolicy"] ?: "finish_current"
-                Text("On Removing Playing Track", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf(
-                        "finish_current" to "Finish",
-                        "stop_and_advance" to "Advance",
-                        "stop" to "Stop",
-                    ).forEach { (key, label) ->
-                        GlassOptionPill(
-                            label = label,
-                            selected = playingPolicy.equals(key, ignoreCase = true),
-                            onClick = { actions.onSetEngineConfig("playingEntryPolicy", key) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                val fadeInMs = state.engineConfig["fadeInMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
-                var localFadeIn by remember(fadeInMs) { mutableStateOf(fadeInMs.toFloat()) }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Fade In", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text(if (localFadeIn < 1f) "Off" else "${localFadeIn.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-                    }
-                    Slider(
-                        value = localFadeIn,
-                        onValueChange = { localFadeIn = it },
-                        onValueChangeFinished = { actions.onSetEngineConfig("fadeInMs", localFadeIn.roundToInt().toString()) },
-                        valueRange = 0f..2000f,
-                    )
-                }
-
-                val fadeOutMs = state.engineConfig["fadeOutMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
-                var localFadeOut by remember(fadeOutMs) { mutableStateOf(fadeOutMs.toFloat()) }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Fade Out", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text(if (localFadeOut < 1f) "Off" else "${localFadeOut.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-                    }
-                    Slider(
-                        value = localFadeOut,
-                        onValueChange = { localFadeOut = it },
-                        onValueChangeFinished = { actions.onSetEngineConfig("fadeOutMs", localFadeOut.roundToInt().toString()) },
-                        valueRange = 0f..2000f,
-                    )
-                }
-
-                val gapMs = state.engineConfig["interTrackGapMs"]?.toIntOrNull()?.coerceIn(0, 3000) ?: 0
-                var localGap by remember(gapMs) { mutableStateOf(gapMs.toFloat()) }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Inter-Track Silence Gap", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text(if (localGap < 1f) "Gapless" else "${localGap.roundToInt()} ms", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
-                    }
-                    Slider(
-                        value = localGap,
-                        onValueChange = { localGap = it },
-                        onValueChangeFinished = { actions.onSetEngineConfig("interTrackGapMs", localGap.roundToInt().toString()) },
-                        valueRange = 0f..3000f,
-                    )
-                }
-
-                val clearStops = state.engineConfig["clearStopsPlayback"]?.equals("true", ignoreCase = true) ?: true
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Clear Queue Stops Playback", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
-                        Text("Stop audio immediately when clearing active queue", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                    }
-                    Switch(
-                        checked = clearStops,
-                        onCheckedChange = { checked -> actions.onSetEngineConfig("clearStopsPlayback", checked.toString()) },
-                    )
-                }
-
-                Text("Configuration Backup", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = actions::onExportConfig,
-                        modifier = Modifier.weight(1f).height(36.dp),
-                    ) {
-                        Text("Export", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
-                    }
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        onClick = actions::onImportConfig,
-                        modifier = Modifier.weight(1f).height(36.dp),
-                    ) {
-                        Text("Import", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
-                    }
-                    GlassSurface(
-                        shape = tokens.pillShape,
-                        prominentTint = tokens.accent,
-                        onClick = { showResetConfigConfirm = true },
-                        modifier = Modifier.weight(1f).height(36.dp),
-                    ) {
-                        Text("Reset", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
-                    }
-                }
-            }
-
-            // Engine Status & About
-            SettingsSection("Engine & Build") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(if (state.daemonRunning) tokens.accent else tokens.textMuted),
-                    )
-                    Text(
-                        text = if (state.daemonRunning) "Audio engine active · Auto-managed" else "Starting audio engine...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.daemonRunning) tokens.textPrimary else tokens.textMuted,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("kanariv v3.0.0 · Engine C++23", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                        Text("Frontend: Kotlin + Compose Multiplatform", style = MaterialTheme.typography.bodySmall, color = tokens.textMuted)
-                    }
-                    TextButton(onClick = {
-                        showBuildInfo = !showBuildInfo
-                        if (showBuildInfo && state.buildInfoText.isBlank()) actions.onLoadBuildInfo()
-                    }) {
-                        Text(if (showBuildInfo) "Hide" else "Build Info")
-                    }
-                }
-                val buildReduced = LocalReducedMotion.current
-                AnimatedVisibility(
-                    visible = showBuildInfo && state.buildInfoText.isNotBlank(),
-                    enter = fadeIn(MotionTokens.enterTween(reducedMotion = buildReduced)) + expandVertically(),
-                    exit = fadeOut(MotionTokens.exitTween(reducedMotion = buildReduced)) + shrinkVertically(),
-                ) {
-                    Text(
-                        text = state.buildInfoText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted,
-                    )
-                }
+                SettingsCategory.BACKUP -> BackupSectionContent(
+                    actions = actions,
+                    onRequestResetConfig = { showResetConfigConfirm = true },
+                )
             }
         }
 
@@ -600,23 +223,1115 @@ fun SettingsScreen(
             ) {
                 GlassIconPill(modifier = Modifier.size(38.dp)) {
                     IconButton(onClick = actions::onBack) {
-                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.ArrowBackIosNew,
+                            contentDescription = "Back",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "Appearance & Settings",
+                    text = activeCategory?.title ?: "Settings",
                     style = MaterialTheme.typography.titleMedium,
                     color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 GlassIconPill(modifier = Modifier.size(38.dp)) {
                     IconButton(onClick = actions::onOpenMenu) {
-                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Rounded.Menu,
+                            contentDescription = "Menu",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsHubContent(
+    state: KanarivUiState,
+    onSelectCategory: (SettingsCategory) -> Unit,
+    onRefreshBuildInfo: () -> Unit,
+) {
+    val app = state.appearance
+    val gaplessMs = state.engineConfig["gaplessMs"]?.toIntOrNull() ?: 300
+    val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull() ?: 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SettingsCategoryTile(
+            icon = Icons.Rounded.Palette,
+            title = SettingsCategory.APPEARANCE.title,
+            subtitle = "${app.colorMode.label} · ${app.glassStyle.label} · ${app.backdropMode.label}" +
+                if (app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF) {
+                    " · DSP ${app.secondaryVisualizerStyle.label}"
+                } else {
+                    ""
+                },
+            onClick = { onSelectCategory(SettingsCategory.APPEARANCE) },
+        )
+
+        SettingsCategoryTile(
+            icon = Icons.Rounded.Tune,
+            title = SettingsCategory.PLAYBACK.title,
+            subtitle = "Engine Vol ${state.volumePct.roundToInt()}% · " +
+                if (crossfadeMs > 0) "Crossfade ${crossfadeMs / 1000f}s" else "Gapless ${gaplessMs}ms",
+            onClick = { onSelectCategory(SettingsCategory.PLAYBACK) },
+        )
+
+        SettingsCategoryTile(
+            icon = Icons.Rounded.TouchApp,
+            title = SettingsCategory.GESTURES.title,
+            subtitle = if (app.coverGesturesEnabled) {
+                "Enabled · ${app.gestureSwipeLeft.label} / ${app.gestureSwipeRight.label} / ${app.gestureSwipeVertical.label}"
+            } else {
+                "Disabled · Tap to configure AIMP-style cover gestures"
+            },
+            onClick = { onSelectCategory(SettingsCategory.GESTURES) },
+        )
+
+        SettingsCategoryTile(
+            icon = Icons.Rounded.Backup,
+            title = SettingsCategory.BACKUP.title,
+            subtitle = "Export & import library JSON and engine configuration",
+            onClick = { onSelectCategory(SettingsCategory.BACKUP) },
+        )
+
+        Spacer(Modifier.height(2.dp))
+
+        BuildInfoCard(
+            daemonRunning = state.daemonRunning,
+            rawBuildInfoJson = state.buildInfoText,
+            onRefresh = onRefreshBuildInfo,
+        )
+    }
+}
+
+@Composable
+private fun SettingsCategoryTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    GlassSurface(
+        shape = tokens.cardShape,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+        ) {
+            GlassSurface(
+                shape = tokens.buttonShape,
+                prominentTint = tokens.accent,
+                modifier = Modifier.size(42.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = tokens.textMuted,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BuildInfoCard(
+    daemonRunning: Boolean,
+    rawBuildInfoJson: String,
+    onRefresh: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    val parsed = remember(rawBuildInfoJson) { parseBuildInfo(rawBuildInfoJson) }
+
+    GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(if (daemonRunning) tokens.accent else tokens.textMuted),
+                    )
+                    Column {
+                        Text(
+                            text = "Kanariv ${parsed["version"]?.ifBlank { "v3.0.0" } ?: "v3.0.0"}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = tokens.textPrimary,
+                        )
+                        Text(
+                            text = if (daemonRunning) {
+                                "Native C++23 Audio Engine · Active"
+                            } else {
+                                "Starting audio engine..."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (daemonRunning) tokens.accent else tokens.textMuted,
+                        )
+                    }
+                }
+                GlassIconPill(modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh build info",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = tokens.pillBorder)
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BuildInfoRow("Frontend", "Kotlin + Compose Multiplatform")
+                parsed["commit"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Git Commit", it) }
+                val platform = listOfNotNull(
+                    parsed["os"]?.takeIf(String::isNotBlank),
+                    parsed["arch"]?.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                if (platform.isNotBlank()) BuildInfoRow("Platform", platform)
+                parsed["backend"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Audio Backend", it) }
+                val buildDesc = listOfNotNull(
+                    parsed["build"]?.takeIf(String::isNotBlank),
+                    parsed["linkage"]?.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                if (buildDesc.isNotBlank()) BuildInfoRow("Build / Linkage", buildDesc)
+                val toolchain = listOfNotNull(
+                    parsed["compiler"]?.takeIf(String::isNotBlank),
+                    parsed["std"]?.takeIf(String::isNotBlank),
+                    parsed["runtime"]?.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                if (toolchain.isNotBlank()) BuildInfoRow("Toolchain", toolchain)
+                parsed["mode"]?.takeIf(String::isNotBlank)?.let { BuildInfoRow("Runtime Mode", it) }
+            }
+
+            val libs = remember(parsed) {
+                val rawLibs = parsed["libs"].orEmpty()
+                if (rawLibs.isNotBlank()) {
+                    rawLibs.split(',', ';', ' ')
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                } else {
+                    buildList {
+                        if (parsed["dsp"] == "true") add("DSP")
+                        if (parsed["cava"] == "true") add("Cava")
+                    }
+                }
+            }
+
+            if (libs.isNotEmpty()) {
+                HorizontalDivider(color = tokens.pillBorder)
+                Text(
+                    text = "Bundled Components",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textMuted,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    libs.forEach { lib ->
+                        GlassSurface(shape = tokens.pillShape, prominentTint = tokens.accent) {
+                            Text(
+                                text = lib,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = tokens.textPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseBuildInfo(rawJson: String): Map<String, String> {
+    if (rawJson.isBlank()) return emptyMap()
+    return runCatching {
+        val obj = buildInfoParser.parseToJsonElement(rawJson).jsonObject
+        obj.entries.associate { (k, v) ->
+            k to ((v as? JsonPrimitive)?.contentOrNull ?: v.toString())
+        }
+    }.getOrDefault(emptyMap())
+}
+
+@Composable
+private fun BuildInfoRow(label: String, value: String) {
+    val tokens = LocalKanarivTokens.current
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.textMuted,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = tokens.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSectionContent(
+    state: KanarivUiState,
+    actions: SettingsActions,
+) {
+    val tokens = LocalKanarivTokens.current
+    val app = state.appearance
+    val reducedMotion = LocalReducedMotion.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsSection("Color Mode") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                ColorMode.entries.forEach { mode ->
+                    GlassOptionPill(
+                        label = mode.label,
+                        selected = app.colorMode == mode,
+                        onClick = { actions.onUpdateAppearance { it.copy(colorMode = mode) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        SettingsSection("Surface Theme & Geometry") {
+            Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                GlassStyle.entries.chunked(2).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { style ->
+                            GlassOptionPill(
+                                label = style.label,
+                                selected = app.glassStyle == style,
+                                onClick = { actions.onUpdateAppearance { it.copy(glassStyle = style) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text("Buttons & Cards Shape", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                ShapeStyle.entries.forEach { shape ->
+                    GlassOptionPill(
+                        label = shape.label,
+                        selected = app.shapeStyle == shape,
+                        onClick = { actions.onUpdateAppearance { it.copy(shapeStyle = shape) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        SettingsSection("Backdrop Mode") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BackdropMode.entries.chunked(2).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { mode ->
+                            GlassOptionPill(
+                                label = mode.label,
+                                selected = app.backdropMode == mode,
+                                onClick = { actions.onUpdateAppearance { it.copy(backdropMode = mode) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = app.backdropMode == BackdropMode.CUSTOM_IMAGE,
+                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
+                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+            ) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = actions::onPickCustomBackdropImage,
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                    ) {
+                        Text(
+                            text = if (app.customImageUri != null) "Change custom image" else "Choose custom image",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.accent,
+                        )
+                    }
+                }
+            }
+        }
+
+        SettingsSection("Accent Color") {
+            Text(
+                text = if (app.accentMode == AccentMode.ADAPTIVE_COVER) {
+                    "Adapts dynamically to the current track's album art"
+                } else {
+                    "Locked to a consistent accent across all tracks"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AccentMode.entries.chunked(2).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { mode ->
+                            GlassOptionPill(
+                                label = mode.label,
+                                selected = app.accentMode == mode,
+                                onClick = { actions.onUpdateAppearance { it.copy(accentMode = mode) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        SettingsSection("Visualizers & Cover Behavior") {
+            SwitchRow(
+                title = "Auto-Minimize Cover When Paused",
+                subtitle = "Collapse Full-Bleed hero cover back to Card when paused or stopped",
+                checked = app.autoMinimizeOnPause,
+                onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(autoMinimizeOnPause = v) } },
+            )
+            HorizontalDivider(color = tokens.pillBorder)
+            SwitchRow(
+                title = "Primary Cava Visualizer",
+                subtitle = "Full-width 60 FPS spectrum bars in Full-Bleed mode",
+                checked = app.visualizerEnabled,
+                onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
+            )
+            AnimatedVisibility(
+                visible = app.visualizerEnabled,
+                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
+                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CavaStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.cavaStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SliderRow("Primary visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
+                        actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = tokens.pillBorder)
+            Text(
+                text = "Secondary Smart Audio DSP Layer",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = tokens.textPrimary,
+            )
+            Text(
+                text = "Reacts to kick/snare/hi-hat onsets, harmonic/percussive split & spectral brightness alongside Cava",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SecondaryVisualizerStyle.entries.chunked(2).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { style ->
+                            GlassOptionPill(
+                                label = style.label,
+                                selected = app.secondaryVisualizerStyle == style,
+                                onClick = { actions.onUpdateAppearance { it.copy(secondaryVisualizerStyle = style) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF,
+                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
+                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+            ) {
+                SliderRow(
+                    label = "Secondary DSP intensity",
+                    valueText = "${(app.secondaryVisualizerIntensity * 100).toInt()}%",
+                    value = app.secondaryVisualizerIntensity,
+                    range = 0.2f..1f,
+                ) { v ->
+                    actions.onUpdateAppearance { it.copy(secondaryVisualizerIntensity = v) }
+                }
+            }
+        }
+
+        SettingsSection("Backdrop Tuning & Motion") {
+            SliderRow("Blur radius", "${app.blurDp.toInt()} dp", app.blurDp, 0f..80f) { v ->
+                actions.onUpdateAppearance { it.copy(blurDp = v) }
+            }
+            SliderRow("Readability scrim", "${(app.scrimAlpha * 100).toInt()}%", app.scrimAlpha, 0f..0.95f) { v ->
+                actions.onUpdateAppearance { it.copy(scrimAlpha = v) }
+            }
+            SliderRow("Texture intensity", "${(app.textureIntensity * 100).toInt()}%", app.textureIntensity, 0f..1f) { v ->
+                actions.onUpdateAppearance { it.copy(textureIntensity = v) }
+            }
+            SwitchRow(
+                title = "Reduced Motion",
+                subtitle = "Replace slides and orb drift with subtle fades",
+                checked = app.reducedMotion,
+                onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(reducedMotion = enabled) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSectionContent(
+    state: KanarivUiState,
+    actions: SettingsActions,
+) {
+    val tokens = LocalKanarivTokens.current
+    val app = state.appearance
+    var deviceMenuOpen by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Audio Output Device & Internal Engine Volume
+        SettingsSection("Audio Output & Engine Gain") {
+            val activeDeviceId = state.engineConfig["device"].orEmpty().ifBlank { "auto" }
+            val activeDeviceName = state.devices.firstOrNull { it.id == activeDeviceId }?.name
+                ?: if (activeDeviceId == "auto") "System Default Audio" else activeDeviceId
+
+            Box {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = { deviceMenuOpen = true },
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    ) {
+                        Text(
+                            activeDeviceName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Select device", tint = tokens.textMuted)
+                    }
+                }
+                ThemedDropdownMenu(
+                    expanded = deviceMenuOpen,
+                    onDismissRequest = { deviceMenuOpen = false },
+                    alignment = Alignment.TopStart,
+                ) {
+                    state.devices.forEach { dev ->
+                        ThemedDropdownItem(
+                            text = "${dev.name}${if (dev.isDefault) " (Default)" else ""}",
+                            selected = dev.id == activeDeviceId,
+                            onClick = {
+                                deviceMenuOpen = false
+                                actions.onSelectDevice(dev.id)
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (state.devices.isNotEmpty()) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = if (state.daemonRunning) {
+                        { actions.onTestDevice(activeDeviceId.takeIf { it != "auto" }) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                ) {
+                    Text("Play 440 Hz Test Tone", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                }
+            }
+
+            HorizontalDivider(color = tokens.pillBorder)
+
+            var localEngineVol by remember(state.volumePct) { mutableStateOf(state.volumePct.coerceIn(0f, 100f)) }
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Internal SDK Volume", style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+                    Text("Keep at 100% on Android to control full volume with phone buttons", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                }
+                if (localEngineVol < 99.5f) {
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = tokens.accent,
+                        onClick = {
+                            localEngineVol = 100f
+                            actions.onSetEngineVolume(100f)
+                        },
+                        modifier = Modifier.height(30.dp),
+                    ) {
+                        Text(
+                            "Reset 100%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.accent,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                    }
+                } else {
+                    Text("100%", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                }
+            }
+            Slider(
+                value = localEngineVol,
+                onValueChange = { localEngineVol = it },
+                onValueChangeFinished = { actions.onSetEngineVolume(localEngineVol) },
+                valueRange = 0f..100f,
+            )
+        }
+
+        // Transitions & Gapless
+        SettingsSection("Transitions & Gapless") {
+            val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull()?.coerceIn(0, 8000) ?: 0
+            var localCrossfadeSec by remember(crossfadeMs) { mutableStateOf(crossfadeMs / 1000f) }
+            ConfigSliderRow(
+                label = "Track Crossfade",
+                valueText = if (localCrossfadeSec < 0.1f) "Off (Gapless)" else "${(localCrossfadeSec * 10f).roundToInt() / 10f}s",
+                value = localCrossfadeSec,
+                range = 0f..8f,
+                onValueChange = { localCrossfadeSec = it },
+                onFinished = { actions.onSetEngineConfig("crossfadeMs", (localCrossfadeSec * 1000f).roundToInt().toString()) },
+            )
+
+            val gaplessMs = state.engineConfig["gaplessMs"]?.toIntOrNull()?.coerceIn(0, 1500) ?: 300
+            var localGapless by remember(gaplessMs) { mutableStateOf(gaplessMs.toFloat()) }
+            ConfigSliderRow(
+                label = "Gapless Lookahead",
+                valueText = "${localGapless.roundToInt()} ms",
+                value = localGapless,
+                range = 0f..1500f,
+                onValueChange = { localGapless = it },
+                onFinished = { actions.onSetEngineConfig("gaplessMs", localGapless.roundToInt().toString()) },
+            )
+
+            val fadeInMs = state.engineConfig["fadeInMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
+            var localFadeIn by remember(fadeInMs) { mutableStateOf(fadeInMs.toFloat()) }
+            ConfigSliderRow(
+                label = "Fade In",
+                valueText = if (localFadeIn < 1f) "Off" else "${localFadeIn.roundToInt()} ms",
+                value = localFadeIn,
+                range = 0f..2000f,
+                onValueChange = { localFadeIn = it },
+                onFinished = { actions.onSetEngineConfig("fadeInMs", localFadeIn.roundToInt().toString()) },
+            )
+
+            val fadeOutMs = state.engineConfig["fadeOutMs"]?.toIntOrNull()?.coerceIn(0, 2000) ?: 0
+            var localFadeOut by remember(fadeOutMs) { mutableStateOf(fadeOutMs.toFloat()) }
+            ConfigSliderRow(
+                label = "Fade Out",
+                valueText = if (localFadeOut < 1f) "Off" else "${localFadeOut.roundToInt()} ms",
+                value = localFadeOut,
+                range = 0f..2000f,
+                onValueChange = { localFadeOut = it },
+                onFinished = { actions.onSetEngineConfig("fadeOutMs", localFadeOut.roundToInt().toString()) },
+            )
+
+            val gapMs = state.engineConfig["interTrackGapMs"]?.toIntOrNull()?.coerceIn(0, 3000) ?: 0
+            var localGap by remember(gapMs) { mutableStateOf(gapMs.toFloat()) }
+            ConfigSliderRow(
+                label = "Inter-Track Silence Gap",
+                valueText = if (localGap < 1f) "Gapless" else "${localGap.roundToInt()} ms",
+                value = localGap,
+                range = 0f..3000f,
+                onValueChange = { localGap = it },
+                onFinished = { actions.onSetEngineConfig("interTrackGapMs", localGap.roundToInt().toString()) },
+            )
+        }
+
+        // Queue & Startup Policies
+        SettingsSection("Queue & Startup Behavior") {
+            val autoResume = state.engineConfig["autoResumeOnPlay"]?.equals("true", ignoreCase = true) ?: false
+            SwitchRow(
+                title = "Auto-Resume Saved Position",
+                subtitle = "Resume the last track & offset when pressing Play after restart",
+                checked = autoResume,
+                onCheckedChange = { actions.onSetEngineConfig("autoResumeOnPlay", it.toString()) },
+            )
+
+            val autostart = state.engineConfig["autostart"]?.equals("true", ignoreCase = true) ?: false
+            SwitchRow(
+                title = "Auto-Start on First Queue Add",
+                subtitle = "Begin playing automatically when adding tracks to an empty queue",
+                checked = autostart,
+                onCheckedChange = { actions.onSetEngineConfig("autostart", it.toString()) },
+            )
+
+            val clearStops = state.engineConfig["clearStopsPlayback"]?.equals("true", ignoreCase = true) ?: true
+            SwitchRow(
+                title = "Clear Queue Stops Playback",
+                subtitle = "Stop audio immediately when clearing active queue",
+                checked = clearStops,
+                onCheckedChange = { actions.onSetEngineConfig("clearStopsPlayback", it.toString()) },
+            )
+
+            HorizontalDivider(color = tokens.pillBorder)
+
+            val repeatDef = state.engineConfig["repeatDefault"] ?: "off"
+            Text("Default Repeat Mode (New Queues)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("off" to "Off", "all" to "All", "one" to "One").forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = repeatDef.equals(key, ignoreCase = true),
+                        onClick = { actions.onSetEngineConfig("repeatDefault", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            val shuffleMode = state.engineConfig["shuffleMode"] ?: "upcoming"
+            Text("Shuffle Mode", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("upcoming" to "Upcoming", "all" to "All", "next_cycle" to "Next Cycle").forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = shuffleMode.equals(key, ignoreCase = true),
+                        onClick = { actions.onSetEngineConfig("shuffleMode", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            val shuffleCycle = state.engineConfig["shuffleCyclePolicy"] ?: "reshuffle"
+            Text("Shuffle Cycle End", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("reshuffle" to "Reshuffle", "reuse" to "Keep Order").forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = shuffleCycle.equals(key, ignoreCase = true),
+                        onClick = { actions.onSetEngineConfig("shuffleCyclePolicy", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            val activation = state.engineConfig["queueActivationPolicy"] ?: "saved_position"
+            Text("Queue Switch Resume", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("saved_position" to "Saved Position", "track_start" to "Track Start").forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = activation.equals(key, ignoreCase = true),
+                        onClick = { actions.onSetEngineConfig("queueActivationPolicy", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            val playingPolicy = state.engineConfig["playingEntryPolicy"] ?: "finish_current"
+            Text("On Removing Playing Track", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(
+                    "finish_current" to "Finish",
+                    "stop_and_advance" to "Advance",
+                    "stop" to "Stop",
+                ).forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = playingPolicy.equals(key, ignoreCase = true),
+                        onClick = { actions.onSetEngineConfig("playingEntryPolicy", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Text("Hold-to-Seek & Gesture Skip Interval", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(5, 10, 15, 30).forEach { secs ->
+                    GlassOptionPill(
+                        label = "${secs}s",
+                        selected = app.holdSeekSeconds == secs,
+                        onClick = { actions.onUpdateAppearance { it.copy(holdSeekSeconds = secs) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Play History Thresholds & Engine Diagnostics
+        SettingsSection("Play History & Diagnostics") {
+            val histPct = state.engineConfig["historyThresholdPct"]?.toIntOrNull()?.coerceIn(10, 100) ?: 60
+            var localHistPct by remember(histPct) { mutableStateOf(histPct.toFloat()) }
+            ConfigSliderRow(
+                label = "History Completion Threshold",
+                valueText = "${localHistPct.roundToInt()}%",
+                value = localHistPct,
+                range = 10f..100f,
+                onValueChange = { localHistPct = it },
+                onFinished = { actions.onSetEngineConfig("historyThresholdPct", localHistPct.roundToInt().toString()) },
+            )
+
+            val histSecs = state.engineConfig["historyThresholdSecs"]?.toIntOrNull()?.coerceIn(10, 300) ?: 90
+            var localHistSecs by remember(histSecs) { mutableStateOf(histSecs.toFloat()) }
+            ConfigSliderRow(
+                label = "History Min Elapsed Time",
+                valueText = "${localHistSecs.roundToInt()}s",
+                value = localHistSecs,
+                range = 10f..300f,
+                onValueChange = { localHistSecs = it },
+                onFinished = { actions.onSetEngineConfig("historyThresholdSecs", localHistSecs.roundToInt().toString()) },
+            )
+
+            HorizontalDivider(color = tokens.pillBorder)
+            val rawLevel = state.engineConfig["logLevel"] ?: "2"
+            val normalizedLevel = when (rawLevel.lowercase()) {
+                "0", "trace" -> "0"
+                "1", "debug" -> "1"
+                "3", "warn" -> "3"
+                "4", "error" -> "4"
+                else -> "2"
+            }
+            Text("Engine Log Verbosity", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("0" to "Trace", "1" to "Debug", "2" to "Info", "3" to "Warn", "4" to "Error").forEach { (key, label) ->
+                    GlassOptionPill(
+                        label = label,
+                        selected = normalizedLevel == key,
+                        onClick = { actions.onSetEngineConfig("logLevel", key) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverGesturesSectionContent(
+    state: KanarivUiState,
+    actions: SettingsActions,
+) {
+    val tokens = LocalKanarivTokens.current
+    val app = state.appearance
+    val reducedMotion = LocalReducedMotion.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsSection("AIMP-Style Cover Gestures") {
+            SwitchRow(
+                title = "Enable Cover Art Gestures",
+                subtitle = "Swipe or double-tap the Now Playing cover art for fast one-handed control",
+                checked = app.coverGesturesEnabled,
+                onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(coverGesturesEnabled = enabled) } },
+            )
+            AnimatedVisibility(
+                visible = app.coverGesturesEnabled,
+                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
+                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = tokens.pillBorder)
+                    GestureMappingRow(
+                        gestureLabel = "Swipe Left on Cover",
+                        selected = app.gestureSwipeLeft,
+                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeLeft = act) } },
+                    )
+                    GestureMappingRow(
+                        gestureLabel = "Swipe Right on Cover",
+                        selected = app.gestureSwipeRight,
+                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeRight = act) } },
+                    )
+                    GestureMappingRow(
+                        gestureLabel = "Swipe Up / Down on Cover",
+                        selected = app.gestureSwipeVertical,
+                        options = listOf(
+                            CoverGestureAction.SYSTEM_VOLUME,
+                            CoverGestureAction.TOGGLE_FULL_BLEED,
+                            CoverGestureAction.TOGGLE_LYRICS,
+                            CoverGestureAction.OPEN_INFO,
+                            CoverGestureAction.NONE,
+                        ),
+                        onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeVertical = act) } },
+                    )
+                    GestureMappingRow(
+                        gestureLabel = "Double-Tap Cover",
+                        selected = app.gestureDoubleTap,
+                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureDoubleTap = act) } },
+                    )
+                    GestureMappingRow(
+                        gestureLabel = "Long-Press Cover",
+                        selected = app.gestureLongPress,
+                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureLongPress = act) } },
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = {
+                            actions.onUpdateAppearance {
+                                it.copy(
+                                    coverGesturesEnabled = true,
+                                    gestureSwipeLeft = CoverGestureAction.NEXT_TRACK,
+                                    gestureSwipeRight = CoverGestureAction.PREV_TRACK,
+                                    gestureSwipeVertical = CoverGestureAction.SYSTEM_VOLUME,
+                                    gestureDoubleTap = CoverGestureAction.PLAY_PAUSE,
+                                    gestureLongPress = CoverGestureAction.OPEN_INFO,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                    ) {
+                        Text("Reset to AIMP Defaults", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureMappingRow(
+    gestureLabel: String,
+    selected: CoverGestureAction,
+    options: List<CoverGestureAction>,
+    onSelect: (CoverGestureAction) -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(gestureLabel, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+        Box {
+            GlassSurface(
+                shape = tokens.pillShape,
+                onClick = { expanded = true },
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                ) {
+                    Text(
+                        text = selected.label,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = if (selected == CoverGestureAction.NONE) tokens.textMuted else tokens.textPrimary,
+                    )
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = tokens.textMuted)
+                }
+            }
+            ThemedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                alignment = Alignment.TopEnd,
+            ) {
+                options.forEach { action ->
+                    ThemedDropdownItem(
+                        text = action.label,
+                        selected = action == selected,
+                        onClick = {
+                            expanded = false
+                            onSelect(action)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSectionContent(
+    actions: SettingsActions,
+    onRequestResetConfig: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SettingsSection("Library Catalog Backup") {
+            Text(
+                text = "Export or restore your full library metadata, ratings, play counts, and playlists as a portable JSON file.",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textMuted,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = actions::onExportLibrary,
+                    modifier = Modifier.weight(1f).height(40.dp),
+                ) {
+                    Text("Export Library", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = actions::onImportLibrary,
+                    modifier = Modifier.weight(1f).height(40.dp),
+                ) {
+                    Text("Import Library", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                }
+            }
+        }
+
+        SettingsSection("Engine Configuration Backup") {
+            Text(
+                text = "Export or import `config.json` (playback transitions, ReplayGain, EQ, queue policies, audio device).",
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textMuted,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = actions::onExportConfig,
+                    modifier = Modifier.weight(1f).height(38.dp),
+                ) {
+                    Text("Export", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = actions::onImportConfig,
+                    modifier = Modifier.weight(1f).height(38.dp),
+                ) {
+                    Text("Import", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = onRequestResetConfig,
+                    modifier = Modifier.weight(1f).height(38.dp),
+                ) {
+                    Text("Reset", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -686,5 +1401,29 @@ private fun SliderRow(
             Text(valueText, style = MaterialTheme.typography.labelMedium, color = tokens.accent)
         }
         Slider(value = value, onValueChange = onChange, valueRange = range)
+    }
+}
+
+@Composable
+private fun ConfigSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onFinished: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = tokens.textPrimary)
+            Text(valueText, style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onFinished,
+            valueRange = range,
+        )
     }
 }

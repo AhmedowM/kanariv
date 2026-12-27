@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private var scanJob: Job? = null
     private var autoScannedOnLaunch = false
     private var pendingPlaylistExportContent: String? = null
+    private var pendingCoverTrackId: Long = 0L
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -102,6 +103,26 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri != null) importConfigFromUri(uri)
+    }
+
+    private val exportLibraryLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri != null) exportLibraryToUri(uri)
+    }
+
+    private val importLibraryLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) importLibraryFromUri(uri)
+    }
+
+    private val pickTrackCoverLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        val tid = pendingCoverTrackId
+        pendingCoverTrackId = 0L
+        if (uri != null && tid != 0L) applyTrackCoverFromUri(tid, uri)
     }
 
     private val pickFolderLauncher = registerForActivityResult(
@@ -204,7 +225,8 @@ class MainActivity : ComponentActivity() {
                         autoScannedOnLaunch = true
                         triggerLibraryScan(quiet = true)
                     }
-                    delay(if (controller.uiState.isPlaying) 250L else 100L)
+                    val activePlayback = controller.uiState.isPlaying || !controller.uiState.previewingTrackPath.isNullOrBlank()
+                    delay(if (activePlayback) 250L else 100L)
                 }
             }
         }
@@ -219,12 +241,14 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Isolated live AudioFeatures polling loop (active only while inspecting playing track).
+        // Isolated live AudioFeatures polling loop (high FPS when secondary Smart DSP visualizer
+        // is active on Now Playing, or 4 Hz while inspecting the active track in Audio Info).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     val active = controller.pollAudioFeaturesTick()
-                    delay(if (active) 250L else 400L)
+                    val highRate = active && controller.isSecondaryVisualizerActive()
+                    delay(if (highRate) 55L else if (active) 250L else 350L)
                 }
             }
         }
@@ -386,6 +410,34 @@ class MainActivity : ComponentActivity() {
 
         override fun onImportConfig() {
             importConfigLauncher.launch(arrayOf("application/json", "*/*"))
+        }
+
+        override fun onExportLibrary() {
+            exportLibraryLauncher.launch("kanariv-library.json")
+        }
+
+        override fun onImportLibrary() {
+            importLibraryLauncher.launch(arrayOf("application/json", "*/*"))
+        }
+
+        override fun onPickTrackCover(trackId: Long) {
+            pendingCoverTrackId = trackId
+            pickTrackCoverLauncher.launch(arrayOf("image/*"))
+        }
+
+        override fun onAdjustSystemVolume(deltaSteps: Int) {
+            if (deltaSteps == 0) return
+            val audioManager = getSystemService(AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val direction = if (deltaSteps > 0) {
+                android.media.AudioManager.ADJUST_RAISE
+            } else {
+                android.media.AudioManager.ADJUST_LOWER
+            }
+            val steps = kotlin.math.abs(deltaSteps).coerceAtMost(5)
+            repeat(steps) { idx ->
+                val flags = if (idx == steps - 1) android.media.AudioManager.FLAG_SHOW_UI else 0
+                audioManager.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, direction, flags)
+            }
         }
 
         override fun onStatusSynced(
@@ -585,6 +637,64 @@ class MainActivity : ComponentActivity() {
                 controller.importEngineConfigFromPath(tempFile.absolutePath)
             } else {
                 controller.showMessage("Could not read config file")
+            }
+        }
+    }
+
+    private fun exportLibraryToUri(uri: Uri) {
+        lifecycleScope.launch {
+            val tempFile = File(cacheDir, "library_export.json")
+            val exported = controller.repository.exportLibrary(tempFile.absolutePath)
+            val ok = exported && withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        tempFile.inputStream().use { inp -> inp.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+            }
+            tempFile.delete()
+            controller.showMessage(if (ok) "Library exported" else "Library export failed")
+        }
+    }
+
+    private fun importLibraryFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val tempFile = withContext(Dispatchers.IO) {
+                val target = File(cacheDir, "library_import.json")
+                val copied = runCatching {
+                    contentResolver.openInputStream(uri)?.use { inp ->
+                        FileOutputStream(target).use { out -> inp.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+                if (copied) target else null
+            }
+            if (tempFile != null) {
+                controller.importLibraryFromPath(tempFile.absolutePath)
+            } else {
+                controller.showMessage("Could not read library file")
+            }
+        }
+    }
+
+    private fun applyTrackCoverFromUri(trackId: Long, uri: Uri) {
+        lifecycleScope.launch {
+            val tempFile = withContext(Dispatchers.IO) {
+                val name = resolveDisplayName(uri)
+                val ext = name.substringAfterLast('.', "jpg").lowercase()
+                    .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                val dir = File(cacheDir, "cover_edits").apply { mkdirs() }
+                val target = File(dir, "cover_${trackId}.$ext")
+                val copied = runCatching {
+                    contentResolver.openInputStream(uri)?.use { inp ->
+                        FileOutputStream(target).use { out -> inp.copyTo(out) }
+                    } != null
+                }.getOrDefault(false)
+                if (copied) target else null
+            }
+            if (tempFile != null) {
+                controller.setTrackCoverFromPath(trackId, tempFile.absolutePath)
+            } else {
+                controller.showMessage("Could not read cover image")
             }
         }
     }

@@ -26,12 +26,15 @@ import com.kanariv.shared.ui.state.LibraryCollection
 import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.PlaylistItem
 import com.kanariv.shared.ui.state.RepeatMode
+import com.kanariv.shared.ui.state.SettingsCategory
 import com.kanariv.shared.ui.state.SleepTimerOption
 import com.kanariv.shared.ui.state.StatsTimeRange
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.parseLrcLines
 import com.kanariv.shared.ui.theme.AppearanceSettings
+import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,6 +57,10 @@ interface KanarivPlatformHooks {
     fun onImportPlaylist() {}
     fun onExportConfig() {}
     fun onImportConfig() {}
+    fun onExportLibrary() {}
+    fun onImportLibrary() {}
+    fun onPickTrackCover(trackId: Long) {}
+    fun onAdjustSystemVolume(deltaSteps: Int) {}
     fun onStatusSynced(status: StatusReply, displayTitle: String, displayArtist: String, album: String) {}
     fun onShowToast(message: String) {}
 }
@@ -92,6 +99,7 @@ class KanarivController(
     private var trackWaveformJob: Job? = null
     private var lastLoadedTrackKey: String = ""
     private var syncedOnce: Boolean = false
+    private var initialStatusFetched: Boolean = false
 
     fun showMessage(message: String) {
         hooks.onShowToast(message)
@@ -116,6 +124,7 @@ class KanarivController(
     fun setDaemonRunning(running: Boolean) {
         if (!running) {
             syncedOnce = false
+            initialStatusFetched = false
             PlaybackTelemetry.reset()
         }
         uiState = uiState.copy(daemonRunning = running)
@@ -166,8 +175,12 @@ class KanarivController(
             uiState = uiState.copy(libraryCategory = LibraryCategory.PLAYLISTS)
             return true
         }
+        if (uiState.activeScreen == AppScreen.SETTINGS && uiState.activeSettingsCategory != null) {
+            uiState = uiState.copy(activeSettingsCategory = null)
+            return true
+        }
         if (uiState.activeScreen != AppScreen.NOW_PLAYING) {
-            uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+            uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING, activeSettingsCategory = null)
             return true
         }
         if (uiState.showLyrics) {
@@ -178,7 +191,10 @@ class KanarivController(
     }
 
     fun navigateTo(screen: AppScreen) {
-        uiState = uiState.copy(activeScreen = screen)
+        uiState = uiState.copy(
+            activeScreen = screen,
+            activeSettingsCategory = if (screen == AppScreen.SETTINGS) null else uiState.activeSettingsCategory,
+        )
         if (uiState.daemonRunning) {
             scope.launch {
                 when (screen) {
@@ -188,7 +204,14 @@ class KanarivController(
                         refreshDsp()
                         refreshSettingsData()
                     }
-                    AppScreen.SETTINGS -> refreshSettingsData()
+                    AppScreen.SETTINGS -> {
+                        refreshSettingsData()
+                        if (uiState.buildInfoText.isBlank()) {
+                            repository.getBuildInfoJson()?.let { text ->
+                                uiState = uiState.copy(buildInfoText = text)
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -206,25 +229,31 @@ class KanarivController(
      */
     suspend fun pollStatusTick(useWaitWhenIdle: Boolean = false) {
         val running = transport.isDaemonRunning()
-        if (running && !syncedOnce) {
-            syncedOnce = true
-            uiState = uiState.copy(daemonRunning = true)
-            syncAll()
-        }
         if (!running) {
             if (uiState.daemonRunning) {
                 uiState = uiState.copy(daemonRunning = false)
                 PlaybackTelemetry.reset()
                 syncedOnce = false
+                initialStatusFetched = false
             }
             return
         }
+        if (!syncedOnce) {
+            syncedOnce = true
+            uiState = uiState.copy(daemonRunning = true)
+            // Kick off full library/queue/DSP hydration asynchronously so the very first
+            // getStatus() returns in <50 ms instead of blocking the UI for 3+ seconds.
+            scope.launch { syncAll() }
+        }
 
-        val status = if (useWaitWhenIdle && !uiState.isPlaying) {
+        val previewing = !uiState.previewingTrackPath.isNullOrBlank()
+        val shouldWait = useWaitWhenIdle && initialStatusFetched && !uiState.isPlaying && !previewing
+        val status = if (shouldWait) {
             repository.waitStatus(timeoutMs = 2500) ?: repository.getStatus()
         } else {
             repository.getStatus()
         } ?: return
+        initialStatusFetched = true
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
         val trackKey = "${status.trackId}:${status.path}:${status.title}"
@@ -264,6 +293,25 @@ class KanarivController(
 
         // High-frequency telemetry update ONLY (0 shell recompositions!).
         PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
+        if (status.previewActive) {
+            PlaybackTelemetry.updatePreview(status.previewPosSec, status.previewDurSec)
+        } else if (PlaybackTelemetry.previewDurationSec.value > 0.0 || PlaybackTelemetry.previewPositionSec.value > 0.0) {
+            PlaybackTelemetry.updatePreview(0.0, 0.0)
+        }
+
+        // Resolve preview banner state from authoritative daemon status.
+        val nextPreviewPath = if (status.previewActive) {
+            status.previewFile.ifBlank { uiState.previewingTrackPath }
+        } else {
+            null
+        }
+        val nextPreviewTitle = if (status.previewActive) {
+            uiState.previewingTrackTitle
+                ?: status.previewFile.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.')
+        } else {
+            null
+        }
+        val previewChanged = nextPreviewPath != uiState.previewingTrackPath
 
         val durChanged = status.durSec > 0.0 && abs(status.durSec - uiState.durationSec) > 0.25
         val nextVol = status.volPct.toFloat().coerceIn(0f, 100f)
@@ -271,7 +319,7 @@ class KanarivController(
         if (trackChanged || playing != uiState.isPlaying ||
             status.shuffle != uiState.shuffle ||
             status.repeatValue != uiState.repeat.nativeOrdinal ||
-            durChanged || volChanged || !uiState.daemonRunning
+            durChanged || volChanged || previewChanged || !uiState.daemonRunning
         ) {
             uiState = uiState.copy(
                 daemonRunning = true,
@@ -282,8 +330,8 @@ class KanarivController(
                 isMuted = status.muted,
                 shuffle = status.shuffle,
                 repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
-                previewingTrackPath = if (playing) null else uiState.previewingTrackPath,
-                previewingTrackTitle = if (playing) null else uiState.previewingTrackTitle,
+                previewingTrackPath = nextPreviewPath,
+                previewingTrackTitle = nextPreviewTitle,
             )
         }
 
@@ -316,14 +364,24 @@ class KanarivController(
         return active
     }
 
-    /** Polls live `AudioFeaturesReq` into [PlaybackTelemetry] only while inspecting the active playing track. */
+    /**
+     * Polls live `AudioFeaturesReq` into [PlaybackTelemetry] while either:
+     * 1) The secondary Smart Audio DSP visualizer is active on Now Playing (high rate), or
+     * 2) The user is inspecting the active playing track in Audio Info & Tags.
+     */
     suspend fun pollAudioFeaturesTick(): Boolean {
         val inspected = uiState.inspectedTrack
         val cur = uiState.currentTrack
         val inspectingActive = inspected != null && cur != null &&
             ((inspected.id != 0L && inspected.id == cur.id) ||
                 (inspected.path.isNotBlank() && inspected.path == cur.path))
-        val active = transport.isDaemonRunning() && PlaybackTelemetry.isPlaying.value && inspectingActive
+        val secondaryVisualizerActive = uiState.activeScreen == AppScreen.NOW_PLAYING &&
+            uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
+            uiState.appearance.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
+            !uiState.appearance.reducedMotion
+        val active = transport.isDaemonRunning() &&
+            PlaybackTelemetry.isPlaying.value &&
+            (inspectingActive || secondaryVisualizerActive)
         if (active) {
             PlaybackTelemetry.updateAudioFeatures(repository.getAudioFeatures())
         } else if (PlaybackTelemetry.audioFeatures.value != null) {
@@ -331,6 +389,15 @@ class KanarivController(
         }
         return active
     }
+
+    /** Returns true when high-FPS AudioFeatures polling is needed for the secondary visualizer. */
+    fun isSecondaryVisualizerActive(): Boolean =
+        transport.isDaemonRunning() &&
+            PlaybackTelemetry.isPlaying.value &&
+            uiState.activeScreen == AppScreen.NOW_PLAYING &&
+            uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
+            uiState.appearance.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
+            !uiState.appearance.reducedMotion
 
     /** Plays ad-hoc local audio files via `PlayFiles` (e.g. Android `ACTION_VIEW` intent). */
     fun playAdHocFiles(paths: List<String>, save: Boolean = false) {
@@ -385,11 +452,108 @@ class KanarivController(
         }
     }
 
-    /** Stops any active quick-audition preview. */
+    /** Stops any active quick-audition preview (auto-resuming paused queue playback). */
     fun stopPreview() {
         uiState = uiState.copy(previewingTrackPath = null, previewingTrackTitle = null)
+        PlaybackTelemetry.updatePreview(0.0, 0.0)
         if (!uiState.daemonRunning) return
-        scope.launch { repository.stopPreview() }
+        scope.launch {
+            repository.stopPreview()
+            pollStatusTick(useWaitWhenIdle = false)
+        }
+    }
+
+    /** Seeks the active quick-audition preview to [seconds]. */
+    fun seekPreview(seconds: Double) {
+        if (!uiState.daemonRunning) return
+        val dur = PlaybackTelemetry.previewDurationSec.value
+        val target = seconds.coerceIn(0.0, dur.coerceAtLeast(seconds))
+        PlaybackTelemetry.updatePreview(target, dur)
+        scope.launch { repository.seekPreview(target) }
+    }
+
+    /** Exports the entire library catalog JSON to [path] via `LibraryExport`. */
+    fun exportLibraryToPath(path: String, onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            val ok = repository.exportLibrary(path)
+            showMessage(if (ok) "Library exported" else "Library export failed")
+            onDone(ok)
+        }
+    }
+
+    /** Imports library catalog JSON from [path] via `LibraryImport` and refreshes library. */
+    fun importLibraryFromPath(path: String) {
+        scope.launch {
+            val ok = repository.importLibrary(path)
+            if (ok) {
+                refreshLibrary()
+                showMessage("Library imported")
+            } else {
+                showMessage("Invalid library JSON file")
+            }
+        }
+    }
+
+    /** Opens the platform image picker to replace embedded front-cover art on [trackId]. */
+    fun requestPickTrackCover(trackId: Long) {
+        if (trackId != 0L) hooks.onPickTrackCover(trackId)
+    }
+
+    /** Embeds [imagePath] (or removes cover when blank) on [trackId] and evicts artwork caches. */
+    fun setTrackCoverFromPath(trackId: Long, imagePath: String) {
+        if (trackId == 0L) return
+        scope.launch {
+            val ok = repository.setTrackCover(trackId, imagePath)
+            if (!ok) {
+                showMessage("Failed to update embedded cover art")
+                return@launch
+            }
+            val targetPath = uiState.inspectedTrack?.takeIf { it.id == trackId }?.path
+                ?: uiState.currentTrack?.takeIf { it.id == trackId }?.path
+                ?: uiState.libraryTracks.firstOrNull { it.id == trackId }?.path
+                ?: ""
+            if (targetPath.isNotBlank()) {
+                PlatformArtwork.evictCachedCover(targetPath)
+            }
+            val refreshedArt = if (imagePath.isNotBlank() && targetPath.isNotBlank()) {
+                PlatformArtwork.loadFullCover(targetPath)
+                    ?: repository.getTrackCoverBytes(trackId = trackId, path = targetPath)
+                        ?.let { PlatformArtwork.decodeEncodedBytes(it) }
+            } else {
+                null
+            }
+            if (refreshedArt != null && targetPath.isNotBlank()) {
+                PlatformArtwork.putCachedThumbnail(targetPath, refreshedArt)
+            }
+            if (uiState.inspectedTrack?.id == trackId) {
+                uiState = uiState.copy(inspectedTrack = uiState.inspectedTrack?.copy(artwork = refreshedArt))
+            }
+            if (uiState.currentTrack?.id == trackId) {
+                uiState = uiState.copy(currentTrack = uiState.currentTrack?.copy(artwork = refreshedArt))
+            }
+            refreshLibrary()
+            showMessage(if (imagePath.isBlank()) "Embedded cover removed" else "Embedded cover updated")
+        }
+    }
+
+    /** Dispatches an AIMP-style cover art gesture action. */
+    fun performCoverGesture(action: CoverGestureAction, verticalDeltaSteps: Int = 0) {
+        val seekSec = uiState.appearance.holdSeekSeconds.toDouble()
+        when (action) {
+            CoverGestureAction.NONE -> Unit
+            CoverGestureAction.NEXT_TRACK -> nowPlayingActions.onNext()
+            CoverGestureAction.PREV_TRACK -> nowPlayingActions.onPrev()
+            CoverGestureAction.PLAY_PAUSE -> nowPlayingActions.onTogglePlayPause()
+            CoverGestureAction.SYSTEM_VOLUME -> if (verticalDeltaSteps != 0) {
+                hooks.onAdjustSystemVolume(verticalDeltaSteps)
+            }
+            CoverGestureAction.TOGGLE_FULL_BLEED -> nowPlayingActions.onToggleCoverLayout()
+            CoverGestureAction.TOGGLE_LYRICS -> nowPlayingActions.onToggleLyrics()
+            CoverGestureAction.TOGGLE_FAVORITE -> nowPlayingActions.onToggleFavorite()
+            CoverGestureAction.SEEK_FORWARD -> nowPlayingActions.onSeekBy(seekSec)
+            CoverGestureAction.SEEK_BACKWARD -> nowPlayingActions.onSeekBy(-seekSec)
+            CoverGestureAction.OPEN_INFO -> nowPlayingActions.onInspectCurrentTrack()
+        }
     }
 
     suspend fun syncAll() {
@@ -803,6 +967,9 @@ class KanarivController(
                 CoverLayoutMode.CARD
             }
             updateAppearance { it.copy(coverLayoutMode = next) }
+        }
+        override fun onCoverGesture(action: CoverGestureAction, verticalDeltaSteps: Int) {
+            performCoverGesture(action, verticalDeltaSteps)
         }
     }
 
@@ -1310,10 +1477,7 @@ class KanarivController(
         }
         override fun onRunMaintenance(clean: Boolean) {
             scope.launch {
-                val msg = repository.runLibraryMaintenance(
-                    action = if (clean) "clean" else "check",
-                    dryRun = !clean,
-                )
+                val msg = repository.runLibraryMaintenance(clean = clean)
                 showMessage(msg)
                 if (clean) refreshLibrary()
             }
@@ -1415,7 +1579,19 @@ class KanarivController(
     }
 
     val settingsActions = object : SettingsActions {
-        override fun onBack() { uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING) }
+        override fun onBack() {
+            if (uiState.activeSettingsCategory != null) {
+                uiState = uiState.copy(activeSettingsCategory = null)
+            } else {
+                uiState = uiState.copy(activeScreen = AppScreen.NOW_PLAYING)
+            }
+        }
+        override fun onSelectCategory(category: SettingsCategory?) {
+            uiState = uiState.copy(activeSettingsCategory = category)
+            if (category == SettingsCategory.PLAYBACK && uiState.daemonRunning) {
+                scope.launch { refreshSettingsData() }
+            }
+        }
         override fun onUpdateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) = updateAppearance(transform)
         override fun onPickCustomBackdropImage() = hooks.onPickCustomBackdrop()
         override fun onStartDaemon() = hooks.onStartDaemon()
@@ -1448,6 +1624,9 @@ class KanarivController(
         }
         override fun onExportConfig() = hooks.onExportConfig()
         override fun onImportConfig() = hooks.onImportConfig()
+        override fun onExportLibrary() = hooks.onExportLibrary()
+        override fun onImportLibrary() = hooks.onImportLibrary()
+        override fun onSetEngineVolume(levelPct: Float) = nowPlayingActions.onSetVolume(levelPct)
         override fun onResetEngineConfig() {
             scope.launch {
                 if (repository.resetConfig(key = null)) {

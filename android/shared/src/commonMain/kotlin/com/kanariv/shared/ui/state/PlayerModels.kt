@@ -274,4 +274,22 @@ data class AudioFeaturesSnapshot(
     val kickTriggered: Boolean = false,
     val snareTriggered: Boolean = false,
     val hatTriggered: Boolean = false,
+    val kickStrength: Float = 0f,
+    val snareStrength: Float = 0f,
+    val hatStrength: Float = 0f,
+    val overallStrength: Float = 0f,
+    val bands: List<Float> = emptyList(),
+    val envelopes: List<Float> = emptyList(),
+    val harmonicBands: List<Float> = emptyList(),
+    val percussiveBands: List<Float> = emptyList(),
 )
+
+/**
+ * Top-level grouped sections in SettingsScreen.
+ */
+enum class SettingsCategory(val title: String, val subtitle: String) {
+    APPEARANCE("Appearance & Visuals", "Theme, surface glass, backdrop & visualizers"),
+    PLAYBACK("Playback & Engine", "Output device, volume, transitions, queue & history"),
+    GESTURES("Cover Gestures", "AIMP-style cover swipes, system volume & taps"),
+    BACKUP("Library & Backup", "Export/import library JSON and engine config"),
+}

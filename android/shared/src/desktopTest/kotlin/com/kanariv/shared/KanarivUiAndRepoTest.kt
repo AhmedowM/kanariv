@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.kanariv.shared.controller.KanarivController
+import com.kanariv.shared.controller.KanarivPlatformHooks
 import com.kanariv.shared.data.BatchTagEditEntry
 import com.kanariv.shared.data.KanarivRepository
 import com.kanariv.shared.data.MockKanarivTransport
@@ -22,13 +23,16 @@ import com.kanariv.shared.ui.KanarivApp
 import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.state.LibraryCategory
 import com.kanariv.shared.ui.state.ParametricBand
+import com.kanariv.shared.ui.state.SettingsCategory
 import com.kanariv.shared.ui.state.parseLrcLines
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
+import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -209,16 +213,87 @@ class KanarivUiAndRepoTest {
         assertTrue(features.active)
         assertTrue(features.bpm > 100f)
         assertTrue(features.centroidHz > 500f)
+        assertEquals(6, features.bands.size)
+        assertEquals(6, features.harmonicBands.size)
+        assertEquals(6, features.percussiveBands.size)
 
+        // Preview auto-pauses active playback, supports seeking, and resumes on stop
+        assertEquals(2, repo.getStatus()?.stateValue)
         assertTrue(repo.previewTrack("/music/Echoes/01_midnight_tape.flac"))
         assertEquals("/music/Echoes/01_midnight_tape.flac", transport.previewingFile)
+        val duringPreview = repo.getStatus()
+        assertNotNull(duringPreview)
+        assertTrue(duringPreview.previewActive)
+        assertEquals(3, duringPreview.stateValue, "Queue playback must auto-pause while preview is active")
+        assertTrue(repo.seekPreview(42.5))
+        val afterPreviewSeek = repo.getStatus()
+        assertNotNull(afterPreviewSeek)
+        assertTrue(afterPreviewSeek.previewPosSec >= 42.5 && afterPreviewSeek.previewPosSec <= 43.0)
         assertTrue(repo.stopPreview())
         assertEquals(null, transport.previewingFile)
+        val afterPreviewStop = repo.getStatus()
+        assertNotNull(afterPreviewStop)
+        assertFalse(afterPreviewStop.previewActive)
+        assertEquals(2, afterPreviewStop.stateValue, "Queue playback must auto-resume when preview stops")
+
+        // Library maintenance report ("Check") & prune ("Clean")
+        val checkReport = repo.runLibraryMaintenance(clean = false)
+        assertNotNull(checkReport)
+        val cleanReport = repo.runLibraryMaintenance(clean = true)
+        assertNotNull(cleanReport)
+
+        // Embedded cover art edit & clear
+        assertTrue(repo.setTrackCover(1L, "/tmp/custom_cover.jpg"))
+        assertTrue(repo.setTrackCover(1L, ""))
+
+        // Library catalog JSON export & import
+        assertTrue(repo.exportLibrary("/tmp/test_library_backup.json"))
+        assertTrue(repo.importLibrary("/tmp/test_library_backup.json"))
 
         assertTrue(repo.playFiles(listOf("/external/demo_clip.flac"), save = false))
         val afterPlayFiles = repo.getStatus()
         assertNotNull(afterPlayFiles)
         assertEquals("demo_clip", afterPlayFiles.title)
+    }
+
+    @Test
+    fun coverGesturesAndSettingsCategoryNavigationWork() = runBlocking {
+        val transport = MockKanarivTransport()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var volumeDeltaSum = 0
+        val controller = KanarivController(
+            transport = transport,
+            scope = scope,
+            hooks = object : KanarivPlatformHooks {
+                override fun onAdjustSystemVolume(deltaSteps: Int) {
+                    volumeDeltaSum += deltaSteps
+                }
+            },
+        )
+        controller.pollStatusTick()
+
+        // Cover gesture dispatching (system volume, play/pause, next/prev)
+        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +2)
+        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
+        assertEquals(1, volumeDeltaSum)
+
+        val initialTrackId = controller.uiState.currentTrack?.id
+        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.NEXT_TRACK)
+        controller.pollStatusTick()
+        assertTrue(controller.uiState.currentTrack?.id != initialTrackId)
+
+        // 2-level Settings Hub back navigation
+        controller.navigateTo(AppScreen.SETTINGS)
+        assertEquals(null, controller.uiState.activeSettingsCategory)
+        controller.settingsActions.onSelectCategory(SettingsCategory.GESTURES)
+        assertEquals(SettingsCategory.GESTURES, controller.uiState.activeSettingsCategory)
+        assertTrue(controller.handleBack(), "Back from Settings sub-section returns to Settings hub")
+        assertEquals(AppScreen.SETTINGS, controller.uiState.activeScreen)
+        assertEquals(null, controller.uiState.activeSettingsCategory)
+        assertTrue(controller.handleBack(), "Back from Settings hub returns to Now Playing")
+        assertEquals(AppScreen.NOW_PLAYING, controller.uiState.activeScreen)
+
+        scope.cancel()
     }
 
     @Test
@@ -407,8 +482,16 @@ class KanarivUiAndRepoTest {
         onNodeWithText("ReplayGain Mode").assertIsDisplayed()
         snap("desktop_09_eq_output_rg")
 
-        // 7. Settings (4 Surface Themes: Frosted Glass, Liquid Glass, Liquid Metal, Material + Visualizer toggle)
+        // 7. Grouped Settings Hub + Appearance & Visuals drill-down + Human-readable Build Info card
         controller.navigateTo(AppScreen.SETTINGS)
+        settle()
+        onNodeWithText("Appearance & Visuals").assertIsDisplayed()
+        onNodeWithText("Playback & Engine").assertIsDisplayed()
+        onNodeWithText("Cover Gestures").assertIsDisplayed()
+        onNodeWithText("Library & Backup").assertIsDisplayed()
+        snap("desktop_10a_settings_hub")
+
+        onNodeWithText("Appearance & Visuals").performClick()
         settle()
         onNodeWithText("Color Mode").assertIsDisplayed()
         onNodeWithText("Liquid Glass").assertIsDisplayed()
@@ -416,12 +499,19 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Material").assertIsDisplayed()
         snap("desktop_10_settings_dark")
 
+        // Back from Appearance sub-section returns to Settings hub
+        assertTrue(controller.handleBack())
+        settle()
+        assertEquals(AppScreen.SETTINGS, controller.uiState.activeScreen)
+        assertEquals(null, controller.uiState.activeSettingsCategory)
+
         controller.updateAppearance {
             it.copy(
                 colorMode = ColorMode.LIGHT,
                 backdropMode = BackdropMode.COVER_BLUR,
                 glassStyle = GlassStyle.LIQUID_GLASS,
                 accentMode = AccentMode.ADAPTIVE_COVER,
+                secondaryVisualizerStyle = SecondaryVisualizerStyle.AURORA_PULSE,
             )
         }
         controller.navigateTo(AppScreen.NOW_PLAYING)
