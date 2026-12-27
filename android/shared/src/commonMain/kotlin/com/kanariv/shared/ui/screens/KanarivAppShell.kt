@@ -2,6 +2,10 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -11,7 +15,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -52,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -70,8 +78,10 @@ import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.LibraryCollection
 import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
+import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import kotlin.math.abs
 
 /**
@@ -106,8 +116,25 @@ fun KanarivAppShell(
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
     val tokens = LocalKanarivTokens.current
+    val app = tokens.appearance
+
+    // Lightweight GPU optical veil pulse during Liquid Blur navigation transitions (zero live blur cost).
+    val navVeilPulse = remember { Animatable(0f) }
+    var lastScreenForVeil by remember { mutableStateOf(state.activeScreen) }
+    LaunchedEffect(state.activeScreen, motionMode, app.navOpticalVeilAlpha) {
+        if (state.activeScreen != lastScreenForVeil) {
+            lastScreenForVeil = state.activeScreen
+            if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
+                navVeilPulse.snapTo(0f)
+                navVeilPulse.animateTo(1f, tween(135, easing = MotionTokens.StandardEasing))
+                navVeilPulse.animateTo(0f, tween(210, easing = MotionTokens.ExpressiveEasing))
+            } else {
+                navVeilPulse.snapTo(0f)
+            }
+        }
+    }
 
     val openMenu: () -> Unit = { showTopMenu = true }
     val wrappedNow = remember(nowPlayingActions) {
@@ -198,59 +225,115 @@ fun KanarivAppShell(
         )
 
         val dockOrigin = TransformOrigin(0.5f, 0.94f)
+        val islandOrigin = TransformOrigin(0.5f, 0.95f)
+        val liftOrigin = TransformOrigin(0.5f, 0.85f)
+        val navStyle = app.navTransitionStyle
         AnimatedContent(
             targetState = state.activeScreen,
             transitionSpec = {
-                if (reducedMotion) {
-                    fadeIn(MotionTokens.enterTween(reducedMotion = true)) togetherWith
-                        fadeOut(MotionTokens.exitTween(reducedMotion = true))
-                } else {
-                    when {
-                        // Now Playing -> Queue: squeeze player smoothly into bottom dock while Queue glides in from left
-                        initialState == AppScreen.NOW_PLAYING && targetState == AppScreen.QUEUE ->
-                            (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it / 2 } +
-                                fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
-                                (scaleOut(MotionTokens.exitTween(MotionTokens.PAGE_MS), targetScale = 0.26f, transformOrigin = dockOrigin) +
-                                    slideOutVertically(MotionTokens.exitTween(MotionTokens.PAGE_MS)) { it / 3 } +
-                                    fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                when (motionMode) {
+                    MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                    MotionMode.REDUCED ->
+                        fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
+                            fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
 
-                        // Now Playing -> Library: squeeze player smoothly into bottom dock while Library glides in from right
-                        initialState == AppScreen.NOW_PLAYING && targetState == AppScreen.LIBRARY ->
-                            (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 2 } +
-                                fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
-                                (scaleOut(MotionTokens.exitTween(MotionTokens.PAGE_MS), targetScale = 0.26f, transformOrigin = dockOrigin) +
-                                    slideOutVertically(MotionTokens.exitTween(MotionTokens.PAGE_MS)) { it / 3 } +
-                                    fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                    MotionMode.FULL -> {
+                        val leavingNP = initialState == AppScreen.NOW_PLAYING &&
+                            (targetState == AppScreen.QUEUE || targetState == AppScreen.LIBRARY)
+                        val returningNP = targetState == AppScreen.NOW_PLAYING &&
+                            (initialState == AppScreen.QUEUE || initialState == AppScreen.LIBRARY)
+                        val dir = when {
+                            targetState == AppScreen.QUEUE || initialState == AppScreen.LIBRARY -> -1
+                            else -> 1
+                        }
 
-                        // Queue -> Now Playing: expand Now Playing cleanly out from the bottom dock
-                        initialState == AppScreen.QUEUE && targetState == AppScreen.NOW_PLAYING ->
-                            (scaleIn(MotionTokens.enterTween(MotionTokens.PAGE_MS), initialScale = 0.26f, transformOrigin = dockOrigin) +
-                                slideInVertically(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 3 } +
-                                fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS))) togetherWith
-                                (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { -it / 3 } +
-                                    fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                        when {
+                            leavingNP -> when (navStyle) {
+                                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE ->
+                                    (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { dir * it / 3 } +
+                                        scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.95f) +
+                                        fadeIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (scaleOut(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExitEasing), targetScale = 0.24f, transformOrigin = dockOrigin) +
+                                            slideOutVertically(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExitEasing)) { it / 4 } +
+                                            fadeOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)))
 
-                        // Library -> Now Playing: expand Now Playing cleanly out from the bottom dock
-                        initialState == AppScreen.LIBRARY && targetState == AppScreen.NOW_PLAYING ->
-                            (scaleIn(MotionTokens.enterTween(MotionTokens.PAGE_MS), initialScale = 0.26f, transformOrigin = dockOrigin) +
-                                slideInVertically(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 3 } +
-                                fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS))) togetherWith
-                                (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { it / 3 } +
-                                    fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH ->
+                                    (slideInHorizontally(tween(300, easing = MotionTokens.ExpressiveEasing)) { dir * it / 6 } +
+                                        scaleIn(tween(300, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f) +
+                                        fadeIn(tween(260, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (scaleOut(tween(280, easing = MotionTokens.ExitEasing), targetScale = 0.18f, transformOrigin = islandOrigin) +
+                                            slideOutVertically(tween(280, easing = MotionTokens.ExitEasing)) { it / 5 } +
+                                            fadeOut(tween(220, easing = MotionTokens.ExitEasing)))
 
-                        targetState == AppScreen.QUEUE ->
-                            (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it } + fadeIn(MotionTokens.enterTween())) togetherWith
-                                (slideOutHorizontally(MotionTokens.exitTween()) { it / 4 } + fadeOut(MotionTokens.exitTween()))
+                                NavigationTransitionStyle.LIQUID_BLUR_LIFT ->
+                                    (slideInHorizontally(tween(310, easing = MotionTokens.ExpressiveEasing)) { dir * it / 10 } +
+                                        scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 1.04f) +
+                                        fadeIn(tween(280, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (scaleOut(tween(270, easing = MotionTokens.ExitEasing), targetScale = 0.76f, transformOrigin = liftOrigin) +
+                                            slideOutVertically(tween(270, easing = MotionTokens.ExitEasing)) { it / 10 } +
+                                            fadeOut(tween(230, easing = MotionTokens.ExitEasing)))
 
-                        targetState == AppScreen.LIBRARY ->
-                            (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it } + fadeIn(MotionTokens.enterTween())) togetherWith
-                                (slideOutHorizontally(MotionTokens.exitTween()) { -it / 4 } + fadeOut(MotionTokens.exitTween()))
+                                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP ->
+                                    (slideInHorizontally(tween(280, easing = MotionTokens.ExpressiveEasing)) { dir * it / 4 } +
+                                        scaleIn(tween(280, easing = MotionTokens.ExpressiveEasing), initialScale = 0.94f) +
+                                        fadeIn(tween(230, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (scaleOut(tween(250, easing = MotionTokens.ExitEasing), targetScale = 0.28f, transformOrigin = dockOrigin) +
+                                            slideOutVertically(tween(250, easing = MotionTokens.ExitEasing)) { it / 4 } +
+                                            fadeOut(tween(200, easing = MotionTokens.ExitEasing)))
+                            }
 
-                        targetState == AppScreen.EQ || targetState == AppScreen.SETTINGS ->
-                            (scaleIn(MotionTokens.enterTween(MotionTokens.PAGE_MS), initialScale = 0.92f) + fadeIn(MotionTokens.enterTween())) togetherWith
-                                fadeOut(MotionTokens.exitTween())
+                            returningNP -> when (navStyle) {
+                                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE ->
+                                    (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.24f, transformOrigin = dockOrigin) +
+                                        slideInVertically(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { it / 4 } +
+                                        fadeIn(tween(MotionTokens.BASE_MS, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { -dir * it / 3 } +
+                                            scaleOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing), targetScale = 0.95f) +
+                                            fadeOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)))
 
-                        else -> fadeIn(MotionTokens.enterTween()) togetherWith fadeOut(MotionTokens.exitTween())
+                                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH ->
+                                    (scaleIn(MotionTokens.IslandSpring, initialScale = 0.18f, transformOrigin = islandOrigin) +
+                                        slideInVertically(tween(300, easing = MotionTokens.ExpressiveEasing)) { it / 5 } +
+                                        fadeIn(tween(220, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (slideOutHorizontally(tween(220, easing = MotionTokens.ExitEasing)) { -dir * it / 6 } +
+                                            scaleOut(tween(220, easing = MotionTokens.ExitEasing), targetScale = 0.96f) +
+                                            fadeOut(tween(200, easing = MotionTokens.ExitEasing)))
+
+                                NavigationTransitionStyle.LIQUID_BLUR_LIFT ->
+                                    (scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 0.76f, transformOrigin = liftOrigin) +
+                                        slideInVertically(tween(310, easing = MotionTokens.ExpressiveEasing)) { it / 10 } +
+                                        fadeIn(tween(260, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (slideOutHorizontally(tween(240, easing = MotionTokens.ExitEasing)) { -dir * it / 10 } +
+                                            scaleOut(tween(240, easing = MotionTokens.ExitEasing), targetScale = 0.94f) +
+                                            fadeOut(tween(220, easing = MotionTokens.ExitEasing)))
+
+                                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP ->
+                                    (scaleIn(MotionTokens.BloomSpring, initialScale = 0.28f, transformOrigin = dockOrigin) +
+                                        slideInVertically(tween(280, easing = MotionTokens.ExpressiveEasing)) { it / 4 } +
+                                        fadeIn(tween(210, easing = MotionTokens.StandardEasing))) togetherWith
+                                        (slideOutHorizontally(tween(210, easing = MotionTokens.ExitEasing)) { -dir * it / 4 } +
+                                            scaleOut(tween(210, easing = MotionTokens.ExitEasing), targetScale = 0.94f) +
+                                            fadeOut(tween(190, easing = MotionTokens.ExitEasing)))
+                            }
+
+                            targetState == AppScreen.QUEUE ->
+                                (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { -it / 2 } + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
+                                    (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { it / 4 } + fadeOut(tween(MotionTokens.EXIT_MS)))
+
+                            targetState == AppScreen.LIBRARY ->
+                                (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { it / 2 } + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
+                                    (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { -it / 4 } + fadeOut(tween(MotionTokens.EXIT_MS)))
+
+                            targetState == AppScreen.EQ || targetState == AppScreen.SETTINGS ->
+                                (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.92f) + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
+                                    (scaleOut(tween(MotionTokens.EXIT_MS, easing = MotionTokens.ExitEasing), targetScale = 0.96f) + fadeOut(tween(MotionTokens.EXIT_MS)))
+
+                            initialState == AppScreen.EQ || initialState == AppScreen.SETTINGS ->
+                                (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f) + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
+                                    (scaleOut(tween(MotionTokens.EXIT_MS, easing = MotionTokens.ExitEasing), targetScale = 0.92f) + fadeOut(tween(MotionTokens.EXIT_MS)))
+
+                            else -> fadeIn(tween(MotionTokens.BASE_MS)) togetherWith fadeOut(tween(MotionTokens.EXIT_MS))
+                        }
                     }
                 }
             },
@@ -262,6 +345,27 @@ fun KanarivAppShell(
                 AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib)
                 AppScreen.EQ -> EqScreen(state.dsp, state.engineConfig, wrappedEq)
                 AppScreen.SETTINGS -> SettingsScreen(state, wrappedSettings)
+            }
+        }
+
+        // Lightweight GPU optical refraction veil during Liquid Blur navigation transitions.
+        // Reads `navVeilPulse.value` strictly inside Canvas Draw phase (zero shell recompositions!).
+        if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
+            val veilAccent = tokens.accent
+            val veilScrim = tokens.scrimBase
+            val veilStrength = app.navOpticalVeilAlpha
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val intensity = navVeilPulse.value * veilStrength * 0.34f
+                if (intensity > 0.005f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                veilAccent.copy(alpha = intensity * 0.45f),
+                                veilScrim.copy(alpha = intensity * 0.85f),
+                            ),
+                        ),
+                    )
+                }
             }
         }
 
@@ -297,10 +401,8 @@ fun KanarivAppShell(
         // Active quick-audition preview card (seekable progress + auto-resume on Stop)
         AnimatedVisibility(
             visible = !state.previewingTrackPath.isNullOrBlank(),
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.88f),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.90f),
+            enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.88f, motionMode = motionMode),
+            exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.88f, motionMode = motionMode),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -316,10 +418,8 @@ fun KanarivAppShell(
         // Transient glass status banner (cross-platform toast)
         AnimatedVisibility(
             visible = !state.statusMessage.isNullOrBlank(),
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.88f),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.90f),
+            enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.88f, motionMode = motionMode),
+            exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.88f, motionMode = motionMode),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

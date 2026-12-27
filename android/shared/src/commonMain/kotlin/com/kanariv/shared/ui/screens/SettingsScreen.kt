@@ -2,6 +2,8 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,12 +74,17 @@ import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
+import com.kanariv.shared.ui.theme.CoverTransitionStyle
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MenuTransitionStyle
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
+import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
+import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -122,7 +129,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
     val activeCategory = state.activeSettingsCategory
     var showResetConfigConfirm by remember { mutableStateOf(false) }
 
@@ -159,19 +166,22 @@ fun SettingsScreen(
         AnimatedContent(
             targetState = activeCategory,
             transitionSpec = {
-                if (reducedMotion) {
-                    fadeIn(MotionTokens.enterTween(reducedMotion = true)) togetherWith
-                        fadeOut(MotionTokens.exitTween(reducedMotion = true))
-                } else if (targetState != null) {
-                    (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 3 } +
-                        fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
-                        (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { -it / 4 } +
-                            fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
-                } else {
-                    (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it / 3 } +
-                        fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
-                        (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { it / 4 } +
-                            fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                when (motionMode) {
+                    MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                    MotionMode.REDUCED ->
+                        MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
+
+                    MotionMode.FULL -> if (targetState != null) {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { it / 3 } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
+                            (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { -it / 4 } +
+                                fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                    } else {
+                        (slideInHorizontally(MotionTokens.enterTween(MotionTokens.PAGE_MS)) { -it / 3 } +
+                            fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS))) togetherWith
+                            (slideOutHorizontally(MotionTokens.exitTween(MotionTokens.BASE_MS)) { it / 4 } +
+                                fadeOut(MotionTokens.exitTween(MotionTokens.BASE_MS)))
+                    }
                 }
             },
             label = "settingsCategoryTransition",
@@ -549,7 +559,17 @@ private fun AppearanceSectionContent(
 ) {
     val tokens = LocalKanarivTokens.current
     val app = state.appearance
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
+    val sectionEnter = if (motionMode == MotionMode.FULL) {
+        fadeIn(MotionTokens.enterTween()) + expandVertically()
+    } else {
+        MotionTokens.cheapFadeEnter(motionMode)
+    }
+    val sectionExit = if (motionMode == MotionMode.FULL) {
+        fadeOut(MotionTokens.exitTween()) + shrinkVertically()
+    } else {
+        MotionTokens.cheapFadeExit(motionMode)
+    }
 
     Column(
         modifier = Modifier
@@ -619,8 +639,8 @@ private fun AppearanceSectionContent(
             }
             AnimatedVisibility(
                 visible = app.backdropMode == BackdropMode.CUSTOM_IMAGE,
-                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
-                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+                enter = sectionEnter,
+                exit = sectionExit,
             ) {
                 Column {
                     Spacer(Modifier.height(6.dp))
@@ -675,30 +695,40 @@ private fun AppearanceSectionContent(
             )
             HorizontalDivider(color = tokens.pillBorder)
             SwitchRow(
-                title = "Primary Cava Visualizer",
-                subtitle = "Full-width 60 FPS spectrum bars in Full-Bleed mode",
+                title = "Primary Audio Visualizer",
+                subtitle = "Full-width 60 FPS spectrum or wave in Full-Bleed mode",
                 checked = app.visualizerEnabled,
                 onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
             )
             AnimatedVisibility(
                 visible = app.visualizerEnabled,
-                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
-                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+                enter = sectionEnter,
+                exit = sectionExit,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CavaStyle.entries.chunked(2).forEach { rowItems ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                rowItems.forEach { style ->
-                                    GlassOptionPill(
-                                        label = style.label,
-                                        selected = app.cavaStyle == style,
-                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        CavaStyle.entries.forEach { style ->
+                            GlassOptionPill(
+                                label = style.label,
+                                selected = app.cavaStyle == style,
+                                onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
+                    }
+                    SwitchRow(
+                        title = "Mirrored Reflection",
+                        subtitle = "Symmetric glass reflection below horizon (works on Bars, Liquid Wave & Silk Waves)",
+                        checked = app.primaryVisualizerMirror,
+                        onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerMirror = v) } },
+                    )
+                    if (app.cavaStyle == CavaStyle.BARS) {
+                        SwitchRow(
+                            title = "Floating Peak Caps",
+                            subtitle = "Subtle gravity peak-hold caps above each spectrum bar",
+                            checked = app.primaryVisualizerPeaks,
+                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerPeaks = v) } },
+                        )
                     }
                     SliderRow("Primary visualizer opacity", "${(app.cavaAlpha * 100).toInt()}%", app.cavaAlpha, 0.2f..1f) { v ->
                         actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
@@ -713,7 +743,7 @@ private fun AppearanceSectionContent(
                 color = tokens.textPrimary,
             )
             Text(
-                text = "Reacts to kick/snare/hi-hat onsets, harmonic/percussive split & spectral brightness alongside Cava",
+                text = "Runs alongside Primary — choose ambient Edge Halo / Fluid Mesh or any HPSS-driven wave/bar form",
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.textMuted,
             )
@@ -728,26 +758,143 @@ private fun AppearanceSectionContent(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
             AnimatedVisibility(
                 visible = app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF,
-                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
-                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+                enter = sectionEnter,
+                exit = sectionExit,
             ) {
-                SliderRow(
-                    label = "Secondary DSP intensity",
-                    valueText = "${(app.secondaryVisualizerIntensity * 100).toInt()}%",
-                    value = app.secondaryVisualizerIntensity,
-                    range = 0.2f..1f,
-                ) { v ->
-                    actions.onUpdateAppearance { it.copy(secondaryVisualizerIntensity = v) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val isSpectrumSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.BARS ||
+                        app.secondaryVisualizerStyle == SecondaryVisualizerStyle.LIQUID_WAVE ||
+                        app.secondaryVisualizerStyle == SecondaryVisualizerStyle.SILK_WAVES
+                    if (isSpectrumSecondary) {
+                        SwitchRow(
+                            title = "Mirror Secondary Layer",
+                            subtitle = "Apply mirrored glass reflection to the secondary DSP wave/bars",
+                            checked = app.secondaryVisualizerMirror,
+                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(secondaryVisualizerMirror = v) } },
+                        )
+                    }
+                    SliderRow(
+                        label = "Secondary DSP intensity",
+                        valueText = "${(app.secondaryVisualizerIntensity * 100).toInt()}%",
+                        value = app.secondaryVisualizerIntensity,
+                        range = 0.2f..1f,
+                    ) { v ->
+                        actions.onUpdateAppearance { it.copy(secondaryVisualizerIntensity = v) }
+                    }
                 }
             }
         }
 
-        SettingsSection("Backdrop Tuning & Motion") {
+        SettingsSection("Animations & Transitions") {
+            Text("Motion Level", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                MotionMode.entries.forEach { mode ->
+                    GlassOptionPill(
+                        label = mode.label,
+                        selected = app.motionMode == mode,
+                        onClick = { actions.onUpdateAppearance { it.copy(motionMode = mode) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Text(
+                text = app.motionMode.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
+
+            AnimatedVisibility(
+                visible = app.motionMode == MotionMode.FULL,
+                enter = sectionEnter,
+                exit = sectionExit,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = tokens.pillBorder)
+
+                    Text("Screen Navigation (Now Playing ↔ Queue / Library)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NavigationTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.navTransitionStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(navTransitionStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SliderRow(
+                        label = "Navigation optical veil",
+                        valueText = "${(app.navOpticalVeilAlpha * 100).toInt()}%",
+                        value = app.navOpticalVeilAlpha,
+                        range = 0f..1f,
+                    ) { v ->
+                        actions.onUpdateAppearance { it.copy(navOpticalVeilAlpha = v) }
+                    }
+
+                    HorizontalDivider(color = tokens.pillBorder)
+
+                    Text("Menus, Sheets & Dialogs (Open + Close)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MenuTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.menuTransitionStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(menuTransitionStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = tokens.pillBorder)
+
+                    Text("Cover Maximize ↔ Minimize", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        CoverTransitionStyle.entries.forEach { style ->
+                            GlassOptionPill(
+                                label = style.label,
+                                selected = app.coverTransitionStyle == style,
+                                onClick = { actions.onUpdateAppearance { it.copy(coverTransitionStyle = style) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = tokens.pillBorder)
+
+                    Text("Track Change Transition", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TrackTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { style ->
+                                    GlassOptionPill(
+                                        label = style.label,
+                                        selected = app.trackTransitionStyle == style,
+                                        onClick = { actions.onUpdateAppearance { it.copy(trackTransitionStyle = style) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsSection("Backdrop Tuning") {
             SliderRow("Blur radius", "${app.blurDp.toInt()} dp", app.blurDp, 0f..80f) { v ->
                 actions.onUpdateAppearance { it.copy(blurDp = v) }
             }
@@ -757,12 +904,6 @@ private fun AppearanceSectionContent(
             SliderRow("Texture intensity", "${(app.textureIntensity * 100).toInt()}%", app.textureIntensity, 0f..1f) { v ->
                 actions.onUpdateAppearance { it.copy(textureIntensity = v) }
             }
-            SwitchRow(
-                title = "Reduced Motion",
-                subtitle = "Replace slides and orb drift with subtle fades",
-                checked = app.reducedMotion,
-                onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(reducedMotion = enabled) } },
-            )
         }
     }
 }
@@ -1107,7 +1248,7 @@ private fun CoverGesturesSectionContent(
 ) {
     val tokens = LocalKanarivTokens.current
     val app = state.appearance
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
 
     Column(
         modifier = Modifier
@@ -1125,8 +1266,8 @@ private fun CoverGesturesSectionContent(
             )
             AnimatedVisibility(
                 visible = app.coverGesturesEnabled,
-                enter = fadeIn(MotionTokens.enterTween(reducedMotion = reducedMotion)) + expandVertically(),
-                exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) + shrinkVertically(),
+                enter = if (motionMode == MotionMode.FULL) fadeIn(MotionTokens.enterTween()) + expandVertically() else MotionTokens.cheapFadeEnter(motionMode),
+                exit = if (motionMode == MotionMode.FULL) fadeOut(MotionTokens.exitTween()) + shrinkVertically() else MotionTokens.cheapFadeExit(motionMode),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider(color = tokens.pillBorder)

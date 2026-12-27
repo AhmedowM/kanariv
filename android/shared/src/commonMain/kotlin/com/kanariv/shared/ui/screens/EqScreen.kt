@@ -68,7 +68,8 @@ import com.kanariv.shared.ui.state.DspState
 import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import kotlin.math.abs
 import kotlin.math.ln
@@ -150,13 +151,14 @@ fun EqScreen(
             .navigationBarsPadding(),
     ) {
         // Full-bleed scrollable EQ content with directional tab transitions!
-        val reducedMotion = LocalReducedMotion.current
+        val motionMode = LocalMotionMode.current
+        val reducedMotion = motionMode != MotionMode.FULL
         AnimatedContent(
             targetState = activeTab,
             transitionSpec = {
                 val forward = targetState >= initialState
-                MotionTokens.tabSlideEnter(forward, reducedMotion) togetherWith
-                    MotionTokens.tabSlideExit(forward, reducedMotion)
+                MotionTokens.tabSlideEnter(forward, reducedMotion, motionMode) togetherWith
+                    MotionTokens.tabSlideExit(forward, reducedMotion, motionMode)
             },
             label = "eqTabTransition",
             modifier = Modifier.fillMaxSize(),
@@ -361,14 +363,14 @@ fun EqScreen(
 @Composable
 private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
     val curvePath = remember { Path() }
     val fillPath = remember { Path() }
     // Smoothly interpolate band heights so switching presets or tapping Flat glides cleanly.
     val animatedBands = List(dsp.graphicBandsDb.size) { i ->
         val animated by animateFloatAsState(
             targetValue = dsp.graphicBandsDb[i],
-            animationSpec = MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion),
+            animationSpec = MotionTokens.enterSpec(MotionTokens.BASE_MS, motionMode),
             label = "eqBand_$i",
         )
         animated
@@ -407,8 +409,8 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
             AnimatedContent(
                 targetState = dsp.curveMode,
                 transitionSpec = {
-                    MotionTokens.squeezeEnter(reducedMotion = reducedMotion, initialScale = 0.94f) togetherWith
-                        MotionTokens.squeezeExit(reducedMotion = reducedMotion, targetScale = 0.96f)
+                    MotionTokens.squeezeEnter(initialScale = 0.94f, motionMode = motionMode) togetherWith
+                        MotionTokens.squeezeExit(targetScale = 0.96f, motionMode = motionMode)
                 },
                 label = "eqCurveSliderMorph",
             ) { isCurve ->
@@ -548,8 +550,8 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
 
         AnimatedVisibility(
             visible = !dsp.eqEnabled,
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)),
+            enter = MotionTokens.cheapFadeEnter(motionMode),
+            exit = MotionTokens.cheapFadeExit(motionMode),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(

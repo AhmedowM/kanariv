@@ -117,7 +117,8 @@ import com.kanariv.shared.ui.state.StatsTimeRange
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDuration
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import kotlinx.coroutines.launch
 
@@ -192,7 +193,8 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
+    val reducedMotion = motionMode != MotionMode.FULL
     val haptics = LocalHapticFeedback.current
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PlaylistItem?>(null) }
@@ -325,8 +327,8 @@ fun LibraryScreen(
             transitionSpec = {
                 val enteringDrill = (targetState.second != null || targetState.first != LibraryCategory.PLAYLISTS) &&
                     (initialState.second == null && initialState.first == LibraryCategory.PLAYLISTS)
-                MotionTokens.tabSlideEnter(forward = enteringDrill, reducedMotion = reducedMotion) togetherWith
-                    MotionTokens.tabSlideExit(forward = enteringDrill, reducedMotion = reducedMotion)
+                MotionTokens.tabSlideEnter(forward = enteringDrill, reducedMotion = reducedMotion, motionMode = motionMode) togetherWith
+                    MotionTokens.tabSlideExit(forward = enteringDrill, reducedMotion = reducedMotion, motionMode = motionMode)
             },
             label = "libraryViewTransition",
             modifier = Modifier.fillMaxSize(),
@@ -979,10 +981,8 @@ fun LibraryScreen(
         ) {
             AnimatedVisibility(
                 visible = selectionActive,
-                enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                    scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.88f, transformOrigin = TransformOrigin(0.5f, 1f)),
-                exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                    scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.90f, transformOrigin = TransformOrigin(0.5f, 1f)),
+                enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.88f, motionMode = motionMode),
+                exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.88f, motionMode = motionMode),
             ) {
                 val selectedTracks = remember(selectedTrackIds, allKnownTracksById) {
                     selectedTrackIds.mapNotNull { allKnownTracksById[it] }

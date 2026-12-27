@@ -26,7 +26,8 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 
 /**
@@ -47,15 +48,15 @@ fun GlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
     val style = tokens.appearance.glassStyle
     val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT && style != GlassStyle.MATERIAL
 
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null && !reducedMotion) 0.96f else 1f,
-        animationSpec = MotionTokens.TactileSpring,
+        targetValue = if (pressed && onClick != null && motionMode == MotionMode.FULL) 0.96f else 1f,
+        animationSpec = if (motionMode == MotionMode.FULL) MotionTokens.TactileSpring else MotionTokens.enterSpec(motionMode = motionMode),
         label = "glassPressScale",
     )
 

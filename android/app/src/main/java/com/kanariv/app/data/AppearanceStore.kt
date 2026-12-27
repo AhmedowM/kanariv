@@ -8,45 +8,92 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.CoverTransitionStyle
 import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.MenuTransitionStyle
+import com.kanariv.shared.ui.theme.MotionMode
+import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
+import com.kanariv.shared.ui.theme.TrackTransitionStyle
 
 /**
- * Lightweight SharedPreferences persistence for [AppearanceSettings].
+ * Lightweight SharedPreferences persistence for [AppearanceSettings] with
+ * automatic backward-compatible migration for legacy enum names and boolean reducedMotion.
  */
 class AppearanceStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun load(): AppearanceSettings = AppearanceSettings(
-        colorMode = enumOrDefault(prefs.getString(KEY_COLOR_MODE, null), ColorMode.DARK),
-        backdropMode = enumOrDefault(prefs.getString(KEY_BACKDROP_MODE, null), BackdropMode.COVER_BLUR),
-        glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
-        shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
-        accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
-        coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
-        visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
-        cavaStyle = enumOrDefault(prefs.getString(KEY_CAVA_STYLE, null), CavaStyle.BARS),
-        cavaAlpha = prefs.getFloat(KEY_CAVA_ALPHA, 0.80f).coerceIn(0.2f, 1f),
-        secondaryVisualizerStyle = enumOrDefault(
-            prefs.getString(KEY_SECONDARY_VIS_STYLE, null),
-            SecondaryVisualizerStyle.AURORA_PULSE,
-        ),
-        secondaryVisualizerIntensity = prefs.getFloat(KEY_SECONDARY_VIS_INTENSITY, 0.75f).coerceIn(0.2f, 1f),
-        autoMinimizeOnPause = prefs.getBoolean(KEY_AUTO_MINIMIZE_ON_PAUSE, true),
-        coverGesturesEnabled = prefs.getBoolean(KEY_COVER_GESTURES_ENABLED, true),
-        gestureSwipeLeft = enumOrDefault(prefs.getString(KEY_GESTURE_LEFT, null), CoverGestureAction.NEXT_TRACK),
-        gestureSwipeRight = enumOrDefault(prefs.getString(KEY_GESTURE_RIGHT, null), CoverGestureAction.PREV_TRACK),
-        gestureSwipeVertical = enumOrDefault(prefs.getString(KEY_GESTURE_VERTICAL, null), CoverGestureAction.SYSTEM_VOLUME),
-        gestureDoubleTap = enumOrDefault(prefs.getString(KEY_GESTURE_DOUBLE_TAP, null), CoverGestureAction.PLAY_PAUSE),
-        gestureLongPress = enumOrDefault(prefs.getString(KEY_GESTURE_LONG_PRESS, null), CoverGestureAction.OPEN_INFO),
-        holdSeekSeconds = prefs.getInt(KEY_HOLD_SEEK_SEC, 10).coerceIn(5, 30),
-        blurDp = prefs.getFloat(KEY_BLUR_DP, 44f).coerceIn(0f, 80f),
-        scrimAlpha = prefs.getFloat(KEY_SCRIM_ALPHA, 0.62f).coerceIn(0f, 0.95f),
-        textureIntensity = prefs.getFloat(KEY_TEXTURE, 0.55f).coerceIn(0f, 1f),
-        customImageUri = prefs.getString(KEY_CUSTOM_URI, null),
-        reducedMotion = prefs.getBoolean(KEY_REDUCED_MOTION, false),
-    )
+    fun load(): AppearanceSettings {
+        val rawCava = prefs.getString(KEY_CAVA_STYLE, null)
+        val cavaStyle = when (rawCava) {
+            "SMOOTH" -> CavaStyle.LIQUID_WAVE
+            "ROUND_BARS" -> CavaStyle.BARS
+            "ROUND_SMOOTH" -> CavaStyle.SILK_WAVES
+            else -> enumOrDefault(rawCava, CavaStyle.BARS)
+        }
+        val rawSec = prefs.getString(KEY_SECONDARY_VIS_STYLE, null)
+        val secondaryStyle = when (rawSec) {
+            "AURORA_PULSE", "BOTH" -> SecondaryVisualizerStyle.FLUID_MESH
+            "RIBBON_SPARKS" -> SecondaryVisualizerStyle.LIQUID_WAVE
+            else -> enumOrDefault(rawSec, SecondaryVisualizerStyle.FLUID_MESH)
+        }
+        val rawMotion = prefs.getString(KEY_MOTION_MODE, null)
+        val motionMode = if (rawMotion != null) {
+            enumOrDefault(rawMotion, MotionMode.FULL)
+        } else if (prefs.getBoolean(KEY_REDUCED_MOTION, false)) {
+            MotionMode.REDUCED
+        } else {
+            MotionMode.FULL
+        }
+
+        return AppearanceSettings(
+            colorMode = enumOrDefault(prefs.getString(KEY_COLOR_MODE, null), ColorMode.DARK),
+            backdropMode = enumOrDefault(prefs.getString(KEY_BACKDROP_MODE, null), BackdropMode.COVER_BLUR),
+            glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
+            shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
+            accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
+            coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
+            visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
+            cavaStyle = cavaStyle,
+            primaryVisualizerMirror = prefs.getBoolean(KEY_PRIMARY_VIS_MIRROR, true),
+            primaryVisualizerPeaks = prefs.getBoolean(KEY_PRIMARY_VIS_PEAKS, true),
+            cavaAlpha = prefs.getFloat(KEY_CAVA_ALPHA, 0.85f).coerceIn(0.2f, 1f),
+            secondaryVisualizerStyle = secondaryStyle,
+            secondaryVisualizerMirror = prefs.getBoolean(KEY_SECONDARY_VIS_MIRROR, false),
+            secondaryVisualizerIntensity = prefs.getFloat(KEY_SECONDARY_VIS_INTENSITY, 0.75f).coerceIn(0.2f, 1f),
+            motionMode = motionMode,
+            navTransitionStyle = enumOrDefault(
+                prefs.getString(KEY_NAV_TRANSITION, null),
+                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE,
+            ),
+            navOpticalVeilAlpha = prefs.getFloat(KEY_NAV_VEIL_ALPHA, 0.55f).coerceIn(0f, 1f),
+            menuTransitionStyle = enumOrDefault(
+                prefs.getString(KEY_MENU_TRANSITION, null),
+                MenuTransitionStyle.ISLAND_REFRACTION,
+            ),
+            coverTransitionStyle = enumOrDefault(
+                prefs.getString(KEY_COVER_TRANSITION, null),
+                CoverTransitionStyle.HERO_MORPH,
+            ),
+            trackTransitionStyle = enumOrDefault(
+                prefs.getString(KEY_TRACK_TRANSITION, null),
+                TrackTransitionStyle.CROSS_DISSOLVE,
+            ),
+            autoMinimizeOnPause = prefs.getBoolean(KEY_AUTO_MINIMIZE_ON_PAUSE, true),
+            coverGesturesEnabled = prefs.getBoolean(KEY_COVER_GESTURES_ENABLED, true),
+            gestureSwipeLeft = enumOrDefault(prefs.getString(KEY_GESTURE_LEFT, null), CoverGestureAction.NEXT_TRACK),
+            gestureSwipeRight = enumOrDefault(prefs.getString(KEY_GESTURE_RIGHT, null), CoverGestureAction.PREV_TRACK),
+            gestureSwipeVertical = enumOrDefault(prefs.getString(KEY_GESTURE_VERTICAL, null), CoverGestureAction.SYSTEM_VOLUME),
+            gestureDoubleTap = enumOrDefault(prefs.getString(KEY_GESTURE_DOUBLE_TAP, null), CoverGestureAction.PLAY_PAUSE),
+            gestureLongPress = enumOrDefault(prefs.getString(KEY_GESTURE_LONG_PRESS, null), CoverGestureAction.OPEN_INFO),
+            holdSeekSeconds = prefs.getInt(KEY_HOLD_SEEK_SEC, 10).coerceIn(5, 30),
+            blurDp = prefs.getFloat(KEY_BLUR_DP, 44f).coerceIn(0f, 80f),
+            scrimAlpha = prefs.getFloat(KEY_SCRIM_ALPHA, 0.62f).coerceIn(0f, 0.95f),
+            textureIntensity = prefs.getFloat(KEY_TEXTURE, 0.55f).coerceIn(0f, 1f),
+            customImageUri = prefs.getString(KEY_CUSTOM_URI, null),
+        )
+    }
 
     fun save(settings: AppearanceSettings) {
         prefs.edit()
@@ -58,9 +105,19 @@ class AppearanceStore(context: Context) {
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
             .putBoolean(KEY_VISUALIZER_ENABLED, settings.visualizerEnabled)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
+            .putBoolean(KEY_PRIMARY_VIS_MIRROR, settings.primaryVisualizerMirror)
+            .putBoolean(KEY_PRIMARY_VIS_PEAKS, settings.primaryVisualizerPeaks)
             .putFloat(KEY_CAVA_ALPHA, settings.cavaAlpha)
             .putString(KEY_SECONDARY_VIS_STYLE, settings.secondaryVisualizerStyle.name)
+            .putBoolean(KEY_SECONDARY_VIS_MIRROR, settings.secondaryVisualizerMirror)
             .putFloat(KEY_SECONDARY_VIS_INTENSITY, settings.secondaryVisualizerIntensity)
+            .putString(KEY_MOTION_MODE, settings.motionMode.name)
+            .putBoolean(KEY_REDUCED_MOTION, settings.reducedMotion)
+            .putString(KEY_NAV_TRANSITION, settings.navTransitionStyle.name)
+            .putFloat(KEY_NAV_VEIL_ALPHA, settings.navOpticalVeilAlpha)
+            .putString(KEY_MENU_TRANSITION, settings.menuTransitionStyle.name)
+            .putString(KEY_COVER_TRANSITION, settings.coverTransitionStyle.name)
+            .putString(KEY_TRACK_TRANSITION, settings.trackTransitionStyle.name)
             .putBoolean(KEY_AUTO_MINIMIZE_ON_PAUSE, settings.autoMinimizeOnPause)
             .putBoolean(KEY_COVER_GESTURES_ENABLED, settings.coverGesturesEnabled)
             .putString(KEY_GESTURE_LEFT, settings.gestureSwipeLeft.name)
@@ -73,7 +130,6 @@ class AppearanceStore(context: Context) {
             .putFloat(KEY_SCRIM_ALPHA, settings.scrimAlpha)
             .putFloat(KEY_TEXTURE, settings.textureIntensity)
             .putString(KEY_CUSTOM_URI, settings.customImageUri)
-            .putBoolean(KEY_REDUCED_MOTION, settings.reducedMotion)
             .apply()
     }
 
@@ -90,9 +146,19 @@ class AppearanceStore(context: Context) {
         private const val KEY_COVER_LAYOUT = "cover_layout"
         private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
         private const val KEY_CAVA_STYLE = "cava_style"
+        private const val KEY_PRIMARY_VIS_MIRROR = "primary_vis_mirror"
+        private const val KEY_PRIMARY_VIS_PEAKS = "primary_vis_peaks"
         private const val KEY_CAVA_ALPHA = "cava_alpha"
         private const val KEY_SECONDARY_VIS_STYLE = "secondary_vis_style"
+        private const val KEY_SECONDARY_VIS_MIRROR = "secondary_vis_mirror"
         private const val KEY_SECONDARY_VIS_INTENSITY = "secondary_vis_intensity"
+        private const val KEY_MOTION_MODE = "motion_mode"
+        private const val KEY_REDUCED_MOTION = "reduced_motion"
+        private const val KEY_NAV_TRANSITION = "nav_transition_style"
+        private const val KEY_NAV_VEIL_ALPHA = "nav_optical_veil_alpha"
+        private const val KEY_MENU_TRANSITION = "menu_transition_style"
+        private const val KEY_COVER_TRANSITION = "cover_transition_style"
+        private const val KEY_TRACK_TRANSITION = "track_transition_style"
         private const val KEY_AUTO_MINIMIZE_ON_PAUSE = "auto_minimize_on_pause"
         private const val KEY_COVER_GESTURES_ENABLED = "cover_gestures_enabled"
         private const val KEY_GESTURE_LEFT = "gesture_left"
@@ -105,6 +171,5 @@ class AppearanceStore(context: Context) {
         private const val KEY_SCRIM_ALPHA = "scrim_alpha"
         private const val KEY_TEXTURE = "texture_intensity"
         private const val KEY_CUSTOM_URI = "custom_image_uri"
-        private const val KEY_REDUCED_MOTION = "reduced_motion"
     }
 }

@@ -238,12 +238,9 @@ class KanarivController(
             }
             return
         }
-        if (!syncedOnce) {
+        val needsInitialSync = !syncedOnce
+        if (needsInitialSync) {
             syncedOnce = true
-            uiState = uiState.copy(daemonRunning = true)
-            // Kick off full library/queue/DSP hydration asynchronously so the very first
-            // getStatus() returns in <50 ms instead of blocking the UI for 3+ seconds.
-            scope.launch { syncAll() }
         }
 
         val previewing = !uiState.previewingTrackPath.isNullOrBlank()
@@ -336,6 +333,12 @@ class KanarivController(
         }
 
         hooks.onStatusSynced(status, displayTitle, displayArtist, knownAlbum)
+
+        if (needsInitialSync) {
+            // Hydrate library/queues/DSP asynchronously AFTER initial status & currentTrack
+            // are already committed to uiState so syncAll() never races with initial track display.
+            scope.launch { syncAll() }
+        }
 
         if (trackChanged) {
             lastLoadedTrackKey = trackKey

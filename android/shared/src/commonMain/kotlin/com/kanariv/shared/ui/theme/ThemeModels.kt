@@ -40,31 +40,107 @@ enum class BackdropMode(val label: String) {
 }
 
 /**
- * Now Playing cover layout mode (also toggleable via swipe up/down on Now Playing).
+ * Now Playing cover layout mode (also toggleable by tapping the cover).
  */
 enum class CoverLayoutMode(val label: String) {
     /** Clean Panini 2 square rounded cover card. */
     CARD("Card"),
 
-    /** Edge-to-edge YT Music-style hero cover with live Cava visualizer. */
-    FULL_BLEED_CAVA("Full-Bleed + Cava"),
+    /** Edge-to-edge hero cover with live dual visualizers. */
+    FULL_BLEED_CAVA("Full-Bleed + Viz"),
 }
 
 /**
- * Live Cava audio visualizer style rendered in Full-Bleed mode.
+ * Global motion accessibility & performance mode.
+ */
+enum class MotionMode(val label: String, val subtitle: String) {
+    /** Full expressive GPU animations, springs, morphs, and sweeps. */
+    FULL("Full", "All morphs, springs, sweeps & transitions"),
+
+    /** Cheap, calm short crossfades only — zero spatial travel or overshoot. */
+    REDUCED("Reduced", "Fast fade in/out only; no slides, springs, or orb drift"),
+
+    /** Zero animations — instant 0 ms state cuts everywhere for max speed & battery. */
+    OFF("No Motion", "Instant state cuts with zero animation latency"),
+}
+
+/**
+ * Finalist navigation transitions for `[Now Playing <-> Queue / Library]`.
+ */
+enum class NavigationTransitionStyle(val label: String) {
+    /** Now Playing squeezes into bottom dock through an optical veil while Queue/Library glide in. */
+    LIQUID_DOCK_SQUEEZE("Liquid Dock Squeeze"),
+
+    /** Now Playing morphs via GPU capsule into the mini-player dock footprint + optical veil. */
+    DYNAMIC_ISLAND_MORPH("Dynamic Island Dock"),
+
+    /** Soft iOS 26 optical dissolve + gentle downward dock lift & side depth zoom. */
+    LIQUID_BLUR_LIFT("Liquid Blur Lift"),
+
+    /** Snappy elastic capsule compression with bouncy spring return to Now Playing. */
+    ELASTIC_CAPSULE_WARP("Elastic Capsule"),
+}
+
+/**
+ * Finalist menu/overlay open & close transitions (symmetric enter + exit).
+ */
+enum class MenuTransitionStyle(val label: String) {
+    /** Dynamic Island pill stretch + diagonal caustic glass light sweep. */
+    ISLAND_REFRACTION("Island + Refraction"),
+
+    /** Juicier elastic spring overshoot + luminous glass refraction sweep. */
+    LIQUID_PILL_BLOOM("Liquid Pill Bloom"),
+
+    /** Crisp anchored directional capsule reveal + swift refraction shimmer. */
+    CAUSTIC_IRIS("Caustic Iris"),
+
+    /** Calm float-in with minimal overshoot + delicate caustic surface sheen. */
+    SOFT_GLASS_MORPH("Soft Glass Morph"),
+}
+
+/**
+ * Finalist cover art maximize/minimize transitions (`Card <-> Full-Bleed Hero`).
+ */
+enum class CoverTransitionStyle(val label: String) {
+    /** Continuous GPU bounds, radius & scale morph with subtle spring settle. */
+    HERO_MORPH("Hero Morph"),
+
+    /** Material 3 emphasized-decelerate shared-bounds morph with zero bounce. */
+    SHARED_BOUNDS("Shared Bounds"),
+
+    /** Continuous GPU morph veiled smoothly through pre-blurred artwork. */
+    BLUR_CURTAIN("Blur Curtain"),
+}
+
+/**
+ * Finalist track-change visual transitions on Now Playing artwork & metadata.
+ */
+enum class TrackTransitionStyle(val label: String) {
+    /** Silky optical crossfade + micro-scale settle + ambient backdrop crossfade. */
+    CROSS_DISSOLVE("Cross Dissolve"),
+
+    /** Directional horizontal deck slide with trailing depth scale & staggered text. */
+    DECK_SWIPE("Deck Swipe"),
+
+    /** Outgoing sleeve slides aside as a spinning vinyl peeks & new art snaps in. */
+    SLEEVE_SLIDE("Sleeve Slide"),
+
+    /** Artwork melts smoothly through pre-blurred texture with soft bloom zoom. */
+    BLUR_THROUGH("Blur Through"),
+}
+
+/**
+ * Live primary audio visualizer style rendered in Full-Bleed mode (all 3 support mirrored reflections).
  */
 enum class CavaStyle(val label: String) {
-    /** Clean rounded vertical frequency bars along the lower cover edge. */
+    /** Full-width rounded vertical spectrum pillars with optional peak caps & reflection. */
     BARS("Bars"),
 
-    /** Smooth filled curve across the lower cover edge. */
-    SMOOTH("Smooth"),
+    /** Dual-layer smooth cubic spline wave with luminous gradient fill. */
+    LIQUID_WAVE("Liquid Wave"),
 
-    /** Radial bars arranged around a circular ring. */
-    ROUND_BARS("Round Bars"),
-
-    /** Smooth closed radial wave ring. */
-    ROUND_SMOOTH("Round Smooth"),
+    /** Three phase-shifted translucent glowing harmonic ribbons (fast dual-pass glow). */
+    SILK_WAVES("Silk Waves"),
 }
 
 /**
@@ -118,19 +194,26 @@ enum class AccentMode(val label: String) {
 
 /**
  * Secondary Smart Audio DSP visualizer style running alongside primary Cava.
+ * Supports ambient DSP shaders (Edge Halo, Fluid Mesh) OR any primary form driven by HPSS split.
  */
 enum class SecondaryVisualizerStyle(val label: String) {
     /** Disable the secondary DSP visualizer layer. */
     OFF("Off"),
 
-    /** Ambient beat/kick-reactive harmonic aurora and percussive pulse halo behind/around the cover. */
-    AURORA_PULSE("Aurora + Pulse"),
+    /** Dynamic perimeter glow pulsing to kicks, snares, hats & spectral warmth. */
+    EDGE_HALO("Edge Halo"),
 
-    /** Dual-layer bottom harmonic ribbon wave and percussive onset sparks alongside Cava. */
-    RIBBON_SPARKS("Ribbon + Sparks"),
+    /** Swirling reactive chromatic harmonic color blobs pulsing to bass & centroid. */
+    FLUID_MESH("Fluid Mesh"),
 
-    /** Combines ambient harmonic aurora with the bottom harmonic/percussive ribbon layer. */
-    BOTH("Both Layers"),
+    /** Secondary Bars driven by HPSS harmonic/percussive split & spectral color. */
+    BARS("Bars (DSP)"),
+
+    /** Secondary Liquid Smooth Wave driven by 6-band HPSS harmonic envelope. */
+    LIQUID_WAVE("Liquid Wave (DSP)"),
+
+    /** Secondary Silk Siri Waves driven by HPSS harmonic energy & centroid. */
+    SILK_WAVES("Silk Waves (DSP)"),
 }
 
 /**
@@ -161,15 +244,33 @@ data class AppearanceSettings(
     val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
-    /** Whether the live Cava audio visualizer renders when the cover is maximized. */
+    /** Whether the primary live audio visualizer renders when the cover is maximized. */
     val visualizerEnabled: Boolean = true,
     val cavaStyle: CavaStyle = CavaStyle.BARS,
-    /** Cava visualizer opacity in `[0.2f, 1f]`. */
-    val cavaAlpha: Float = 0.80f,
-    /** Secondary Smart Audio DSP visualizer working alongside primary Cava. */
-    val secondaryVisualizerStyle: SecondaryVisualizerStyle = SecondaryVisualizerStyle.AURORA_PULSE,
+    /** Optional mirrored glass reflection for all 3 primary visualizer styles. */
+    val primaryVisualizerMirror: Boolean = true,
+    /** Optional floating peak-hold caps for primary Bars visualizer. */
+    val primaryVisualizerPeaks: Boolean = true,
+    /** Primary visualizer opacity in `[0.2f, 1f]`. */
+    val cavaAlpha: Float = 0.85f,
+    /** Secondary Smart Audio DSP visualizer working alongside primary visualizer. */
+    val secondaryVisualizerStyle: SecondaryVisualizerStyle = SecondaryVisualizerStyle.FLUID_MESH,
+    /** Optional mirrored reflection when secondary visualizer uses a spectrum/wave form. */
+    val secondaryVisualizerMirror: Boolean = false,
     /** Secondary Smart DSP visualizer reactivity/intensity in `[0.2f, 1f]`. */
     val secondaryVisualizerIntensity: Float = 0.75f,
+    /** Global motion level: Full, Reduced (cheap fade in/out only), or No Motion (instant 0 ms). */
+    val motionMode: MotionMode = MotionMode.FULL,
+    /** Screen navigation transition style between Now Playing, Queue, and Library. */
+    val navTransitionStyle: NavigationTransitionStyle = NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE,
+    /** Pre-blurred optical veil strength during Liquid Blur navigation transitions (`0f..1f`). */
+    val navOpticalVeilAlpha: Float = 0.55f,
+    /** Symmetric open/close transition style for menus, dropdowns, sheets, and dialogs. */
+    val menuTransitionStyle: MenuTransitionStyle = MenuTransitionStyle.ISLAND_REFRACTION,
+    /** Cover maximize/minimize transition style (`Card <-> Full-Bleed Hero`). */
+    val coverTransitionStyle: CoverTransitionStyle = CoverTransitionStyle.HERO_MORPH,
+    /** Track change transition style for cover artwork & metadata. */
+    val trackTransitionStyle: TrackTransitionStyle = TrackTransitionStyle.CROSS_DISSOLVE,
     /** Automatically minimize Full-Bleed hero cover back to Card when paused or stopped. */
     val autoMinimizeOnPause: Boolean = true,
     /** Master toggle for AIMP-style cover gestures on Now Playing. */
@@ -189,6 +290,12 @@ data class AppearanceSettings(
     val textureIntensity: Float = 0.55f,
     /** Optional persisted URI or file path for [BackdropMode.CUSTOM_IMAGE]. */
     val customImageUri: String? = null,
-    /** Honor reduced motion by replacing large translations and ambient orb motion with fades. */
-    val reducedMotion: Boolean = false,
-)
+) {
+    /** Convenience flag true when [motionMode] is [MotionMode.REDUCED] or [MotionMode.OFF]. */
+    val reducedMotion: Boolean
+        get() = motionMode != MotionMode.FULL
+
+    /** Convenience flag true when [motionMode] is [MotionMode.OFF] (zero animations). */
+    val noMotion: Boolean
+        get() = motionMode == MotionMode.OFF
+}

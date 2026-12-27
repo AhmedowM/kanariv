@@ -53,7 +53,8 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import com.kanariv.shared.ui.theme.pressScale
 import kotlin.math.abs
@@ -78,7 +79,8 @@ fun FloatingMiniPlayerDock(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
+    val reducedMotion = motionMode != MotionMode.FULL
     val haptics = LocalHapticFeedback.current
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -86,12 +88,12 @@ fun FloatingMiniPlayerDock(
 
     val animatedShiftX by animateFloatAsState(
         targetValue = if (reducedMotion) 0f else (dragX * 0.28f).coerceIn(-34f, 34f),
-        animationSpec = MotionTokens.TactileSpring,
+        animationSpec = if (reducedMotion) MotionTokens.enterSpec(motionMode = motionMode) else MotionTokens.TactileSpring,
         label = "dockRubberBandX",
     )
     val animatedShiftY by animateFloatAsState(
         targetValue = if (reducedMotion) 0f else (dragY * 0.22f).coerceIn(-22f, 6f),
-        animationSpec = MotionTokens.TactileSpring,
+        animationSpec = if (reducedMotion) MotionTokens.enterSpec(motionMode = motionMode) else MotionTokens.TactileSpring,
         label = "dockRubberBandY",
     )
 
@@ -146,8 +148,7 @@ fun FloatingMiniPlayerDock(
                 AnimatedContent(
                     targetState = track?.id to track?.artwork,
                     transitionSpec = {
-                        fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
-                            fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                        MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
                     },
                     label = "dockArtSwap",
                 ) { (_, artwork) ->
@@ -185,8 +186,7 @@ fun FloatingMiniPlayerDock(
                 AnimatedContent(
                     targetState = Triple(track?.title, track?.artist, queueName),
                     transitionSpec = {
-                        fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
-                            fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                        MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
                     },
                     label = "dockMetaSwap",
                     modifier = Modifier.weight(1f),
@@ -224,10 +224,14 @@ fun FloatingMiniPlayerDock(
                         AnimatedContent(
                             targetState = isPlaying,
                             transitionSpec = {
-                                (fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                                    scaleIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion), initialScale = 0.78f)) togetherWith
-                                    (fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                                        scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.78f))
+                                if (motionMode == MotionMode.FULL) {
+                                    (fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS)) +
+                                        scaleIn(MotionTokens.enterTween(MotionTokens.FAST_MS), initialScale = 0.78f)) togetherWith
+                                        (fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS)) +
+                                            scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS), targetScale = 0.78f))
+                                } else {
+                                    MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
+                                }
                             },
                             label = "dockPlayPauseMorph",
                         ) { playing ->

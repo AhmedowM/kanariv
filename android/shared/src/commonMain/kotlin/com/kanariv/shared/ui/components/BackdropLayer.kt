@@ -29,7 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import kotlin.math.PI
 import kotlin.math.abs
@@ -51,12 +52,13 @@ fun KanarivBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
+    val reducedMotion = motionMode != MotionMode.FULL
     val settings = tokens.appearance
 
     Crossfade(
         targetState = settings.backdropMode,
-        animationSpec = MotionTokens.enterTween(durationMs = 380, reducedMotion = reducedMotion),
+        animationSpec = MotionTokens.enterSpec(durationMs = 380, motionMode = motionMode),
         label = "backdropModeCrossfade",
         modifier = modifier.fillMaxSize(),
     ) { mode ->
@@ -71,7 +73,7 @@ fun KanarivBackdrop(
                 BackdropMode.FLAT_TEXTURE -> {
                     Crossfade(
                         targetState = seedKey,
-                        animationSpec = MotionTokens.enterTween(durationMs = 340, reducedMotion = reducedMotion),
+                        animationSpec = MotionTokens.enterSpec(durationMs = 340, motionMode = motionMode),
                         label = "flatTextureSeed",
                         modifier = Modifier.fillMaxSize(),
                     ) { key ->
@@ -110,7 +112,7 @@ fun KanarivBackdrop(
 
                     Crossfade(
                         targetState = displayedBlurred,
-                        animationSpec = MotionTokens.enterTween(durationMs = 420, reducedMotion = reducedMotion),
+                        animationSpec = MotionTokens.enterSpec(durationMs = 420, motionMode = motionMode),
                         label = "coverBlurCrossfade",
                         modifier = Modifier.fillMaxSize(),
                     ) { blurredBmp ->

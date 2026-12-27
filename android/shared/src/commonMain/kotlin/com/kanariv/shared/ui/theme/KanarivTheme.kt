@@ -291,12 +291,12 @@ fun KanarivTheme(
 
     val accent by animateColorAsState(
         targetValue = targetAccent,
-        animationSpec = MotionTokens.enterTween(durationMs = 360, reducedMotion = appearance.reducedMotion),
+        animationSpec = MotionTokens.enterSpec(durationMs = 360, motionMode = appearance.motionMode),
         label = "kanarivAccent",
     )
     val onAccent by animateColorAsState(
         targetValue = targetOnAccent,
-        animationSpec = MotionTokens.enterTween(durationMs = 280, reducedMotion = appearance.reducedMotion),
+        animationSpec = MotionTokens.enterSpec(durationMs = 280, motionMode = appearance.motionMode),
         label = "kanarivOnAccent",
     )
 
@@ -397,6 +397,7 @@ fun KanarivTheme(
 
     CompositionLocalProvider(
         LocalKanarivTokens provides tokens,
+        LocalMotionMode provides appearance.motionMode,
         LocalReducedMotion provides appearance.reducedMotion,
     ) {
         MaterialTheme(

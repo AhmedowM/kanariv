@@ -3,6 +3,7 @@ package com.kanariv.shared
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.kanariv.shared.controller.KanarivController
 import com.kanariv.shared.controller.KanarivPlatformHooks
@@ -31,9 +33,14 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.CoverTransitionStyle
 import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.MenuTransitionStyle
+import com.kanariv.shared.ui.theme.MotionMode
+import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
+import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -511,7 +518,7 @@ class KanarivUiAndRepoTest {
                 backdropMode = BackdropMode.COVER_BLUR,
                 glassStyle = GlassStyle.LIQUID_GLASS,
                 accentMode = AccentMode.ADAPTIVE_COVER,
-                secondaryVisualizerStyle = SecondaryVisualizerStyle.AURORA_PULSE,
+                secondaryVisualizerStyle = SecondaryVisualizerStyle.FLUID_MESH,
             )
         }
         controller.navigateTo(AppScreen.NOW_PLAYING)
@@ -542,5 +549,109 @@ class KanarivUiAndRepoTest {
         onNodeWithContentDescription("Play").assertIsDisplayed()
 
         scope.cancel()
+    }
+
+    @Test
+    fun motionModesAndFinalistTransitionsRenderCleanly() = runDesktopComposeUiTest(
+        width = 412,
+        height = 915,
+        testTimeout = 60.seconds,
+    ) {
+        val transport = MockKanarivTransport()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = KanarivController(transport, scope)
+            runBlocking {
+                controller.pollStatusTick()
+                controller.pollSpectrumTick()
+                controller.pollAudioFeaturesTick()
+            }
+
+            mainClock.autoAdvance = false
+            setContent { KanarivApp(controller = controller) }
+            fun settle() = repeat(5) { mainClock.advanceTimeBy(90L) }
+
+            // Cycle finalist Navigation transitions (Liquid Blur + Squeeze-to-Dock / Dynamic Island)
+            for (nav in NavigationTransitionStyle.entries) {
+                controller.updateAppearance { it.copy(navTransitionStyle = nav) }
+                controller.navigateTo(AppScreen.QUEUE)
+                settle()
+                controller.navigateTo(AppScreen.NOW_PLAYING)
+                settle()
+                controller.navigateTo(AppScreen.LIBRARY)
+                settle()
+                controller.navigateTo(AppScreen.NOW_PLAYING)
+                settle()
+            }
+
+            // Open & symmetrically close Track Options dropdown across MenuTransitionStyle finalists
+            for (menuStyle in MenuTransitionStyle.entries) {
+                controller.updateAppearance { it.copy(menuTransitionStyle = menuStyle) }
+                onNodeWithContentDescription("Track options").performClick()
+                settle()
+                onNodeWithText("Restart Track").assertIsDisplayed().performClick()
+                settle()
+            }
+
+            // Exercise all 3 Cover Max/Min styles & all 4 Track Change styles + dual visualizers
+            controller.updateAppearance {
+                it.copy(
+                    coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA,
+                    cavaStyle = CavaStyle.SILK_WAVES,
+                    primaryVisualizerMirror = true,
+                    secondaryVisualizerStyle = SecondaryVisualizerStyle.EDGE_HALO,
+                )
+            }
+            settle()
+            for (coverStyle in CoverTransitionStyle.entries) {
+                controller.updateAppearance {
+                    it.copy(
+                        coverTransitionStyle = coverStyle,
+                        coverLayoutMode = CoverLayoutMode.CARD,
+                    )
+                }
+                settle()
+                controller.updateAppearance { it.copy(coverLayoutMode = CoverLayoutMode.FULL_BLEED_CAVA) }
+                settle()
+            }
+            for (trackStyle in TrackTransitionStyle.entries) {
+                controller.updateAppearance { it.copy(trackTransitionStyle = trackStyle) }
+                controller.nowPlayingActions.onNext()
+                runBlocking { controller.pollStatusTick() }
+                settle()
+            }
+
+            // Verify Animations & Transitions section and Reduced / No Motion modes in Appearance Settings
+            controller.navigateTo(AppScreen.SETTINGS)
+            settle()
+            onNodeWithText("Appearance & Visuals").performClick()
+            settle()
+            onNodeWithText("Animations & Transitions").assertExists()
+            onNodeWithText("Liquid Dock Squeeze").assertExists()
+            onNodeWithText("Island + Refraction").assertExists()
+            onNodeWithText("Hero Morph").assertExists()
+            onNodeWithText("Cross Dissolve").assertExists()
+            onNodeWithText("Reduced").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(MotionMode.REDUCED, controller.uiState.appearance.motionMode)
+            assertTrue(controller.uiState.appearance.reducedMotion)
+            assertFalse(controller.uiState.appearance.noMotion)
+
+            onNodeWithText("No Motion").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(MotionMode.OFF, controller.uiState.appearance.motionMode)
+            assertTrue(controller.uiState.appearance.noMotion)
+
+            // Exercise navigation & menu toggles under No Motion (instant 0 ms cut)
+            controller.navigateTo(AppScreen.NOW_PLAYING)
+            settle()
+            onNodeWithContentDescription("Open menu").performClick()
+            settle()
+            onNodeWithContentDescription("Close menu").performClick()
+            settle()
+        } finally {
+            scope.cancel()
+            PlaybackTelemetry.reset()
+        }
     }
 }

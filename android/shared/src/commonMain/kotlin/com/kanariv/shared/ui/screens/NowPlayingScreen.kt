@@ -2,13 +2,24 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +31,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +40,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -76,6 +89,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,21 +98,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.GlassIconPill
@@ -117,15 +141,20 @@ import com.kanariv.shared.ui.state.SyncedLyricLine
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.formatDuration
-import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.CoverTransitionStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
+import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import com.kanariv.shared.ui.theme.pressScale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Callbacks emitted by [NowPlayingScreen].
@@ -183,19 +212,80 @@ fun NowPlayingScreen(
 ) {
     val tokens = LocalKanarivTokens.current
     val app = tokens.appearance
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
+    val reducedMotion = motionMode != MotionMode.FULL
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val track = state.currentTrack
     val wantsFullBleed = app.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
     // Auto-minimize Full-Bleed cover back to Card when paused or no playback is active.
     val isFullBleed = wantsFullBleed && (!app.autoMinimizeOnPause || (state.isPlaying && track != null))
-    val showVisualizer = isFullBleed && app.visualizerEnabled
-    val showSecondaryVisualizer = isFullBleed && app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF
-    val isRoundCava = app.cavaStyle == CavaStyle.ROUND_BARS || app.cavaStyle == CavaStyle.ROUND_SMOOTH
+    val effectiveFullBleed = isFullBleed && !state.showLyrics
+    val showVisualizer = effectiveFullBleed && app.visualizerEnabled && motionMode != MotionMode.OFF
+    val showSecondaryVisualizer = effectiveFullBleed &&
+        app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
+        motionMode == MotionMode.FULL
     var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
+
+    // Direction-aware track transition tracking (+1 forward / -1 backward)
+    var trackNavDir by remember { mutableIntStateOf(1) }
+    var lastQueueIndex by remember { mutableIntStateOf(-1) }
+    val currentQueueIndex = remember(state.queueTracks, track?.id) {
+        state.queueTracks.indexOfFirst { it.id == track?.id }
+    }
+    LaunchedEffect(currentQueueIndex) {
+        if (currentQueueIndex >= 0 && lastQueueIndex >= 0 && currentQueueIndex != lastQueueIndex) {
+            trackNavDir = if (currentQueueIndex > lastQueueIndex) 1 else -1
+        }
+        if (currentQueueIndex >= 0) lastQueueIndex = currentQueueIndex
+    }
+
+    // Pre-blurred artwork cache for Blur Curtain & Blur Through (zero live GPU blur cost)
+    var preBlurredCover by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(track?.id, track?.artwork, app.coverTransitionStyle, app.trackTransitionStyle, motionMode) {
+        val needsBlur = motionMode == MotionMode.FULL && (
+            app.coverTransitionStyle == CoverTransitionStyle.BLUR_CURTAIN ||
+                app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH
+            )
+        if (needsBlur && track?.artwork != null) {
+            preBlurredCover = PlatformArtwork.getBlurredBackdrop(
+                key = "cover_veil:${track.id}:${track.album}",
+                source = track.artwork,
+                radiusDp = 18f,
+            )
+        } else if (!needsBlur) {
+            preBlurredCover = null
+        }
+    }
+
+    // Track-change secondary effect pulses (read strictly in graphicsLayer/Canvas Draw phase!)
+    val vinylPeekProgress = remember { Animatable(0f) }
+    val blurThroughProgress = remember { Animatable(0f) }
+    var lastAnimatedTrackId by remember { mutableStateOf(track?.id) }
+    LaunchedEffect(track?.id, motionMode, app.trackTransitionStyle) {
+        val id = track?.id
+        if (id != null && lastAnimatedTrackId != null && id != lastAnimatedTrackId && motionMode == MotionMode.FULL) {
+            when (app.trackTransitionStyle) {
+                TrackTransitionStyle.SLEEVE_SLIDE -> {
+                    vinylPeekProgress.snapTo(0f)
+                    vinylPeekProgress.animateTo(1f, tween(440, easing = MotionTokens.ExpressiveEasing))
+                    vinylPeekProgress.snapTo(0f)
+                }
+
+                TrackTransitionStyle.BLUR_THROUGH -> {
+                    blurThroughProgress.snapTo(0f)
+                    blurThroughProgress.animateTo(1f, tween(380, easing = MotionTokens.ExpressiveEasing))
+                    blurThroughProgress.snapTo(0f)
+                }
+
+                else -> Unit
+            }
+        }
+        lastAnimatedTrackId = id
+    }
 
     // Reusable AIMP-style cover gesture modifier (Swipe Left/Right, Swipe Up/Down system volume,
     // Tap to expand/minimize, Double-Tap, Long-Press).
@@ -283,6 +373,8 @@ fun NowPlayingScreen(
                             if (axis == 1 && abs(totalDx) >= horizontalThresholdPx) {
                                 val action = if (totalDx < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
                                 if (action != CoverGestureAction.NONE) {
+                                    if (action == CoverGestureAction.NEXT_TRACK) trackNavDir = 1
+                                    else if (action == CoverGestureAction.PREV_TRACK) trackNavDir = -1
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     actions.onCoverGesture(action)
                                 }
@@ -306,16 +398,16 @@ fun NowPlayingScreen(
             },
         )
 
-    // Subtle Apple Music-style cover breathing scale: 1.0f playing vs 0.94f paused (GPU-only).
-    val coverRestScale by animateFloatAsState(
-        targetValue = if (state.isPlaying || reducedMotion || state.showLyrics) 1f else 0.94f,
-        animationSpec = MotionTokens.GentleSpring,
-        label = "coverRestScale",
-    )
+    var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var cardSlotBounds by remember { mutableStateOf<Rect?>(null) }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val tl = coords.boundsInRoot().topLeft
+                if (tl != rootTopLeft) rootTopLeft = tl
+            }
             .pointerInput(isFullBleed) {
                 detectDragGestures(
                     onDragStart = {
@@ -339,85 +431,38 @@ fun NowPlayingScreen(
                 )
             },
     ) {
-        // Maximized Full-Bleed hero cover behind status bar & top chrome + optional live Cava.
-        AnimatedVisibility(
-            visible = isFullBleed,
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.PAGE_MS, reducedMotion)) +
-                if (reducedMotion) fadeIn() else scaleIn(MotionTokens.enterTween(MotionTokens.PAGE_MS), initialScale = 1.04f),
-            exit = fadeOut(MotionTokens.exitTween(reducedMotion = reducedMotion)) +
-                if (reducedMotion) fadeOut() else scaleOut(MotionTokens.exitTween(), targetScale = 1.02f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(470.dp)
-                .align(Alignment.TopCenter),
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to Color.Black,
-                                    0.62f to Color.Black,
-                                    0.88f to Color.Black.copy(alpha = 0.35f),
-                                    1.0f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    CoverArtCard(track = track)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = if (tokens.isDark) 0.78f else 0.56f),
-                                    0.18f to Color.Black.copy(alpha = if (tokens.isDark) 0.52f else 0.32f),
-                                    0.36f to Color.Black.copy(alpha = 0.12f),
-                                    0.52f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                }
-                val useLiveTelemetry = !LocalInspectionMode.current
-                if (showSecondaryVisualizer) {
-                    SmartAudioVisualizer(
-                        style = app.secondaryVisualizerStyle,
-                        intensity = app.secondaryVisualizerIntensity,
-                        liveFromTelemetry = useLiveTelemetry,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                if (showVisualizer) {
-                    if (isRoundCava) {
-                        CavaVisualizer(
-                            bands = state.spectrumBands,
-                            style = app.cavaStyle,
-                            alpha = app.cavaAlpha,
-                            liveFromTelemetry = useLiveTelemetry,
-                            modifier = Modifier
-                                .size(260.dp)
-                                .align(Alignment.Center),
-                        )
-                    } else {
-                        CavaVisualizer(
-                            bands = state.spectrumBands,
-                            style = app.cavaStyle,
-                            alpha = app.cavaAlpha,
-                            liveFromTelemetry = useLiveTelemetry,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(92.dp)
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 26.dp),
-                        )
-                    }
-                }
-            }
+        val fullW = maxWidth
+        val fullHeroH = minOf(470.dp, maxHeight * 0.54f)
+        val fallbackCardSize = minOf(maxWidth - 40.dp, 356.dp, (maxHeight - 430.dp).coerceAtLeast(200.dp))
+        val fallbackCardLeft = (fullW - fallbackCardSize) / 2f
+        val fallbackCardTop = 108.dp
+
+        val cardX = cardSlotBounds?.let { with(density) { (it.left - rootTopLeft.x).toDp() } } ?: fallbackCardLeft
+        val cardY = cardSlotBounds?.let { with(density) { (it.top - rootTopLeft.y).toDp() } } ?: fallbackCardTop
+        val cardSizeDp = cardSlotBounds?.let { with(density) { minOf(it.width, it.height).toDp() } }?.takeIf { it > 40.dp }
+            ?: fallbackCardSize
+
+        // Isolated MorphingCoverLayer: reads expand/breathing/vinyl/blur animation values ONLY here
+        // so the rest of NowPlayingScreen (top bar, metadata, waveform, transport) suffers 0 recompositions!
+        if (!state.showLyrics) {
+            MorphingCoverLayer(
+                track = track,
+                spectrumBands = state.spectrumBands,
+                isPlaying = state.isPlaying,
+                effectiveFullBleed = effectiveFullBleed,
+                showVisualizer = showVisualizer,
+                showSecondaryVisualizer = showSecondaryVisualizer,
+                trackNavDir = trackNavDir,
+                preBlurredCover = preBlurredCover,
+                vinylPeekProgress = { vinylPeekProgress.value },
+                blurThroughProgress = { blurThroughProgress.value },
+                cardX = cardX,
+                cardY = cardY,
+                cardSizeDp = cardSizeDp,
+                fullW = fullW,
+                fullHeroH = fullHeroH,
+                coverGestureModifier = coverGestureModifier,
+            )
         }
 
         Column(
@@ -581,67 +626,79 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Artwork / Synced Lyrics area: tap to maximize/minimize + AIMP cover gestures!
+            // Artwork slot anchor (measures exact Card geometry for unified Hero Morph) & Synced Lyrics overlay
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 6.dp)
-                    .then(if (isFullBleed && !state.showLyrics) coverGestureModifier else Modifier),
+                    .padding(vertical = 6.dp),
             ) {
-                if (!isFullBleed || state.showLyrics) {
-                    Box(
-                        modifier = Modifier
-                            .widthIn(max = 356.dp)
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .graphicsLayer {
-                                scaleX = coverRestScale
-                                scaleY = coverRestScale
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 356.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .onGloballyPositioned { coords ->
+                            val rect = coords.boundsInRoot()
+                            if (rect.width > 10f && rect.height > 10f) {
+                                cardSlotBounds = rect
                             }
-                            .shadow(
-                                if (tokens.isDark) 24.dp else 12.dp,
-                                RoundedCornerShape(30.dp),
-                                ambientColor = Color.Black.copy(alpha = 0.25f),
-                            )
-                            .clip(RoundedCornerShape(30.dp))
-                            .background(tokens.elevatedSurface)
-                            .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp))
-                            .then(if (!state.showLyrics) coverGestureModifier else Modifier),
+                        },
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = state.showLyrics,
+                        enter = MotionTokens.squeezeEnter(TransformOrigin.Center, initialScale = 0.94f, motionMode = motionMode),
+                        exit = MotionTokens.squeezeExit(TransformOrigin.Center, targetScale = 0.94f, motionMode = motionMode),
+                        modifier = Modifier.fillMaxSize(),
                     ) {
-                        AnimatedContent(
-                            targetState = Triple(state.showLyrics, track?.id, track?.artwork),
-                            transitionSpec = {
-                                (fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) +
-                                    scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = if (reducedMotion) 1f else 0.95f)) togetherWith
-                                    (fadeOut(MotionTokens.exitTween(MotionTokens.EXIT_MS, reducedMotion)) +
-                                        scaleOut(MotionTokens.exitTween(MotionTokens.EXIT_MS, reducedMotion), targetScale = if (reducedMotion) 1f else 0.97f))
-                            },
-                            label = "coverLyricsFlip",
-                        ) { (showLyrics, _, _) ->
-                            if (showLyrics) {
-                                SyncedLyricsOverlayCard(
-                                    lines = state.lyricsLines,
-                                    fallbackPositionSec = state.positionSec,
-                                    onSeekSeconds = actions::onSeekSeconds,
-                                    onEditLyrics = actions::onEditLyrics,
-                                    onCloseLyrics = actions::onToggleLyrics,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .shadow(
+                                    if (tokens.isDark) 24.dp else 12.dp,
+                                    RoundedCornerShape(30.dp),
+                                    ambientColor = Color.Black.copy(alpha = 0.25f),
                                 )
-                            } else {
-                                CoverArtCard(track = track)
-                            }
+                                .clip(RoundedCornerShape(30.dp))
+                                .background(tokens.elevatedSurface)
+                                .border(BorderStroke(1.dp, tokens.pillBorder), RoundedCornerShape(30.dp)),
+                        ) {
+                            SyncedLyricsOverlayCard(
+                                lines = state.lyricsLines,
+                                fallbackPositionSec = state.positionSec,
+                                onSeekSeconds = actions::onSeekSeconds,
+                                onEditLyrics = actions::onEditLyrics,
+                                onCloseLyrics = actions::onToggleLyrics,
+                            )
                         }
                     }
                 }
             }
 
-            // Centered Metadata with smooth track-change crossfade
+            // Centered Metadata with direction-aware track-change transition
             AnimatedContent(
                 targetState = Triple(track?.title, track?.artist, track?.album),
                 transitionSpec = {
-                    fadeIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion)) togetherWith
-                        fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion))
+                    when (motionMode) {
+                        MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                        MotionMode.REDUCED ->
+                            fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
+                                fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
+
+                        MotionMode.FULL -> when (app.trackTransitionStyle) {
+                            TrackTransitionStyle.DECK_SWIPE ->
+                                (slideInHorizontally(tween(270, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it / 5 } +
+                                    fadeIn(tween(230))) togetherWith
+                                    (slideOutHorizontally(tween(210, easing = MotionTokens.ExitEasing)) { -trackNavDir * it / 6 } +
+                                        fadeOut(tween(180)))
+
+                            else ->
+                                (slideInVertically(tween(250, easing = MotionTokens.ExpressiveEasing)) { 12 } +
+                                    fadeIn(tween(240))) togetherWith
+                                    fadeOut(tween(170, easing = MotionTokens.ExitEasing))
+                        }
+                    }
                 },
                 label = "trackMetaSwap",
             ) { (title, artist, album) ->
@@ -819,6 +876,7 @@ fun NowPlayingScreen(
                             interactionSource = prevIx,
                             indication = null,
                             onClick = {
+                                trackNavDir = -1
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 actions.onPrev()
                             },
@@ -849,10 +907,14 @@ fun NowPlayingScreen(
                         AnimatedContent(
                             targetState = state.isPlaying,
                             transitionSpec = {
-                                (fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                                    scaleIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion), initialScale = 0.78f)) togetherWith
-                                    (fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                                        scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.78f))
+                                if (motionMode == MotionMode.FULL) {
+                                    (fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS)) +
+                                        scaleIn(MotionTokens.enterTween(MotionTokens.FAST_MS), initialScale = 0.78f)) togetherWith
+                                        (fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS)) +
+                                            scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS), targetScale = 0.78f))
+                                } else {
+                                    MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
+                                }
                             },
                             label = "playPauseMorph",
                         ) { playing ->
@@ -875,6 +937,7 @@ fun NowPlayingScreen(
                             interactionSource = nextIx,
                             indication = null,
                             onClick = {
+                                trackNavDir = 1
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 actions.onNext()
                             },
@@ -903,13 +966,11 @@ fun NowPlayingScreen(
             }
         }
 
-        // Squeeze-animated floating A-B Repeat card
+        // Squeeze-animated floating A-B Repeat card (symmetric enter & exit)
         AnimatedVisibility(
             visible = state.abRepeat.visible,
-            enter = fadeIn(MotionTokens.enterTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleIn(MotionTokens.enterTween(MotionTokens.BASE_MS, reducedMotion), initialScale = 0.80f, transformOrigin = TransformOrigin(0.5f, 1f)),
-            exit = fadeOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion)) +
-                scaleOut(MotionTokens.exitTween(MotionTokens.FAST_MS, reducedMotion), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 1f)),
+            enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.82f, motionMode = motionMode),
+            exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.82f, motionMode = motionMode),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -1008,7 +1069,7 @@ private fun LiveProgressSection(
 
     val shownPos = if (scrubFrac != null && duration > 0.0) scrubFrac!! * duration else position
     val progress = if (duration > 0.0) (shownPos / duration).toFloat().coerceIn(0f, 1f) else 0f
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -1021,8 +1082,8 @@ private fun LiveProgressSection(
             // Floating live scrub timestamp pill above the waveform while dragging
             androidx.compose.animation.AnimatedVisibility(
                 visible = scrubFrac != null,
-                enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), reducedMotion),
-                exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), reducedMotion),
+                enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), motionMode = motionMode),
+                exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), motionMode = motionMode),
                 modifier = Modifier.align(Alignment.TopCenter),
             ) {
                 GlassSurface(
@@ -1066,6 +1127,258 @@ private fun LiveProgressSection(
                 style = MaterialTheme.typography.labelMedium,
                 color = tokens.textMuted,
             )
+        }
+    }
+}
+
+@Composable
+private fun MorphingCoverLayer(
+    track: TrackItem?,
+    spectrumBands: List<Float>,
+    isPlaying: Boolean,
+    effectiveFullBleed: Boolean,
+    showVisualizer: Boolean,
+    showSecondaryVisualizer: Boolean,
+    trackNavDir: Int,
+    preBlurredCover: ImageBitmap?,
+    vinylPeekProgress: () -> Float,
+    blurThroughProgress: () -> Float,
+    cardX: androidx.compose.ui.unit.Dp,
+    cardY: androidx.compose.ui.unit.Dp,
+    cardSizeDp: androidx.compose.ui.unit.Dp,
+    fullW: androidx.compose.ui.unit.Dp,
+    fullHeroH: androidx.compose.ui.unit.Dp,
+    coverGestureModifier: Modifier,
+) {
+    val tokens = LocalKanarivTokens.current
+    val app = tokens.appearance
+    val motionMode = LocalMotionMode.current
+
+    val coverRestScale by animateFloatAsState(
+        targetValue = if (isPlaying || motionMode != MotionMode.FULL) 1f else 0.94f,
+        animationSpec = if (motionMode == MotionMode.FULL) MotionTokens.GentleSpring else snap(),
+        label = "coverRestScale",
+    )
+
+    val expandSpec = when {
+        motionMode == MotionMode.OFF -> snap<Float>()
+        motionMode == MotionMode.REDUCED -> tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)
+        app.coverTransitionStyle == CoverTransitionStyle.HERO_MORPH -> spring(dampingRatio = 0.78f, stiffness = 360f)
+        app.coverTransitionStyle == CoverTransitionStyle.SHARED_BOUNDS -> tween(320, easing = MotionTokens.M3EmphasizedDecel)
+        else -> tween(360, easing = MotionTokens.ExpressiveEasing)
+    }
+    val rawExpandState = animateFloatAsState(
+        targetValue = if (effectiveFullBleed) 1f else 0f,
+        animationSpec = expandSpec,
+        label = "coverExpandMorph",
+    )
+
+    val morphT = if (motionMode == MotionMode.REDUCED) {
+        if (effectiveFullBleed) 1f else 0f
+    } else {
+        rawExpandState.value.coerceIn(0f, 1.06f)
+    }
+    val clampedT = morphT.coerceIn(0f, 1f)
+
+    val curX = lerp(cardX, 0.dp, clampedT)
+    val curY = lerp(cardY, 0.dp, clampedT)
+    val curW = lerp(cardSizeDp, fullW, clampedT)
+    val curH = lerp(cardSizeDp, fullHeroH, clampedT)
+    val curCorner = lerp(30.dp, 0.dp, clampedT)
+    val curShadowDp = lerp(if (tokens.isDark) 20.dp else 10.dp, 0.dp, clampedT)
+    val targetHeroScale = 1f + (morphT - 1f).coerceAtLeast(0f) * 0.35f
+    val curScale = coverRestScale + (targetHeroScale - coverRestScale) * clampedT
+    val accentColor = tokens.accent
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(curX.roundToPx(), curY.roundToPx()) }
+            .size(curW, curH)
+            .graphicsLayer {
+                scaleX = curScale
+                scaleY = curScale
+                shadowElevation = curShadowDp.toPx()
+                shape = RoundedCornerShape(curCorner)
+                clip = true
+                if (motionMode == MotionMode.REDUCED) {
+                    alpha = 0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
+                }
+            }
+            .then(
+                if (clampedT < 0.92f) {
+                    Modifier.border(
+                        BorderStroke(1.dp, tokens.pillBorder.copy(alpha = (1f - clampedT).coerceIn(0f, 1f))),
+                        RoundedCornerShape(curCorner),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(coverGestureModifier),
+    ) {
+        // Bottom edge fade mask (ramps smoothly in Full-Bleed mode)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (clampedT > 0.02f) compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (clampedT > 0.02f) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Black,
+                                0.62f to Color.Black,
+                                0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
+                                1.0f to Color.Black.copy(alpha = 1f - clampedT),
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                },
+        ) {
+            // Procedural spinning vinyl disc peek behind sliding sleeves (Draw-phase only!)
+            if (motionMode == MotionMode.FULL && app.trackTransitionStyle == TrackTransitionStyle.SLEEVE_SLIDE) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val vProg = vinylPeekProgress()
+                            val peekFactor = if (vProg > 0.005f && vProg < 0.995f) sin(vProg * PI).toFloat() else 0f
+                            alpha = peekFactor
+                            translationX = trackNavDir * size.width * 0.16f * peekFactor
+                            rotationZ = trackNavDir * vProg * 210f
+                        },
+                ) {
+                    if (vinylPeekProgress() > 0.005f) {
+                        val r = minOf(size.width, size.height) * 0.42f
+                        val c = center
+                        drawCircle(color = Color(0xFF121419), radius = r, center = c)
+                        drawCircle(color = Color(0xFF232731), radius = r * 0.82f, center = c, style = Stroke(width = 2.dp.toPx()))
+                        drawCircle(color = Color(0xFF1F232C), radius = r * 0.62f, center = c, style = Stroke(width = 1.5.dp.toPx()))
+                        drawCircle(color = accentColor, radius = r * 0.24f, center = c)
+                        drawCircle(color = Color(0xFF0E1014), radius = r * 0.06f, center = c)
+                    }
+                }
+            }
+
+            val trackStyle = app.trackTransitionStyle
+            AnimatedContent(
+                targetState = Triple(track?.id, track?.album, track?.artwork),
+                transitionSpec = {
+                    when (motionMode) {
+                        MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                        MotionMode.REDUCED ->
+                            fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
+                                fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
+
+                        MotionMode.FULL -> when (trackStyle) {
+                            TrackTransitionStyle.CROSS_DISSOLVE ->
+                                (fadeIn(tween(300, easing = MotionTokens.ExpressiveEasing)) +
+                                    scaleIn(tween(300, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f)) togetherWith
+                                    (fadeOut(tween(220, easing = MotionTokens.ExitEasing)) +
+                                        scaleOut(tween(220, easing = MotionTokens.ExitEasing), targetScale = 1.03f))
+
+                            TrackTransitionStyle.DECK_SWIPE ->
+                                (slideInHorizontally(tween(310, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
+                                    scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 0.91f) +
+                                    fadeIn(tween(240))) togetherWith
+                                    (slideOutHorizontally(tween(290, easing = MotionTokens.ExpressiveEasing)) { -trackNavDir * it } +
+                                        scaleOut(tween(290, easing = MotionTokens.ExitEasing), targetScale = 0.91f) +
+                                        fadeOut(tween(210)))
+
+                            TrackTransitionStyle.SLEEVE_SLIDE ->
+                                (slideInHorizontally(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
+                                    scaleIn(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing), initialScale = 0.94f) +
+                                    fadeIn(tween(220, delayMillis = 50))) togetherWith
+                                    (slideOutHorizontally(tween(260, easing = MotionTokens.ExitEasing)) { -trackNavDir * it } +
+                                        fadeOut(tween(220)))
+
+                            TrackTransitionStyle.BLUR_THROUGH ->
+                                (fadeIn(tween(320, easing = MotionTokens.ExpressiveEasing)) +
+                                    scaleIn(tween(340, easing = MotionTokens.ExpressiveEasing), initialScale = 1.06f)) togetherWith
+                                    (fadeOut(tween(240, easing = MotionTokens.ExitEasing)) +
+                                        scaleOut(tween(240, easing = MotionTokens.ExitEasing), targetScale = 1.06f))
+                        }
+                    }
+                },
+                label = "coverTrackTransition",
+            ) { (_, _, _) ->
+                CoverArtCard(track = track)
+            }
+
+            // Pre-blurred optical veil for Blur Curtain & Blur Through (Draw-phase alpha, zero live blur!)
+            if (motionMode == MotionMode.FULL && preBlurredCover != null &&
+                (app.coverTransitionStyle == CoverTransitionStyle.BLUR_CURTAIN || app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH)
+            ) {
+                Image(
+                    bitmap = preBlurredCover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val curtainA = if (app.coverTransitionStyle == CoverTransitionStyle.BLUR_CURTAIN) {
+                                (sin(clampedT * PI).toFloat() * 0.92f).coerceIn(0f, 0.92f)
+                            } else 0f
+                            val throughA = if (app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH) {
+                                (sin(blurThroughProgress() * PI).toFloat() * 0.92f).coerceIn(0f, 0.92f)
+                            } else 0f
+                            val a = maxOf(curtainA, throughA)
+                            alpha = a
+                            val bloom = 1f + a * 0.05f
+                            scaleX = bloom
+                            scaleY = bloom
+                        },
+                )
+            }
+
+            if (clampedT > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = clampedT }
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = if (tokens.isDark) 0.78f else 0.56f),
+                                0.18f to Color.Black.copy(alpha = if (tokens.isDark) 0.52f else 0.32f),
+                                0.36f to Color.Black.copy(alpha = 0.12f),
+                                0.52f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Dual-layer live visualizers (fade in smoothly on Full-Bleed Hero)
+        val vizRevealAlpha = ((clampedT - 0.15f) / 0.85f).coerceIn(0f, 1f)
+        val useLiveTelemetry = !LocalInspectionMode.current
+        if (vizRevealAlpha > 0.02f) {
+            if (showSecondaryVisualizer) {
+                SmartAudioVisualizer(
+                    style = app.secondaryVisualizerStyle,
+                    intensity = app.secondaryVisualizerIntensity * vizRevealAlpha,
+                    mirrored = app.secondaryVisualizerMirror,
+                    liveFromTelemetry = useLiveTelemetry,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (showVisualizer) {
+                CavaVisualizer(
+                    bands = spectrumBands,
+                    style = app.cavaStyle,
+                    alpha = app.cavaAlpha * vizRevealAlpha,
+                    mirrored = app.primaryVisualizerMirror,
+                    showPeakCaps = app.primaryVisualizerPeaks,
+                    liveFromTelemetry = useLiveTelemetry,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(116.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 18.dp),
+                )
+            }
         }
     }
 }
