@@ -1,10 +1,5 @@
 package com.kanariv.app;
 
-import android.media.AudioManager;
-import android.media.session.MediaSession;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
-import android.os.Bundle;
 import android.util.Log;
 
 /**

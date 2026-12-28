@@ -36,13 +36,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -53,14 +53,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
@@ -86,7 +89,7 @@ fun KanarivSwitch(
     val motionMode = LocalMotionMode.current
     val haptics = LocalHapticFeedback.current
     val style = tokens.appearance.glassStyle
-    val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT && style != GlassStyle.MATERIAL
+    val useGlass = tokens.useGlass
 
     val trackShape = when (tokens.appearance.shapeStyle) {
         ShapeStyle.CIRCLE -> CircleShape
@@ -177,6 +180,7 @@ fun KanarivSwitch(
             .semantics {
                 toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
             }
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(trackShape)
             .background(trackFill)
             .border(trackBorder, trackShape)
@@ -192,7 +196,7 @@ fun KanarivSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .offset { IntOffset(thumbOffset.roundToPx(), 0) }
                 .size(22.dp)
                 .shadow(
                     elevation = if (style == GlassStyle.MATERIAL) 2.dp else 4.dp,
@@ -242,7 +246,7 @@ fun KanarivSlider(
     val motionMode = LocalMotionMode.current
     val haptics = LocalHapticFeedback.current
     val style = tokens.appearance.glassStyle
-    val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT && style != GlassStyle.MATERIAL
+    val useGlass = tokens.useGlass
 
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnFinished by rememberUpdatedState(onValueChangeFinished)
@@ -251,7 +255,6 @@ fun KanarivSlider(
     val latestStep by rememberUpdatedState(step)
 
     var dragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
 
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
@@ -299,6 +302,15 @@ fun KanarivSlider(
         modifier = modifier
             .fillMaxWidth()
             .height(34.dp)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+                setProgress { target ->
+                    val q = quantize(target)
+                    latestOnChange(q)
+                    latestOnFinished?.invoke()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -311,6 +323,7 @@ fun KanarivSlider(
                         latestOnFinished?.invoke()
                     },
                     onLongPress = {
+                        if (dragging) return@detectTapGestures
                         val def = latestDefault
                         if (def != null) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -326,16 +339,16 @@ fun KanarivSlider(
                         dragging = true
                         val pad = 12.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                        dragFraction = ((offset.x - pad) / usable).coerceIn(0f, 1f)
-                        val v = quantize(latestRange.start + dragFraction * (latestRange.endInclusive - latestRange.start))
+                        val f = ((offset.x - pad) / usable).coerceIn(0f, 1f)
+                        val v = quantize(latestRange.start + f * (latestRange.endInclusive - latestRange.start))
                         latestOnChange(v)
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val pad = 12.dp.toPx()
                         val usable = (size.width - pad * 2f).coerceAtLeast(1f)
-                        dragFraction = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
-                        val v = quantize(latestRange.start + dragFraction * (latestRange.endInclusive - latestRange.start))
+                        val f = ((change.position.x - pad) / usable).coerceIn(0f, 1f)
+                        val v = quantize(latestRange.start + f * (latestRange.endInclusive - latestRange.start))
                         latestOnChange(v)
                     },
                     onDragEnd = {
@@ -480,7 +493,14 @@ fun KanarivSliderRow(
     val isNonDefault = defaultValue != null && abs(value - defaultValue) > (step.coerceAtLeast(0.001f) * 0.45f)
 
     fun stepBy(delta: Float) {
-        val next = (value + delta).coerceIn(range.start, range.endInclusive)
+        val raw = value + delta
+        val snapped = if (step > 0f) {
+            val steps = ((raw - range.start) / step).roundToInt()
+            range.start + steps * step
+        } else {
+            raw
+        }
+        val next = snapped.coerceIn(range.start, range.endInclusive)
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onValueChange(next)
         onFinished?.invoke()
@@ -546,6 +566,7 @@ fun KanarivSliderRow(
                 onValueChangeFinished = onFinished,
                 valueRange = range,
                 defaultValue = defaultValue,
+                step = step,
                 modifier = Modifier.weight(1f),
             )
             GlassSurface(

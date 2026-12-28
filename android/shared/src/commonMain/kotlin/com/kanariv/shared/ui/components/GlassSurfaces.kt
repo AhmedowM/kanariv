@@ -15,15 +15,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
-import com.kanariv.shared.ui.theme.BackdropMode
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
@@ -50,15 +50,20 @@ fun GlassSurface(
     val tokens = LocalKanarivTokens.current
     val motionMode = LocalMotionMode.current
     val style = tokens.appearance.glassStyle
-    val useGlass = tokens.appearance.backdropMode != BackdropMode.FLAT && style != GlassStyle.MATERIAL
+    val useGlass = tokens.useGlass
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null && motionMode == MotionMode.FULL) 0.96f else 1f,
-        animationSpec = if (motionMode == MotionMode.FULL) MotionTokens.TactileSpring else MotionTokens.enterSpec(motionMode = motionMode),
-        label = "glassPressScale",
-    )
+    val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
+    val pressedState = interactionSource?.collectIsPressedAsState()
+    val pressed = pressedState?.value == true
+    val scale = if (onClick != null) {
+        animateFloatAsState(
+            targetValue = if (pressed && motionMode == MotionMode.FULL) 0.96f else 1f,
+            animationSpec = if (motionMode == MotionMode.FULL) MotionTokens.TactileSpring else MotionTokens.enterSpec(motionMode = motionMode),
+            label = "glassPressScale",
+        ).value
+    } else {
+        1f
+    }
 
     val fillBrush: Brush = when {
         style == GlassStyle.MATERIAL || !useGlass -> {
@@ -240,10 +245,16 @@ fun GlassSurface(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .then(
+                if (onClick != null) {
+                    Modifier.graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (elevationDp > 0.dp) {
                     Modifier.shadow(
@@ -258,39 +269,42 @@ fun GlassSurface(
             )
             .clip(shape)
             .background(fillBrush)
-            .drawWithContent {
-                drawContent()
-                if (useGlass && style == GlassStyle.LIQUID_GLASS) {
-                    // Subtle optical curved lens refraction highlight across top edge.
-                    drawRect(
-                        brush = Brush.verticalGradient(
+            .drawWithCache {
+                val overlayBrush: Brush? = if (size.width > 0f && size.height > 0f && useGlass) {
+                    when (style) {
+                        GlassStyle.LIQUID_GLASS -> Brush.verticalGradient(
                             0.0f to Color.White.copy(alpha = if (tokens.isDark) 0.16f else 0.42f),
                             0.26f to Color.Transparent,
                             0.85f to Color.Transparent,
                             1.0f to Color.White.copy(alpha = if (tokens.isDark) 0.06f else 0.18f),
-                        ),
-                    )
-                } else if (useGlass && style == GlassStyle.LIQUID_METAL) {
-                    drawRect(
-                        brush = Brush.radialGradient(
+                        )
+                        GlassStyle.LIQUID_METAL -> Brush.radialGradient(
                             colors = listOf(
                                 Color.White.copy(alpha = if (tokens.isDark) 0.16f else 0.36f),
                                 Color.Transparent,
                             ),
                             center = Offset(size.width * 0.22f, 0f),
                             radius = size.maxDimension * 0.72f,
-                        ),
-                    )
+                        )
+                        else -> null
+                    }
+                } else {
+                    null
                 }
-                if (pressGlowAlpha > 0f) {
-                    drawRect(
-                        color = (prominentTint ?: Color.White).copy(alpha = pressGlowAlpha),
-                    )
+                val glowColor = if (pressGlowAlpha > 0f) (prominentTint ?: Color.White).copy(alpha = pressGlowAlpha) else null
+                onDrawWithContent {
+                    drawContent()
+                    if (overlayBrush != null) {
+                        drawRect(brush = overlayBrush)
+                    }
+                    if (glowColor != null) {
+                        drawRect(color = glowColor)
+                    }
                 }
             }
             .border(borderStroke, shape)
             .then(
-                if (onClick != null) {
+                if (onClick != null && interactionSource != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -326,12 +340,5 @@ fun GlassIconPill(
     )
 }
 
-private fun blendTint(base: Color, tint: Color, factor: Float): Color {
-    val f = factor.coerceIn(0f, 1f)
-    return Color(
-        red = base.red * (1f - f) + tint.red * f,
-        green = base.green * (1f - f) + tint.green * f,
-        blue = base.blue * (1f - f) + tint.blue * f,
-        alpha = base.alpha,
-    )
-}
+private fun blendTint(base: Color, tint: Color, factor: Float): Color =
+    lerp(base, tint, factor.coerceIn(0f, 1f)).copy(alpha = base.alpha)

@@ -13,9 +13,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -29,6 +32,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -43,7 +48,7 @@ expect fun platformDynamicColorScheme(isDark: Boolean): ColorScheme?
  * Mathematical continuous superellipse (squircle) Compose [Shape]: `|x|^n + |y|^n = 1`.
  * Ideal for square icon buttons and the hero Play/Pause button.
  */
-fun SquircleShape(exponent: Float = 4.0f): Shape = GenericShape { size, _ ->
+private fun SquircleShape(exponent: Float = 4.0f): Shape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@GenericShape
@@ -70,7 +75,7 @@ fun SquircleShape(exponent: Float = 4.0f): Shape = GenericShape { size, _ ->
  * (`exponent = 3.2`) bounded by [cornerRadius] so wide cards never bow into ovals
  * or clip section headers at any display density.
  */
-class ContinuousSquircleShape(
+private class ContinuousSquircleShape(
     private val cornerRadius: Dp,
     private val exponent: Float = 3.2f,
 ) : Shape {
@@ -87,33 +92,37 @@ class ContinuousSquircleShape(
         val exp = 2.0 / exponent.toDouble()
         val seg = 14
 
-        fun cornerPoint(cx: Float, cy: Float, angleRad: Double): Pair<Float, Float> {
+        fun lineCorner(cx: Float, cy: Float, angleRad: Double, move: Boolean) {
             val ct = cos(angleRad)
             val st = sin(angleRad)
             val x = cx + (r * sign(ct) * abs(ct).pow(exp)).toFloat()
             val y = cy + (r * sign(st) * abs(st).pow(exp)).toFloat()
-            return x to y
+            if (move) path.moveTo(x, y) else path.lineTo(x, y)
         }
 
         for (i in 0..seg) {
-            val (x, y) = cornerPoint(w - r, r, -PI / 2.0 + (PI / 2.0) * i / seg)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            lineCorner(w - r, r, -PI / 2.0 + (PI / 2.0) * i / seg, move = i == 0)
         }
         for (i in 0..seg) {
-            val (x, y) = cornerPoint(w - r, h - r, (PI / 2.0) * i / seg)
-            path.lineTo(x, y)
+            lineCorner(w - r, h - r, (PI / 2.0) * i / seg, move = false)
         }
         for (i in 0..seg) {
-            val (x, y) = cornerPoint(r, h - r, PI / 2.0 + (PI / 2.0) * i / seg)
-            path.lineTo(x, y)
+            lineCorner(r, h - r, PI / 2.0 + (PI / 2.0) * i / seg, move = false)
         }
         for (i in 0..seg) {
-            val (x, y) = cornerPoint(r, r, PI + (PI / 2.0) * i / seg)
-            path.lineTo(x, y)
+            lineCorner(r, r, PI + (PI / 2.0) * i / seg, move = false)
         }
         path.close()
         return Outline.Generic(path)
     }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ContinuousSquircleShape) return false
+        return cornerRadius == other.cornerRadius && exponent == other.exponent
+    }
+
+    override fun hashCode(): Int = 31 * cornerRadius.hashCode() + exponent.hashCode()
 }
 
 /**
@@ -126,7 +135,6 @@ data class KanarivTokens(
     val elevatedSurface: Color,
     val pillBackground: Color,
     val pillBorder: Color,
-    val dockBackground: Color,
     val waveformInactive: Color,
     val textPrimary: Color,
     val textMuted: Color,
@@ -139,21 +147,23 @@ data class KanarivTokens(
     val dockShape: Shape,
     val playButtonShape: Shape,
     val appearance: AppearanceSettings,
-)
+) {
+    val useGlass: Boolean
+        get() = appearance.backdropMode != BackdropMode.FLAT && appearance.glassStyle != GlassStyle.MATERIAL
+}
 
 private val DefaultSquircleButton = SquircleShape(3.8f)
 private val DefaultSquirclePill = ContinuousSquircleShape(14.dp, exponent = 3.2f)
 private val DefaultSquircleCard = ContinuousSquircleShape(18.dp, exponent = 3.2f)
 private val DefaultSquircleDock = ContinuousSquircleShape(22.dp, exponent = 3.2f)
 
-val LocalKanarivTokens = staticCompositionLocalOf {
+val LocalKanarivTokens = compositionLocalOf {
     KanarivTokens(
         isDark = true,
         baseBackground = Color(0xFF202124),
         elevatedSurface = Color(0xFF272A2F),
         pillBackground = Color(0x22FFFFFF),
         pillBorder = Color(0x2EFFFFFF),
-        dockBackground = Color(0xC6181A1E),
         waveformInactive = Color(0x38FFFFFF),
         textPrimary = Color(0xFFE8EAED),
         textMuted = Color(0xFF9AA0A6),
@@ -219,6 +229,7 @@ private fun resolveAccent(
     mode: AccentMode,
     isDark: Boolean,
     dynamicPrimary: Color?,
+    dynamicOnPrimary: Color? = null,
     coverAccent: Pair<Color, Color>?,
 ): Pair<Color, Color> =
     when (mode) {
@@ -235,8 +246,11 @@ private fun resolveAccent(
         }
 
         AccentMode.MATERIAL_YOU -> {
-            val primary = dynamicPrimary ?: if (isDark) Color(0xFF7CD4C0) else Color(0xFF0F766E)
-            primary to if (isDark) Color(0xFF0D1715) else Color(0xFFFFFFFF)
+            if (dynamicPrimary != null) {
+                dynamicPrimary to (dynamicOnPrimary ?: if (isDark) Color(0xFF0D1715) else Color(0xFFFFFFFF))
+            } else {
+                if (isDark) Color(0xFF7CD4C0) to Color(0xFF0D1715) else Color(0xFF0F766E) to Color(0xFFFFFFFF)
+            }
         }
 
         AccentMode.ADAPTIVE_COVER -> {
@@ -274,9 +288,14 @@ fun KanarivTheme(
         null
     }
 
-    val extractedCoverAccent = remember(coverBitmap, isDark, appearance.accentMode) {
-        if (appearance.accentMode == AccentMode.ADAPTIVE_COVER) {
-            CoverAccentExtractor.extractAccent(coverBitmap, isDark)
+    var extractedCoverAccent by remember(isDark, appearance.accentMode) {
+        mutableStateOf<Pair<Color, Color>?>(null)
+    }
+    LaunchedEffect(coverBitmap, isDark, appearance.accentMode) {
+        extractedCoverAccent = if (appearance.accentMode == AccentMode.ADAPTIVE_COVER && coverBitmap != null) {
+            withContext(Dispatchers.Default) {
+                CoverAccentExtractor.extractAccent(coverBitmap, isDark)
+            }
         } else {
             null
         }
@@ -286,6 +305,7 @@ fun KanarivTheme(
         mode = appearance.accentMode,
         isDark = isDark,
         dynamicPrimary = dynamicScheme?.primary,
+        dynamicOnPrimary = dynamicScheme?.onPrimary,
         coverAccent = extractedCoverAccent,
     )
 
@@ -313,87 +333,102 @@ fun KanarivTheme(
     val textPrimary = if (isDark) Color(0xFFF3F6FA) else Color(0xFF101318)
     val textMuted = if (isDark) Color(0xFFBAC2CE) else Color(0xFF424A57)
 
-    val (buttonShape, pillShape, cardShape, dockShape, playButtonShape) = when (appearance.shapeStyle) {
-        ShapeStyle.CIRCLE -> ShapeBundle(
-            button = CircleShape,
-            pill = CircleShape,
-            card = RoundedCornerShape(22.dp),
-            dock = RoundedCornerShape(26.dp),
-            playButton = CircleShape,
-        )
+    val shapeBundle = remember(appearance.shapeStyle) {
+        when (appearance.shapeStyle) {
+            ShapeStyle.CIRCLE -> ShapeBundle(
+                button = CircleShape,
+                pill = CircleShape,
+                card = RoundedCornerShape(22.dp),
+                dock = RoundedCornerShape(26.dp),
+                playButton = CircleShape,
+            )
 
-        ShapeStyle.SQUIRCLE -> ShapeBundle(
-            button = DefaultSquircleButton,
-            pill = DefaultSquirclePill,
-            card = DefaultSquircleCard,
-            dock = DefaultSquircleDock,
-            playButton = DefaultSquircleButton,
-        )
+            ShapeStyle.SQUIRCLE -> ShapeBundle(
+                button = DefaultSquircleButton,
+                pill = DefaultSquirclePill,
+                card = DefaultSquircleCard,
+                dock = DefaultSquircleDock,
+                playButton = DefaultSquircleButton,
+            )
 
-        ShapeStyle.ROUNDED -> ShapeBundle(
-            button = RoundedCornerShape(12.dp),
-            pill = RoundedCornerShape(10.dp),
-            card = RoundedCornerShape(14.dp),
-            dock = RoundedCornerShape(18.dp),
-            playButton = RoundedCornerShape(20.dp),
-        )
+            ShapeStyle.ROUNDED -> ShapeBundle(
+                button = RoundedCornerShape(12.dp),
+                pill = RoundedCornerShape(10.dp),
+                card = RoundedCornerShape(14.dp),
+                dock = RoundedCornerShape(18.dp),
+                playButton = RoundedCornerShape(20.dp),
+            )
+        }
     }
 
-    val colorScheme = dynamicScheme?.copy(
-        primary = accent,
-        onPrimary = onAccent,
-        background = baseBg,
-        surface = elevated,
-        onBackground = textPrimary,
-        onSurface = textPrimary,
-    ) ?: if (isDark) {
-        darkColorScheme(
+    val colorScheme = remember(dynamicScheme, accent, onAccent, baseBg, elevated, textPrimary, textMuted, isDark) {
+        dynamicScheme?.copy(
             primary = accent,
             onPrimary = onAccent,
-            secondary = accent,
             background = baseBg,
             surface = elevated,
-            surfaceVariant = elevated,
             onBackground = textPrimary,
             onSurface = textPrimary,
-            onSurfaceVariant = textMuted,
-            outline = Color(0x2EFFFFFF),
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = onAccent,
-            secondary = accent,
-            background = baseBg,
-            surface = elevated,
-            surfaceVariant = Color(0xFFE8EAEE),
-            onBackground = textPrimary,
-            onSurface = textPrimary,
-            onSurfaceVariant = textMuted,
-            outline = Color(0x26000000),
-        )
+        ) ?: if (isDark) {
+            darkColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = accent,
+                background = baseBg,
+                surface = elevated,
+                surfaceVariant = elevated,
+                onBackground = textPrimary,
+                onSurface = textPrimary,
+                onSurfaceVariant = textMuted,
+                outline = Color(0x2EFFFFFF),
+            )
+        } else {
+            lightColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = accent,
+                background = baseBg,
+                surface = elevated,
+                surfaceVariant = Color(0xFFE8EAEE),
+                onBackground = textPrimary,
+                onSurface = textPrimary,
+                onSurfaceVariant = textMuted,
+                outline = Color(0x26000000),
+            )
+        }
     }
 
-    val tokens = KanarivTokens(
-        isDark = isDark,
-        baseBackground = baseBg,
-        elevatedSurface = elevated,
-        pillBackground = if (isDark) Color(0x28FFFFFF) else Color(0xCCFFFFFF),
-        pillBorder = if (isDark) Color(0x36FFFFFF) else Color(0x3214181E),
-        dockBackground = if (isDark) Color(0xD414171E) else Color(0xE8FFFFFF),
-        waveformInactive = if (isDark) Color(0x44FFFFFF) else Color(0x3814181E),
-        textPrimary = textPrimary,
-        textMuted = textMuted,
-        accent = accent,
-        onAccent = onAccent,
-        scrimBase = if (isDark) Color(0xFF0B0D12) else Color(0xFFF4F5F7),
-        buttonShape = buttonShape,
-        pillShape = pillShape,
-        cardShape = cardShape,
-        dockShape = dockShape,
-        playButtonShape = playButtonShape,
-        appearance = appearance,
-    )
+    val tokens = remember(
+        isDark,
+        baseBg,
+        elevated,
+        textPrimary,
+        textMuted,
+        accent,
+        onAccent,
+        shapeBundle,
+        appearance,
+    ) {
+        KanarivTokens(
+            isDark = isDark,
+            baseBackground = baseBg,
+            elevatedSurface = elevated,
+            pillBackground = if (isDark) Color(0x28FFFFFF) else Color(0xCCFFFFFF),
+            pillBorder = if (isDark) Color(0x36FFFFFF) else Color(0x3214181E),
+            waveformInactive = if (isDark) Color(0x44FFFFFF) else Color(0x3814181E),
+            textPrimary = textPrimary,
+            textMuted = textMuted,
+            accent = accent,
+            onAccent = onAccent,
+            scrimBase = if (isDark) Color(0xFF0B0D12) else Color(0xFFF4F5F7),
+            buttonShape = shapeBundle.button,
+            pillShape = shapeBundle.pill,
+            cardShape = shapeBundle.card,
+            dockShape = shapeBundle.dock,
+            playButtonShape = shapeBundle.playButton,
+            appearance = appearance,
+        )
+    }
 
     CompositionLocalProvider(
         LocalKanarivTokens provides tokens,

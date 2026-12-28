@@ -55,8 +55,11 @@ import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.KanarivApp
 import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.theme.AppearanceSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
@@ -68,15 +71,19 @@ fun main(args: Array<String>) = application {
         ?: DesktopIpcTransport.defaultEndpoint()
     val forceMock = args.contains("--mock") || System.getProperty("kanariv.mock") == "true"
 
-    val transport: KanarivTransport = remember {
+    var transport by remember { mutableStateOf<KanarivTransport>(MockKanarivTransport()) }
+    LaunchedEffect(pipeArg, forceMock) {
         if (!forceMock) {
-            val ipc = DesktopIpcTransport(pipeArg)
-            if (ipc.probeAlive()) ipc else {
-                ipc.close()
-                MockKanarivTransport()
+            val probed = withContext(Dispatchers.IO) {
+                val ipc = DesktopIpcTransport(pipeArg)
+                if (ipc.probeAlive()) ipc else {
+                    ipc.close()
+                    null
+                }
             }
-        } else {
-            MockKanarivTransport()
+            if (probed != null) {
+                transport = probed
+            }
         }
     }
     val isLiveEngine = transport is DesktopIpcTransport
@@ -84,6 +91,7 @@ fun main(args: Array<String>) = application {
     DisposableEffect(transport) {
         onDispose {
             (transport as? DesktopIpcTransport)?.close()
+            PlatformArtwork.remoteCoverProvider = null
         }
     }
 
@@ -102,8 +110,12 @@ fun main(args: Array<String>) = application {
                 override fun onExportPlaylist(playlistName: String, format: String, content: String) {
                     val safe = playlistName.replace(Regex("""[^\w\-. ]"""), "_").ifBlank { "playlist" }
                     pickDesktopFile("Export Playlist", FileDialog.SAVE, "$safe.$format")?.let { file ->
-                        val ok = runCatching { file.writeText(content, Charsets.UTF_8); true }.getOrDefault(false)
-                        controller.showMessage(if (ok) "Exported to ${file.name}" else "Export failed")
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { file.writeText(content, Charsets.UTF_8); true }.getOrDefault(false)
+                            }
+                            controller.showMessage(if (ok) "Exported to ${file.name}" else "Export failed")
+                        }
                     }
                 }
                 override fun onImportPlaylist() {
@@ -183,7 +195,7 @@ fun main(args: Array<String>) = application {
         },
         state = windowState,
         title = if (isLiveEngine) "Kanariv Desktop · Live C++23 Engine" else "Kanariv Desktop · Interactive Preview",
-        onPreviewKeyEvent = { event ->
+        onKeyEvent = { event ->
             if (event.type == KeyEventType.KeyDown) {
                 when (event.key) {
                     Key.Spacebar -> { controller.nowPlayingActions.onTogglePlayPause(); true }
@@ -233,7 +245,7 @@ fun main(args: Array<String>) = application {
                     .padding(horizontal = 10.dp),
             ) {
                 Text(
-                    text = if (isLiveEngine) "LIVE ($pipeArg)" else "MOCK (${File(".").name})",
+                    text = if (isLiveEngine) "LIVE ($pipeArg)" else "MOCK (${File(".").canonicalFile.name})",
                     color = if (isLiveEngine) Color(0xFF7CD4C0) else Color(0xFFF5B553),
                     fontSize = 11.sp,
                 )
@@ -332,11 +344,15 @@ private fun FpsBadge() {
 
 private fun pickDesktopFile(title: String, mode: Int, defaultFile: String? = null): File? {
     val dialog = FileDialog(null as Frame?, title, mode)
-    if (!defaultFile.isNullOrBlank()) dialog.file = defaultFile
-    dialog.isVisible = true
-    val dir = dialog.directory ?: return null
-    val name = dialog.file ?: return null
-    return File(dir, name)
+    return try {
+        if (!defaultFile.isNullOrBlank()) dialog.file = defaultFile
+        dialog.isVisible = true
+        val dir = dialog.directory ?: return null
+        val name = dialog.file ?: return null
+        File(dir, name)
+    } finally {
+        dialog.dispose()
+    }
 }
 
 @Composable

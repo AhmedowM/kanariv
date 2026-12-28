@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -97,9 +98,10 @@ fun KanarivBackdrop(
                     var displayedBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
                     var lastComputedKey by remember { mutableStateOf<String?>(null) }
                     val blurBucket = (settings.blurDp / 4f).toInt()
-                    val cacheKey = "$seedKey:$blurBucket:${coverBitmap != null}"
+                    val bmpIdentity = coverBitmap?.let { System.identityHashCode(it) } ?: 0
+                    val cacheKey = "$seedKey:$blurBucket:$bmpIdentity"
 
-                    LaunchedEffect(cacheKey, coverBitmap, settings.blurDp) {
+                    LaunchedEffect(cacheKey, coverBitmap) {
                         if (coverBitmap == null) {
                             displayedBlurred = null
                             lastComputedKey = cacheKey
@@ -219,33 +221,39 @@ fun SeededAmbientGradient(
 ) {
     val palette = remember(seedKey, isDark) { seededColors(seedKey, isDark) }
     val alpha = if (subtle) 0.22f else 0.85f
-    Canvas(modifier = modifier.clipToBounds()) {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    palette.first.copy(alpha = alpha),
-                    palette.second.copy(alpha = alpha * 0.7f),
-                    palette.third.copy(alpha = alpha),
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(palette.first.copy(alpha = alpha * 0.9f), Color.Transparent),
-                center = Offset(size.width * 0.2f, size.height * 0.22f),
-                radius = size.maxDimension * 0.65f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(palette.third.copy(alpha = alpha * 0.8f), Color.Transparent),
-                center = Offset(size.width * 0.82f, size.height * 0.74f),
-                radius = size.maxDimension * 0.65f,
-            ),
-        )
-    }
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
+                val linear = Brush.linearGradient(
+                    colors = listOf(
+                        palette.first.copy(alpha = alpha),
+                        palette.second.copy(alpha = alpha * 0.7f),
+                        palette.third.copy(alpha = alpha),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+                val rad1 = Brush.radialGradient(
+                    colors = listOf(palette.first.copy(alpha = alpha * 0.9f), Color.Transparent),
+                    center = Offset(size.width * 0.2f, size.height * 0.22f),
+                    radius = size.maxDimension * 0.65f,
+                )
+                val rad2 = Brush.radialGradient(
+                    colors = listOf(palette.third.copy(alpha = alpha * 0.8f), Color.Transparent),
+                    center = Offset(size.width * 0.82f, size.height * 0.74f),
+                    radius = size.maxDimension * 0.65f,
+                )
+                onDrawBehind {
+                    drawRect(brush = linear)
+                    drawRect(brush = rad1)
+                    drawRect(brush = rad2)
+                }
+            },
+    )
 }
 
 /**
@@ -258,9 +266,9 @@ private fun ProceduralAbstract3DBackdrop(
     animate: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val phase = if (animate) {
+    val phaseState = if (animate) {
         val transition = rememberInfiniteTransition(label = "abstract3d")
-        val p by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = (PI * 2.0).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -269,9 +277,8 @@ private fun ProceduralAbstract3DBackdrop(
             ),
             label = "orbPhase",
         )
-        p
     } else {
-        0.6f
+        null
     }
 
     val orb1 = if (isDark) Color(0xFF2DD4BF) to Color(0xFF0F766E) else Color(0xFF5EEAD4) to Color(0xFF99F6E4)
@@ -281,6 +288,8 @@ private fun ProceduralAbstract3DBackdrop(
     Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val phase = phaseState?.value ?: 0.6f
 
         drawRect(
             brush = Brush.radialGradient(
@@ -333,7 +342,7 @@ private fun GrainOverlay(
 }
 
 private fun seededColors(seed: String, isDark: Boolean): Triple<Color, Color, Color> {
-    val h = abs(seed.ifBlank { "kanariv" }.hashCode())
+    val h = seed.ifBlank { "kanariv" }.hashCode() and 0x7FFFFFFF
     val palettesDark = listOf(
         Triple(Color(0xFF1F6F78), Color(0xFF1E293B), Color(0xFF4F46E5)),
         Triple(Color(0xFF92400E), Color(0xFF27182B), Color(0xFFBE123C)),

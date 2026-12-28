@@ -3,6 +3,7 @@ package com.kanariv.shared.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -10,8 +11,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.Closeable
 import java.io.EOFException
 import java.io.RandomAccessFile
@@ -57,11 +61,15 @@ class DesktopIpcTransport(
         System.getProperty("os.name").orEmpty().lowercase().contains("win") && pipePath.startsWith("""\\""")
 
     private val reqId = AtomicInteger(1)
-    private val fireScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val fireScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     @Volatile
     private var alive = false
+    private val consecutiveFailures = AtomicInteger(0)
+    @Volatile
+    private var lastOfflineAtMs = 0L
 
     fun probeAlive(): Boolean {
         val ok = runCatching {
@@ -76,10 +84,20 @@ class DesktopIpcTransport(
             }
         }.getOrDefault(false)
         alive = ok
+        if (ok) consecutiveFailures.set(0)
         return ok
     }
 
-    override fun isDaemonRunning(): Boolean = alive
+    override fun isDaemonRunning(): Boolean {
+        if (alive) return true
+        // Allow automatic recovery after a short cooldown if a transient error marked us offline.
+        val now = System.currentTimeMillis()
+        if (lastOfflineAtMs > 0L && now - lastOfflineAtMs >= 2500L) {
+            lastOfflineAtMs = now
+            return true
+        }
+        return false
+    }
 
     override suspend fun dispatchJson(commandJson: String): String? = withContext(Dispatchers.IO) {
         try {
@@ -97,18 +115,25 @@ class DesktopIpcTransport(
             val root = json.parseToJsonElement(respStr).jsonObject
             val ok = root["ok"]?.jsonPrimitive?.booleanOrNull ?: true
             alive = true
+            consecutiveFailures.set(0)
             if (ok) {
                 (root["result"] as? JsonObject)?.toString() ?: respStr
             } else {
                 val err = root["error"] as? JsonObject
                 val msg = err?.get("message")?.jsonPrimitive?.content ?: "IPC error"
                 val code = err?.get("code")?.jsonPrimitive?.content ?: "Error"
-                """{"type":"Err$code","message":${Json.encodeToString(kotlinx.serialization.serializer<String>(), msg)}}"""
+                buildJsonObject {
+                    put("type", "Err$code")
+                    put("message", msg)
+                }.toString()
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-            alive = false
+            if (consecutiveFailures.incrementAndGet() >= 3) {
+                alive = false
+                lastOfflineAtMs = System.currentTimeMillis()
+            }
             null
         }
     }
@@ -120,7 +145,7 @@ class DesktopIpcTransport(
 
             val respHeader = ByteArray(4)
             pipe.readFully(respHeader)
-            val len = ByteBuffer.wrap(respHeader).order(ByteOrder.BIG_ENDIAN).int and 0x7FFFFFFF
+            val len = ByteBuffer.wrap(respHeader).order(ByteOrder.BIG_ENDIAN).int
             if (len <= 0 || len > MAX_FRAME_BYTES) return@use null
             val respBytes = ByteArray(len)
             pipe.readFully(respBytes)
@@ -137,7 +162,7 @@ class DesktopIpcTransport(
             val respHeader = ByteBuffer.allocate(4)
             readFully(ch, respHeader)
             respHeader.flip()
-            val len = respHeader.order(ByteOrder.BIG_ENDIAN).int and 0x7FFFFFFF
+            val len = respHeader.order(ByteOrder.BIG_ENDIAN).int
             if (len <= 0 || len > MAX_FRAME_BYTES) return@use null
             val respBuf = ByteBuffer.allocate(len)
             readFully(ch, respBuf)
@@ -170,12 +195,22 @@ class DesktopIpcTransport(
     override fun togglePlayPause() {
         fireScope.launch {
             val st = dispatchJson("""{"type":"StatusReq"}""")
-            val playing = st?.contains(""""state_value":2""") == true
+            val stateVal = st?.let {
+                runCatching { json.parseToJsonElement(it).jsonObject["state_value"]?.jsonPrimitive?.intOrNull }.getOrNull()
+            }
+            val playing = stateVal == 2
             dispatchJson(if (playing) """{"type":"Pause"}""" else """{"type":"Play"}""")
         }
     }
 
-    override fun seekTo(positionSec: Double) = fire("""{"type":"Seek","seconds":$positionSec}""")
+    override fun seekTo(positionSec: Double) {
+        if (!positionSec.isFinite()) return
+        val cmd = buildJsonObject {
+            put("type", "Seek")
+            put("seconds", positionSec.coerceAtLeast(0.0))
+        }.toString()
+        fire(cmd)
+    }
     override fun setShuffle(enabled: Boolean) = fire("""{"type":"QueueShuffle","on":$enabled}""")
     override fun setRepeat(nativeOrdinal: Int) {
         val mode = when (nativeOrdinal) {

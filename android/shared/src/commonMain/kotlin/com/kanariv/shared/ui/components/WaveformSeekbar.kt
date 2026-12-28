@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -27,6 +28,8 @@ import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalReducedMotion
 import com.kanariv.shared.ui.theme.MotionTokens
 import kotlin.math.abs
+
+private val DEFAULT_FALLBACK_PEAKS = listOf(0.3f, 0.5f, 0.7f, 0.4f, 0.6f)
 
 /**
  * Panini-inspired interactive waveform seekbar driven by normalized peak amplitudes (`[0f, 1f]`).
@@ -46,7 +49,9 @@ fun WaveformSeekbar(
     val tokens = LocalKanarivTokens.current
     val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
-    val safePeaks = peaks.ifEmpty { listOf(0.3f, 0.5f, 0.7f, 0.4f, 0.6f) }
+    val safePeaks = peaks.ifEmpty { DEFAULT_FALLBACK_PEAKS }
+    val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestOnScrubPreview by rememberUpdatedState(onScrubPreview)
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val isScrubbing = dragFraction != null
     val clampedProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
@@ -65,22 +70,22 @@ fun WaveformSeekbar(
                 contentDescription = "Playback waveform seekbar"
                 progressBarRangeInfo = ProgressBarRangeInfo(clampedProgress, 0f..1f)
             }
-            .pointerInput(onSeek) {
+            .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     if (size.width > 0) {
                         val f = (offset.x / size.width).coerceIn(0f, 1f)
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSeek(f)
+                        latestOnSeek(f)
                     }
                 }
             }
-            .pointerInput(onSeek, onScrubPreview) {
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         if (size.width > 0) {
                             val f = (offset.x / size.width).coerceIn(0f, 1f)
                             dragFraction = f
-                            onScrubPreview?.invoke(f)
+                            latestOnScrubPreview?.invoke(f)
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     },
@@ -89,21 +94,21 @@ fun WaveformSeekbar(
                         if (size.width > 0) {
                             val f = (change.position.x / size.width).coerceIn(0f, 1f)
                             dragFraction = f
-                            onScrubPreview?.invoke(f)
+                            latestOnScrubPreview?.invoke(f)
                         }
                     },
                     onDragEnd = {
                         val finalFrac = dragFraction
                         dragFraction = null
-                        onScrubPreview?.invoke(null)
+                        latestOnScrubPreview?.invoke(null)
                         if (finalFrac != null) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSeek(finalFrac)
+                            latestOnSeek(finalFrac)
                         }
                     },
                     onDragCancel = {
                         dragFraction = null
-                        onScrubPreview?.invoke(null)
+                        latestOnScrubPreview?.invoke(null)
                     },
                 )
             },
@@ -111,6 +116,7 @@ fun WaveformSeekbar(
         val count = safePeaks.size
         val gap = 3.dp.toPx()
         val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+        if (size.width <= barWidth * 2f || size.height <= 0f) return@Canvas
         val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
         val activeSlot = clampedProgress * (count - 1).coerceAtLeast(1)
 
@@ -121,7 +127,7 @@ fun WaveformSeekbar(
             val barHeight = size.height * amp * 0.88f
             val x = index * (barWidth + gap)
             val y = (size.height - barHeight) / 2f
-            val fraction = index.toFloat() / count.coerceAtLeast(1)
+            val fraction = (index + 0.5f) / count.coerceAtLeast(1)
             val isPassed = clampedProgress > 0.0005f &&
                 (clampedProgress >= 0.999f || fraction < clampedProgress)
             val color = if (isPassed) tokens.accent else tokens.waveformInactive

@@ -47,17 +47,28 @@ object CoverAccentExtractor {
                     val r = ((argb ushr 16) and 0xFF) / 255f
                     val g = ((argb ushr 8) and 0xFF) / 255f
                     val b = (argb and 0xFF) / 255f
-                    val (hue, sat, value) = rgbToHsv(r, g, b)
-                    if (sat >= 0.14f && value in 0.14f..0.96f) {
-                        val vibrancy = sat * sat * (1f - abs(value - 0.58f))
+                    val maxC = max(r, max(g, b))
+                    val minC = min(r, min(g, b))
+                    val delta = maxC - minC
+                    val sat = if (maxC < 1e-5f) 0f else delta / maxC
+                    if (sat >= 0.14f && maxC in 0.14f..0.96f) {
+                        var hue = when {
+                            delta < 1e-5f -> 0f
+                            maxC == r -> 60f * (((g - b) / delta) % 6f)
+                            maxC == g -> 60f * (((b - r) / delta) + 2f)
+                            else -> 60f * (((r - g) / delta) + 4f)
+                        }
+                        if (hue < 0f) hue += 360f
+                        val vibrancy = sat * sat * (1f - abs(maxC - 0.58f))
                         val weight = 0.15f + vibrancy * 4.5f
-                        val bucket = ((hue / 20f).toInt()).coerceIn(0, 17)
+                        // Shift +10 deg so pure red (355..5 deg) is centered in bucket 0 instead of split.
+                        val bucket = (((hue + 10f) % 360f) / 20f).toInt().coerceIn(0, 17)
                         val rad = (hue * kotlin.math.PI / 180.0).toFloat()
                         bucketWeight[bucket] += weight
                         bucketHueSin[bucket] += kotlin.math.sin(rad) * weight
                         bucketHueCos[bucket] += kotlin.math.cos(rad) * weight
                         bucketSat[bucket] += sat * weight
-                        bucketVal[bucket] += value * weight
+                        bucketVal[bucket] += maxC * weight
                         totalWeight += weight
                     }
                 }
@@ -81,54 +92,20 @@ object CoverAccentExtractor {
 
         val accent = if (isDark) {
             // Bright, luminous, comfortable pastel-vibrant accent on dark glass.
-            hsvToColor(
-                h = avgHue,
-                s = rawSat.coerceIn(0.36f, 0.72f),
-                v = max(rawVal, 0.84f).coerceAtMost(0.96f),
+            Color.hsv(
+                hue = avgHue,
+                saturation = rawSat.coerceIn(0.36f, 0.72f),
+                value = max(rawVal, 0.84f).coerceAtMost(0.96f),
             )
         } else {
             // Rich, high-contrast saturated accent on daylight surfaces.
-            hsvToColor(
-                h = avgHue,
-                s = rawSat.coerceIn(0.50f, 0.85f),
-                v = rawVal.coerceIn(0.34f, 0.56f),
+            Color.hsv(
+                hue = avgHue,
+                saturation = rawSat.coerceIn(0.50f, 0.85f),
+                value = rawVal.coerceIn(0.34f, 0.56f),
             )
         }
         val onAccent = if (accent.luminance() > 0.42f) Color(0xFF0E1315) else Color(0xFFFFFFFF)
         return accent to onAccent
-    }
-
-    private fun rgbToHsv(r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
-        val maxC = max(r, max(g, b))
-        val minC = min(r, min(g, b))
-        val delta = maxC - minC
-        val hue = when {
-            delta < 1e-5f -> 0f
-            maxC == r -> 60f * (((g - b) / delta) % 6f)
-            maxC == g -> 60f * (((b - r) / delta) + 2f)
-            else -> 60f * (((r - g) / delta) + 4f)
-        }.let { if (it < 0f) it + 360f else it }
-        val sat = if (maxC < 1e-5f) 0f else delta / maxC
-        return Triple(hue, sat, maxC)
-    }
-
-    private fun hsvToColor(h: Float, s: Float, v: Float): Color {
-        val c = v * s
-        val x = c * (1f - abs((h / 60f) % 2f - 1f))
-        val m = v - c
-        val (r, g, b) = when {
-            h < 60f -> Triple(c, x, 0f)
-            h < 120f -> Triple(x, c, 0f)
-            h < 180f -> Triple(0f, c, x)
-            h < 240f -> Triple(0f, x, c)
-            h < 300f -> Triple(x, 0f, c)
-            else -> Triple(c, 0f, x)
-        }
-        return Color(
-            red = (r + m).coerceIn(0f, 1f),
-            green = (g + m).coerceIn(0f, 1f),
-            blue = (b + m).coerceIn(0f, 1f),
-            alpha = 1f,
-        )
     }
 }

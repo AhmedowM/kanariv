@@ -15,7 +15,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -42,8 +41,6 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -53,17 +50,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -118,7 +116,6 @@ fun KanarivAppShell(
     onSaveLyrics: (String) -> Unit,
     onRemoveLyrics: () -> Unit,
     onStopPreview: () -> Unit = {},
-    onSeekPreview: (Double) -> Unit = {},
     showLiveAnalysis: Boolean = false,
     onToggleLiveAnalysis: () -> Unit = {},
     onDismissLiveAnalysis: () -> Unit = {},
@@ -132,14 +129,31 @@ fun KanarivAppShell(
         if (idx != null) queueActions.onRemoveTrack(idx) else nowPlayingActions.onRemoveCurrentFromQueue()
     },
     onRemoveTrackFromPlaylist: (Long, TrackItem) -> Unit = { _, _ -> },
+    onRegisterShellBackHandler: ((() -> Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
     var dockSettingsSection by remember { mutableStateOf<FloatingDockSection?>(null) }
     var showDockResetConfigConfirm by remember { mutableStateOf(false) }
     var trackOptionsRequest by remember { mutableStateOf<TrackOptionsRequest?>(null) }
-    var localLiveAnalysis by remember { mutableStateOf(false) }
-    val effectiveLiveAnalysis = showLiveAnalysis || localLiveAnalysis
+    val effectiveLiveAnalysis = showLiveAnalysis
+    val latestOnNavigate by rememberUpdatedState(onNavigate)
+    val latestOnDismissLiveAnalysis by rememberUpdatedState(onDismissLiveAnalysis)
+    SideEffect {
+        onRegisterShellBackHandler?.invoke {
+            when {
+                showDockResetConfigConfirm -> { showDockResetConfigConfirm = false; true }
+                dockSettingsSection != null -> { dockSettingsSection = null; true }
+                showTopMenu -> { showTopMenu = false; true }
+                trackOptionsRequest != null -> { trackOptionsRequest = null; true }
+                effectiveLiveAnalysis -> {
+                    latestOnDismissLiveAnalysis()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
     val motionMode = LocalMotionMode.current
     val tokens = LocalKanarivTokens.current
     val app = tokens.appearance
@@ -223,12 +237,20 @@ fun KanarivAppShell(
     val tabSwipePx = with(density) { 96.dp.toPx() }
     val bottomDockSafePx = with(density) { 110.dp.toPx() }
 
+    val anyOverlayOpen = showTopMenu ||
+        trackOptionsRequest != null ||
+        state.inspectedTrack != null ||
+        effectiveLiveAnalysis ||
+        showBookmarkDialog ||
+        showLyricsEditor
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(state.activeScreen, state.activeCollection, showTopMenu, topZonePx, triggerDragPx, tabSwipePx) {
+            .pointerInput(state.activeScreen, state.activeCollection, anyOverlayOpen, topZonePx, triggerDragPx, tabSwipePx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (anyOverlayOpen) return@awaitEachGesture
                     val startPos = down.position
                     val inTopZone = startPos.y <= topZonePx
                     val inBottomDockZone = startPos.y >= (size.height - bottomDockSafePx)
@@ -244,7 +266,7 @@ fun KanarivAppShell(
                         val dy = change.position.y - startPos.y
 
                         // 1. Global top-edge swipe-down -> Floating Top Menu (from any tab)
-                        if (inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f && !showTopMenu) {
+                        if (inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f) {
                             showTopMenu = true
                             change.consume()
                             triggered = true
@@ -252,17 +274,17 @@ fun KanarivAppShell(
                         }
 
                         // 2. Bidirectional horizontal tab swipes (ignore bottom dock track-skip swipes)
-                        if (!showTopMenu && !inBottomDockZone && !inMostPlayedPager &&
+                        if (!inBottomDockZone && !inMostPlayedPager &&
                             abs(dx) > tabSwipePx && abs(dx) > abs(dy) * 1.6f
                         ) {
                             when (state.activeScreen) {
                                 AppScreen.QUEUE -> if (dx < 0f) {
-                                    onNavigate(AppScreen.NOW_PLAYING)
+                                    latestOnNavigate(AppScreen.NOW_PLAYING)
                                     change.consume()
                                     triggered = true
                                 }
                                 AppScreen.LIBRARY -> if (dx > 0f) {
-                                    onNavigate(AppScreen.NOW_PLAYING)
+                                    latestOnNavigate(AppScreen.NOW_PLAYING)
                                     change.consume()
                                     triggered = true
                                 }
@@ -408,19 +430,23 @@ fun KanarivAppShell(
             val veilAccent = tokens.accent
             val veilScrim = tokens.scrimBase
             val veilStrength = app.navOpticalVeilAlpha
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val intensity = navVeilPulse.value * veilStrength * 0.34f
-                if (intensity > 0.005f) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                veilAccent.copy(alpha = intensity * 0.45f),
-                                veilScrim.copy(alpha = intensity * 0.85f),
-                            ),
-                        ),
-                    )
-                }
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val intensity = navVeilPulse.value * veilStrength * 0.34f
+                        if (intensity > 0.005f) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        veilAccent.copy(alpha = intensity * 0.45f),
+                                        veilScrim.copy(alpha = intensity * 0.85f),
+                                    ),
+                                ),
+                            )
+                        }
+                    },
+            )
         }
 
         // Floating Settings & About Dock (accessible from ☰ on any screen; opens sections inline!)
@@ -441,8 +467,6 @@ fun KanarivAppShell(
                     dockSettingsSection = section
                     if (section == FloatingDockSection.ABOUT && state.daemonRunning && state.buildInfoText.isBlank()) {
                         wrappedSettings.onLoadBuildInfo()
-                    } else if (section == FloatingDockSection.PLAYBACK) {
-                        wrappedSettings.onSelectCategory(com.kanariv.shared.ui.state.SettingsCategory.PLAYBACK)
                     }
                 },
                 onBackToHub = { dockSettingsSection = null },
@@ -493,10 +517,7 @@ fun KanarivAppShell(
             },
             onEditLyrics = nowPlayingActions::onEditLyrics,
             onAddBookmark = nowPlayingActions::onAddBookmark,
-            onToggleLiveAnalysis = {
-                localLiveAnalysis = !effectiveLiveAnalysis
-                onToggleLiveAnalysis()
-            },
+            onToggleLiveAnalysis = onToggleLiveAnalysis,
             onRestartTrack = nowPlayingActions::onRestartTrack,
             onStopPlayback = nowPlayingActions::onStopPlayback,
             onGoToArtist = onGoToArtist,
@@ -509,10 +530,7 @@ fun KanarivAppShell(
         // Floating Real-Time Audio Analysis overlay (toggled from Track Options Dock)
         LiveAudioAnalysisSheet(
             visible = effectiveLiveAnalysis,
-            onDismiss = {
-                localLiveAnalysis = false
-                onDismissLiveAnalysis()
-            },
+            onDismiss = onDismissLiveAnalysis,
         )
 
         // Transient glass status banner (cross-platform toast)
@@ -538,21 +556,10 @@ fun KanarivAppShell(
 
     // Themed Reset Engine Settings confirmation (from Floating Settings Dock)
     if (showDockResetConfigConfirm) {
-        ThemedDialog(
-            onDismissRequest = { showDockResetConfigConfirm = false },
-            title = "Reset Engine Settings",
-            confirmText = "Reset",
-            onConfirm = {
-                showDockResetConfigConfirm = false
-                wrappedSettings.onResetEngineConfig()
-            },
-        ) {
-            Text(
-                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, gapless, history thresholds, queue policies) to defaults?",
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textMuted,
-            )
-        }
+        com.kanariv.shared.ui.components.ResetEngineConfigDialog(
+            onDismiss = { showDockResetConfigConfirm = false },
+            onConfirm = wrappedSettings::onResetEngineConfig,
+        )
     }
 
     // Themed Add Bookmark dialog
@@ -579,7 +586,7 @@ fun KanarivAppShell(
 
     // Themed Edit Lyrics dialog (`LyricsSet` / `LyricsRemove`)
     if (showLyricsEditor) {
-        var raw by remember(state.lyricsRawText) { mutableStateOf(state.lyricsRawText) }
+        var raw by remember(showLyricsEditor) { mutableStateOf(state.lyricsRawText) }
         ThemedDialog(
             onDismissRequest = onDismissLyricsEditor,
             title = "Edit Lyrics (LRC or Plain)",
@@ -623,6 +630,9 @@ private fun FloatingSettingsDockContent(
     val motionMode = LocalMotionMode.current
     var dismissDragY by remember { mutableFloatStateOf(0f) }
 
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -641,12 +651,13 @@ private fun FloatingSettingsDockContent(
                         onDragStart = { dismissDragY = 0f },
                         onVerticalDrag = { _, dy ->
                             dismissDragY += dy
-                            if (dismissDragY < -48f) {
-                                onDismiss()
+                            if (dismissDragY < -dismissThresholdPx) {
+                                latestOnDismiss()
                                 dismissDragY = 0f
                             }
                         },
                         onDragEnd = { dismissDragY = 0f },
+                        onDragCancel = { dismissDragY = 0f },
                     )
                 }
                 .padding(horizontal = 4.dp, vertical = 2.dp),

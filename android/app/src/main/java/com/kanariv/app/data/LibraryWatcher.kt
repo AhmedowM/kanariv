@@ -25,11 +25,12 @@ import java.io.File
  *   after a short debounce whenever files are added, updated, or removed.
  */
 class LibraryWatcher(
-    private val context: Context,
+    context: Context,
     private val onMediaChanged: () -> Unit,
 ) {
+    private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var observerRegistered = false
 
@@ -48,7 +49,7 @@ class LibraryWatcher(
     fun startObserving() {
         if (observerRegistered) return
         runCatching {
-            context.contentResolver.registerContentObserver(
+            appContext.contentResolver.registerContentObserver(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 true,
                 mediaObserver,
@@ -64,7 +65,7 @@ class LibraryWatcher(
         if (!observerRegistered) return
         mainHandler.removeCallbacks(debouncedNotify)
         runCatching {
-            context.contentResolver.unregisterContentObserver(mediaObserver)
+            appContext.contentResolver.unregisterContentObserver(mediaObserver)
         }
         observerRegistered = false
     }
@@ -102,14 +103,11 @@ class LibraryWatcher(
      */
     fun addDocumentTreeUri(treeUri: Uri): String? {
         runCatching {
-            context.contentResolver.takePersistableUriPermission(
+            appContext.contentResolver.takePersistableUriPermission(
                 treeUri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
         }
-        val uriSet = prefs.getStringSet(KEY_TREE_URIS, emptySet())?.toMutableSet() ?: mutableSetOf()
-        uriSet.add(treeUri.toString())
-        prefs.edit().putStringSet(KEY_TREE_URIS, uriSet).apply()
 
         val resolved = resolveTreeUriToPath(treeUri)
         if (resolved != null) {
@@ -131,7 +129,7 @@ class LibraryWatcher(
             MediaStore.Audio.Media.IS_MUSIC,
         )
         runCatching {
-            context.contentResolver.query(
+            appContext.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
                 null,
@@ -145,7 +143,10 @@ class LibraryWatcher(
                     if (!isMusic) continue
                     val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
                     if (path.isNullOrBlank()) continue
-                    if (watched.isEmpty() || watched.any { path.startsWith(it, ignoreCase = true) }) {
+                    if (watched.isEmpty() || watched.any { dir ->
+                            path.equals(dir, ignoreCase = true) || path.startsWith("$dir/", ignoreCase = true)
+                        }
+                    ) {
                         results.add(path)
                     }
                 }
@@ -184,7 +185,6 @@ class LibraryWatcher(
         private const val TAG = "LibraryWatcher"
         private const val PREFS_NAME = "kanariv_library"
         private const val KEY_WATCHED_FOLDERS = "watched_folders"
-        private const val KEY_TREE_URIS = "watched_tree_uris"
         private const val DEBOUNCE_MS = 1200L
     }
 }

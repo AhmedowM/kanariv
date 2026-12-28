@@ -1,5 +1,6 @@
 package com.kanariv.app
 
+import android.app.Application
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,9 +21,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
 import com.kanariv.app.data.AndroidIpcTransport
 import com.kanariv.app.data.AppearanceStore
 import com.kanariv.app.data.KanarivStateBus
@@ -54,15 +58,62 @@ import java.io.FileOutputStream
  * - Predictive Back navigation (`BackHandler`)
  * - Foreground `KanarivService` + MediaSession sync & `LibraryWatcher`
  */
+class KanarivAppViewModel(application: Application) : AndroidViewModel(application) {
+    val appearanceStore = AppearanceStore(application)
+    var onMediaChangedCallback: (() -> Unit)? = null
+    val libraryWatcher = LibraryWatcher(application) {
+        onMediaChangedCallback?.invoke()
+    }
+    var activityHooks: KanarivPlatformHooks? = null
+    private val delegatingHooks = object : KanarivPlatformHooks {
+        override fun persistAppearance(settings: AppearanceSettings) = appearanceStore.save(settings)
+        override fun onPickCustomBackdrop() { activityHooks?.onPickCustomBackdrop() }
+        override fun onAddFolder() { activityHooks?.onAddFolder() }
+        override fun onRemoveFolder(path: String) { activityHooks?.onRemoveFolder(path) }
+        override fun onRescanLibrary() { activityHooks?.onRescanLibrary() }
+        override fun onStartDaemon() { activityHooks?.onStartDaemon() }
+        override fun onStopDaemon() { activityHooks?.onStopDaemon() }
+        override fun onImportAudio() { activityHooks?.onImportAudio() }
+        override fun onExportPlaylist(playlistName: String, format: String, content: String) {
+            activityHooks?.onExportPlaylist(playlistName, format, content)
+        }
+        override fun onImportPlaylist() { activityHooks?.onImportPlaylist() }
+        override fun onExportConfig() { activityHooks?.onExportConfig() }
+        override fun onImportConfig() { activityHooks?.onImportConfig() }
+        override fun onExportLibrary() { activityHooks?.onExportLibrary() }
+        override fun onImportLibrary() { activityHooks?.onImportLibrary() }
+        override fun onPickTrackCover(trackId: Long) { activityHooks?.onPickTrackCover(trackId) }
+        override fun onAdjustSystemVolume(deltaSteps: Int) { activityHooks?.onAdjustSystemVolume(deltaSteps) }
+        override fun onStatusSynced(status: StatusReply, displayTitle: String, displayArtist: String, album: String) {
+            activityHooks?.onStatusSynced(status, displayTitle, displayArtist, album)
+        }
+    }
+    val controller = KanarivController(
+        transport = AndroidIpcTransport,
+        scope = viewModelScope,
+        hooks = delegatingHooks,
+        initialAppearance = appearanceStore.load(),
+        initialWatchedFolders = libraryWatcher.getWatchedFolders(),
+    )
+    var autoScannedOnLaunch = false
+    var scanJob: Job? = null
+
+    override fun onCleared() {
+        libraryWatcher.stopObserving()
+        onMediaChangedCallback = null
+        activityHooks = null
+        super.onCleared()
+    }
+}
+
 class MainActivity : ComponentActivity() {
 
-    private lateinit var appearanceStore: AppearanceStore
-    private lateinit var libraryWatcher: LibraryWatcher
-    private lateinit var controller: KanarivController
-    private var scanJob: Job? = null
-    private var autoScannedOnLaunch = false
+    private lateinit var appVm: KanarivAppViewModel
+    private val libraryWatcher: LibraryWatcher get() = appVm.libraryWatcher
+    private val controller: KanarivController get() = appVm.controller
     private var pendingPlaylistExportContent: String? = null
     private var pendingCoverTrackId: Long = 0L
+    private var shellBackHandler: (() -> Boolean)? = null
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -169,18 +220,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         PlatformArtwork.init(this)
-        appearanceStore = AppearanceStore(this)
-        libraryWatcher = LibraryWatcher(this) {
+        appVm = ViewModelProvider(this)[KanarivAppViewModel::class.java]
+        appVm.activityHooks = androidHooks
+        appVm.onMediaChangedCallback = {
             if (KanarivBridge.isDaemonRunning()) triggerLibraryScan(quiet = true)
         }
-
-        controller = KanarivController(
-            transport = AndroidIpcTransport,
-            scope = lifecycleScope,
-            hooks = androidHooks,
-            initialAppearance = appearanceStore.load(),
-            initialWatchedFolders = libraryWatcher.getWatchedFolders(),
-        )
 
         requestRequiredPermissions()
         if (hasAudioReadPermission()) libraryWatcher.startObserving()
@@ -221,8 +265,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     controller.pollStatusTick(useWaitWhenIdle = true)
-                    if (!wasRunning && controller.uiState.daemonRunning && !autoScannedOnLaunch && hasAudioReadPermission()) {
-                        autoScannedOnLaunch = true
+                    if (!wasRunning && controller.uiState.daemonRunning && !appVm.autoScannedOnLaunch && hasAudioReadPermission()) {
+                        appVm.autoScannedOnLaunch = true
                         triggerLibraryScan(quiet = true)
                     }
                     val activePlayback = controller.uiState.isPlaying || !controller.uiState.previewingTrackPath.isNullOrBlank()
@@ -272,18 +316,19 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            // Predictive Back: pop dialogs/sheets/drill-downs/sub-screens back to Now Playing.
+            // Predictive Back: pop shell overlays, then dialogs/sheets/drill-downs/sub-screens back to Now Playing.
             BackHandler(
-                enabled = controller.uiState.inspectedTrack != null ||
-                    controller.showBookmarkDialog ||
-                    controller.showLyricsEditor ||
-                    controller.uiState.activeScreen != com.kanariv.shared.ui.state.AppScreen.NOW_PLAYING ||
-                    controller.uiState.showLyrics,
+                enabled = shellBackHandler != null || controller.canHandleBack,
             ) {
-                controller.handleBack()
+                if (shellBackHandler?.invoke() != true) {
+                    controller.handleBack()
+                }
             }
 
-            KanarivApp(controller = controller)
+            KanarivApp(
+                controller = controller,
+                onRegisterShellBackHandler = { handler -> shellBackHandler = handler },
+            )
         }
     }
 
@@ -305,21 +350,10 @@ class MainActivity : ComponentActivity() {
             }
             if (!KanarivBridge.isDaemonRunning()) return@launch
 
-            val localPath = withContext(Dispatchers.IO) {
-                if (uri.scheme == "file" && !uri.path.isNullOrBlank() && File(uri.path!!).isFile) {
-                    uri.path!!
-                } else {
-                    val name = resolveDisplayName(uri)
-                    val tempDir = File(cacheDir, "opened_audio")
-                    if (!tempDir.exists()) tempDir.mkdirs()
-                    val target = File(tempDir, name)
-                    val copied = runCatching {
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(target).use { output -> input.copyTo(output) }
-                        } != null
-                    }.getOrDefault(false)
-                    if (copied) target.absolutePath else null
-                }
+            val localPath = if (uri.scheme == "file" && !uri.path.isNullOrBlank() && File(uri.path!!).isFile) {
+                uri.path!!
+            } else {
+                copyUriToTempFile(uri, "opened_audio", resolveDisplayName(uri))?.absolutePath
             }
             if (localPath != null) {
                 controller.playAdHocFiles(listOf(localPath), save = false)
@@ -336,8 +370,8 @@ class MainActivity : ComponentActivity() {
         if (running) {
             lifecycleScope.launch {
                 controller.syncAll()
-                if (!autoScannedOnLaunch && hasAudioReadPermission()) {
-                    autoScannedOnLaunch = true
+                if (!appVm.autoScannedOnLaunch && hasAudioReadPermission()) {
+                    appVm.autoScannedOnLaunch = true
                     triggerLibraryScan(quiet = true)
                 }
             }
@@ -345,13 +379,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (::libraryWatcher.isInitialized) libraryWatcher.stopObserving()
+        if (::appVm.isInitialized) {
+            appVm.activityHooks = null
+        }
         super.onDestroy()
     }
 
     private val androidHooks = object : KanarivPlatformHooks {
         override fun persistAppearance(settings: AppearanceSettings) {
-            appearanceStore.save(settings)
+            appVm.appearanceStore.save(settings)
         }
 
         override fun onPickCustomBackdrop() {
@@ -372,6 +408,7 @@ class MainActivity : ComponentActivity() {
                 requestRequiredPermissions()
                 return
             }
+            PlatformArtwork.clearMissingCache()
             triggerLibraryScan(quiet = false)
         }
 
@@ -505,8 +542,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun triggerLibraryScan(quiet: Boolean) {
-        if (scanJob?.isActive == true) return
-        scanJob = lifecycleScope.launch {
+        if (appVm.scanJob?.isActive == true) return
+        appVm.scanJob = lifecycleScope.launch {
             controller.setScanningLibrary(true)
             try {
                 scanDeviceMusicFolders(quiet = quiet)
@@ -585,21 +622,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun copyUriToTempFile(uri: Uri, dirName: String, fileName: String): File? =
+        withContext(Dispatchers.IO) {
+            val dir = File(cacheDir, dirName).apply { mkdirs() }
+            val target = File(dir, fileName)
+            val copied = runCatching {
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    FileOutputStream(target).use { out -> inp.copyTo(out) }
+                } != null
+            }.getOrDefault(false)
+            if (copied) target else null
+        }
+
     private fun importPlaylistUri(uri: Uri) {
         lifecycleScope.launch {
-            val localPath = withContext(Dispatchers.IO) {
-                val name = resolveDisplayName(uri)
-                val dir = File(cacheDir, "playlist_imports").apply { mkdirs() }
-                val target = File(dir, name)
-                val ok = runCatching {
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(target).use { output -> input.copyTo(output) }
-                    } != null
-                }.getOrDefault(false)
-                if (ok) target.absolutePath else null
-            }
-            if (localPath != null) {
-                controller.importPlaylistFromPath(localPath)
+            val target = copyUriToTempFile(uri, "playlist_imports", resolveDisplayName(uri))
+            if (target != null) {
+                target.deleteOnExit()
+                controller.importPlaylistFromPath(target.absolutePath)
             } else {
                 controller.showMessage("Could not read playlist file")
             }
@@ -609,31 +649,27 @@ class MainActivity : ComponentActivity() {
     private fun exportConfigToUri(uri: Uri) {
         lifecycleScope.launch {
             val tempFile = File(cacheDir, "config_export.json")
-            val exported = controller.repository.exportConfig(tempFile.absolutePath)
-            val ok = exported && withContext(Dispatchers.IO) {
-                runCatching {
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        tempFile.inputStream().use { inp -> inp.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
+            try {
+                val exported = controller.repository.exportConfig(tempFile.absolutePath)
+                val ok = exported && withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            tempFile.inputStream().use { inp -> inp.copyTo(out) }
+                        } != null
+                    }.getOrDefault(false)
+                }
+                controller.showMessage(if (ok) "Engine config exported" else "Config export failed")
+            } finally {
+                tempFile.delete()
             }
-            tempFile.delete()
-            controller.showMessage(if (ok) "Engine config exported" else "Config export failed")
         }
     }
 
     private fun importConfigFromUri(uri: Uri) {
         lifecycleScope.launch {
-            val tempFile = withContext(Dispatchers.IO) {
-                val target = File(cacheDir, "config_import.json")
-                val copied = runCatching {
-                    contentResolver.openInputStream(uri)?.use { inp ->
-                        FileOutputStream(target).use { out -> inp.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
-                if (copied) target else null
-            }
+            val tempFile = copyUriToTempFile(uri, "config_imports", "config_import.json")
             if (tempFile != null) {
+                tempFile.deleteOnExit()
                 controller.importEngineConfigFromPath(tempFile.absolutePath)
             } else {
                 controller.showMessage("Could not read config file")
@@ -644,31 +680,27 @@ class MainActivity : ComponentActivity() {
     private fun exportLibraryToUri(uri: Uri) {
         lifecycleScope.launch {
             val tempFile = File(cacheDir, "library_export.json")
-            val exported = controller.repository.exportLibrary(tempFile.absolutePath)
-            val ok = exported && withContext(Dispatchers.IO) {
-                runCatching {
-                    contentResolver.openOutputStream(uri)?.use { out ->
-                        tempFile.inputStream().use { inp -> inp.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
+            try {
+                val exported = controller.repository.exportLibrary(tempFile.absolutePath)
+                val ok = exported && withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            tempFile.inputStream().use { inp -> inp.copyTo(out) }
+                        } != null
+                    }.getOrDefault(false)
+                }
+                controller.showMessage(if (ok) "Library exported" else "Library export failed")
+            } finally {
+                tempFile.delete()
             }
-            tempFile.delete()
-            controller.showMessage(if (ok) "Library exported" else "Library export failed")
         }
     }
 
     private fun importLibraryFromUri(uri: Uri) {
         lifecycleScope.launch {
-            val tempFile = withContext(Dispatchers.IO) {
-                val target = File(cacheDir, "library_import.json")
-                val copied = runCatching {
-                    contentResolver.openInputStream(uri)?.use { inp ->
-                        FileOutputStream(target).use { out -> inp.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
-                if (copied) target else null
-            }
+            val tempFile = copyUriToTempFile(uri, "library_imports", "library_import.json")
             if (tempFile != null) {
+                tempFile.deleteOnExit()
                 controller.importLibraryFromPath(tempFile.absolutePath)
             } else {
                 controller.showMessage("Could not read library file")
@@ -678,20 +710,12 @@ class MainActivity : ComponentActivity() {
 
     private fun applyTrackCoverFromUri(trackId: Long, uri: Uri) {
         lifecycleScope.launch {
-            val tempFile = withContext(Dispatchers.IO) {
-                val name = resolveDisplayName(uri)
-                val ext = name.substringAfterLast('.', "jpg").lowercase()
-                    .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
-                val dir = File(cacheDir, "cover_edits").apply { mkdirs() }
-                val target = File(dir, "cover_${trackId}.$ext")
-                val copied = runCatching {
-                    contentResolver.openInputStream(uri)?.use { inp ->
-                        FileOutputStream(target).use { out -> inp.copyTo(out) }
-                    } != null
-                }.getOrDefault(false)
-                if (copied) target else null
-            }
+            val name = resolveDisplayName(uri)
+            val ext = name.substringAfterLast('.', "jpg").lowercase()
+                .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+            val tempFile = copyUriToTempFile(uri, "cover_edits", "cover_${trackId}.$ext")
             if (tempFile != null) {
+                tempFile.deleteOnExit()
                 controller.setTrackCoverFromPath(trackId, tempFile.absolutePath)
             } else {
                 controller.showMessage("Could not read cover image")

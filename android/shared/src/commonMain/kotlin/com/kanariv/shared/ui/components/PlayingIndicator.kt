@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -38,41 +38,33 @@ fun MiniPlayingVisualizerOverlay(
     val reducedMotion = LocalReducedMotion.current
     val animate = isPlaying && !reducedMotion
 
-    val h1: Float
-    val h2: Float
-    val h3: Float
+    val a1: State<Float>?
+    val a2: State<Float>?
+    val a3: State<Float>?
     if (animate) {
         val transition = rememberInfiniteTransition(label = "miniEq")
-        val a1 by transition.animateFloat(
+        a1 = transition.animateFloat(
             initialValue = 0.25f,
             targetValue = 0.95f,
             animationSpec = infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse),
             label = "bar1",
         )
-        val a2 by transition.animateFloat(
+        a2 = transition.animateFloat(
             initialValue = 0.90f,
             targetValue = 0.30f,
             animationSpec = infiniteRepeatable(tween(540, easing = LinearEasing), RepeatMode.Reverse),
             label = "bar2",
         )
-        val a3 by transition.animateFloat(
+        a3 = transition.animateFloat(
             initialValue = 0.35f,
             targetValue = 0.85f,
             animationSpec = infiniteRepeatable(tween(360, easing = LinearEasing), RepeatMode.Reverse),
             label = "bar3",
         )
-        h1 = a1
-        h2 = a2
-        h3 = a3
-    } else if (isPlaying) {
-        h1 = 0.55f
-        h2 = 0.92f
-        h3 = 0.68f
     } else {
-        // Paused indicator: calm resting bars so the loaded track is still recognizable.
-        h1 = 0.32f
-        h2 = 0.44f
-        h3 = 0.28f
+        a1 = null
+        a2 = null
+        a3 = null
     }
 
     Box(
@@ -82,12 +74,19 @@ fun MiniPlayingVisualizerOverlay(
             .background(Color.Black.copy(alpha = 0.54f)),
     ) {
         Canvas(modifier = Modifier.size(barsSize)) {
+            val h1 = a1?.value ?: if (isPlaying) 0.55f else 0.32f
+            val h2 = a2?.value ?: if (isPlaying) 0.92f else 0.44f
+            val h3 = a3?.value ?: if (isPlaying) 0.68f else 0.28f
             val barW = size.width * 0.22f
             val gap = (size.width - barW * 3f) / 2f
-            val heights = floatArrayOf(h1, h2, h3)
             val radius = CornerRadius(barW / 2f, barW / 2f)
             for (i in 0..2) {
-                val bh = (size.height * heights[i]).coerceAtLeast(barW)
+                val frac = when (i) {
+                    0 -> h1
+                    1 -> h2
+                    else -> h3
+                }
+                val bh = (size.height * frac).coerceAtLeast(barW)
                 val x = i * (barW + gap)
                 val y = size.height - bh
                 drawRoundRect(

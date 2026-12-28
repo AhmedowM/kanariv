@@ -14,6 +14,7 @@ import com.kanariv.shared.ui.state.StatRankItem
 import com.kanariv.shared.ui.state.SyncedLyricLine
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.parseLrcLines
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -26,7 +27,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -136,7 +136,7 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     private suspend fun dispatch(payload: JsonObject): JsonObject? = withContext(Dispatchers.Default) {
         if (!transport.isDaemonRunning()) return@withContext null
-        runCatching {
+        try {
             val raw = transport.dispatchJson(payload.toString())
             if (raw.isNullOrBlank()) return@withContext null
             val obj = json.parseToJsonElement(raw).jsonObject
@@ -145,9 +145,12 @@ class KanarivRepository(val transport: KanarivTransport) {
                 transport.logWarning(TAG, "${payload.str("type")} -> $type: ${obj.str("message", obj.str("error", raw))}")
             }
             obj
-        }.onFailure { err ->
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Exception) {
             transport.logWarning(TAG, "${payload.str("type")} dispatch failed: ${err.message}")
-        }.getOrNull()
+            null
+        }
     }
 
     // ---- Status, Spectrum, Waveform, AudioFeatures, Preview, PlayFiles ---
@@ -339,7 +342,7 @@ class KanarivRepository(val transport: KanarivTransport) {
         val arr = res.arr("bands") ?: return null
         if (arr.isEmpty()) return null
         return FloatArray(arr.size) { i ->
-            ((arr[i].jsonPrimitive.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
+            (((arr[i] as? JsonPrimitive)?.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
         }
     }
 
@@ -355,7 +358,7 @@ class KanarivRepository(val transport: KanarivTransport) {
         val arr = res.arr("peaks") ?: return null
         if (arr.isEmpty()) return null
         return List(arr.size) { i ->
-            ((arr[i].jsonPrimitive.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
+            (((arr[i] as? JsonPrimitive)?.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
         }
     }
 
@@ -374,6 +377,7 @@ class KanarivRepository(val transport: KanarivTransport) {
                     if (mute != null) put("mute", mute)
                 },
             ),
+            "VolumeInfo",
             "Status",
         )
 
@@ -421,7 +425,7 @@ class KanarivRepository(val transport: KanarivTransport) {
     private fun parseDspObject(res: JsonObject): DspState {
         val gainsArr = res.arr("gains_db")
         val gains = if (gainsArr != null && gainsArr.size >= 10) {
-            List(10) { i -> (gainsArr[i].jsonPrimitive.doubleOrNull ?: 0.0).toFloat() }
+            List(10) { i -> ((gainsArr[i] as? JsonPrimitive)?.doubleOrNull ?: 0.0).toFloat() }
         } else {
             List(10) { 0f }
         }
@@ -818,12 +822,14 @@ class KanarivRepository(val transport: KanarivTransport) {
         return createPlaylist(FAVORITES_PLAYLIST_NAME, smartQuery = "")
     }
 
-    suspend fun getFavoriteTrackIds(): Set<Long> {
-        val pid = listPlaylists(includeTrackCounts = false)
-            ?.firstOrNull { it.name.equals(FAVORITES_PLAYLIST_NAME, ignoreCase = true) }?.id
+    suspend fun getFavoriteTrackIdsOrNull(): Set<Long>? {
+        val playlists = listPlaylists(includeTrackCounts = false) ?: return null
+        val pid = playlists.firstOrNull { it.name.equals(FAVORITES_PLAYLIST_NAME, ignoreCase = true) }?.id
             ?: return emptySet()
-        return getPlaylistTracks(pid)?.mapTo(HashSet()) { it.id } ?: emptySet()
+        return getPlaylistTracks(pid)?.mapTo(HashSet()) { it.id }
     }
+
+    suspend fun getFavoriteTrackIds(): Set<Long> = getFavoriteTrackIdsOrNull() ?: emptySet()
 
     suspend fun toggleFavorite(trackId: Long, currentlyFavorite: Boolean): Boolean {
         if (trackId == 0L) return false
@@ -885,6 +891,8 @@ class KanarivRepository(val transport: KanarivTransport) {
             }
         }
         val res = dispatch(cmd) ?: return null
+        val resType = res.str("type")
+        if (resType != "Tracks" && resType != "SearchResults") return null
         return parseTrackArray(res.arr("tracks"))
     }
 
@@ -970,7 +978,9 @@ class KanarivRepository(val transport: KanarivTransport) {
         ) ?: return null
         val b64 = res.str("cover_data")
         if (b64.isBlank()) return null
-        return runCatching { Base64.decode(b64) }.getOrNull()
+        return withContext(Dispatchers.Default) {
+            runCatching { Base64.decode(b64) }.getOrNull()
+        }
     }
 
     suspend fun getCurrentTrackInfo(): TrackItem? {
@@ -1090,7 +1100,7 @@ class KanarivRepository(val transport: KanarivTransport) {
     suspend fun getLyrics(trackId: Long): LyricsPayload? {
         if (trackId == 0L) return null
         val res = dispatch(buildJsonObject { put("type", "LyricsGet"); put("track_id", trackId) }) ?: return null
-        if (res.str("type") != "Lyrics") return LyricsPayload("", emptyList(), false, "")
+        if (res.str("type") != "Lyrics") return null
         val raw = res.str("lrc_text", "")
         return LyricsPayload(
             rawText = raw,

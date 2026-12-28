@@ -3,8 +3,6 @@ package com.kanariv.shared.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,13 +34,13 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +60,7 @@ import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivSlider
 import com.kanariv.shared.ui.components.KanarivSliderRow
 import com.kanariv.shared.ui.components.KanarivSwitch
-import com.kanariv.shared.ui.components.ThemedDialog
+import com.kanariv.shared.ui.components.SingleFieldTextDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.state.DspState
@@ -120,30 +117,18 @@ fun EqScreen(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Graphic, 1=Parametric, 2=Output
+    var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Graphic, 1=Parametric, 2=Output
     var presetMenuOpen by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
 
     if (showSavePresetDialog) {
-        var name by remember { mutableStateOf("") }
-        ThemedDialog(
-            onDismissRequest = { showSavePresetDialog = false },
+        SingleFieldTextDialog(
             title = "Save EQ Preset",
+            label = "Preset name",
             confirmText = "Save",
-            onConfirm = {
-                val trimmed = name.trim()
-                if (trimmed.isNotEmpty()) actions.onSavePreset(trimmed)
-                showSavePresetDialog = false
-            },
-        ) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Preset name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+            onDismiss = { showSavePresetDialog = false },
+            onConfirm = actions::onSavePreset,
+        )
     }
 
     Box(
@@ -368,14 +353,15 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
     val motionMode = LocalMotionMode.current
     val curvePath = remember { Path() }
     val fillPath = remember { Path() }
-    // Smoothly interpolate band heights so switching presets or tapping Flat glides cleanly.
-    val animatedBands = List(dsp.graphicBandsDb.size) { i ->
-        val animated by animateFloatAsState(
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) }
+    // Smoothly interpolate band heights so switching presets or tapping Flat glides cleanly,
+    // reading `.value` strictly inside Canvas Draw phase.
+    val animatedBandStates = List(dsp.graphicBandsDb.size) { i ->
+        animateFloatAsState(
             targetValue = dsp.graphicBandsDb[i],
             animationSpec = MotionTokens.enterSpec(MotionTokens.BASE_MS, motionMode),
             label = "eqBand_$i",
         )
-        animated
     }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -420,7 +406,7 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                                 .fillMaxSize()
                                 .padding(16.dp),
                         ) {
-                            val bandCount = animatedBands.size.coerceAtLeast(1)
+                            val bandCount = animatedBandStates.size.coerceAtLeast(1)
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -453,12 +439,13 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                                     start = Offset(0f, midY),
                                     end = Offset(size.width, midY),
                                     strokeWidth = 2f,
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)),
+                                    pathEffect = dashEffect,
                                 )
                                 val stepX = if (bandCount > 1) size.width / (bandCount - 1) else size.width
                                 curvePath.reset()
                                 fillPath.reset()
-                                animatedBands.forEachIndexed { i, db ->
+                                animatedBandStates.forEachIndexed { i, dbState ->
+                                    val db = dbState.value
                                     val x = i * stepX
                                     val y = midY - (db / 12f) * (size.height * 0.42f)
                                     if (i == 0) {
@@ -483,7 +470,8 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                                     color = tokens.accent,
                                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                                 )
-                                animatedBands.forEachIndexed { i, db ->
+                                animatedBandStates.forEachIndexed { i, dbState ->
+                                    val db = dbState.value
                                     val x = i * stepX
                                     val y = midY - (db / 12f) * (size.height * 0.42f)
                                     drawCircle(color = tokens.accent, radius = 5.dp.toPx(), center = Offset(x, y))
@@ -567,6 +555,12 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(tokens.scrimBase.copy(alpha = 0.62f))
+                    .pointerInput(Unit) {
+                        detectTapGestures {}
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ -> change.consume() }
+                    }
                     .padding(top = 120.dp, bottom = 48.dp),
             ) {
                 GlassSurface(shape = tokens.pillShape, isDock = true) {

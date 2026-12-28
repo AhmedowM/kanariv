@@ -16,14 +16,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -52,33 +49,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,17 +77,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -131,8 +122,6 @@ import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
 import com.kanariv.shared.ui.components.SmartAudioVisualizer
-import com.kanariv.shared.ui.components.ThemedDropdownItem
-import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.components.WaveformSeekbar
 import com.kanariv.shared.ui.state.AbRepeatState
@@ -143,6 +132,8 @@ import com.kanariv.shared.ui.state.SyncedLyricLine
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.formatDuration
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
@@ -219,33 +210,34 @@ fun NowPlayingScreen(
     val tokens = LocalKanarivTokens.current
     val app = tokens.appearance
     val motionMode = LocalMotionMode.current
-    val reducedMotion = motionMode != MotionMode.FULL
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val latestActions by rememberUpdatedState(actions)
     val track = state.currentTrack
     val wantsFullBleed = app.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA
     // Auto-minimize Full-Bleed cover back to Card when paused or no playback is active.
     val isFullBleed = wantsFullBleed && (!app.autoMinimizeOnPause || (state.isPlaying && track != null))
-    val effectiveFullBleed = isFullBleed
-    val showVisualizer = effectiveFullBleed && !state.showLyrics && app.visualizerEnabled && motionMode != MotionMode.OFF
-    val showSecondaryVisualizer = effectiveFullBleed && !state.showLyrics &&
+    val showVisualizer = isFullBleed && !state.showLyrics && app.visualizerEnabled && motionMode != MotionMode.OFF
+    val showSecondaryVisualizer = isFullBleed && !state.showLyrics &&
         app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
         motionMode == MotionMode.FULL
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
-    // Direction-aware track transition tracking (+1 forward / -1 backward)
+    // Direction-aware track transition tracking (+1 forward / -1 backward) computed synchronously
+    // before AnimatedContent's transitionSpec runs.
     var trackNavDir by remember { mutableIntStateOf(1) }
-    var lastQueueIndex by remember { mutableIntStateOf(-1) }
+    val lastQueueIdxHolder = remember { intArrayOf(-1) }
     val currentQueueIndex = remember(state.queueTracks, track?.id) {
         state.queueTracks.indexOfFirst { it.id == track?.id }
     }
-    LaunchedEffect(currentQueueIndex) {
-        if (currentQueueIndex >= 0 && lastQueueIndex >= 0 && currentQueueIndex != lastQueueIndex) {
-            trackNavDir = if (currentQueueIndex > lastQueueIndex) 1 else -1
+    if (currentQueueIndex >= 0) {
+        val prev = lastQueueIdxHolder[0]
+        if (prev >= 0 && currentQueueIndex != prev) {
+            trackNavDir = if (currentQueueIndex > prev) 1 else -1
         }
-        if (currentQueueIndex >= 0) lastQueueIndex = currentQueueIndex
+        lastQueueIdxHolder[0] = currentQueueIndex
     }
 
     // Pre-blurred artwork cache for Blur Curtain, Blur Through & Maximized Lyrics frosted overlay
@@ -309,22 +301,22 @@ fun NowPlayingScreen(
                     if (!state.showLyrics) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (wantsFullBleed && app.autoMinimizeOnPause && !state.isPlaying) {
-                            actions.onTogglePlayPause()
+                            latestActions.onTogglePlayPause()
                         } else {
-                            actions.onToggleCoverLayout()
+                            latestActions.onToggleCoverLayout()
                         }
                     }
                 },
                 onDoubleTap = {
                     if (!state.showLyrics && app.coverGesturesEnabled && app.gestureDoubleTap != CoverGestureAction.NONE) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        actions.onCoverGesture(app.gestureDoubleTap)
+                        latestActions.onCoverGesture(app.gestureDoubleTap)
                     }
                 },
                 onLongPress = {
                     if (!state.showLyrics && app.coverGesturesEnabled && app.gestureLongPress != CoverGestureAction.NONE) {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        actions.onCoverGesture(app.gestureLongPress)
+                        latestActions.onCoverGesture(app.gestureLongPress)
                     }
                 },
             )
@@ -364,12 +356,12 @@ fun NowPlayingScreen(
                                     while (verticalStepAccum <= -verticalStepPx) {
                                         verticalStepAccum += verticalStepPx
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        actions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +1)
+                                        latestActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +1)
                                     }
                                     while (verticalStepAccum >= verticalStepPx) {
                                         verticalStepAccum -= verticalStepPx
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        actions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
+                                        latestActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
                                     }
                                 }
                             }
@@ -381,7 +373,7 @@ fun NowPlayingScreen(
                                     if (action == CoverGestureAction.NEXT_TRACK) trackNavDir = 1
                                     else if (action == CoverGestureAction.PREV_TRACK) trackNavDir = -1
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    actions.onCoverGesture(action)
+                                    latestActions.onCoverGesture(action)
                                 }
                             } else if (axis == 2 &&
                                 app.gestureSwipeVertical != CoverGestureAction.SYSTEM_VOLUME &&
@@ -389,8 +381,14 @@ fun NowPlayingScreen(
                                 abs(totalDy) >= horizontalThresholdPx
                             ) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                actions.onCoverGesture(app.gestureSwipeVertical)
+                                latestActions.onCoverGesture(app.gestureSwipeVertical)
                             }
+                            totalDx = 0f
+                            totalDy = 0f
+                            verticalStepAccum = 0f
+                            axis = 0
+                        },
+                        onDragCancel = {
                             totalDx = 0f
                             totalDy = 0f
                             verticalStepAccum = 0f
@@ -405,6 +403,7 @@ fun NowPlayingScreen(
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var cardSlotBounds by remember { mutableStateOf<Rect?>(null) }
+    val screenSwipeThresholdPx = with(density) { 48.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -413,7 +412,7 @@ fun NowPlayingScreen(
                 val tl = coords.boundsInRoot().topLeft
                 if (tl != rootTopLeft) rootTopLeft = tl
             }
-            .pointerInput(isFullBleed) {
+            .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = {
                         dragX = 0f
@@ -426,10 +425,14 @@ fun NowPlayingScreen(
                     onDragEnd = {
                         when {
                             // Swipe right -> Queue
-                            dragX > 95f && abs(dragX) > abs(dragY) -> actions.onOpenQueue()
+                            dragX > screenSwipeThresholdPx && abs(dragX) > abs(dragY) -> latestActions.onOpenQueue()
                             // Swipe left -> Library
-                            dragX < -95f && abs(dragX) > abs(dragY) -> actions.onOpenLibrary()
+                            dragX < -screenSwipeThresholdPx && abs(dragX) > abs(dragY) -> latestActions.onOpenLibrary()
                         }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragCancel = {
                         dragX = 0f
                         dragY = 0f
                     },
@@ -454,7 +457,7 @@ fun NowPlayingScreen(
                 track = track,
                 spectrumBands = state.spectrumBands,
                 isPlaying = state.isPlaying,
-                effectiveFullBleed = effectiveFullBleed,
+                effectiveFullBleed = isFullBleed,
                 showVisualizer = showVisualizer,
                 showSecondaryVisualizer = showSecondaryVisualizer,
                 trackNavDir = trackNavDir,
@@ -527,17 +530,17 @@ fun NowPlayingScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.Black,
-                                0.72f to Color.Black,
-                                0.92f to Color.Black.copy(alpha = 0.35f),
-                                1.0f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
+                    .drawWithCache {
+                        val maskBrush = Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.72f to Color.Black,
+                            0.92f to Color.Black.copy(alpha = 0.35f),
+                            1.0f to Color.Transparent,
                         )
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                        }
                     },
             ) {
                 if (preBlurredCover != null) {
@@ -693,7 +696,7 @@ fun NowPlayingScreen(
                         .aspectRatio(1f)
                         .onGloballyPositioned { coords ->
                             val rect = coords.boundsInRoot()
-                            if (rect.width > 10f && rect.height > 10f) {
+                            if (rect.width > 10f && rect.height > 10f && rect != cardSlotBounds) {
                                 cardSlotBounds = rect
                             }
                         },
@@ -931,7 +934,7 @@ fun NowPlayingScreen(
                             },
                         ),
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track (hold for -10s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track (hold for -${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
                 }
 
                 val playIx = remember { MutableInteractionSource() }
@@ -992,7 +995,7 @@ fun NowPlayingScreen(
                             },
                         ),
                 ) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track (hold for +10s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track (hold for +${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
                 }
 
                 val favIx = remember { MutableInteractionSource() }
@@ -1247,18 +1250,22 @@ private fun MorphingCoverLayer(
                 .graphicsLayer {
                     if (clampedT > 0.02f) compositingStrategy = CompositingStrategy.Offscreen
                 }
-                .drawWithContent {
-                    drawContent()
-                    if (clampedT > 0.02f) {
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.Black,
-                                0.62f to Color.Black,
-                                0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
-                                1.0f to Color.Black.copy(alpha = 1f - clampedT),
-                            ),
-                            blendMode = BlendMode.DstIn,
+                .drawWithCache {
+                    val maskBrush = if (clampedT > 0.02f) {
+                        Brush.verticalGradient(
+                            0.0f to Color.Black,
+                            0.62f to Color.Black,
+                            0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
+                            1.0f to Color.Black.copy(alpha = 1f - clampedT),
                         )
+                    } else {
+                        null
+                    }
+                    onDrawWithContent {
+                        drawContent()
+                        if (maskBrush != null) {
+                            drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
+                        }
                     }
                 },
         ) {
@@ -1288,8 +1295,16 @@ private fun MorphingCoverLayer(
             }
 
             val trackStyle = app.trackTransitionStyle
+            val coverSnapshot = remember(track?.id, track?.path, track?.album, track?.artwork) {
+                CoverSnapshot(
+                    id = track?.id,
+                    path = track?.path,
+                    album = track?.album,
+                    artwork = track?.artwork,
+                )
+            }
             AnimatedContent(
-                targetState = Triple(track?.id, track?.album, track?.artwork),
+                targetState = coverSnapshot,
                 transitionSpec = {
                     when (motionMode) {
                         MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
@@ -1328,8 +1343,8 @@ private fun MorphingCoverLayer(
                     }
                 },
                 label = "coverTrackTransition",
-            ) { (_, _, _) ->
-                CoverArtCard(track = track)
+            ) { snap ->
+                CoverArtCard(album = snap.album, artwork = snap.artwork)
             }
 
             // Pre-blurred optical veil for Blur Curtain & Blur Through (Draw-phase alpha, zero live blur!)
@@ -1408,20 +1423,27 @@ private fun MorphingCoverLayer(
     }
 }
 
+private data class CoverSnapshot(
+    val id: Long?,
+    val path: String?,
+    val album: String?,
+    val artwork: ImageBitmap?,
+)
+
 @Composable
-private fun CoverArtCard(track: TrackItem?) {
+private fun CoverArtCard(album: String?, artwork: ImageBitmap?) {
     val tokens = LocalKanarivTokens.current
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-        if (track?.artwork != null) {
+        if (artwork != null) {
             Image(
-                bitmap = track.artwork,
-                contentDescription = track.album,
+                bitmap = artwork,
+                contentDescription = album,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             SeededAmbientGradient(
-                seedKey = track?.album ?: "kanariv",
+                seedKey = album ?: "kanariv",
                 isDark = tokens.isDark,
                 subtle = false,
                 modifier = Modifier.fillMaxSize(),
@@ -1447,21 +1469,30 @@ private fun SyncedLyricsOverlayCard(
 ) {
     val tokens = LocalKanarivTokens.current
     val previewMode = LocalInspectionMode.current
-    val livePos by PlaybackTelemetry.positionSec.collectAsState()
-    val posMs = ((if (previewMode) fallbackPositionSec else livePos) * 1000.0).toLong()
-
     val hasTimestamps = remember(lines) { lines.any { it.timeMs != null } }
-    val activeIdx = remember(lines, posMs, hasTimestamps) {
-        if (!hasTimestamps) {
+    val activeIdx by remember(lines, hasTimestamps, previewMode, fallbackPositionSec) {
+        PlaybackTelemetry.positionSec
+            .map { posSec ->
+                if (!hasTimestamps) {
+                    -1
+                } else {
+                    val posMs = ((if (previewMode) fallbackPositionSec else posSec) * 1000.0).toLong()
+                    lines.indexOfLast { it.timeMs != null && it.timeMs <= posMs + 150L }
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsState(
+        initial = if (!hasTimestamps) {
             -1
         } else {
+            val posMs = (fallbackPositionSec * 1000.0).toLong()
             lines.indexOfLast { it.timeMs != null && it.timeMs <= posMs + 150L }
-        }
-    }
+        },
+    )
 
     val listState = rememberLazyListState()
     LaunchedEffect(activeIdx) {
-        if (activeIdx >= 0) {
+        if (activeIdx >= 0 && !listState.isScrollInProgress) {
             val target = (activeIdx - 2).coerceAtLeast(0)
             listState.animateScrollToItem(target)
         }
@@ -1500,7 +1531,7 @@ private fun SyncedLyricsOverlayCard(
                     .fillMaxSize()
                     .padding(top = 28.dp),
             ) {
-                itemsIndexed(lines) { index, line ->
+                itemsIndexed(lines, key = { idx, line -> "${line.timeMs ?: -1L}_$idx" }) { index, line ->
                     val active = index == activeIdx
                     Text(
                         text = line.text,
@@ -1653,7 +1684,17 @@ internal fun LiveAudioAnalysisSheet(
             } else {
                 // Onset badges row (Kick / Snare / Hi-Hat)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("Kick" to kickLit, "Snare" to snareLit, "Hi-Hat" to hatLit).forEach { (name, lit) ->
+                    for (idx in 0..2) {
+                        val name = when (idx) {
+                            0 -> "Kick"
+                            1 -> "Snare"
+                            else -> "Hi-Hat"
+                        }
+                        val lit = when (idx) {
+                            0 -> kickLit
+                            1 -> snareLit
+                            else -> hatLit
+                        }
                         GlassSurface(
                             shape = tokens.pillShape,
                             prominentTint = if (lit) tokens.accent else null,

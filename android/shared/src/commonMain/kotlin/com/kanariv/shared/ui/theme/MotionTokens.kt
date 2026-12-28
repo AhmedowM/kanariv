@@ -67,16 +67,6 @@ object MotionTokens {
         MotionMode.FULL -> tween(durationMillis = durationMs, easing = easing)
     }
 
-    fun <T> exitSpec(
-        durationMs: Int = EXIT_MS,
-        motionMode: MotionMode = MotionMode.FULL,
-        easing: androidx.compose.animation.core.Easing = ExitEasing,
-    ): FiniteAnimationSpec<T> = when (motionMode) {
-        MotionMode.OFF -> snap()
-        MotionMode.REDUCED -> tween(durationMillis = REDUCED_EXIT_MS, easing = ExitEasing)
-        MotionMode.FULL -> tween(durationMillis = durationMs, easing = easing)
-    }
-
     fun <T> enterTween(durationMs: Int = BASE_MS, reducedMotion: Boolean = false) =
         tween<T>(durationMillis = if (reducedMotion) REDUCED_ENTER_MS else durationMs, easing = StandardEasing)
 
@@ -108,11 +98,6 @@ object MotionTokens {
     val BloomSpring = spring<Float>(
         dampingRatio = 0.62f,
         stiffness = 420f,
-    )
-
-    val SnappySpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
     )
 
     val GentleSpring = spring<Float>(

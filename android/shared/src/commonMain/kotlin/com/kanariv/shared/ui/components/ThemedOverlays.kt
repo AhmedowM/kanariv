@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,15 +127,20 @@ fun ThemedDropdownMenu(
     val style = tokens.appearance.menuTransitionStyle
 
     val visibleState = remember { MutableTransitionState(false) }
-    visibleState.targetState = expanded
+    SideEffect {
+        visibleState.targetState = expanded
+    }
 
     // Keep Popup mounted while animating out so closing plays the exact reverse transition.
     if (!expanded && !visibleState.currentState && visibleState.isIdle) return
 
-    val origin = if (alignment == Alignment.TopStart) {
-        TransformOrigin(0.15f, 0f)
-    } else {
-        TransformOrigin(0.85f, 0f)
+    val origin = when (alignment) {
+        Alignment.TopStart -> TransformOrigin(0.15f, 0f)
+        Alignment.TopCenter -> TransformOrigin(0.5f, 0f)
+        Alignment.BottomStart -> TransformOrigin(0.15f, 1f)
+        Alignment.BottomCenter -> TransformOrigin(0.5f, 1f)
+        Alignment.BottomEnd -> TransformOrigin(0.85f, 1f)
+        else -> TransformOrigin(0.85f, 0f)
     }
     val sweep = rememberCausticSweepProvider(expanded, style, motionMode)
 
@@ -399,6 +405,11 @@ fun ThemedFloatingOverlay(
                 modifier = Modifier
                     .widthIn(max = maxWidthDp.dp)
                     .fillMaxWidth()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
                     .causticRefractionSweep(sweep, tokens.accent, tokens.isDark),
             ) {
                 Column(

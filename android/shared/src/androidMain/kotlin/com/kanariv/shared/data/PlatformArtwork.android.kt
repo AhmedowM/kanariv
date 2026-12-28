@@ -9,25 +9,30 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 actual fun currentEpochMillis(): Long = System.currentTimeMillis()
 
 actual object PlatformArtwork {
-    private const val MAX_THUMBS = 180
-    private val thumbCache = object : LruCache<String, ImageBitmap>(MAX_THUMBS) {}
+    private const val MAX_CACHE_KB = 16 * 1024
+    private const val MAX_MISSING_PATHS = 512
+    private val thumbCache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.asAndroidBitmap().allocationByteCount / 1024).coerceAtLeast(1)
+    }
     private val missingPaths: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     @Volatile
     private var appContext: Context? = null
 
     @Volatile
-    private var lastBlurKey: String = ""
-
-    @Volatile
-    private var lastBlurredBitmap: ImageBitmap? = null
+    private var lastBlur: BlurCacheEntry? = null
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -50,21 +55,37 @@ actual object PlatformArtwork {
             thumbCache.remove(path)
             missingPaths.remove(path)
         }
-        lastBlurKey = ""
-        lastBlurredBitmap = null
+        lastBlur = null
+    }
+
+    actual fun clearMissingCache() {
+        missingPaths.clear()
     }
 
     actual suspend fun loadThumbnail(path: String): ImageBitmap? {
         if (path.isBlank() || path in missingPaths) return null
         thumbCache.get(path)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            val bmp = decodeScaledEmbeddedArt(path, targetPx = 160)?.asImageBitmap()
+        inFlightThumbs[path]?.let { return it.await() }
+        val deferred = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlightThumbs.putIfAbsent(path, deferred)
+        if (existing != null) return existing.await()
+        return try {
+            val bmp = withContext(Dispatchers.IO) {
+                decodeScaledEmbeddedArt(path, targetPx = 160)?.asImageBitmap()
+            }
             if (bmp != null) {
                 thumbCache.put(path, bmp)
             } else {
+                if (missingPaths.size >= MAX_MISSING_PATHS) missingPaths.clear()
                 missingPaths.add(path)
             }
+            deferred.complete(bmp)
             bmp
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
+            inFlightThumbs.remove(path, deferred)
         }
     }
 
@@ -77,27 +98,29 @@ actual object PlatformArtwork {
 
     actual suspend fun getBlurredBackdrop(key: String, source: ImageBitmap?, radiusDp: Float): ImageBitmap? {
         if (source == null || radiusDp <= 0.5f) return source
-        val radius = (radiusDp * 0.45f).toInt().coerceIn(2, 24)
+        val radius = computeBlurRadius(radiusDp)
         val cacheKey = "$key:$radius"
-        if (cacheKey == lastBlurKey && lastBlurredBitmap != null) {
-            return lastBlurredBitmap
-        }
-        return withContext(Dispatchers.IO) {
+        lastBlur?.let { if (it.key == cacheKey) return it.bitmap }
+        return withContext(Dispatchers.Default) {
             val androidSrc = source.asAndroidBitmap()
+            val srcMax = maxOf(androidSrc.width, androidSrc.height).coerceAtLeast(1)
             val maxDim = 200
-            val scale = maxDim.toFloat() / maxOf(androidSrc.width, androidSrc.height).coerceAtLeast(1)
+            val scale = minOf(1f, maxDim.toFloat() / srcMax)
             val w = (androidSrc.width * scale).toInt().coerceAtLeast(24)
             val h = (androidSrc.height * scale).toInt().coerceAtLeast(24)
             val small = Bitmap.createScaledBitmap(androidSrc, w, h, true)
-            val argb = small.copy(Bitmap.Config.ARGB_8888, true) ?: small
+            val argb = if (small.isMutable && small.config == Bitmap.Config.ARGB_8888) {
+                small
+            } else {
+                small.copy(Bitmap.Config.ARGB_8888, true) ?: return@withContext null
+            }
             val pix = IntArray(w * h)
             argb.getPixels(pix, 0, w, 0, 0, w, h)
             fastBoxBlurArgb(pix, w, h, radius)
             argb.setPixels(pix, 0, w, 0, 0, w, h)
             if (small !== androidSrc && small !== argb) small.recycle()
             val result = argb.asImageBitmap()
-            lastBlurKey = cacheKey
-            lastBlurredBitmap = result
+            lastBlur = BlurCacheEntry(cacheKey, result)
             result
         }
     }
@@ -106,27 +129,51 @@ actual object PlatformArtwork {
         val ctx = appContext ?: return null
         if (uriOrPath.isBlank()) return null
         return withContext(Dispatchers.IO) {
-            runCatching {
-                val uri = Uri.parse(uriOrPath)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                ctx.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, bounds)
+            try {
+                val isFilePath = !uriOrPath.startsWith("content://") && !uriOrPath.startsWith("file://")
+                if (isFilePath) {
+                    val f = File(uriOrPath)
+                    if (!f.isFile) return@withContext null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.absolutePath, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    val sample = (maxDim / 360).coerceAtLeast(1)
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeFile(f.absolutePath, opts)?.asImageBitmap()
+                } else {
+                    val uri = Uri.parse(uriOrPath)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    ctx.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, bounds)
+                    }
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    val sample = (maxDim / 360).coerceAtLeast(1)
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    ctx.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+                    }
                 }
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-                val sample = (maxDim / 360).coerceAtLeast(1)
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                ctx.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
-                }
-            }.getOrNull()
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
     actual fun decodeEncodedBytes(bytes: ByteArray): ImageBitmap? {
         if (bytes.isEmpty()) return null
-        return runCatching {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while (maxDim / (sample * 2) >= 1024) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun decodeScaledEmbeddedArt(path: String, targetPx: Int): Bitmap? {
@@ -146,12 +193,12 @@ actual object PlatformArtwork {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         } finally {
             try {
                 retriever.release()
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
             }
         }
     }

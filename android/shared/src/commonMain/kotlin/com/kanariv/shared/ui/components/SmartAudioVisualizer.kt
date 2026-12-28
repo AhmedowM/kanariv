@@ -13,13 +13,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
 import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -49,17 +49,17 @@ fun SmartAudioVisualizer(
     val motionMode = LocalMotionMode.current
     if (motionMode != MotionMode.FULL) return
 
-    val clampedIntensity = intensity.coerceIn(0.2f, 1f)
+    val clampedIntensity = intensity.coerceIn(0f, 1f)
     val accent = tokens.accent
-    val warmColor = if (tokens.isDark) Color(0xFFFF9F43) else Color(0xFFEA580C)
-    val coolColor = if (tokens.isDark) Color(0xFF64A6FF) else Color(0xFF2563EB)
-    val violetColor = if (tokens.isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+    val warmColor = VisualizerPalette.warm(tokens.isDark)
+    val coolColor = VisualizerPalette.cool(tokens.isDark)
+    val violetColor = VisualizerPalette.violet(tokens.isDark)
 
     val harmonicSmooth = remember { FloatArray(6) { 0.14f } }
     val percussiveSmooth = remember { FloatArray(6) { 0.08f } }
     val hpssBands24 = remember { FloatArray(24) { 0.08f } }
-    // Smoothly filtered scalars: 0=kick, 1=snare, 2=hat, 3=centroidNorm, 4=harmEnergy, 5=phaseRad
-    val stateScalars = remember { FloatArray(6) { if (it == 3) 0.4f else 0f } }
+    // Smoothly filtered scalars: 0=kick, 1=snare, 2=hat, 3=centroidNorm, 4=phaseRad
+    val stateScalars = remember { FloatArray(5) { if (it == 3) 0.4f else 0f } }
     var frameTick by remember { mutableIntStateOf(0) }
     val wavePath = remember { Path() }
     val waveFill = remember { Path() }
@@ -68,6 +68,7 @@ fun SmartAudioVisualizer(
         LaunchedEffect(style) {
             var lastNanos = 0L
             while (true) {
+                var shouldSuspendUntilPlaying = false
                 withFrameNanos { nanos ->
                     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = nanos
@@ -118,10 +119,12 @@ fun SmartAudioVisualizer(
 
                     val centroidTarget = if (playing) ((snap.centroidHz - 400f) / 4200f).coerceIn(0f, 1f) else 0.4f
                     val centroidNext = stateScalars[3] + (centroidTarget - stateScalars[3]) * (dt * 3.5f).coerceIn(0f, 1f)
-                    val harmTarget = if (playing) snap.harmonicEnergy.coerceIn(0f, 1f) else 0f
-                    val harmNext = stateScalars[4] + (harmTarget - stateScalars[4]) * (dt * 6f).coerceIn(0f, 1f)
                     val phaseSpeed = if (isAmbient) 1.45f else 1.8f
-                    val phaseNext = (stateScalars[5] + dt * (if (playing) phaseSpeed else 0.18f)) % (200f * PI.toFloat())
+                    val phaseNext = if (playing) {
+                        (stateScalars[4] + dt * phaseSpeed) % (200f * PI.toFloat())
+                    } else {
+                        stateScalars[4]
+                    }
 
                     // Interpolate 6-band HPSS harmonic/percussive mix into 24 smooth bands for spectrum-style secondaries.
                     for (i in 0 until 24) {
@@ -144,7 +147,6 @@ fun SmartAudioVisualizer(
                     if (abs(kickNext - stateScalars[0]) > 0.0005f ||
                         abs(snareNext - stateScalars[1]) > 0.0005f ||
                         abs(hatNext - stateScalars[2]) > 0.0005f ||
-                        abs(harmNext - stateScalars[4]) > 0.0005f ||
                         playing
                     ) {
                         changed = true
@@ -153,10 +155,17 @@ fun SmartAudioVisualizer(
                     stateScalars[1] = snareNext
                     stateScalars[2] = hatNext
                     stateScalars[3] = centroidNext
-                    stateScalars[4] = harmNext
-                    stateScalars[5] = phaseNext
+                    stateScalars[4] = phaseNext
 
-                    if (changed) frameTick++
+                    if (changed) {
+                        frameTick++
+                    } else if (!PlaybackTelemetry.isPlaying.value) {
+                        shouldSuspendUntilPlaying = true
+                    }
+                }
+                if (shouldSuspendUntilPlaying) {
+                    PlaybackTelemetry.isPlaying.first { it }
+                    lastNanos = 0L
                 }
             }
         }
@@ -173,7 +182,7 @@ fun SmartAudioVisualizer(
         val snare = stateScalars[1]
         val hat = stateScalars[2]
         val centroidNorm = stateScalars[3]
-        val phase = stateScalars[5]
+        val phase = stateScalars[4]
 
         val spectralColor = lerp(warmColor, coolColor, centroidNorm)
         val bass = (harmonicSmooth[0] + harmonicSmooth[1]) * 0.5f
@@ -196,8 +205,6 @@ fun SmartAudioVisualizer(
                     violetColor = violetColor,
                     intensity = clampedIntensity,
                     isDark = tokens.isDark,
-                    leftPath = wavePath,
-                    rightPath = waveFill,
                 )
             }
 

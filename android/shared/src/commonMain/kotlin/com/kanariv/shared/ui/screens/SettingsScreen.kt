@@ -15,8 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,6 +89,23 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlin.math.roundToInt
 
+private val GLASS_STYLE_ROWS = GlassStyle.entries.chunked(2)
+private val BACKDROP_MODE_ROWS = BackdropMode.entries.chunked(2)
+private val ACCENT_MODE_ROWS = AccentMode.entries.chunked(2)
+private val CAVA_STYLE_ROWS = CavaStyle.entries.chunked(2)
+private val SECONDARY_VIS_ROWS = SecondaryVisualizerStyle.entries.chunked(2)
+private val NAV_TRANSITION_ROWS = NavigationTransitionStyle.entries.chunked(2)
+private val MENU_TRANSITION_ROWS = MenuTransitionStyle.entries.chunked(2)
+private val TRACK_TRANSITION_ROWS = TrackTransitionStyle.entries.chunked(2)
+private val NON_VOLUME_GESTURES = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME }
+private val VERTICAL_GESTURES = listOf(
+    CoverGestureAction.SYSTEM_VOLUME,
+    CoverGestureAction.TOGGLE_FULL_BLEED,
+    CoverGestureAction.TOGGLE_LYRICS,
+    CoverGestureAction.OPEN_INFO,
+    CoverGestureAction.NONE,
+)
+
 /**
  * Callbacks emitted by [SettingsScreen].
  */
@@ -140,21 +155,10 @@ fun SettingsScreen(
     }
 
     if (showResetConfigConfirm) {
-        ThemedDialog(
-            onDismissRequest = { showResetConfigConfirm = false },
-            title = "Reset Engine Settings",
-            confirmText = "Reset",
-            onConfirm = {
-                showResetConfigConfirm = false
-                actions.onResetEngineConfig()
-            },
-        ) {
-            Text(
-                text = "Reset all playback engine settings (crossfade, fades, ReplayGain, gapless, history thresholds, queue policies) to defaults?",
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textMuted,
-            )
-        }
+        com.kanariv.shared.ui.components.ResetEngineConfigDialog(
+            onDismiss = { showResetConfigConfirm = false },
+            onConfirm = actions::onResetEngineConfig,
+        )
     }
 
     Box(
@@ -649,7 +653,7 @@ internal fun AppearanceSectionContent(
         SettingsSection("Surface Theme & Geometry") {
             Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassStyle.entries.chunked(2).forEach { rowItems ->
+                GLASS_STYLE_ROWS.forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         rowItems.forEach { style ->
                             GlassOptionPill(
@@ -678,7 +682,7 @@ internal fun AppearanceSectionContent(
 
         SettingsSection("Backdrop Mode") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BackdropMode.entries.chunked(2).forEach { rowItems ->
+                BACKDROP_MODE_ROWS.forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         rowItems.forEach { mode ->
                             GlassOptionPill(
@@ -725,7 +729,7 @@ internal fun AppearanceSectionContent(
                 color = tokens.textMuted,
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                AccentMode.entries.chunked(2).forEach { rowItems ->
+                ACCENT_MODE_ROWS.forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         rowItems.forEach { mode ->
                             GlassOptionPill(
@@ -765,7 +769,7 @@ internal fun AppearanceSectionContent(
                     app.cavaStyle == CavaStyle.SILK_WAVES
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CavaStyle.entries.chunked(2).forEach { rowItems ->
+                        CAVA_STYLE_ROWS.forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 rowItems.forEach { style ->
                                     GlassOptionPill(
@@ -820,7 +824,7 @@ internal fun AppearanceSectionContent(
                 color = tokens.textMuted,
             )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SecondaryVisualizerStyle.entries.chunked(2).forEach { rowItems ->
+                SECONDARY_VIS_ROWS.forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         rowItems.forEach { style ->
                             GlassOptionPill(
@@ -893,7 +897,7 @@ internal fun AppearanceSectionContent(
 
                     Text("Screen Navigation (Now Playing ↔ Queue / Library)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        NavigationTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                        NAV_TRANSITION_ROWS.forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 rowItems.forEach { style ->
                                     GlassOptionPill(
@@ -921,7 +925,7 @@ internal fun AppearanceSectionContent(
 
                     Text("Menus, Sheets & Dialogs (Open + Close)", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MenuTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                        MENU_TRANSITION_ROWS.forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 rowItems.forEach { style ->
                                     GlassOptionPill(
@@ -953,7 +957,7 @@ internal fun AppearanceSectionContent(
 
                     Text("Track Change Transition", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TrackTransitionStyle.entries.chunked(2).forEach { rowItems ->
+                        TRACK_TRANSITION_ROWS.forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 rowItems.forEach { style ->
                                     GlassOptionPill(
@@ -1355,37 +1359,31 @@ internal fun CoverGesturesSectionContent(
                     GestureMappingRow(
                         gestureLabel = "Swipe Left on Cover",
                         selected = app.gestureSwipeLeft,
-                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        options = NON_VOLUME_GESTURES,
                         onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeLeft = act) } },
                     )
                     GestureMappingRow(
                         gestureLabel = "Swipe Right on Cover",
                         selected = app.gestureSwipeRight,
-                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        options = NON_VOLUME_GESTURES,
                         onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeRight = act) } },
                     )
                     GestureMappingRow(
                         gestureLabel = "Swipe Up / Down on Cover",
                         selected = app.gestureSwipeVertical,
-                        options = listOf(
-                            CoverGestureAction.SYSTEM_VOLUME,
-                            CoverGestureAction.TOGGLE_FULL_BLEED,
-                            CoverGestureAction.TOGGLE_LYRICS,
-                            CoverGestureAction.OPEN_INFO,
-                            CoverGestureAction.NONE,
-                        ),
+                        options = VERTICAL_GESTURES,
                         onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureSwipeVertical = act) } },
                     )
                     GestureMappingRow(
                         gestureLabel = "Double-Tap Cover",
                         selected = app.gestureDoubleTap,
-                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        options = NON_VOLUME_GESTURES,
                         onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureDoubleTap = act) } },
                     )
                     GestureMappingRow(
                         gestureLabel = "Long-Press Cover",
                         selected = app.gestureLongPress,
-                        options = CoverGestureAction.entries.filterNot { it == CoverGestureAction.SYSTEM_VOLUME },
+                        options = NON_VOLUME_GESTURES,
                         onSelect = { act -> actions.onUpdateAppearance { it.copy(gestureLongPress = act) } },
                     )
                     Spacer(Modifier.height(2.dp))

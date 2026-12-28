@@ -27,6 +27,7 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
 import com.kanariv.shared.ui.theme.MotionMode
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -59,11 +60,11 @@ fun CavaVisualizer(
     if (motionMode == MotionMode.OFF) return
 
     val reducedMotion = motionMode != MotionMode.FULL
-    val clampedAlpha = alpha.coerceIn(0.15f, 1f)
+    val clampedAlpha = alpha.coerceIn(0f, 1f)
     val accent = tokens.accent
-    val warmColor = if (tokens.isDark) Color(0xFFFF9F43) else Color(0xFFEA580C)
-    val coolColor = if (tokens.isDark) Color(0xFF64A6FF) else Color(0xFF2563EB)
-    val violetColor = if (tokens.isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+    val warmColor = VisualizerPalette.warm(tokens.isDark)
+    val coolColor = VisualizerPalette.cool(tokens.isDark)
+    val violetColor = VisualizerPalette.violet(tokens.isDark)
     val secondaryTint = lerp(accent, coolColor, 0.45f)
 
     val barCount = if (bands.isEmpty()) 28 else bands.size
@@ -84,6 +85,7 @@ fun CavaVisualizer(
         LaunchedEffect(barCount, style) {
             var lastNanos = 0L
             while (true) {
+                var shouldSuspendUntilPlaying = false
                 withFrameNanos { nanos ->
                     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = nanos
@@ -119,10 +121,14 @@ fun CavaVisualizer(
                     val bTarget = if (playing) (bassAcc / third).coerceIn(0f, 1f) else 0f
                     val mTarget = if (playing) (midAcc / third).coerceIn(0f, 1f) else 0f
                     val hTarget = if (playing) (highAcc / (displayBands.size - third * 2).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
-                    val targets = floatArrayOf(bTarget, mTarget, hTarget)
                     for (k in 0..2) {
-                        val rate = if (targets[k] > ambientSmooth[k]) 13.5f else 4.0f
-                        val next = ambientSmooth[k] + (targets[k] - ambientSmooth[k]) * (dt * rate).coerceIn(0f, 1f)
+                        val targetVal = when (k) {
+                            0 -> bTarget
+                            1 -> mTarget
+                            else -> hTarget
+                        }
+                        val rate = if (targetVal > ambientSmooth[k]) 13.5f else 4.0f
+                        val next = ambientSmooth[k] + (targetVal - ambientSmooth[k]) * (dt * rate).coerceIn(0f, 1f)
                         if (abs(next - ambientSmooth[k]) > 0.0005f) changed = true
                         ambientSmooth[k] = next
                     }
@@ -132,7 +138,15 @@ fun CavaVisualizer(
                         phaseHolder[0] = (phaseHolder[0] + dt * phaseSpeed) % (200f * PI.toFloat())
                         changed = true
                     }
-                    if (changed) frameTick++
+                    if (changed) {
+                        frameTick++
+                    } else if (!playing) {
+                        shouldSuspendUntilPlaying = true
+                    }
+                }
+                if (shouldSuspendUntilPlaying) {
+                    PlaybackTelemetry.isPlaying.first { it }
+                    lastNanos = 0L
                 }
             }
         }
@@ -157,8 +171,6 @@ fun CavaVisualizer(
                 violetColor = violetColor,
                 intensity = clampedAlpha,
                 isDark = tokens.isDark,
-                leftPath = linePath,
-                rightPath = fillPath,
             )
 
             CavaStyle.FLUID_MESH -> drawVibrantFluidMesh(
@@ -300,6 +312,12 @@ internal fun DrawScope.drawSpectrumForm(
 
         CavaStyle.LIQUID_WAVE -> {
             val step = w / (bandCount - 1)
+            fun mirroredIndex(idx: Int): Int {
+                val period = (bandCount - 1).coerceAtLeast(1)
+                val m = idx.mod(period * 2)
+                return if (m < period) m else period * 2 - m
+            }
+
             fun drawSplinePass(
                 dirSign: Float,
                 maxAmpPx: Float,
@@ -313,7 +331,7 @@ internal fun DrawScope.drawSpectrumForm(
                 linePath.reset()
                 fillPath.reset()
                 for (i in 0 until bandCount) {
-                    val amp = ampAt((i + shift) % bandCount).coerceIn(0.04f, 1f) * ampScale
+                    val amp = ampAt(mirroredIndex(i + shift)).coerceIn(0.04f, 1f) * ampScale
                     val x = i * step
                     val y = axisY + dirSign * maxAmpPx * amp
                     if (i == 0) {
@@ -323,7 +341,7 @@ internal fun DrawScope.drawSpectrumForm(
                     } else {
                         val prevX = (i - 1) * step
                         val midX = (prevX + x) * 0.5f
-                        val prevAmp = ampAt((i - 1 + shift) % bandCount).coerceIn(0.04f, 1f) * ampScale
+                        val prevAmp = ampAt(mirroredIndex(i - 1 + shift)).coerceIn(0.04f, 1f) * ampScale
                         val prevY = axisY + dirSign * maxAmpPx * prevAmp
                         linePath.cubicTo(midX, prevY, midX, y, x, y)
                         fillPath.cubicTo(midX, prevY, midX, y, x, y)
@@ -429,6 +447,12 @@ internal fun DrawScope.drawSpectrumForm(
  * Uses overlapping edge-anchored soft radial plumes whose reach undulates smoothly like waves
  * with strong musical dynamic range (subtle at quiet passages, vivid on kicks/snares/swells).
  */
+internal object VisualizerPalette {
+    fun warm(isDark: Boolean): Color = if (isDark) Color(0xFFFF9F43) else Color(0xFFEA580C)
+    fun cool(isDark: Boolean): Color = if (isDark) Color(0xFF64A6FF) else Color(0xFF2563EB)
+    fun violet(isDark: Boolean): Color = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+}
+
 internal fun DrawScope.drawCurvedEdgeHalo(
     leftEnergy: Float,
     rightEnergy: Float,
@@ -439,14 +463,7 @@ internal fun DrawScope.drawCurvedEdgeHalo(
     violetColor: Color,
     intensity: Float,
     isDark: Boolean,
-    leftPath: Path,
-    rightPath: Path,
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedL = leftPath
-    @Suppress("UNUSED_VARIABLE")
-    val unusedR = rightPath
-
     val w = size.width
     val h = size.height
     if (w <= 1f || h <= 1f) return

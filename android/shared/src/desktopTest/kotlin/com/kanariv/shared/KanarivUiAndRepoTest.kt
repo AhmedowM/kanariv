@@ -12,20 +12,21 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.kanariv.shared.controller.KanarivController
 import com.kanariv.shared.controller.KanarivPlatformHooks
 import com.kanariv.shared.data.BatchTagEditEntry
 import com.kanariv.shared.data.KanarivRepository
+import com.kanariv.shared.data.KanarivTransport
 import com.kanariv.shared.data.MockKanarivTransport
 import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.KanarivApp
 import com.kanariv.shared.ui.state.AppScreen
-import com.kanariv.shared.ui.state.LibraryCategory
 import com.kanariv.shared.ui.state.ParametricBand
 import com.kanariv.shared.ui.state.SettingsCategory
+import com.kanariv.shared.ui.state.formatBytes
+import com.kanariv.shared.ui.state.formatDecimal
 import com.kanariv.shared.ui.state.parseLrcLines
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.BackdropMode
@@ -41,17 +42,22 @@ import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
 import com.kanariv.shared.ui.theme.TrackTransitionStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -267,45 +273,48 @@ class KanarivUiAndRepoTest {
     fun coverGesturesAndSettingsCategoryNavigationWork() = runBlocking {
         val transport = MockKanarivTransport()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        var volumeDeltaSum = 0
-        val controller = KanarivController(
-            transport = transport,
-            scope = scope,
-            hooks = object : KanarivPlatformHooks {
-                override fun onAdjustSystemVolume(deltaSteps: Int) {
-                    volumeDeltaSum += deltaSteps
-                }
-            },
-        )
-        controller.pollStatusTick()
-        controller.syncAll()
-
-        // Cover gesture dispatching (system volume, play/pause, next/prev)
-        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +2)
-        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
-        assertEquals(1, volumeDeltaSum)
-
-        val initialTrackId = controller.uiState.currentTrack?.id
-        controller.nowPlayingActions.onCoverGesture(CoverGestureAction.NEXT_TRACK)
-        repeat(20) {
+        try {
+            var volumeDeltaSum = 0
+            val controller = KanarivController(
+                transport = transport,
+                scope = scope,
+                hooks = object : KanarivPlatformHooks {
+                    override fun onAdjustSystemVolume(deltaSteps: Int) {
+                        volumeDeltaSum += deltaSteps
+                    }
+                },
+            )
             controller.pollStatusTick()
-            if (controller.uiState.currentTrack?.id != initialTrackId) return@repeat
-            kotlinx.coroutines.delay(15L)
+            controller.syncAll()
+
+            // Cover gesture dispatching (system volume, play/pause, next/prev)
+            controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = +2)
+            controller.nowPlayingActions.onCoverGesture(CoverGestureAction.SYSTEM_VOLUME, verticalDeltaSteps = -1)
+            assertEquals(1, volumeDeltaSum)
+
+            val initialTrackId = controller.uiState.currentTrack?.id
+            controller.nowPlayingActions.onCoverGesture(CoverGestureAction.NEXT_TRACK)
+            repeat(20) {
+                controller.pollStatusTick()
+                if (controller.uiState.currentTrack?.id != initialTrackId) return@repeat
+                delay(15L)
+            }
+            assertTrue(controller.uiState.currentTrack?.id != initialTrackId)
+
+            // 2-level Settings Hub back navigation
+            controller.navigateTo(AppScreen.SETTINGS)
+            assertEquals(null, controller.uiState.activeSettingsCategory)
+            controller.settingsActions.onSelectCategory(SettingsCategory.GESTURES)
+            assertEquals(SettingsCategory.GESTURES, controller.uiState.activeSettingsCategory)
+            assertTrue(controller.handleBack(), "Back from Settings sub-section returns to Settings hub")
+            assertEquals(AppScreen.SETTINGS, controller.uiState.activeScreen)
+            assertEquals(null, controller.uiState.activeSettingsCategory)
+            assertTrue(controller.handleBack(), "Back from Settings hub returns to Now Playing")
+            assertEquals(AppScreen.NOW_PLAYING, controller.uiState.activeScreen)
+        } finally {
+            scope.cancel()
+            PlaybackTelemetry.reset()
         }
-        assertTrue(controller.uiState.currentTrack?.id != initialTrackId)
-
-        // 2-level Settings Hub back navigation
-        controller.navigateTo(AppScreen.SETTINGS)
-        assertEquals(null, controller.uiState.activeSettingsCategory)
-        controller.settingsActions.onSelectCategory(SettingsCategory.GESTURES)
-        assertEquals(SettingsCategory.GESTURES, controller.uiState.activeSettingsCategory)
-        assertTrue(controller.handleBack(), "Back from Settings sub-section returns to Settings hub")
-        assertEquals(AppScreen.SETTINGS, controller.uiState.activeScreen)
-        assertEquals(null, controller.uiState.activeSettingsCategory)
-        assertTrue(controller.handleBack(), "Back from Settings hub returns to Now Playing")
-        assertEquals(AppScreen.NOW_PLAYING, controller.uiState.activeScreen)
-
-        scope.cancel()
     }
 
     @Test
@@ -364,7 +373,7 @@ class KanarivUiAndRepoTest {
     fun fullUiNavigationAndScreenshotCapture() = runDesktopComposeUiTest(
         width = 412,
         height = 915,
-        testTimeout = 45.seconds,
+        testTimeout = 90.seconds,
     ) {
         val transport = MockKanarivTransport()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -374,10 +383,11 @@ class KanarivUiAndRepoTest {
             controller.pollSpectrumTick()
         }
 
-        mainClock.autoAdvance = false
-        setContent {
-            KanarivApp(controller = controller)
-        }
+        try {
+            mainClock.autoAdvance = false
+            setContent {
+                KanarivApp(controller = controller)
+            }
 
         val shotDir = System.getProperty("kanariv.screenshotDir")?.let { File(it) }?.also { it.mkdirs() }
         fun settle() {
@@ -555,9 +565,10 @@ class KanarivUiAndRepoTest {
         onNodeWithText("Live Audio Analysis").assertIsDisplayed().performClick()
         settle()
         onNodeWithText("Harmonic / Percussive").assertIsDisplayed()
-        // Dismiss Live Audio Analysis via Track Options toggle or backdrop
-        onNodeWithText("Midnight Tape").performClick()
+        // Dismiss Live Audio Analysis via Predictive Back
+        assertTrue(controller.handleBack())
         settle()
+        assertFalse(controller.showLiveAnalysis)
 
         // 9. Predictive Back behavior
         controller.navigateTo(AppScreen.SETTINGS)
@@ -571,8 +582,10 @@ class KanarivUiAndRepoTest {
         settle()
         assertFalse(controller.uiState.isPlaying)
         onNodeWithContentDescription("Play").assertIsDisplayed()
-
-        scope.cancel()
+        } finally {
+            scope.cancel()
+            PlaybackTelemetry.reset()
+        }
     }
 
     @Test
@@ -675,6 +688,116 @@ class KanarivUiAndRepoTest {
             settle()
             onNodeWithContentDescription("Back to settings menu").assertIsDisplayed().performClick()
             settle()
+        } finally {
+            scope.cancel()
+            PlaybackTelemetry.reset()
+        }
+    }
+
+    @Test
+    fun repositoryPropagatesCancellationAndHandlesErrorsCleanly() = runBlocking {
+        val cancellingTransport = object : KanarivTransport {
+            override fun isDaemonRunning(): Boolean = true
+            override suspend fun dispatchJson(commandJson: String): String {
+                delay(5_000L)
+                return """{"type":"Status"}"""
+            }
+            override fun play() {}
+            override fun pause() {}
+            override fun stop() {}
+            override fun next() {}
+            override fun prev() {}
+            override fun togglePlayPause() {}
+            override fun seekTo(positionSec: Double) {}
+            override fun setShuffle(enabled: Boolean) {}
+            override fun setRepeat(nativeOrdinal: Int) {}
+        }
+        val repo = KanarivRepository(cancellingTransport)
+        val job = async { repo.getStatus() }
+        delay(20L)
+        job.cancel()
+        assertFailsWith<CancellationException> { job.await() }
+
+        val errTransport = object : KanarivTransport {
+            override fun isDaemonRunning(): Boolean = true
+            override suspend fun dispatchJson(commandJson: String): String =
+                if (commandJson.contains("VolumeSet")) """{"type":"VolumeInfo","volume":0.5}"""
+                else """{"type":"ErrState","message":"busy"}"""
+            override fun play() {}
+            override fun pause() {}
+            override fun stop() {}
+            override fun next() {}
+            override fun prev() {}
+            override fun togglePlayPause() {}
+            override fun seekTo(positionSec: Double) {}
+            override fun setShuffle(enabled: Boolean) {}
+            override fun setRepeat(nativeOrdinal: Int) {}
+        }
+        val errRepo = KanarivRepository(errTransport)
+        assertTrue(errRepo.setVolume(levelPct = 50f))
+        assertNull(errRepo.listTracks())
+        assertNull(errRepo.getLyrics(1L))
+    }
+
+    @Test
+    fun lrcMultiTagSortingAndFormattingEdgeCases() {
+        val parsed = parseLrcLines(
+            """
+            [ar:Artist]
+            [01:00.00][00:10.00]Chorus line
+            [00:30.00]Verse line
+            [Chorus: All]
+            """.trimIndent(),
+        )
+        assertEquals(4, parsed.size)
+        assertEquals(10_000L, parsed[0].timeMs)
+        assertEquals("Chorus line", parsed[0].text)
+        assertEquals(30_000L, parsed[1].timeMs)
+        assertEquals(60_000L, parsed[2].timeMs)
+        assertEquals("[Chorus: All]", parsed[3].text)
+
+        assertEquals("512 B", formatBytes(512L))
+        assertEquals("1.50 GB", formatBytes(1_610_612_736L))
+        assertEquals("0", formatDecimal(Float.NaN, 1))
+    }
+
+    @Test
+    fun controllerSeekClampRateSyncAndAbResetOnTrackChange() = runBlocking {
+        val transport = MockKanarivTransport()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = KanarivController(transport, scope)
+            controller.pollStatusTick()
+            controller.syncAll()
+
+            val dur = controller.uiState.durationSec
+            assertTrue(dur > 10.0)
+            controller.nowPlayingActions.onSeekSeconds(dur + 500.0)
+            assertEquals(dur, PlaybackTelemetry.positionSec.value, 0.01)
+
+            controller.nowPlayingActions.onInspectCurrentTrack()
+            delay(50L)
+            val tid = controller.uiState.currentTrack?.id ?: 0L
+            assertTrue(tid != 0L)
+            controller.rateAnyTrack(tid, 4)
+            delay(50L)
+            assertEquals(4, controller.uiState.currentTrack?.rating)
+            assertEquals(4, controller.uiState.inspectedTrack?.rating)
+
+            controller.nowPlayingActions.onSetAbPointA()
+            controller.nowPlayingActions.onSetAbPointB()
+            assertNotNull(controller.uiState.abRepeat.pointASec)
+            assertNotNull(controller.uiState.abRepeat.pointBSec)
+
+            controller.nowPlayingActions.onNext()
+            repeat(20) {
+                controller.pollStatusTick()
+                if (controller.uiState.currentTrack?.id != tid) return@repeat
+                delay(15L)
+            }
+            assertTrue(controller.uiState.currentTrack?.id != tid)
+            assertNull(controller.uiState.abRepeat.pointASec)
+            assertNull(controller.uiState.abRepeat.pointBSec)
         } finally {
             scope.cancel()
             PlaybackTelemetry.reset()

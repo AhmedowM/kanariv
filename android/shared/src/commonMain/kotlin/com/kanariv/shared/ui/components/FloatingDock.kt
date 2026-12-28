@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,19 +35,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
@@ -91,17 +95,33 @@ fun FloatingMiniPlayerDock(
     val motionMode = LocalMotionMode.current
     val reducedMotion = motionMode != MotionMode.FULL
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val expandSwipePx = with(density) { 26.dp.toPx() }
+    val skipSwipePx = with(density) { 38.dp.toPx() }
+    val maxShiftXPx = with(density) { 14.dp.toPx() }
+    val minShiftYPx = with(density) { -9.dp.toPx() }
+    val maxShiftYPx = with(density) { 3.dp.toPx() }
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnPrev by rememberUpdatedState(onPrev)
+    val latestOnExpand by rememberUpdatedState(onExpand)
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     val playInteraction = remember { MutableInteractionSource() }
 
+    LaunchedEffect(previewActive) {
+        if (previewActive) {
+            dragX = 0f
+            dragY = 0f
+        }
+    }
+
     val animatedShiftX by animateFloatAsState(
-        targetValue = if (reducedMotion || previewActive) 0f else (dragX * 0.28f).coerceIn(-34f, 34f),
+        targetValue = if (reducedMotion || previewActive) 0f else (dragX * 0.28f).coerceIn(-maxShiftXPx, maxShiftXPx),
         animationSpec = if (reducedMotion) MotionTokens.enterSpec(motionMode = motionMode) else MotionTokens.TactileSpring,
         label = "dockRubberBandX",
     )
     val animatedShiftY by animateFloatAsState(
-        targetValue = if (reducedMotion || previewActive) 0f else (dragY * 0.22f).coerceIn(-22f, 6f),
+        targetValue = if (reducedMotion || previewActive) 0f else (dragY * 0.22f).coerceIn(minShiftYPx, maxShiftYPx),
         animationSpec = if (reducedMotion) MotionTokens.enterSpec(motionMode = motionMode) else MotionTokens.TactileSpring,
         label = "dockRubberBandY",
     )
@@ -128,26 +148,27 @@ fun FloatingMiniPlayerDock(
                     Modifier
                         .height(58.dp)
                         .clickable(onClick = onExpand)
-                        .pointerInput(onNext, onPrev, onExpand) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { dragX = 0f; dragY = 0f },
-                                onDrag = { _, dragAmount ->
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
                                     dragX += dragAmount.x
                                     dragY += dragAmount.y
                                 },
                                 onDragEnd = {
                                     when {
-                                        dragY < -52f && abs(dragY) > abs(dragX) -> {
+                                        dragY < -expandSwipePx && abs(dragY) > abs(dragX) -> {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onExpand()
+                                            latestOnExpand()
                                         }
-                                        dragX < -80f && abs(dragX) > abs(dragY) -> {
+                                        dragX < -skipSwipePx && abs(dragX) > abs(dragY) -> {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onNext()
+                                            latestOnNext()
                                         }
-                                        dragX > 80f && abs(dragX) > abs(dragY) -> {
+                                        dragX > skipSwipePx && abs(dragX) > abs(dragY) -> {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onPrev()
+                                            latestOnPrev()
                                         }
                                     }
                                     dragX = 0f
@@ -182,12 +203,13 @@ fun FloatingMiniPlayerDock(
                             .padding(horizontal = 8.dp),
                     ) {
                         AnimatedContent(
-                            targetState = track?.id to track?.artwork,
+                            targetState = Triple(track?.id, track?.path, track?.album to track?.artwork),
                             transitionSpec = {
                                 MotionTokens.cheapFadeEnter(motionMode) togetherWith MotionTokens.cheapFadeExit(motionMode)
                             },
                             label = "dockArtSwap",
-                        ) { (_, artwork) ->
+                        ) { (_, _, albumAndArt) ->
+                            val (album, artwork) = albumAndArt
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -198,13 +220,13 @@ fun FloatingMiniPlayerDock(
                                 if (artwork != null) {
                                     Image(
                                         bitmap = artwork,
-                                        contentDescription = track?.album,
+                                        contentDescription = album,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
                                     SeededAmbientGradient(
-                                        seedKey = track?.album ?: "kanariv",
+                                        seedKey = album ?: "kanariv",
                                         isDark = tokens.isDark,
                                         subtle = false,
                                         modifier = Modifier.fillMaxSize(),
@@ -399,13 +421,15 @@ private fun DockProgressBar(
         modifier = modifier
             .height(2.dp)
             .clip(CircleShape)
-            .background(tokens.waveformInactive),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .background(tokens.accent),
-        )
-    }
+            .drawBehind {
+                drawRect(color = tokens.waveformInactive)
+                val p = progress.coerceIn(0f, 1f)
+                if (p > 0f) {
+                    drawRect(
+                        color = tokens.accent,
+                        size = Size(size.width * p, size.height),
+                    )
+                }
+            },
+    )
 }

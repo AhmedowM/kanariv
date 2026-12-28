@@ -17,7 +17,12 @@ expect object PlatformArtwork {
     fun decodeEncodedBytes(bytes: ByteArray): ImageBitmap?
     fun putCachedThumbnail(path: String, bitmap: ImageBitmap)
     fun evictCachedCover(path: String)
+    fun clearMissingCache()
 }
+
+internal data class BlurCacheEntry(val key: String, val bitmap: ImageBitmap)
+
+internal fun computeBlurRadius(radiusDp: Float): Int = (radiusDp * 0.45f).toInt().coerceIn(2, 24)
 
 /**
  * Two-pass separable box blur on ARGB_8888 pixel arrays (fast O(W*H) independent of radius).

@@ -13,6 +13,8 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -52,10 +54,11 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
 
     private MediaSession mMediaSession;
     private AudioManager mAudioManager;
+    private AudioFocusRequest mAudioFocusRequest;
     private boolean mAudioFocused = false;
     private boolean mResumeOnFocusGain = false;
-    private boolean mDucked = false;
-    private float mPreDuckVolume = 1.0f;
+    private volatile boolean mDucked = false;
+    private volatile float mPreDuckVolume = 1.0f;
     private Handler mCallbackHandler;
     private HandlerThread mCallbackThread;
     private Thread mStatusWatcherThread;
@@ -131,7 +134,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             retriever.setDataSource(path);
             byte[] data = retriever.getEmbeddedPicture();
             if (data != null && data.length > 0) {
-                return BitmapFactory.decodeByteArray(data, 0, data.length);
+                return decodeDownsampledBitmap(data, 512);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "artwork retrieve failed for " + path, e);
@@ -142,6 +145,33 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             }
         }
         return null;
+    }
+
+    private static int computeInSampleSize(int width, int height, int maxDim) {
+        int maxSide = Math.max(width, height);
+        int sample = 1;
+        while (maxSide / (sample * 2) >= maxDim) {
+            sample *= 2;
+        }
+        return sample;
+    }
+
+    private static Bitmap decodeDownsampledBitmap(byte[] data, int maxDim) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim);
+        return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    }
+
+    private static Bitmap decodeDownsampledFile(String path, int maxDim) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, bounds);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDim);
+        return BitmapFactory.decodeFile(path, opts);
     }
 
     @Override
@@ -345,11 +375,6 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     // ---- Media session ---------------------------------------------------
 
     private void createMediaSession() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-            Log.w(TAG, "MediaSession requires API 21+");
-            return;
-        }
-
         // The platform constructor is deprecated since API 29 in favour of
         // MediaSession.Builder, but the Builder is absent from some SDK
         // platform stubs; the constructor remains functional and is the most
@@ -513,10 +538,10 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         try {
             if (artworkBase64 != null && !artworkBase64.isEmpty()) {
                 byte[] bytes = Base64.decode(artworkBase64, Base64.DEFAULT);
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                return decodeDownsampledBitmap(bytes, 512);
             }
             if (artworkPath != null && !artworkPath.isEmpty()) {
-                return BitmapFactory.decodeFile(artworkPath);
+                return decodeDownsampledFile(artworkPath, 512);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "failed to decode artwork", e);
@@ -526,17 +551,38 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
 
     // ---- Audio focus -----------------------------------------------------
 
+    @SuppressWarnings("deprecation")
     private void requestAudioFocus() {
         if (mAudioManager == null || mAudioFocused) return;
-        int result = mAudioManager.requestAudioFocus(this,
-                AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        int result;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (mAudioFocusRequest == null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                mAudioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(this, mCallbackHandler)
+                        .build();
+            }
+            result = mAudioManager.requestAudioFocus(mAudioFocusRequest);
+        } else {
+            result = mAudioManager.requestAudioFocus(this,
+                    AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
         mAudioFocused = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
         Log.d(TAG, "audio focus requested: " + mAudioFocused);
     }
 
+    @SuppressWarnings("deprecation")
     private void abandonAudioFocus() {
         if (mAudioManager != null && mAudioFocused) {
-            mAudioManager.abandonAudioFocus(this);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mAudioFocusRequest != null) {
+                mAudioManager.abandonAudioFocusRequest(mAudioFocusRequest);
+            } else {
+                mAudioManager.abandonAudioFocus(this);
+            }
             mAudioFocused = false;
         }
     }
@@ -608,6 +654,14 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
 
     @Override
     public void onAudioFocusChange(int focusChange) {
+        if (mCallbackHandler != null && android.os.Looper.myLooper() != mCallbackHandler.getLooper()) {
+            mCallbackHandler.post(() -> handleAudioFocusChange(focusChange));
+            return;
+        }
+        handleAudioFocusChange(focusChange);
+    }
+
+    private void handleAudioFocusChange(int focusChange) {
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
                 mAudioFocused = true;
@@ -754,10 +808,6 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     }
 
     private void stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        stopForeground(STOP_FOREGROUND_REMOVE);
     }
 }

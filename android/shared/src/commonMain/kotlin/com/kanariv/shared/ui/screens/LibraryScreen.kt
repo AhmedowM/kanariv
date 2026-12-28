@@ -2,10 +2,6 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -30,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -83,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -329,8 +325,8 @@ fun LibraryScreen(
         AnimatedContent(
             targetState = viewKey,
             transitionSpec = {
-                val enteringDrill = (targetState.second != null || targetState.first != LibraryCategory.PLAYLISTS) &&
-                    (initialState.second == null && initialState.first == LibraryCategory.PLAYLISTS)
+                val enteringDrill = (targetState.second != null && initialState.second == null) ||
+                    (targetState.first != LibraryCategory.PLAYLISTS && initialState.first == LibraryCategory.PLAYLISTS)
                 MotionTokens.tabSlideEnter(forward = enteringDrill, reducedMotion = reducedMotion, motionMode = motionMode) togetherWith
                     MotionTokens.tabSlideExit(forward = enteringDrill, reducedMotion = reducedMotion, motionMode = motionMode)
             },
@@ -352,6 +348,22 @@ fun LibraryScreen(
                 bottomPadding = bottomContentPad,
             )
         } else {
+            val colOccurrenceKeys = remember(sortedCollectionTracks) {
+                val seen = HashMap<String, Int>()
+                sortedCollectionTracks.map { t ->
+                    val base = "${t.id}_${t.path}"
+                    val occ = seen[base] ?: 0
+                    seen[base] = occ + 1
+                    "col_${base}_$occ"
+                }
+            }
+            val userPlaylists = remember(state.playlists) {
+                state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) }
+            }
+            val indexedOnly = remember(state.folders, state.watchedFolders) {
+                val watchedSet = state.watchedFolders.toHashSet()
+                state.folders.filterNot { it in watchedSet }
+            }
             LazyColumn(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topContentPad, bottom = bottomContentPad),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -376,7 +388,6 @@ fun LibraryScreen(
                                 isFavorite = track.id in state.favoriteTrackIds,
                                 selectionMode = selectionActive,
                                 isSelected = track.id in selectedTrackIds,
-                                playlists = state.playlists,
                                 actions = actions,
                                 onToggleSelect = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -482,7 +493,7 @@ fun LibraryScreen(
                     } else {
                         val activeManualPl = state.activePlaylist?.takeIf { !it.isSmart }
                         val canReorderPl = activeManualPl != null && drillSortKey == "default" && !selectionActive
-                        itemsIndexed(sortedCollectionTracks, key = { idx, it -> "col_${it.id}_${it.path}_$idx" }) { index, track ->
+                        itemsIndexed(sortedCollectionTracks, key = { idx, _ -> colOccurrenceKeys[idx] }) { index, track ->
                             val isDragging = canReorderPl && plDragFrom == index
                             val neighborShiftPx = if (canReorderPl && plDragFrom >= 0 && !isDragging) {
                                 when {
@@ -500,7 +511,6 @@ fun LibraryScreen(
                                 isFavorite = track.id in state.favoriteTrackIds,
                                 selectionMode = selectionActive,
                                 isSelected = track.id in selectedTrackIds,
-                                playlists = state.playlists,
                                 actions = actions,
                                 activePlaylistId = state.activePlaylist?.id,
                                 onToggleSelect = {
@@ -653,7 +663,6 @@ fun LibraryScreen(
                                 }
                             }
 
-                            val userPlaylists = state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) }
                             if (userPlaylists.isEmpty()) {
                                 item {
                                     EmptyLibraryHint("No custom playlists yet", "Tap + New or save your active queue as a playlist.")
@@ -712,7 +721,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            items(state.watchedFolders) { folder ->
+                            items(state.watchedFolders, key = { "wf_$it" }) { folder ->
                                 GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -730,8 +739,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            val indexedOnly = state.folders.filterNot { it in state.watchedFolders }
-                            items(indexedOnly) { folder ->
+                            items(indexedOnly, key = { "if_$it" }) { folder ->
                                 SimpleRow(Icons.Rounded.Folder, folder.substringAfterLast('/').ifBlank { folder }, folder)
                             }
                         }
@@ -862,7 +870,6 @@ fun LibraryScreen(
                                         isFavorite = track.id in state.favoriteTrackIds,
                                         selectionMode = selectionActive,
                                         isSelected = track.id in selectedTrackIds,
-                                        playlists = state.playlists,
                                         actions = actions,
                                         onToggleSelect = {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -899,7 +906,11 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
                         if (drillTitle != null || isInCategorySubView) {
                             GlassIconPill(modifier = Modifier.size(38.dp)) {
                                 IconButton(
@@ -1221,7 +1232,6 @@ private fun MostPlayedTabbedContent(
                                     isFavorite = track.id in state.favoriteTrackIds,
                                     selectionMode = selectionActive,
                                     isSelected = track.id in selectedTrackIds,
-                                    playlists = state.playlists,
                                     actions = actions,
                                     onToggleSelect = { onToggleSelect(track.id) },
                                     playCountBadge = "${track.playCount}x",
@@ -1236,7 +1246,7 @@ private fun MostPlayedTabbedContent(
                         } else {
                             items(topArtists, key = { "mp_ar_${it.name}" }) { artist ->
                                 RankEntityRow(Icons.Rounded.Person, artist) {
-                                    val matching = state.libraryTracks.filter { it.artist.contains(artist.name, ignoreCase = true) }
+                                    val matching = state.libraryTracks.filter { it.artist.equals(artist.name, ignoreCase = true) }
                                     if (matching.isNotEmpty()) actions.onOpenDrillGroup(artist.name, matching)
                                 }
                             }
@@ -1371,7 +1381,6 @@ private fun LibraryTrackRow(
     isFavorite: Boolean,
     selectionMode: Boolean,
     isSelected: Boolean,
-    playlists: List<PlaylistItem>,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
     activePlaylistId: Long? = null,
@@ -1384,6 +1393,9 @@ private fun LibraryTrackRow(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var thumb by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
     LaunchedEffect(track.path) {
         if (thumb == null && track.path.isNotBlank()) {
@@ -1416,14 +1428,14 @@ private fun LibraryTrackRow(
                     tint = if (isDragging) tokens.accent else tokens.textMuted,
                     modifier = Modifier
                         .size(22.dp)
-                        .pointerInput(track.id) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragStart = { onDragStart() },
-                                onDragEnd = { onDragEnd() },
-                                onDragCancel = { onDragEnd() },
+                                onDragStart = { latestOnDragStart() },
+                                onDragEnd = { latestOnDragEnd() },
+                                onDragCancel = { latestOnDragEnd() },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    onDragDelta(dragAmount.y)
+                                    latestOnDragDelta(dragAmount.y)
                                 },
                             )
                         },

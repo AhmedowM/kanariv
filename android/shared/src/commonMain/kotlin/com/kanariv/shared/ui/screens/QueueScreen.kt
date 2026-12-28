@@ -2,10 +2,6 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -65,6 +61,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +109,6 @@ interface QueueActions {
     /** Toggles Play/Pause on the active queue, or activates & plays the inspected queue. */
     fun onResumeQueue()
     fun onToggleQueueOrder() {}
-    fun onToggleReorder() {}
     fun onMoveTrack(from: Int, to: Int)
     fun onRemoveTrack(index: Int)
     fun onRemoveTracksBatch(indices: Set<Int>) {}
@@ -253,6 +249,14 @@ fun QueueScreen(
         val rowHeightPx = with(density) { 64.dp.toPx() }
         val topPad = if (isInspectingOther) 156.dp else 118.dp
         val bottomPad = if (selectionMode && selectedIndices.isNotEmpty()) 206.dp else 154.dp
+        val occurrenceKeys = remember(state.displayedQueueId, filtered) {
+            val seen = HashMap<Long, Int>()
+            filtered.map { (_, item) ->
+                val occ = seen[item.id] ?: 0
+                seen[item.id] = occ + 1
+                "${state.displayedQueueId}_${item.id}_$occ"
+            }
+        }
 
         LazyColumn(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPad, bottom = bottomPad),
@@ -271,7 +275,7 @@ fun QueueScreen(
                     }
                 }
             } else {
-                itemsIndexed(filtered, key = { idx, (actualIdx, item) -> "${state.displayedQueueId}_${item.id}_${actualIdx}_$idx" }) { _, (actualIndex, track) ->
+                itemsIndexed(filtered, key = { idx, _ -> occurrenceKeys[idx] }) { _, (actualIndex, track) ->
                     val isDragging = draggingFromIndex == actualIndex
                     val isCurrentTrack = !isInspectingOther && track.id != 0L && track.id == state.currentTrack?.id
                     val isSelected = actualIndex in selectedIndices
@@ -810,6 +814,9 @@ private fun QueueTrackRow(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var thumb by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
     LaunchedEffect(track.path) {
         if (thumb == null && track.path.isNotBlank()) {
@@ -856,15 +863,15 @@ private fun QueueTrackRow(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(28.dp)
-                        .pointerInput(track.id) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragStart = { onDragStart() },
+                                onDragStart = { latestOnDragStart() },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    onDragDelta(dragAmount.y)
+                                    latestOnDragDelta(dragAmount.y)
                                 },
-                                onDragEnd = { onDragEnd() },
-                                onDragCancel = { onDragEnd() },
+                                onDragEnd = { latestOnDragEnd() },
+                                onDragCancel = { latestOnDragEnd() },
                             )
                         },
                 ) {

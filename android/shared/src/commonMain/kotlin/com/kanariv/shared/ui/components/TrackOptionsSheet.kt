@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,23 +133,32 @@ fun TrackOptionsSheet(
     val tokens = LocalKanarivTokens.current
     val motionMode = LocalMotionMode.current
     var subView by remember(request) { mutableStateOf(TrackMenuSubView.MAIN) }
-    var showNewQueueDialog by remember { mutableStateOf(false) }
-    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var showNewQueueDialog by remember(request) { mutableStateOf(false) }
+    var showNewPlaylistDialog by remember(request) { mutableStateOf(false) }
+    var lastRequest by remember { mutableStateOf(request) }
+    LaunchedEffect(request) {
+        if (request != null) lastRequest = request
+    }
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissThresholdPx = with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.toPx() }
+    val userPlaylists = remember(state.playlists) {
+        state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) || it.isSmart }
+    }
 
     ThemedFloatingOverlay(
         visible = request != null,
         onDismiss = {
             subView = TrackMenuSubView.MAIN
-            onDismiss()
+            latestOnDismiss()
         },
         anchor = Alignment.BottomCenter,
         maxWidthDp = 376,
     ) {
-        if (request == null) return@ThemedFloatingOverlay
-        val liveTrack = remember(request.track, state.currentTrack, state.libraryTracks) {
-            state.currentTrack?.takeIf { it.id != 0L && it.id == request.track.id }
-                ?: state.libraryTracks.firstOrNull { it.id != 0L && it.id == request.track.id }
-                ?: request.track
+        val activeReq = request ?: lastRequest ?: return@ThemedFloatingOverlay
+        val liveTrack = remember(activeReq.track, state.currentTrack, state.libraryTracks) {
+            state.currentTrack?.takeIf { it.id != 0L && it.id == activeReq.track.id }
+                ?: state.libraryTracks.firstOrNull { it.id != 0L && it.id == activeReq.track.id }
+                ?: activeReq.track
         }
         val isCurrentTrack = remember(liveTrack, state.currentTrack) {
             val cur = state.currentTrack
@@ -185,13 +195,14 @@ fun TrackOptionsSheet(
                             onDragStart = { dismissDragY = 0f },
                             onVerticalDrag = { _, dy ->
                                 dismissDragY += dy
-                                if (dismissDragY > 48f) {
+                                if (dismissDragY > dismissThresholdPx) {
                                     subView = TrackMenuSubView.MAIN
-                                    onDismiss()
+                                    latestOnDismiss()
                                     dismissDragY = 0f
                                 }
                             },
                             onDragEnd = { dismissDragY = 0f },
+                            onDragCancel = { dismissDragY = 0f },
                         )
                     }
                     .padding(bottom = 2.dp),
@@ -371,7 +382,7 @@ fun TrackOptionsSheet(
                             .verticalScroll(rememberScrollState()),
                     ) {
                         // Playback actions for non-NowPlaying sources
-                        if (request.source != TrackMenuSource.NOW_PLAYING) {
+                        if (activeReq.source != TrackMenuSource.NOW_PLAYING) {
                             TrackMenuRow(
                                 label = "Play Now",
                                 icon = Icons.Rounded.PlayArrow,
@@ -402,9 +413,6 @@ fun TrackOptionsSheet(
                             onClick = { subView = TrackMenuSubView.ADD_TO_QUEUE },
                         )
                         if (liveTrack.id != 0L) {
-                            val userPlaylists = state.playlists.filterNot {
-                                it.name.equals("Favorites", ignoreCase = true) || it.isSmart
-                            }
                             TrackMenuRow(
                                 label = "Add to Playlist",
                                 subtitle = if (userPlaylists.isEmpty()) "Create new" else "${userPlaylists.size} playlists",
@@ -477,21 +485,21 @@ fun TrackOptionsSheet(
 
                         // Context-specific removal
                         HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
-                        if (request.source == TrackMenuSource.NOW_PLAYING || request.source == TrackMenuSource.QUEUE) {
+                        if (activeReq.source == TrackMenuSource.NOW_PLAYING || activeReq.source == TrackMenuSource.QUEUE) {
                             TrackMenuRow(
                                 label = "Remove from Queue",
                                 icon = Icons.Rounded.DeleteOutline,
-                                onClick = { onDismiss(); onRemoveFromQueue(liveTrack, request.queueIndex) },
+                                onClick = { onDismiss(); onRemoveFromQueue(liveTrack, activeReq.queueIndex) },
                             )
                         }
-                        if (request.playlistId != null) {
+                        if (activeReq.playlistId != null) {
                             TrackMenuRow(
                                 label = "Remove from Playlist",
                                 icon = Icons.Rounded.DeleteOutline,
-                                onClick = { onDismiss(); onRemoveFromPlaylist(request.playlistId, liveTrack) },
+                                onClick = { onDismiss(); onRemoveFromPlaylist(activeReq.playlistId, liveTrack) },
                             )
                         }
-                        if (request.source == TrackMenuSource.LIBRARY && liveTrack.id != 0L) {
+                        if (activeReq.source == TrackMenuSource.LIBRARY && liveTrack.id != 0L) {
                             TrackMenuRow(
                                 label = "Remove from Library",
                                 icon = Icons.Rounded.DeleteOutline,
@@ -587,9 +595,6 @@ fun TrackOptionsSheet(
                             .heightIn(max = 420.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
-                        val userPlaylists = state.playlists.filterNot {
-                            it.name.equals("Favorites", ignoreCase = true) || it.isSmart
-                        }
                         if (userPlaylists.isEmpty()) {
                             Text(
                                 text = "No user playlists yet. Create one below.",
@@ -623,7 +628,15 @@ fun TrackOptionsSheet(
         }
     }
 
-    if (showNewQueueDialog && request != null) {
+    val dialogTrack = remember(request, state.currentTrack, state.libraryTracks) {
+        request?.track?.let { rt ->
+            state.currentTrack?.takeIf { it.id != 0L && it.id == rt.id }
+                ?: state.libraryTracks.firstOrNull { it.id != 0L && it.id == rt.id }
+                ?: rt
+        }
+    }
+
+    if (showNewQueueDialog && dialogTrack != null) {
         var name by remember { mutableStateOf("Queue ${state.queues.size + 1}") }
         ThemedDialog(
             onDismissRequest = { showNewQueueDialog = false },
@@ -633,8 +646,8 @@ fun TrackOptionsSheet(
                 val trimmed = name.trim()
                 showNewQueueDialog = false
                 if (trimmed.isNotEmpty()) {
-                    onDismiss()
-                    onCreateQueueAndAdd(trimmed, request.track)
+                    latestOnDismiss()
+                    onCreateQueueAndAdd(trimmed, dialogTrack)
                 }
             },
         ) {
@@ -648,7 +661,7 @@ fun TrackOptionsSheet(
         }
     }
 
-    if (showNewPlaylistDialog && request != null) {
+    if (showNewPlaylistDialog && dialogTrack != null) {
         var name by remember { mutableStateOf("") }
         ThemedDialog(
             onDismissRequest = { showNewPlaylistDialog = false },
@@ -658,8 +671,8 @@ fun TrackOptionsSheet(
                 val trimmed = name.trim()
                 showNewPlaylistDialog = false
                 if (trimmed.isNotEmpty()) {
-                    onDismiss()
-                    onCreatePlaylistAndAdd(trimmed, request.track)
+                    latestOnDismiss()
+                    onCreatePlaylistAndAdd(trimmed, dialogTrack)
                 }
             },
         ) {

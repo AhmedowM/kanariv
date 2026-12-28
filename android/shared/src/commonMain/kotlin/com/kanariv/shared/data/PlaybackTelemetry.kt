@@ -35,7 +35,11 @@ object PlaybackTelemetry {
 
     fun updatePlayback(positionSec: Double, durationSec: Double, isPlaying: Boolean) {
         _positionSec.value = positionSec.coerceAtLeast(0.0)
-        if (durationSec > 0.0) _durationSec.value = durationSec
+        if (durationSec > 0.0) {
+            _durationSec.value = durationSec
+        } else if (!isPlaying) {
+            _durationSec.value = 0.0
+        }
         _isPlaying.value = isPlaying
     }
 

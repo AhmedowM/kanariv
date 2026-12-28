@@ -30,15 +30,20 @@ import com.kanariv.shared.ui.state.SettingsCategory
 import com.kanariv.shared.ui.state.SleepTimerOption
 import com.kanariv.shared.ui.state.StatsTimeRange
 import com.kanariv.shared.ui.state.TrackItem
+import com.kanariv.shared.ui.state.extractTitleFromPath
 import com.kanariv.shared.ui.state.parseLrcLines
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
@@ -91,6 +96,14 @@ class KanarivController(
     var showLyricsEditor by mutableStateOf(false)
     var showLiveAnalysis by mutableStateOf(false)
 
+    val canHandleBack: Boolean
+        get() = showLiveAnalysis ||
+            uiState.inspectedTrack != null ||
+            showBookmarkDialog ||
+            showLyricsEditor ||
+            uiState.activeScreen != AppScreen.NOW_PLAYING ||
+            uiState.showLyrics
+
     private var sleepTimerJob: Job? = null
     private var dspPushJob: Job? = null
     private var searchJob: Job? = null
@@ -124,11 +137,29 @@ class KanarivController(
 
     fun setDaemonRunning(running: Boolean) {
         if (!running) {
-            syncedOnce = false
-            initialStatusFetched = false
-            PlaybackTelemetry.reset()
+            resetDaemonSessionState()
+        } else {
+            uiState = uiState.copy(daemonRunning = true)
         }
-        uiState = uiState.copy(daemonRunning = running)
+    }
+
+    private fun resetDaemonSessionState() {
+        sleepTimerJob?.cancel()
+        dspPushJob?.cancel()
+        searchJob?.cancel()
+        trackCoverJob?.cancel()
+        trackLyricsJob?.cancel()
+        trackWaveformJob?.cancel()
+        lastLoadedTrackKey = ""
+        syncedOnce = false
+        initialStatusFetched = false
+        PlaybackTelemetry.reset()
+        uiState = uiState.copy(
+            daemonRunning = false,
+            isPlaying = false,
+            previewingTrackPath = null,
+            previewingTrackTitle = null,
+        )
     }
 
     fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
@@ -139,7 +170,7 @@ class KanarivController(
 
     fun updateCurrentArtwork(trackId: Long, artwork: ImageBitmap) {
         val cur = uiState.currentTrack
-        if (cur != null && (cur.artwork == null || cur.id == trackId)) {
+        if (cur != null && (cur.id == trackId || (trackId == 0L && cur.artwork == null))) {
             uiState = uiState.copy(currentTrack = cur.copy(artwork = artwork))
         }
     }
@@ -239,10 +270,7 @@ class KanarivController(
         val running = transport.isDaemonRunning()
         if (!running) {
             if (uiState.daemonRunning) {
-                uiState = uiState.copy(daemonRunning = false)
-                PlaybackTelemetry.reset()
-                syncedOnce = false
-                initialStatusFetched = false
+                resetDaemonSessionState()
             }
             return
         }
@@ -261,9 +289,9 @@ class KanarivController(
         initialStatusFetched = true
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
-        val trackKey = "${status.trackId}:${status.path}:${status.title}"
-        val trackChanged = trackKey != lastLoadedTrackKey &&
-            (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank())
+        val trackKey = "${status.trackId}:${status.path}"
+        val hasTrackPayload = status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()
+        val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
 
         // Handle "End of track" sleep timer cleanly when track changes.
         if (trackChanged && lastLoadedTrackKey.isNotEmpty() && uiState.sleepTimer == SleepTimerOption.END_OF_TRACK) {
@@ -272,29 +300,9 @@ class KanarivController(
             showMessage("Sleep timer paused playback")
         }
 
-        val existingArt = if (trackChanged) null else uiState.currentTrack?.artwork
-        val fileName = status.path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.')
-        val displayTitle = status.title.ifBlank { fileName.ifBlank { "No track loaded" } }
+        val fileName = extractTitleFromPath(status.path)
+        val displayTitle = status.title.ifBlank { if (status.path.isNotBlank()) fileName else "No track loaded" }
         val displayArtist = status.artist.ifBlank { if (status.path.isNotBlank()) "Unknown Artist" else "" }
-        val knownAlbum = uiState.libraryTracks.firstOrNull { it.id == status.trackId }?.album
-            ?: uiState.queueTracks.firstOrNull { it.id == status.trackId }?.album
-            ?: uiState.currentTrack?.takeIf { !trackChanged }?.album.orEmpty()
-
-        val isFav = status.trackId != 0L && status.trackId in uiState.favoriteTrackIds
-        val track = if (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()) {
-            TrackItem(
-                id = status.trackId,
-                title = displayTitle,
-                artist = displayArtist,
-                album = knownAlbum,
-                durationSec = status.durSec,
-                isFavorite = isFav,
-                path = status.path,
-                artwork = existingArt,
-            )
-        } else {
-            uiState.currentTrack
-        }
 
         // High-frequency telemetry update ONLY (0 shell recompositions!).
         PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
@@ -310,22 +318,60 @@ class KanarivController(
         } else {
             null
         }
+        val previewSwitched = nextPreviewPath != uiState.previewingTrackPath
         val nextPreviewTitle = if (status.previewActive) {
-            uiState.previewingTrackTitle
-                ?: status.previewFile.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.')
+            if (!previewSwitched && uiState.previewingTrackTitle != null) {
+                uiState.previewingTrackTitle
+            } else {
+                status.previewFile.takeIf { it.isNotBlank() }?.let(::extractTitleFromPath)
+                    ?: uiState.previewingTrackTitle
+            }
         } else {
             null
         }
-        val previewChanged = nextPreviewPath != uiState.previewingTrackPath
 
         val durChanged = status.durSec > 0.0 && abs(status.durSec - uiState.durationSec) > 0.25
         val nextVol = status.volPct.toFloat().coerceIn(0f, 100f)
         val volChanged = abs(nextVol - uiState.volumePct) >= 0.5f || status.muted != uiState.isMuted
-        if (trackChanged || playing != uiState.isPlaying ||
+        val curTrack = uiState.currentTrack
+        val titleOrArtistChanged = curTrack != null &&
+            (curTrack.title != displayTitle || curTrack.artist != displayArtist)
+        val needsStateWrite = trackChanged || titleOrArtistChanged || playing != uiState.isPlaying ||
             status.shuffle != uiState.shuffle ||
             status.repeatValue != uiState.repeat.nativeOrdinal ||
-            durChanged || volChanged || previewChanged || !uiState.daemonRunning
-        ) {
+            durChanged || volChanged || previewSwitched || !uiState.daemonRunning
+
+        var syncedAlbum = curTrack?.album.orEmpty()
+        if (needsStateWrite) {
+            val isFav = status.trackId != 0L && status.trackId in uiState.favoriteTrackIds
+            val track = if (hasTrackPayload) {
+                if (!trackChanged && curTrack != null) {
+                    curTrack.copy(
+                        title = displayTitle,
+                        artist = displayArtist,
+                        durationSec = if (status.durSec > 0.0) status.durSec else curTrack.durationSec,
+                        isFavorite = isFav,
+                    )
+                } else {
+                    val knownAlbum = uiState.libraryTracks.firstOrNull { it.id == status.trackId }?.album
+                        ?: uiState.queueTracks.firstOrNull { it.id == status.trackId }?.album
+                        ?: ""
+                    syncedAlbum = knownAlbum
+                    TrackItem(
+                        id = status.trackId,
+                        title = displayTitle,
+                        artist = displayArtist,
+                        album = knownAlbum,
+                        durationSec = status.durSec,
+                        isFavorite = isFav,
+                        path = status.path,
+                        artwork = null,
+                    )
+                }
+            } else {
+                curTrack
+            }
+
             uiState = uiState.copy(
                 daemonRunning = true,
                 currentTrack = track,
@@ -337,10 +383,15 @@ class KanarivController(
                 repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
                 previewingTrackPath = nextPreviewPath,
                 previewingTrackTitle = nextPreviewTitle,
+                abRepeat = if (trackChanged) {
+                    uiState.abRepeat.copy(pointASec = null, pointBSec = null)
+                } else {
+                    uiState.abRepeat
+                },
             )
         }
 
-        hooks.onStatusSynced(status, displayTitle, displayArtist, knownAlbum)
+        hooks.onStatusSynced(status, displayTitle, displayArtist, syncedAlbum)
 
         if (needsInitialSync) {
             // Hydrate library/queues/DSP asynchronously AFTER initial status & currentTrack
@@ -386,13 +437,9 @@ class KanarivController(
         val inspectingActive = inspected != null && cur != null &&
             ((inspected.id != 0L && inspected.id == cur.id) ||
                 (inspected.path.isNotBlank() && inspected.path == cur.path))
-        val secondaryVisualizerActive = uiState.activeScreen == AppScreen.NOW_PLAYING &&
-            uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
-            uiState.appearance.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
-            !uiState.appearance.reducedMotion
         val active = transport.isDaemonRunning() &&
             PlaybackTelemetry.isPlaying.value &&
-            (inspectingActive || secondaryVisualizerActive || showLiveAnalysis)
+            (inspectingActive || isSecondaryVisualizerActive() || showLiveAnalysis)
         if (active) {
             PlaybackTelemetry.updateAudioFeatures(repository.getAudioFeatures())
         } else if (PlaybackTelemetry.audioFeatures.value != null) {
@@ -511,53 +558,48 @@ class KanarivController(
         }
     }
 
-    /** Rates any track (updates currentTrack, inspectedTrack, and library). */
+    /** Rates any track (updates currentTrack, inspectedTrack, library, and queue in-memory). */
     fun rateAnyTrack(trackId: Long, rating: Int) {
         if (trackId == 0L) return
         scope.launch {
             if (repository.rateTrack(trackId, rating)) {
-                if (uiState.currentTrack?.id == trackId) {
-                    uiState = uiState.copy(currentTrack = uiState.currentTrack?.copy(rating = rating))
-                }
-                if (uiState.inspectedTrack?.id == trackId) {
-                    uiState = uiState.copy(inspectedTrack = uiState.inspectedTrack?.copy(rating = rating))
-                }
-                refreshLibrary()
+                uiState = uiState.copy(
+                    currentTrack = uiState.currentTrack?.let { if (it.id == trackId) it.copy(rating = rating) else it },
+                    inspectedTrack = uiState.inspectedTrack?.let { if (it.id == trackId) it.copy(rating = rating) else it },
+                    libraryTracks = uiState.libraryTracks.map { if (it.id == trackId) it.copy(rating = rating) else it },
+                    queueTracks = uiState.queueTracks.map { if (it.id == trackId) it.copy(rating = rating) else it },
+                    collectionTracks = uiState.collectionTracks.map { if (it.id == trackId) it.copy(rating = rating) else it },
+                )
                 showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
             }
         }
     }
 
-    /** Navigates to Library drilled into all tracks by [artist]. */
-    fun goToArtist(artist: String) {
-        val matching = uiState.libraryTracks.filter { it.artist.equals(artist, ignoreCase = true) }
+    private fun navigateToLibraryDrill(title: String, predicate: (TrackItem) -> Boolean) {
+        val matching = uiState.libraryTracks.filter(predicate)
         if (!uiState.previewingTrackPath.isNullOrBlank()) stopPreview()
         uiState = uiState.copy(
             activeScreen = AppScreen.LIBRARY,
             activeCollection = null,
             activePlaylist = null,
-            activeDrillTitle = artist,
+            activeDrillTitle = title,
             collectionTracks = matching,
         )
     }
 
+    /** Navigates to Library drilled into all tracks by [artist]. */
+    fun goToArtist(artist: String) =
+        navigateToLibraryDrill(artist) { it.artist.equals(artist, ignoreCase = true) }
+
     /** Navigates to Library drilled into all tracks from [album]. */
-    fun goToAlbum(album: String) {
-        val matching = uiState.libraryTracks.filter { it.album.equals(album, ignoreCase = true) }
-        if (!uiState.previewingTrackPath.isNullOrBlank()) stopPreview()
-        uiState = uiState.copy(
-            activeScreen = AppScreen.LIBRARY,
-            activeCollection = null,
-            activePlaylist = null,
-            activeDrillTitle = album,
-            collectionTracks = matching,
-        )
-    }
+    fun goToAlbum(album: String) =
+        navigateToLibraryDrill(album) { it.album.equals(album, ignoreCase = true) }
 
     /** Removes [track] from the active queue by position [queueIndex] or track ID. */
     fun removeTrackFromQueue(track: TrackItem, queueIndex: Int? = null) {
+        if (uiState.isInspectingOtherQueue) return
         scope.launch {
-            if (queueIndex != null && !uiState.isInspectingOtherQueue) {
+            if (queueIndex != null) {
                 repository.removeQueueAtPosition(queueIndex)?.let { updated ->
                     uiState = uiState.copy(queueTracks = updated)
                 }
@@ -600,7 +642,7 @@ class KanarivController(
     fun seekPreview(seconds: Double) {
         if (!uiState.daemonRunning) return
         val dur = PlaybackTelemetry.previewDurationSec.value
-        val target = seconds.coerceIn(0.0, dur.coerceAtLeast(seconds))
+        val target = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
         PlaybackTelemetry.updatePreview(target, dur)
         scope.launch { repository.seekPreview(target) }
     }
@@ -651,7 +693,7 @@ class KanarivController(
             val refreshedArt = if (imagePath.isNotBlank() && targetPath.isNotBlank()) {
                 PlatformArtwork.loadFullCover(targetPath)
                     ?: repository.getTrackCoverBytes(trackId = trackId, path = targetPath)
-                        ?.let { PlatformArtwork.decodeEncodedBytes(it) }
+                        ?.let { bytes -> withContext(Dispatchers.Default) { PlatformArtwork.decodeEncodedBytes(bytes) } }
             } else {
                 null
             }
@@ -725,27 +767,40 @@ class KanarivController(
         }
     }
 
-    suspend fun refreshLibrary() {
-        val tracks = repository.listTracks(query = uiState.librarySearchQuery, limit = 0)
-        val folders = tracks?.mapNotNull {
+    suspend fun refreshLibrary() = coroutineScope {
+        val tracksDef = async { repository.listTracks(query = uiState.librarySearchQuery, limit = 0) }
+        val allTracksForMetaDef = if (uiState.librarySearchQuery.isNotBlank()) {
+            async { repository.listTracks(query = "", limit = 0) }
+        } else {
+            null
+        }
+        val playlistsDef = async { repository.listPlaylists(includeTrackCounts = true) }
+        val favsDef = async { repository.getFavoriteTrackIdsOrNull() }
+        val statsDef = async { repository.getLibraryStats(topN = 50) }
+        val historyDef = async { repository.listHistory(limit = 120) }
+
+        val tracks = tracksDef.await()
+        val metaTracks = allTracksForMetaDef?.await() ?: tracks
+        val folders = metaTracks?.mapNotNull {
             it.path.replace('\\', '/').substringBeforeLast('/', "").takeIf(String::isNotBlank)
         }?.distinct()
-        val playlists = repository.listPlaylists(includeTrackCounts = true)
-        val favs = repository.getFavoriteTrackIds()
-        val map = (tracks ?: uiState.libraryTracks).associateBy { it.id }
+        val playlists = playlistsDef.await()
+        val favs = favsDef.await()
+        val effectiveFavs = favs ?: uiState.favoriteTrackIds
+        val map = (metaTracks ?: uiState.libraryTracks).associateBy { it.id }
         val bookmarks = repository.listBookmarks(trackId = null, knownTracks = map)
-        val stats = repository.getLibraryStats(topN = 50)
-        val history = repository.listHistory(limit = 120)
+        val stats = statsDef.await()
+        val history = historyDef.await()
 
         uiState = uiState.copy(
             libraryTracks = tracks ?: uiState.libraryTracks,
             folders = folders ?: uiState.folders,
             playlists = playlists ?: uiState.playlists,
-            favoriteTrackIds = favs,
+            favoriteTrackIds = effectiveFavs,
             bookmarks = bookmarks ?: uiState.bookmarks,
             stats = stats ?: uiState.stats,
             history = history ?: uiState.history,
-            currentTrack = uiState.currentTrack?.let { it.copy(isFavorite = it.id in favs) },
+            currentTrack = uiState.currentTrack?.let { it.copy(isFavorite = it.id in effectiveFavs) },
         )
     }
 
@@ -776,6 +831,13 @@ class KanarivController(
         trackLyricsJob?.cancel()
         trackWaveformJob?.cancel()
 
+        // Clear stale lyrics/waveform from the previous track immediately.
+        uiState = uiState.copy(
+            lyricsRawText = "",
+            lyricsLines = emptyList(),
+            waveformPeaks = emptyList(),
+        )
+
         // 1. Fast path (~15 ms): immediately show cached thumbnail if available, then load full cover.
         if (path.isNotBlank()) {
             val cachedThumb = PlatformArtwork.peekThumbnail(path)
@@ -786,7 +848,9 @@ class KanarivController(
             }
             trackCoverJob = scope.launch {
                 val bmp = PlatformArtwork.loadFullCover(path)
-                    ?: repository.getTrackCoverBytes(trackId, path)?.let { PlatformArtwork.decodeEncodedBytes(it) }
+                    ?: repository.getTrackCoverBytes(trackId, path)?.let { bytes ->
+                        withContext(Dispatchers.Default) { PlatformArtwork.decodeEncodedBytes(bytes) }
+                    }
                 if (bmp != null && uiState.currentTrack?.path == path) {
                     uiState.currentTrack?.let { cur ->
                         uiState = uiState.copy(currentTrack = cur.copy(artwork = bmp))
@@ -796,19 +860,23 @@ class KanarivController(
         }
 
         // 2. Concurrent lyrics fetch (~5 ms).
-        trackLyricsJob = scope.launch {
-            repository.getLyrics(trackId)?.let { payload ->
-                if (uiState.currentTrack?.id == trackId || trackId == 0L) {
-                    uiState = uiState.copy(lyricsRawText = payload.rawText, lyricsLines = payload.lines)
+        if (trackId != 0L) {
+            trackLyricsJob = scope.launch {
+                repository.getLyrics(trackId)?.let { payload ->
+                    if (uiState.currentTrack?.id == trackId) {
+                        uiState = uiState.copy(lyricsRawText = payload.rawText, lyricsLines = payload.lines)
+                    }
                 }
             }
         }
 
         // 3. Independent background waveform decode (can take 1-3 s; never blocks cover art!).
-        trackWaveformJob = scope.launch {
-            repository.getWaveform(path)?.let { peaks ->
-                if (uiState.currentTrack?.path == path || path.isBlank()) {
-                    uiState = uiState.copy(waveformPeaks = peaks)
+        if (path.isNotBlank()) {
+            trackWaveformJob = scope.launch {
+                repository.getWaveform(path)?.let { peaks ->
+                    if (uiState.currentTrack?.path == path) {
+                        uiState = uiState.copy(waveformPeaks = peaks)
+                    }
                 }
             }
         }
@@ -828,13 +896,15 @@ class KanarivController(
         val wasFav = trackId in uiState.favoriteTrackIds
         scope.launch {
             if (repository.toggleFavorite(trackId, wasFav)) {
-                val favs = repository.getFavoriteTrackIds()
+                val nextFavs = if (wasFav) uiState.favoriteTrackIds - trackId else uiState.favoriteTrackIds + trackId
                 val cur = uiState.currentTrack
                 uiState = uiState.copy(
-                    favoriteTrackIds = favs,
-                    currentTrack = cur?.copy(isFavorite = cur.id in favs),
+                    favoriteTrackIds = nextFavs,
+                    currentTrack = cur?.let { if (it.id == trackId) it.copy(isFavorite = !wasFav) else it },
                 )
-                refreshLibrary()
+                repository.listPlaylists(includeTrackCounts = true)?.let { pls ->
+                    uiState = uiState.copy(playlists = pls)
+                }
                 showMessage(if (wasFav) "Removed from Favorites" else "Added to Favorites")
             }
         }
@@ -844,34 +914,31 @@ class KanarivController(
         uiState = uiState.copy(inspectedTrack = null)
     }
 
-    fun rateInspectedTrack(trackId: Long, rating: Int) {
-        scope.launch {
-            if (repository.rateTrack(trackId, rating)) {
-                uiState.inspectedTrack?.let { t ->
-                    uiState = uiState.copy(inspectedTrack = t.copy(rating = rating))
-                }
-                refreshLibrary()
-                showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
-            }
-        }
-    }
+    fun rateInspectedTrack(trackId: Long, rating: Int) = rateAnyTrack(trackId, rating)
 
     fun saveInspectedTags(trackId: Long, payload: TagEditPayload) {
         val track = uiState.inspectedTrack ?: return
-        scope.launch {
-            var ok = true
-            if (payload.title != track.title) ok = repository.editTag(trackId, "title", payload.title) && ok
-            if (payload.artist != track.artist) ok = repository.editTag(trackId, "artist", payload.artist) && ok
-            if (payload.album != track.album) ok = repository.editTag(trackId, "album", payload.album) && ok
-            if (payload.albumArtist != track.albumArtist) ok = repository.editTag(trackId, "album_artist", payload.albumArtist) && ok
-            if (payload.genre != track.genre) ok = repository.editTag(trackId, "genre", payload.genre) && ok
+        val entries = buildList {
+            if (payload.title != track.title) add(BatchTagEditEntry(trackId, "title", payload.title))
+            if (payload.artist != track.artist) add(BatchTagEditEntry(trackId, "artist", payload.artist))
+            if (payload.album != track.album) add(BatchTagEditEntry(trackId, "album", payload.album))
+            if (payload.albumArtist != track.albumArtist) add(BatchTagEditEntry(trackId, "album_artist", payload.albumArtist))
+            if (payload.genre != track.genre) add(BatchTagEditEntry(trackId, "genre", payload.genre))
             if (payload.year.isNotBlank() && payload.year != track.year.toString()) {
-                ok = repository.editTag(trackId, "year", payload.year) && ok
+                add(BatchTagEditEntry(trackId, "year", payload.year))
+            }
+        }
+        scope.launch {
+            val ok = if (entries.isEmpty()) true else {
+                val res = repository.batchEditTags(entries)
+                res != null && res.failed == 0
             }
             showMessage(if (ok) "Tags saved" else "Some tags failed to save")
             refreshLibrary()
             repository.getTrackTag(trackId)?.let { updated ->
-                uiState = uiState.copy(inspectedTrack = updated.copy(artwork = track.artwork))
+                if (uiState.inspectedTrack?.id == trackId) {
+                    uiState = uiState.copy(inspectedTrack = updated.copy(artwork = track.artwork))
+                }
             }
         }
     }
@@ -978,7 +1045,7 @@ class KanarivController(
         }
         override fun onSeekSeconds(seconds: Double) {
             val dur = PlaybackTelemetry.durationSec.value.takeIf { it > 0.0 } ?: uiState.durationSec
-            val pos = seconds.coerceIn(0.0, dur.coerceAtLeast(seconds))
+            val pos = if (dur > 0.0) seconds.coerceIn(0.0, dur) else seconds.coerceAtLeast(0.0)
             if (uiState.daemonRunning) transport.seekTo(pos)
             PlaybackTelemetry.updatePlayback(pos, dur, uiState.isPlaying)
         }
@@ -1038,14 +1105,7 @@ class KanarivController(
         override fun onToggleFavorite() = toggleFavoriteForTrack(uiState.currentTrack?.id ?: 0L)
         override fun onRateCurrentTrack(rating: Int) {
             val tid = uiState.currentTrack?.id ?: return
-            if (tid == 0L) return
-            scope.launch {
-                if (repository.rateTrack(tid, rating)) {
-                    uiState = uiState.copy(currentTrack = uiState.currentTrack?.copy(rating = rating))
-                    refreshLibrary()
-                    showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
-                }
-            }
+            rateAnyTrack(tid, rating)
         }
         override fun onRemoveCurrentFromQueue() {
             val tid = uiState.currentTrack?.id ?: return
@@ -1073,6 +1133,11 @@ class KanarivController(
                 sleepTimerJob = scope.launch {
                     delay(mins * 60_000L)
                     if (transport.isDaemonRunning()) transport.pause()
+                    PlaybackTelemetry.updatePlayback(
+                        PlaybackTelemetry.positionSec.value,
+                        PlaybackTelemetry.durationSec.value,
+                        false,
+                    )
                     uiState = uiState.copy(isPlaying = false, sleepTimer = SleepTimerOption.OFF)
                     showMessage("Sleep timer paused playback")
                 }
@@ -1173,7 +1238,6 @@ class KanarivController(
                 PlaybackTelemetry.updatePlayback(PlaybackTelemetry.positionSec.value, uiState.durationSec, true)
             }
         }
-        override fun onToggleReorder() { uiState = uiState.copy(queueReorderMode = !uiState.queueReorderMode) }
         override fun onMoveTrack(from: Int, to: Int) {
             if (uiState.isInspectingOtherQueue) return
             // Optimistic local reorder so drag release feels instant with zero snap-back.
@@ -1313,9 +1377,9 @@ class KanarivController(
             if (tracks.isEmpty()) return
             scope.launch {
                 repository.clearQueue()
-                tracks.forEach { t ->
-                    val q = t.path.ifBlank { t.id.toString() }
-                    if (q.isNotBlank()) repository.queueAdd(q, isSearch = false)
+                val queries = tracks.mapNotNull { t -> t.path.ifBlank { t.id.toString() }.takeIf(String::isNotBlank) }
+                if (queries.isNotEmpty()) {
+                    repository.queueAddBatch(queries, isSearch = false)
                 }
                 val firstId = tracks.first().id
                 if (firstId != 0L) repository.jumpQueueByTrackId(firstId)
@@ -1628,6 +1692,7 @@ class KanarivController(
         override fun onToggleEqEnabled() = updateDspAndPush(uiState.dsp.copy(eqEnabled = !uiState.dsp.eqEnabled))
         override fun onToggleCurveMode() { uiState = uiState.copy(dsp = uiState.dsp.copy(curveMode = !uiState.dsp.curveMode)) }
         override fun onSelectPreset(name: String) {
+            dspPushJob?.cancel()
             uiState = uiState.copy(dsp = uiState.dsp.copy(selectedPreset = name))
             scope.launch {
                 val updated = repository.loadEqPreset(name)

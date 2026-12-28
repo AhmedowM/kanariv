@@ -13,6 +13,7 @@ import com.kanariv.shared.ui.theme.KanarivTheme
 fun KanarivApp(
     controller: KanarivController,
     modifier: Modifier = Modifier,
+    onRegisterShellBackHandler: ((() -> Boolean) -> Unit)? = null,
 ) {
     val state = controller.uiState
     KanarivTheme(
@@ -41,7 +42,6 @@ fun KanarivApp(
             onSaveLyrics = controller::saveLyrics,
             onRemoveLyrics = controller::removeLyrics,
             onStopPreview = controller::stopPreview,
-            onSeekPreview = controller::seekPreview,
             showLiveAnalysis = controller.showLiveAnalysis,
             onToggleLiveAnalysis = { controller.showLiveAnalysis = !controller.showLiveAnalysis },
             onDismissLiveAnalysis = { controller.showLiveAnalysis = false },
@@ -53,6 +53,7 @@ fun KanarivApp(
             onGoToAlbum = controller::goToAlbum,
             onRemoveTrackFromQueue = controller::removeTrackFromQueue,
             onRemoveTrackFromPlaylist = controller::removeTrackFromPlaylist,
+            onRegisterShellBackHandler = onRegisterShellBackHandler,
             modifier = modifier,
         )
     }

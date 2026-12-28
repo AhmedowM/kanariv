@@ -36,11 +36,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,7 @@ import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
+import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatBytes
@@ -88,8 +91,15 @@ fun AudioInfoSheet(
 ) {
     // Remember last non-null track briefly so squeeze-out animation doesn't flash blank content.
     var lastTrack by remember { mutableStateOf(track) }
-    if (track != null) lastTrack = track
+    var lastFav by remember { mutableStateOf(isFavorite) }
+    LaunchedEffect(track, isFavorite) {
+        if (track != null) {
+            lastTrack = track
+            lastFav = isFavorite
+        }
+    }
     val displayed = track ?: lastTrack
+    val displayedFav = if (track != null) isFavorite else lastFav
 
     ThemedFloatingOverlay(
         visible = track != null,
@@ -100,7 +110,7 @@ fun AudioInfoSheet(
         if (displayed != null) {
             AudioInfoSheetBody(
                 track = displayed,
-                isFavorite = isFavorite,
+                isFavorite = displayedFav,
                 onDismiss = onDismiss,
                 onToggleFavorite = onToggleFavorite,
                 onRate = onRate,
@@ -124,6 +134,8 @@ private fun AudioInfoSheetBody(
     onClearCover: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
     var cover by remember(track.path, track.artwork) {
         mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path))
     }
@@ -131,17 +143,17 @@ private fun AudioInfoSheetBody(
         if (track.artwork != null) {
             cover = track.artwork
         } else if (cover == null && track.path.isNotBlank()) {
-            cover = PlatformArtwork.loadFullCover(track.path)
+            cover = PlatformArtwork.loadThumbnail(track.path)
         }
     }
 
-    var editing by remember(track.id) { mutableStateOf(false) }
-    var editTitle by remember(track) { mutableStateOf(track.title) }
-    var editArtist by remember(track) { mutableStateOf(track.artist) }
-    var editAlbum by remember(track) { mutableStateOf(track.album) }
-    var editAlbumArtist by remember(track) { mutableStateOf(track.albumArtist) }
-    var editGenre by remember(track) { mutableStateOf(track.genre) }
-    var editYear by remember(track) { mutableStateOf(if (track.year > 0) track.year.toString() else "") }
+    var editing by rememberSaveable(track.id) { mutableStateOf(false) }
+    var editTitle by rememberSaveable(track.id) { mutableStateOf(track.title) }
+    var editArtist by rememberSaveable(track.id) { mutableStateOf(track.artist) }
+    var editAlbum by rememberSaveable(track.id) { mutableStateOf(track.album) }
+    var editAlbumArtist by rememberSaveable(track.id) { mutableStateOf(track.albumArtist) }
+    var editGenre by rememberSaveable(track.id) { mutableStateOf(track.genre) }
+    var editYear by rememberSaveable(track.id) { mutableStateOf(if (track.year > 0) track.year.toString() else "") }
     var dragDownY by remember { mutableFloatStateOf(0f) }
 
     Column(
@@ -153,26 +165,20 @@ private fun AudioInfoSheetBody(
                     onDragStart = { dragDownY = 0f },
                     onVerticalDrag = { _, dy ->
                         dragDownY += dy
-                        if (dragDownY > 72f) {
-                            onDismiss()
+                        if (dragDownY > dismissThresholdPx) {
+                            latestOnDismiss()
                             dragDownY = 0f
                         }
                     },
                     onDragEnd = { dragDownY = 0f },
+                    onDragCancel = { dragDownY = 0f },
                 )
             }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Subtle drag handle
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .width(36.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(tokens.textMuted.copy(alpha = 0.45f)),
-        )
+        SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

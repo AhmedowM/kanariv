@@ -17,7 +17,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import kotlin.math.PI
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.sin
 
 /**
@@ -30,6 +31,7 @@ class MockKanarivTransport(
 ) : KanarivTransport {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val stateMutex = Mutex()
     var running: Boolean = true
 
     private val tracks = initialTracks.map { it.copy() }.toMutableList()
@@ -142,10 +144,10 @@ class MockKanarivTransport(
         posSec = 0.0
     }
 
-    override suspend fun dispatchJson(commandJson: String): String {
+    override suspend fun dispatchJson(commandJson: String): String = stateMutex.withLock {
         val cmd = json.parseToJsonElement(commandJson).jsonObject
         val type = cmd["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        return when (type) {
+        when (type) {
             "StatusReq" -> {
                 if (stateValue == 2) {
                     val dur = currentTrack()?.durationSec ?: 240.0
@@ -264,7 +266,11 @@ class MockKanarivTransport(
                 cmd["level"]?.jsonPrimitive?.doubleOrNull?.let { volumePct = it.coerceIn(0.0, 100.0) }
                 cmd["delta"]?.jsonPrimitive?.doubleOrNull?.let { volumePct = (volumePct + it).coerceIn(0.0, 100.0) }
                 cmd["mute"]?.jsonPrimitive?.booleanOrNull?.let { muted = it }
-                statusJson().toString()
+                buildJsonObject {
+                    put("type", "VolumeInfo")
+                    put("volume", volumePct / 100.0)
+                    put("muted", muted)
+                }.toString()
             }
             "SpectrumReq" -> {
                 val n = cmd["bands"]?.jsonPrimitive?.intOrNull ?: 28
@@ -899,7 +905,7 @@ class MockKanarivTransport(
             put("state", if (stateValue == 2) "Playing" else if (stateValue == 3) "Paused" else "Stopped")
             put("pos", posSec)
             put("dur", t?.durationSec ?: 0.0)
-            put("vol", volumePct)
+            put("vol", volumePct / 100.0)
             put("muted", muted)
             put("shuffle", shuffle)
             put("repeat_value", repeatValue)

@@ -38,7 +38,6 @@ data class KanarivUiState(
     val queueSearchQuery: String = "",
     /** `"playback"` (shuffle order) or `"added"` (insertion order). */
     val queueViewOrder: String = "playback",
-    val queueReorderMode: Boolean = false,
     val libraryCategory: LibraryCategory = LibraryCategory.PLAYLISTS,
     val activeCollection: LibraryCollection? = null,
     val activePlaylist: PlaylistItem? = null,
@@ -124,6 +123,7 @@ fun formatDuration(seconds: Double): String {
 
 /** Locale-invariant fixed-point decimal formatting safe in `commonMain`. */
 fun formatDecimal(value: Float, decimals: Int = 1, signed: Boolean = false): String {
+    if (!value.isFinite()) return "0"
     val factor = 10.0.pow(decimals).toLong()
     val scaled = (value * factor).roundToLong()
     val sign = when {
@@ -141,45 +141,58 @@ fun formatDecimal(value: Float, decimals: Int = 1, signed: Boolean = false): Str
     }
 }
 
-/** Format byte size into KB / MB / GB without locale formatting quirks. */
+/** Format byte size into B / KB / MB / GB without locale formatting quirks. */
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "—"
+    if (bytes < 1024L) return "$bytes B"
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) return "${formatDecimal(gb.toFloat(), 2)} GB"
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1.0) "${formatDecimal(mb.toFloat(), 2)} MB" else "${bytes / 1024} KB"
 }
 
-private val LRC_TAG_REGEX = Regex("""^\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?]\s*(.*)$""")
+/** Extracts a clean fallback track title from a file path. */
+internal fun extractTitleFromPath(path: String): String =
+    path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.').ifBlank { "Untitled" }
+
+private val LRC_TAG_PREFIX_REGEX = Regex("""\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?]""")
+private val LRC_META_HEADER_REGEX = Regex("""^\[(ar|ti|al|au|by|length|offset|re|ve):.*]$""", RegexOption.IGNORE_CASE)
 
 /**
  * Parse LRC or plain-text lyrics into [SyncedLyricLine] rows.
- * Supports `[mm:ss.xx]` / `[mm:ss]` timestamps and ignores non-time metadata headers like `[ar:...]`.
+ * Supports multiple `[mm:ss.xx]` / `[mm:ss]` timestamps per line, sorts synced lines
+ * chronologically, and ignores standard LRC metadata headers like `[ar:...]`.
  */
 fun parseLrcLines(raw: String): List<SyncedLyricLine> {
     if (raw.isBlank()) return emptyList()
-    val result = mutableListOf<SyncedLyricLine>()
+    val synced = mutableListOf<SyncedLyricLine>()
+    val plain = mutableListOf<SyncedLyricLine>()
     for (rawLine in raw.lines()) {
         val line = rawLine.trim()
         if (line.isEmpty()) continue
-        val m = LRC_TAG_REGEX.matchEntire(line)
-        if (m != null) {
-            val mins = m.groupValues[1].toLongOrNull() ?: 0L
-            val secs = m.groupValues[2].toLongOrNull() ?: 0L
-            val fracRaw = m.groupValues[3]
-            val millis = when (fracRaw.length) {
-                0 -> 0L
-                1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
-                2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
-                else -> fracRaw.take(3).toLongOrNull() ?: 0L
-            }
-            val text = m.groupValues[4].trim()
+        val matches = LRC_TAG_PREFIX_REGEX.findAll(line).toList()
+        if (matches.isNotEmpty() && matches.first().range.first == 0) {
+            val text = LRC_TAG_PREFIX_REGEX.replace(line, "").trim()
             if (text.isNotEmpty()) {
-                result.add(SyncedLyricLine(mins * 60_000L + secs * 1_000L + millis, text))
+                for (m in matches) {
+                    val mins = m.groupValues[1].toLongOrNull() ?: 0L
+                    val secs = m.groupValues[2].toLongOrNull() ?: 0L
+                    val fracRaw = m.groupValues[3]
+                    val millis = when (fracRaw.length) {
+                        0 -> 0L
+                        1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                        2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                        else -> fracRaw.take(3).toLongOrNull() ?: 0L
+                    }
+                    synced.add(SyncedLyricLine(mins * 60_000L + secs * 1_000L + millis, text))
+                }
             }
-        } else if (!(line.startsWith("[") && line.endsWith("]") && line.contains(":"))) {
-            result.add(SyncedLyricLine(null, line))
+        } else if (!LRC_META_HEADER_REGEX.matches(line)) {
+            plain.add(SyncedLyricLine(null, line))
         }
     }
-    return result
+    synced.sortBy { it.timeMs }
+    return synced + plain
 }
 
 /** Curated fixtures used by `@Preview`, desktop demo mode, and Compose UI tests. */
