@@ -197,6 +197,7 @@ interface NowPlayingActions {
     fun onClearAbPoints()
     fun onCoverGesture(action: com.kanariv.shared.ui.theme.CoverGestureAction, verticalDeltaSteps: Int = 0) {}
     fun onToggleCoverLayout()
+    fun onOpenTrackOptions() {}
 }
 
 /**
@@ -230,9 +231,7 @@ fun NowPlayingScreen(
     val showSecondaryVisualizer = effectiveFullBleed && !state.showLyrics &&
         app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
         motionMode == MotionMode.FULL
-    var menuExpanded by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
-    var showLiveAnalysis by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
 
@@ -667,103 +666,14 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.width(8.dp))
 
-                // Top-right track operations menu (themed, squeeze-animated, strictly track-scoped)
-                Box {
-                    GlassSurface(
-                        shape = tokens.buttonShape,
-                        isDock = isFullBleed,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textPrimary)
-                        }
-                    }
-                    ThemedDropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        alignment = Alignment.TopEnd,
-                    ) {
-                        // Inline 1–5 star quick track rating
-                        if (track != null && track.id != 0L) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                            ) {
-                                for (star in 1..5) {
-                                    val filled = star <= track.rating
-                                    Icon(
-                                        imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                        contentDescription = "Rate $star",
-                                        tint = if (filled) tokens.accent else tokens.textMuted,
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clickable {
-                                                actions.onRateCurrentTrack(if (track.rating == star) 0 else star)
-                                                menuExpanded = false
-                                            }
-                                            .padding(2.dp),
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
-                        }
-
-                        ThemedDropdownItem(
-                            text = if (state.showLyrics) "Hide Lyrics" else "Show Lyrics",
-                            leadingIcon = Icons.Rounded.Lyrics,
-                            selected = state.showLyrics,
-                            onClick = { menuExpanded = false; actions.onToggleLyrics() },
-                        )
-                        ThemedDropdownItem(
-                            text = "Edit Lyrics",
-                            leadingIcon = Icons.Rounded.Edit,
-                            onClick = { menuExpanded = false; actions.onEditLyrics() },
-                        )
-                        ThemedDropdownItem(
-                            text = "Audio Info & Tags",
-                            leadingIcon = Icons.Rounded.Info,
-                            onClick = { menuExpanded = false; actions.onInspectCurrentTrack() },
-                        )
-                        ThemedDropdownItem(
-                            text = if (showLiveAnalysis) "Hide Live Analysis" else "Live Audio Analysis",
-                            leadingIcon = Icons.Rounded.GraphicEq,
-                            selected = showLiveAnalysis,
-                            onClick = { menuExpanded = false; showLiveAnalysis = !showLiveAnalysis },
-                        )
-                        ThemedDropdownItem(
-                            text = "Restart Track",
-                            leadingIcon = Icons.Rounded.Replay,
-                            onClick = { menuExpanded = false; actions.onRestartTrack() },
-                        )
-                        ThemedDropdownItem(
-                            text = "Stop Playback",
-                            leadingIcon = Icons.Rounded.Stop,
-                            onClick = { menuExpanded = false; actions.onStopPlayback() },
-                        )
-
-                        val userPlaylists = state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) || it.isSmart }
-                        if (userPlaylists.isNotEmpty() && track != null && track.id != 0L) {
-                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
-                            userPlaylists.take(3).forEach { pl ->
-                                ThemedDropdownItem(
-                                    text = "Add to ${pl.name}",
-                                    leadingIcon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                    onClick = { menuExpanded = false; actions.onAddCurrentToPlaylist(pl.id) },
-                                )
-                            }
-                        }
-
-                        if (track != null && track.id != 0L) {
-                            HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
-                            ThemedDropdownItem(
-                                text = "Remove from Queue",
-                                leadingIcon = Icons.Rounded.DeleteOutline,
-                                onClick = { menuExpanded = false; actions.onRemoveCurrentFromQueue() },
-                            )
-                        }
+                // Top-right track operations menu (opens unified Floating Track Options Dock)
+                GlassSurface(
+                    shape = tokens.buttonShape,
+                    isDock = isFullBleed,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    IconButton(onClick = actions::onOpenTrackOptions) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textPrimary)
                     }
                 }
             }
@@ -844,10 +754,17 @@ fun NowPlayingScreen(
                 },
                 label = "trackMetaSwap",
             ) { (title, artist, album) ->
+                val titleInteraction = remember { MutableInteractionSource() }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(
+                            enabled = track != null,
+                            interactionSource = titleInteraction,
+                            indication = null,
+                            onClick = actions::onInspectCurrentTrack,
+                        )
                         .padding(vertical = 6.dp),
                 ) {
                     Text(
@@ -1112,12 +1029,6 @@ fun NowPlayingScreen(
                 onDismiss = actions::onToggleAbCard,
             )
         }
-
-        // Floating Real-Time Audio Analysis overlay (toggled from Track Options menu)
-        LiveAudioAnalysisSheet(
-            visible = showLiveAnalysis,
-            onDismiss = { showLiveAnalysis = false },
-        )
 
         // Floating squeeze-animated Sleep Timer overlay (matches Top Menu & Audio Info theme!)
         ThemedFloatingOverlay(
@@ -1635,7 +1546,7 @@ private fun SyncedLyricsOverlayCard(
  * numeric readouts stay steady and readable without rapid flickering.
  */
 @Composable
-private fun LiveAudioAnalysisSheet(
+internal fun LiveAudioAnalysisSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
 ) {

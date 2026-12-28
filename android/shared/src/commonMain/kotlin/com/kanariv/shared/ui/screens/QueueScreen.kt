@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -123,6 +125,9 @@ interface QueueActions {
     fun onTogglePlayPause() {}
     fun onNext() {}
     fun onPrev() {}
+    fun onStopPreview() {}
+    fun onSeekPreview(seconds: Double) {}
+    fun onOpenTrackOptions(track: TrackItem, queueIndex: Int) {}
 }
 
 /**
@@ -311,9 +316,8 @@ fun QueueScreen(
                                 selectedIndices = selectedIndices + actualIndex
                             }
                         },
-                        onRemove = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            actions.onRemoveTrack(actualIndex)
+                        onOpenOptions = {
+                            actions.onOpenTrackOptions(track, actualIndex)
                         },
                         onDragStart = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -626,7 +630,20 @@ fun QueueScreen(
             }
         }
 
-        // Truly Floating Bottom Dock Cluster (Batch Bar + Search Bar + Now Playing Mini Dock)
+        // Outside-tap dismissal layer while quick-audition preview is active
+        if (!state.previewingTrackPath.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = actions::onStopPreview,
+                    ),
+            )
+        }
+
+        // Truly Floating Bottom Dock Cluster (Batch Bar + Search Bar + Now Playing / Preview Dock)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -754,7 +771,7 @@ fun QueueScreen(
                 )
             }
 
-            // Floating Now Playing Mini Dock (tap to expand smoothly out into Now Playing!)
+            // Floating Now Playing Mini Dock (morphs into seekable Preview Dock when previewing!)
             FloatingMiniPlayerDock(
                 track = state.currentTrack,
                 queueName = state.activeQueueName,
@@ -764,6 +781,10 @@ fun QueueScreen(
                 onNext = actions::onNext,
                 onPrev = actions::onPrev,
                 onExpand = actions::onBack,
+                previewActive = !state.previewingTrackPath.isNullOrBlank(),
+                previewTitle = state.previewingTrackTitle,
+                onSeekPreview = actions::onSeekPreview,
+                onStopPreview = actions::onStopPreview,
             )
         }
     }
@@ -782,7 +803,7 @@ private fun QueueTrackRow(
     isDragging: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
-    onRemove: () -> Unit,
+    onOpenOptions: () -> Unit,
     onDragStart: () -> Unit,
     onDragDelta: (Float) -> Unit,
     onDragEnd: () -> Unit,
@@ -830,6 +851,30 @@ private fun QueueTrackRow(
                     tint = if (isSelected) tokens.accent else tokens.textMuted,
                     modifier = Modifier.size(20.dp),
                 )
+            } else if (!isMutedPreview && canDrag) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .pointerInput(track.id) {
+                            detectDragGestures(
+                                onDragStart = { onDragStart() },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    onDragDelta(dragAmount.y)
+                                },
+                                onDragEnd = { onDragEnd() },
+                                onDragCancel = { onDragEnd() },
+                            )
+                        },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = "Drag to reorder",
+                        tint = if (isDragging) tokens.accent else tokens.textMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             Box(
@@ -889,34 +934,14 @@ private fun QueueTrackRow(
                 color = tokens.textMuted,
             )
 
-            if (!isMutedPreview && !selectionMode) {
-                IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", tint = tokens.textMuted, modifier = Modifier.size(17.dp))
-                }
-                if (canDrag) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .pointerInput(track.id) {
-                                detectDragGestures(
-                                    onDragStart = { onDragStart() },
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        onDragDelta(dragAmount.y)
-                                    },
-                                    onDragEnd = { onDragEnd() },
-                                    onDragCancel = { onDragEnd() },
-                                )
-                            },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = "Drag to reorder",
-                            tint = if (isDragging) tokens.accent else tokens.textMuted,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+            if (!selectionMode) {
+                IconButton(onClick = onOpenOptions, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Track options",
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

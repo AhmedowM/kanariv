@@ -13,8 +13,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,6 +139,8 @@ interface LibraryActions {
     fun onInspectTrack(track: TrackItem)
     fun onPreviewTrack(track: TrackItem) {}
     fun onStopPreview() {}
+    fun onSeekPreview(seconds: Double) {}
+    fun onOpenTrackOptions(track: TrackItem, playlistId: Long? = null) {}
     fun onToggleTrackFavorite(track: TrackItem)
     fun onRemoveTrackFromLibrary(track: TrackItem)
     fun onRemoveTracksFromLibraryBatch(tracks: List<TrackItem>) {}
@@ -498,6 +502,7 @@ fun LibraryScreen(
                                 isSelected = track.id in selectedTrackIds,
                                 playlists = state.playlists,
                                 actions = actions,
+                                activePlaylistId = state.activePlaylist?.id,
                                 onToggleSelect = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
@@ -971,7 +976,20 @@ fun LibraryScreen(
             }
         }
 
-        // Truly Floating Bottom Dock Cluster (Batch Toolbar + Mini-Player Dock)
+        // Outside-tap dismissal layer while quick-audition preview is active
+        if (!state.previewingTrackPath.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = actions::onStopPreview,
+                    ),
+            )
+        }
+
+        // Truly Floating Bottom Dock Cluster (Batch Toolbar + Mini-Player / Preview Dock)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1084,6 +1102,10 @@ fun LibraryScreen(
                 onNext = actions::onNext,
                 onPrev = actions::onPrev,
                 onExpand = actions::onBackToPlayer,
+                previewActive = !state.previewingTrackPath.isNullOrBlank(),
+                previewTitle = state.previewingTrackTitle,
+                onSeekPreview = actions::onSeekPreview,
+                onStopPreview = actions::onStopPreview,
             )
         }
     }
@@ -1352,6 +1374,7 @@ private fun LibraryTrackRow(
     playlists: List<PlaylistItem>,
     actions: LibraryActions,
     onToggleSelect: () -> Unit,
+    activePlaylistId: Long? = null,
     playCountBadge: String? = null,
     canDragReorder: Boolean = false,
     isDragging: Boolean = false,
@@ -1361,7 +1384,6 @@ private fun LibraryTrackRow(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    var menuOpen by remember { mutableStateOf(false) }
     var thumb by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
     LaunchedEffect(track.path) {
         if (thumb == null && track.path.isNotBlank()) {
@@ -1471,30 +1493,16 @@ private fun LibraryTrackRow(
                 color = tokens.textMuted,
             )
             if (!selectionMode) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
-                    }
-                    ThemedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        ThemedDropdownItem(text = "Play Now", onClick = { menuOpen = false; actions.onPlayTrack(track) })
-                        ThemedDropdownItem(text = "Audition Preview", onClick = { menuOpen = false; actions.onPreviewTrack(track) })
-                        ThemedDropdownItem(text = "Add to Queue", onClick = { menuOpen = false; actions.onQueueTrack(track) })
-                        ThemedDropdownItem(
-                            text = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                            onClick = { menuOpen = false; actions.onToggleTrackFavorite(track) },
-                        )
-                        ThemedDropdownItem(text = "Audio Info & Tags", onClick = { menuOpen = false; actions.onInspectTrack(track) })
-                        playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) || it.isSmart }.take(3).forEach { pl ->
-                            ThemedDropdownItem(
-                                text = "Add to ${pl.name}",
-                                onClick = { menuOpen = false; actions.onAddTrackToPlaylist(pl.id, track) },
-                            )
-                        }
-                        ThemedDropdownItem(
-                            text = "Remove from Library",
-                            onClick = { menuOpen = false; actions.onRemoveTrackFromLibrary(track) },
-                        )
-                    }
+                IconButton(
+                    onClick = { actions.onOpenTrackOptions(track, playlistId = activePlaylistId) },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Track options",
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

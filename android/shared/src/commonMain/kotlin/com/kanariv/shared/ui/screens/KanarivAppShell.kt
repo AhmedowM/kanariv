@@ -71,17 +71,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
-import com.kanariv.shared.ui.components.KanarivSlider
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
+import com.kanariv.shared.ui.components.TrackMenuSource
+import com.kanariv.shared.ui.components.TrackOptionsRequest
+import com.kanariv.shared.ui.components.TrackOptionsSheet
 import com.kanariv.shared.ui.state.AppScreen
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.LibraryCollection
-import com.kanariv.shared.ui.state.formatDuration
+import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
 import com.kanariv.shared.ui.theme.MotionMode
@@ -118,14 +119,41 @@ fun KanarivAppShell(
     onRemoveLyrics: () -> Unit,
     onStopPreview: () -> Unit = {},
     onSeekPreview: (Double) -> Unit = {},
+    showLiveAnalysis: Boolean = false,
+    onToggleLiveAnalysis: () -> Unit = {},
+    onDismissLiveAnalysis: () -> Unit = {},
+    onAddTrackToQueue: (track: TrackItem, qid: Long?, playNext: Boolean) -> Unit = { track, _, _ -> libraryActions.onQueueTrack(track) },
+    onCreateQueueAndAdd: (name: String, track: TrackItem) -> Unit = { name, _ -> queueActions.onCreateQueue(name) },
+    onCreatePlaylistAndAdd: (name: String, track: TrackItem) -> Unit = { name, _ -> libraryActions.onCreatePlaylist(name, "") },
+    onRateAnyTrack: (Long, Int) -> Unit = { id, rating -> onRateInspectedTrack(id, rating) },
+    onGoToArtist: (String) -> Unit = {},
+    onGoToAlbum: (String) -> Unit = {},
+    onRemoveTrackFromQueue: (TrackItem, Int?) -> Unit = { _, idx ->
+        if (idx != null) queueActions.onRemoveTrack(idx) else nowPlayingActions.onRemoveCurrentFromQueue()
+    },
+    onRemoveTrackFromPlaylist: (Long, TrackItem) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var showTopMenu by remember { mutableStateOf(false) }
     var dockSettingsSection by remember { mutableStateOf<FloatingDockSection?>(null) }
     var showDockResetConfigConfirm by remember { mutableStateOf(false) }
+    var trackOptionsRequest by remember { mutableStateOf<TrackOptionsRequest?>(null) }
+    var localLiveAnalysis by remember { mutableStateOf(false) }
+    val effectiveLiveAnalysis = showLiveAnalysis || localLiveAnalysis
     val motionMode = LocalMotionMode.current
     val tokens = LocalKanarivTokens.current
     val app = tokens.appearance
+
+    // Dismiss active preview and resume queue playback when switching tabs.
+    var prevScreenForPreview by remember { mutableStateOf(state.activeScreen) }
+    LaunchedEffect(state.activeScreen) {
+        if (state.activeScreen != prevScreenForPreview) {
+            prevScreenForPreview = state.activeScreen
+            if (!state.previewingTrackPath.isNullOrBlank()) {
+                onStopPreview()
+            }
+        }
+    }
 
     // Lightweight GPU optical veil pulse during Liquid Blur navigation transitions (zero live blur cost).
     val navVeilPulse = remember { Animatable(0f) }
@@ -144,19 +172,38 @@ fun KanarivAppShell(
     }
 
     val openMenu: () -> Unit = { showTopMenu = true }
-    val wrappedNow = remember(nowPlayingActions) {
+    val wrappedNow = remember(nowPlayingActions, state.currentTrack) {
         object : NowPlayingActions by nowPlayingActions {
             override fun onOpenDrawer() = openMenu()
+            override fun onOpenTrackOptions() {
+                state.currentTrack?.let { cur ->
+                    trackOptionsRequest = TrackOptionsRequest(track = cur, source = TrackMenuSource.NOW_PLAYING)
+                }
+            }
         }
     }
     val wrappedQueue = remember(queueActions) {
         object : QueueActions by queueActions {
             override fun onOpenMenu() = openMenu()
+            override fun onOpenTrackOptions(track: TrackItem, queueIndex: Int) {
+                trackOptionsRequest = TrackOptionsRequest(
+                    track = track,
+                    source = TrackMenuSource.QUEUE,
+                    queueIndex = queueIndex,
+                )
+            }
         }
     }
     val wrappedLib = remember(libraryActions) {
         object : LibraryActions by libraryActions {
             override fun onOpenDrawer() = openMenu()
+            override fun onOpenTrackOptions(track: TrackItem, playlistId: Long?) {
+                trackOptionsRequest = TrackOptionsRequest(
+                    track = track,
+                    source = TrackMenuSource.LIBRARY,
+                    playlistId = playlistId,
+                )
+            }
         }
     }
     val wrappedEq = remember(eqActions) {
@@ -419,22 +466,54 @@ fun KanarivAppShell(
             onClearCover = { state.inspectedTrack?.let { onClearInspectedCover(it.id) } },
         )
 
-        // Active quick-audition preview card (seekable progress + auto-resume on Stop)
-        AnimatedVisibility(
-            visible = !state.previewingTrackPath.isNullOrBlank(),
-            enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.88f, motionMode = motionMode),
-            exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.88f, motionMode = motionMode),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 136.dp, start = 16.dp, end = 16.dp),
-        ) {
-            SeekablePreviewBanner(
-                title = state.previewingTrackTitle.orEmpty(),
-                onSeek = onSeekPreview,
-                onStop = onStopPreview,
-            )
-        }
+        // Unified Floating Track Options Dock (Now Playing, Queue, and Library)
+        TrackOptionsSheet(
+            request = trackOptionsRequest,
+            state = state,
+            showLiveAnalysis = effectiveLiveAnalysis,
+            onDismiss = { trackOptionsRequest = null },
+            onPlayNow = libraryActions::onPlayTrack,
+            onPreviewTrack = libraryActions::onPreviewTrack,
+            onAddToQueue = onAddTrackToQueue,
+            onCreateQueueAndAdd = onCreateQueueAndAdd,
+            onAddToPlaylist = libraryActions::onAddTrackToPlaylist,
+            onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
+            onToggleFavorite = { track -> libraryActions.onToggleTrackFavorite(track) },
+            onRateTrack = { track, rating -> onRateAnyTrack(track.id, rating) },
+            onInspectTrack = { track ->
+                if (state.currentTrack != null && track.id == state.currentTrack.id) {
+                    nowPlayingActions.onInspectCurrentTrack()
+                } else {
+                    libraryActions.onInspectTrack(track)
+                }
+            },
+            onToggleLyrics = {
+                if (state.activeScreen != AppScreen.NOW_PLAYING) onNavigate(AppScreen.NOW_PLAYING)
+                nowPlayingActions.onToggleLyrics()
+            },
+            onEditLyrics = nowPlayingActions::onEditLyrics,
+            onAddBookmark = nowPlayingActions::onAddBookmark,
+            onToggleLiveAnalysis = {
+                localLiveAnalysis = !effectiveLiveAnalysis
+                onToggleLiveAnalysis()
+            },
+            onRestartTrack = nowPlayingActions::onRestartTrack,
+            onStopPlayback = nowPlayingActions::onStopPlayback,
+            onGoToArtist = onGoToArtist,
+            onGoToAlbum = onGoToAlbum,
+            onRemoveFromQueue = onRemoveTrackFromQueue,
+            onRemoveFromPlaylist = onRemoveTrackFromPlaylist,
+            onRemoveFromLibrary = libraryActions::onRemoveTrackFromLibrary,
+        )
+
+        // Floating Real-Time Audio Analysis overlay (toggled from Track Options Dock)
+        LiveAudioAnalysisSheet(
+            visible = effectiveLiveAnalysis,
+            onDismiss = {
+                localLiveAnalysis = false
+                onDismissLiveAnalysis()
+            },
+        )
 
         // Transient glass status banner (cross-platform toast)
         AnimatedVisibility(
@@ -518,89 +597,6 @@ fun KanarivAppShell(
                 maxLines = 12,
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
-    }
-}
-
-@Composable
-private fun SeekablePreviewBanner(
-    title: String,
-    onSeek: (Double) -> Unit,
-    onStop: () -> Unit,
-) {
-    val tokens = LocalKanarivTokens.current
-    val pos by PlaybackTelemetry.previewPositionSec.collectAsState()
-    val dur by PlaybackTelemetry.previewDurationSec.collectAsState()
-    var scrubbing by remember { mutableStateOf(false) }
-    var scrubValue by remember { mutableFloatStateOf(0f) }
-    val displayPos = if (scrubbing) scrubValue.toDouble() else pos
-
-    GlassSurface(
-        shape = tokens.cardShape,
-        isDock = true,
-        prominentTint = tokens.accent,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayCircle,
-                    contentDescription = null,
-                    tint = tokens.accent,
-                    modifier = Modifier.size(18.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Previewing: ${title.ifBlank { "Audio clip" }}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = tokens.textPrimary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = if (dur > 0.0) {
-                            "${formatDuration(displayPos)} / ${formatDuration(dur)} · Queue paused"
-                        } else {
-                            "Queue paused · Auditioning"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textMuted,
-                    )
-                }
-                GlassIconPill(modifier = Modifier.size(34.dp), prominentTint = tokens.accent) {
-                    IconButton(onClick = onStop) {
-                        Icon(
-                            imageVector = Icons.Rounded.StopCircle,
-                            contentDescription = "Stop preview",
-                            tint = tokens.accent,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-            if (dur > 0.5) {
-                KanarivSlider(
-                    value = displayPos.toFloat().coerceIn(0f, dur.toFloat()),
-                    onValueChange = { v ->
-                        scrubbing = true
-                        scrubValue = v
-                    },
-                    onValueChangeFinished = {
-                        scrubbing = false
-                        onSeek(scrubValue.toDouble())
-                    },
-                    valueRange = 0f..dur.toFloat(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
     }
 }

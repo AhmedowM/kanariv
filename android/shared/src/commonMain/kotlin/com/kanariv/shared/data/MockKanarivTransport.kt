@@ -388,16 +388,43 @@ class MockKanarivTransport(
             }
             "QueueAdd" -> {
                 val q = cmd["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val targetQid = cmd["qid"]?.jsonPrimitive?.longOrNull
+                val playNext = cmd["play_next"]?.jsonPrimitive?.booleanOrNull ?: false
+                val targetQueue = targetQid?.let { id -> queues.firstOrNull { it.id == id } } ?: activeQueue()
                 val match = tracks.firstOrNull { it.path == q || it.id.toString() == q || it.title.contains(q, true) }
-                if (match != null) activeQueue().trackIds.add(match.id)
+                if (match != null) {
+                    if (playNext && targetQueue.id == activeQueueId && targetQueue.trackIds.isNotEmpty()) {
+                        val curIdx = targetQueue.trackIds.indexOf(currentTrackId).coerceAtLeast(0)
+                        val insertAt = (curIdx + 1).coerceIn(0, targetQueue.trackIds.size)
+                        targetQueue.trackIds.add(insertAt, match.id)
+                    } else {
+                        targetQueue.trackIds.add(match.id)
+                    }
+                }
                 """{"type":"QueueAddReport","items":[]}"""
             }
             "QueueAddBatch" -> {
                 val queries = (cmd["queries"] as? JsonArray).orEmpty()
+                val targetQid = cmd["qid"]?.jsonPrimitive?.longOrNull
+                val playNext = cmd["play_next"]?.jsonPrimitive?.booleanOrNull ?: false
+                val targetQueue = targetQid?.let { id -> queues.firstOrNull { it.id == id } } ?: activeQueue()
+                var insertAt = if (playNext && targetQueue.id == activeQueueId && targetQueue.trackIds.isNotEmpty()) {
+                    val curIdx = targetQueue.trackIds.indexOf(currentTrackId).coerceAtLeast(0)
+                    (curIdx + 1).coerceIn(0, targetQueue.trackIds.size)
+                } else {
+                    -1
+                }
                 for (el in queries) {
                     val q = el.jsonPrimitive.contentOrNull.orEmpty()
                     val match = tracks.firstOrNull { it.path == q || it.id.toString() == q || it.title.contains(q, true) }
-                    if (match != null) activeQueue().trackIds.add(match.id)
+                    if (match != null) {
+                        if (insertAt >= 0) {
+                            targetQueue.trackIds.add(insertAt, match.id)
+                            insertAt++
+                        } else {
+                            targetQueue.trackIds.add(match.id)
+                        }
+                    }
                 }
                 """{"type":"QueueAddReport","items":[]}"""
             }

@@ -89,6 +89,7 @@ class KanarivController(
 
     var showBookmarkDialog by mutableStateOf(false)
     var showLyricsEditor by mutableStateOf(false)
+    var showLiveAnalysis by mutableStateOf(false)
 
     private var sleepTimerJob: Job? = null
     private var dspPushJob: Job? = null
@@ -148,6 +149,10 @@ class KanarivController(
      * Returns true if consumed; false if already at root Now Playing screen.
      */
     fun handleBack(): Boolean {
+        if (showLiveAnalysis) {
+            showLiveAnalysis = false
+            return true
+        }
         if (uiState.inspectedTrack != null) {
             uiState = uiState.copy(inspectedTrack = null)
             return true
@@ -191,6 +196,9 @@ class KanarivController(
     }
 
     fun navigateTo(screen: AppScreen) {
+        if (screen != uiState.activeScreen && !uiState.previewingTrackPath.isNullOrBlank()) {
+            stopPreview()
+        }
         uiState = uiState.copy(
             activeScreen = screen,
             activeSettingsCategory = if (screen == AppScreen.SETTINGS) null else uiState.activeSettingsCategory,
@@ -384,7 +392,7 @@ class KanarivController(
             !uiState.appearance.reducedMotion
         val active = transport.isDaemonRunning() &&
             PlaybackTelemetry.isPlaying.value &&
-            (inspectingActive || secondaryVisualizerActive)
+            (inspectingActive || secondaryVisualizerActive || showLiveAnalysis)
         if (active) {
             PlaybackTelemetry.updateAudioFeatures(repository.getAudioFeatures())
         } else if (PlaybackTelemetry.audioFeatures.value != null) {
@@ -451,6 +459,128 @@ class KanarivController(
                 showMessage("Engine config imported & applied")
             } else {
                 showMessage("Invalid config file")
+            }
+        }
+    }
+
+    /** Adds [track] to [qid] (or active queue when null), either appending or inserting after current track. */
+    fun addTrackToQueue(track: TrackItem, qid: Long? = null, playNext: Boolean = false) {
+        val q = track.path.ifBlank { track.id.toString() }
+        if (q.isBlank()) return
+        scope.launch {
+            if (repository.queueAdd(q, isSearch = false, qid = qid, playNext = playNext)) {
+                refreshQueues()
+                val queueLabel = qid?.let { id -> uiState.queues.firstOrNull { it.id == id }?.name }
+                val msg = when {
+                    playNext && queueLabel != null && qid != uiState.activeQueueId -> "Playing next in \"$queueLabel\""
+                    playNext -> "Will play next"
+                    queueLabel != null && qid != uiState.activeQueueId -> "Added to \"$queueLabel\""
+                    else -> "Added to queue"
+                }
+                showMessage(msg)
+            }
+        }
+    }
+
+    /** Creates a new queue named [name] and immediately adds [track] to it. */
+    fun createQueueAndAddTrack(name: String, track: TrackItem) {
+        val trimmed = name.trim()
+        val q = track.path.ifBlank { track.id.toString() }
+        if (trimmed.isEmpty() || q.isBlank()) return
+        scope.launch {
+            val newId = repository.createQueue(trimmed)
+            if (newId != null) {
+                repository.queueAdd(q, isSearch = false, qid = newId, playNext = false)
+                refreshQueues()
+                showMessage("Added to \"$trimmed\"")
+            }
+        }
+    }
+
+    /** Creates a new playlist named [name] and immediately adds [track] to it. */
+    fun createPlaylistAndAddTrack(name: String, track: TrackItem) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || track.id == 0L) return
+        scope.launch {
+            val newId = repository.createPlaylist(trimmed)
+            if (newId != null) {
+                repository.addTrackToPlaylist(newId, track.id)
+                refreshLibrary()
+                showMessage("Added to \"$trimmed\"")
+            }
+        }
+    }
+
+    /** Rates any track (updates currentTrack, inspectedTrack, and library). */
+    fun rateAnyTrack(trackId: Long, rating: Int) {
+        if (trackId == 0L) return
+        scope.launch {
+            if (repository.rateTrack(trackId, rating)) {
+                if (uiState.currentTrack?.id == trackId) {
+                    uiState = uiState.copy(currentTrack = uiState.currentTrack?.copy(rating = rating))
+                }
+                if (uiState.inspectedTrack?.id == trackId) {
+                    uiState = uiState.copy(inspectedTrack = uiState.inspectedTrack?.copy(rating = rating))
+                }
+                refreshLibrary()
+                showMessage(if (rating > 0) "Rated $rating / 5" else "Rating cleared")
+            }
+        }
+    }
+
+    /** Navigates to Library drilled into all tracks by [artist]. */
+    fun goToArtist(artist: String) {
+        val matching = uiState.libraryTracks.filter { it.artist.equals(artist, ignoreCase = true) }
+        if (!uiState.previewingTrackPath.isNullOrBlank()) stopPreview()
+        uiState = uiState.copy(
+            activeScreen = AppScreen.LIBRARY,
+            activeCollection = null,
+            activePlaylist = null,
+            activeDrillTitle = artist,
+            collectionTracks = matching,
+        )
+    }
+
+    /** Navigates to Library drilled into all tracks from [album]. */
+    fun goToAlbum(album: String) {
+        val matching = uiState.libraryTracks.filter { it.album.equals(album, ignoreCase = true) }
+        if (!uiState.previewingTrackPath.isNullOrBlank()) stopPreview()
+        uiState = uiState.copy(
+            activeScreen = AppScreen.LIBRARY,
+            activeCollection = null,
+            activePlaylist = null,
+            activeDrillTitle = album,
+            collectionTracks = matching,
+        )
+    }
+
+    /** Removes [track] from the active queue by position [queueIndex] or track ID. */
+    fun removeTrackFromQueue(track: TrackItem, queueIndex: Int? = null) {
+        scope.launch {
+            if (queueIndex != null && !uiState.isInspectingOtherQueue) {
+                repository.removeQueueAtPosition(queueIndex)?.let { updated ->
+                    uiState = uiState.copy(queueTracks = updated)
+                }
+            } else if (track.id != 0L) {
+                repository.removeQueueByTrackId(track.id)
+            }
+            refreshQueues()
+            showMessage("Removed from queue")
+        }
+    }
+
+    /** Removes [track] from playlist [playlistId] and refreshes active playlist tracks. */
+    fun removeTrackFromPlaylist(playlistId: Long, track: TrackItem) {
+        if (track.id == 0L) return
+        scope.launch {
+            if (repository.removeTrackFromPlaylist(playlistId, track.id)) {
+                if (uiState.activePlaylist?.id == playlistId) {
+                    repository.getPlaylistTracks(playlistId)?.let { tracks ->
+                        uiState = uiState.copy(collectionTracks = tracks)
+                    }
+                }
+                refreshLibrary()
+                showMessage("Removed from playlist")
             }
         }
     }
@@ -1121,6 +1251,8 @@ class KanarivController(
         override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
         override fun onNext() = nowPlayingActions.onNext()
         override fun onPrev() = nowPlayingActions.onPrev()
+        override fun onStopPreview() = stopPreview()
+        override fun onSeekPreview(seconds: Double) = seekPreview(seconds)
         override fun onJumpToTrack(index: Int) {
             val targetId = uiState.displayedQueueTracks.getOrNull(index)?.id ?: return
             val targetQid = uiState.displayedQueueId
@@ -1488,6 +1620,7 @@ class KanarivController(
         override fun onTogglePlayPause() = nowPlayingActions.onTogglePlayPause()
         override fun onNext() = nowPlayingActions.onNext()
         override fun onPrev() = nowPlayingActions.onPrev()
+        override fun onSeekPreview(seconds: Double) = seekPreview(seconds)
     }
 
     val eqActions = object : EqActions {

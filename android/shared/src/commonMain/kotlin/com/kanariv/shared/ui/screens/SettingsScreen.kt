@@ -623,7 +623,7 @@ internal fun AppearanceSectionContent(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .verticalScroll(rememberScrollState())
             .padding(
                 start = if (inFloatingDock) 0.dp else 14.dp,
@@ -996,7 +996,7 @@ internal fun PlaybackSectionContent(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .verticalScroll(rememberScrollState())
             .padding(
                 start = if (inFloatingDock) 0.dp else 14.dp,
@@ -1328,7 +1328,7 @@ internal fun CoverGesturesSectionContent(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .verticalScroll(rememberScrollState())
             .padding(
                 start = if (inFloatingDock) 0.dp else 14.dp,
@@ -1473,7 +1473,7 @@ internal fun BackupSectionContent(
     val tokens = LocalKanarivTokens.current
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .verticalScroll(rememberScrollState())
             .padding(
                 start = if (inFloatingDock) 0.dp else 14.dp,

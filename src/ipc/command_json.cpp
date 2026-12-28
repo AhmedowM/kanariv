@@ -251,6 +251,10 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, QueueAdd>) {
                 j["query"] = v.query;
                 j["search"] = v.search;
+                if (v.qid.has_value())
+                    j["qid"] = *v.qid;
+                if (v.play_next)
+                    j["play_next"] = true;
             } else if constexpr (std::is_same_v<T, QueueAddBatch>) {
                 j["queries"] = Json::array();
                 for (const auto& q : v.queries) {
@@ -259,6 +263,10 @@ Json toJson(const Command& cmd) {
                     j["queries"].push_back(e);
                 }
                 j["search"] = v.search;
+                if (v.qid.has_value())
+                    j["qid"] = *v.qid;
+                if (v.play_next)
+                    j["play_next"] = true;
             } else if constexpr (std::is_same_v<T, QueueRemove>) {
                 j["idOrIndex"] = v.idOrIndex;
             } else if constexpr (std::is_same_v<T, QueueRemoveBatch>) {
@@ -641,6 +649,12 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredBool(j, "search", v.search); !r)
                 return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "qid", v.qid); !r)
+                return std::unexpected{std::move(r.error())};
+            std::optional<bool> playNext{};
+            if (auto r = detail::optionalBool(j, "play_next", playNext); !r)
+                return std::unexpected{std::move(r.error())};
+            v.play_next = playNext.value_or(false);
             return v;
         } else if constexpr (std::is_same_v<T, QueueAddBatch>) {
             QueueAddBatch v{};
@@ -648,6 +662,12 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredBool(j, "search", v.search); !r)
                 return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "qid", v.qid); !r)
+                return std::unexpected{std::move(r.error())};
+            std::optional<bool> playNext{};
+            if (auto r = detail::optionalBool(j, "play_next", playNext); !r)
+                return std::unexpected{std::move(r.error())};
+            v.play_next = playNext.value_or(false);
             return v;
         } else if constexpr (std::is_same_v<T, QueueRemove>) {
             QueueRemove v{};

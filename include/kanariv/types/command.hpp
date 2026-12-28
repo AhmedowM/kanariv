@@ -386,6 +386,14 @@ struct QueueAdd final {
      * @brief If true, treat query as a search term; otherwise as a path or ID.
      */
     bool search{false};
+    /**
+     * @brief Optional target queue ID; defaults to the active queue when omitted.
+     */
+    std::optional<int64_t> qid{};
+    /**
+     * @brief If true, insert immediately after the currently playing entry instead of appending.
+     */
+    bool play_next{false};
 };
 
 /**
@@ -432,6 +440,14 @@ struct QueueAddBatch final {
      * @brief If true, every query is a search term.
      */
     bool search{false};
+    /**
+     * @brief Optional target queue ID; defaults to the active queue when omitted.
+     */
+    std::optional<int64_t> qid{};
+    /**
+     * @brief If true, insert immediately after the currently playing entry instead of appending.
+     */
+    bool play_next{false};
 };
 
 /**

@@ -42,6 +42,17 @@ fun KanarivApp(
             onRemoveLyrics = controller::removeLyrics,
             onStopPreview = controller::stopPreview,
             onSeekPreview = controller::seekPreview,
+            showLiveAnalysis = controller.showLiveAnalysis,
+            onToggleLiveAnalysis = { controller.showLiveAnalysis = !controller.showLiveAnalysis },
+            onDismissLiveAnalysis = { controller.showLiveAnalysis = false },
+            onAddTrackToQueue = controller::addTrackToQueue,
+            onCreateQueueAndAdd = controller::createQueueAndAddTrack,
+            onCreatePlaylistAndAdd = controller::createPlaylistAndAddTrack,
+            onRateAnyTrack = controller::rateAnyTrack,
+            onGoToArtist = controller::goToArtist,
+            onGoToAlbum = controller::goToAlbum,
+            onRemoveTrackFromQueue = controller::removeTrackFromQueue,
+            onRemoveTrackFromPlaylist = controller::removeTrackFromPlaylist,
             modifier = modifier,
         )
     }

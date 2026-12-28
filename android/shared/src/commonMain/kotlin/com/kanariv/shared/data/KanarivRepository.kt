@@ -562,24 +562,38 @@ class KanarivRepository(val transport: KanarivTransport) {
     suspend fun jumpQueueByTrackId(trackId: Long): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "QueueJump"); put("track_id", trackId) }), "Status")
 
-    suspend fun queueAdd(query: String, isSearch: Boolean = false): Boolean {
+    suspend fun queueAdd(
+        query: String,
+        isSearch: Boolean = false,
+        qid: Long? = null,
+        playNext: Boolean = false,
+    ): Boolean {
         val res = dispatch(
             buildJsonObject {
                 put("type", "QueueAdd")
                 put("query", query)
                 put("search", isSearch)
+                if (qid != null) put("qid", qid)
+                if (playNext) put("play_next", true)
             },
         )
         return isOk(res, "QueueAddReport")
     }
 
-    suspend fun queueAddBatch(queries: List<String>, isSearch: Boolean = false): Boolean {
+    suspend fun queueAddBatch(
+        queries: List<String>,
+        isSearch: Boolean = false,
+        qid: Long? = null,
+        playNext: Boolean = false,
+    ): Boolean {
         if (queries.isEmpty()) return true
         val res = dispatch(
             buildJsonObject {
                 put("type", "QueueAddBatch")
                 put("queries", buildJsonArray { queries.forEach { add(JsonPrimitive(it)) } })
                 put("search", isSearch)
+                if (qid != null) put("qid", qid)
+                if (playNext) put("play_next", true)
             },
         )
         return isOk(res, "QueueAddReport")

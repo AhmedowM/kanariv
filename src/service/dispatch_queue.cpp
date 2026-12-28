@@ -400,7 +400,9 @@ Service::Impl::handle(const kanariv::ipc::QueueJump& qj) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
-    int64_t qid = engine_->queueManager().activeQueueId();
+    int64_t qid = qa.qid.value_or(engine_->queueManager().activeQueueId());
+    const auto target = qa.play_next ? kanariv::types::QueueInsertTarget::Next
+                                     : kanariv::types::QueueInsertTarget::Append;
     auto resolved = detail::resolveAddQuery(storage_, qa.query, qa.search);
     if (!resolved)
         return std::unexpected{resolved.error()};
@@ -419,8 +421,7 @@ Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
         for (std::size_t off = 0; off < ids.size(); off += kanariv::contracts::queueBatchChunk) {
             const std::size_t n = std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
             auto er = engine_->queueManager().insertTracks(
-                qid, std::span<const int64_t>(ids).subspan(off, n),
-                kanariv::types::QueueInsertTarget::Append);
+                qid, std::span<const int64_t>(ids).subspan(off, n), target);
             if (!er)
                 return std::unexpected{er.error()};
         }
@@ -431,7 +432,9 @@ Service::Impl::handle(const kanariv::ipc::QueueAdd& qa) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::QueueAddBatch& qb) {
-    int64_t qid = engine_->queueManager().activeQueueId();
+    int64_t qid = qb.qid.value_or(engine_->queueManager().activeQueueId());
+    const auto target = qb.play_next ? kanariv::types::QueueInsertTarget::Next
+                                     : kanariv::types::QueueInsertTarget::Append;
     auto q = storage_.queues->getQueue(qid);
     if (!q)
         return std::unexpected{q.error()};
@@ -465,8 +468,7 @@ Service::Impl::handle(const kanariv::ipc::QueueAddBatch& qb) {
         for (std::size_t off = 0; off < ids.size(); off += kanariv::contracts::queueBatchChunk) {
             const std::size_t n = std::min(kanariv::contracts::queueBatchChunk, ids.size() - off);
             auto er = engine_->queueManager().insertTracks(
-                qid, std::span<const int64_t>(ids).subspan(off, n),
-                kanariv::types::QueueInsertTarget::Append);
+                qid, std::span<const int64_t>(ids).subspan(off, n), target);
             if (!er) {
                 for (std::size_t k = off; k < ids.size(); ++k) {
                     report.items[reportIdx[k]].status = "failed";
