@@ -63,6 +63,13 @@ fun SmartAudioVisualizer(
     var frameTick by remember { mutableIntStateOf(0) }
     val wavePath = remember { Path() }
     val waveFill = remember { Path() }
+    val spectrumCache = remember { SpectrumBrushCache() }
+    val edgeHaloCache = remember(accent, warmColor, coolColor, violetColor) {
+        EdgeHaloBrushCache(accent, warmColor, coolColor, violetColor)
+    }
+    val fluidMeshCache = remember(accent, warmColor, coolColor, violetColor) {
+        FluidMeshBrushCache(accent, warmColor, coolColor, violetColor)
+    }
 
     if (liveFromTelemetry) {
         LaunchedEffect(style) {
@@ -199,10 +206,7 @@ fun SmartAudioVisualizer(
                     leftEnergy = leftEnergy,
                     rightEnergy = rightEnergy,
                     phase = phase,
-                    accent = accent,
-                    warmColor = lerp(warmColor, spectralColor, 0.35f),
-                    coolColor = coolColor,
-                    violetColor = violetColor,
+                    brushCache = edgeHaloCache,
                     intensity = clampedIntensity,
                     isDark = tokens.isDark,
                 )
@@ -214,10 +218,7 @@ fun SmartAudioVisualizer(
                     mids = (mids * 0.7f + snare * 0.50f).coerceIn(0f, 1f),
                     highs = (highs * 0.7f + hat * 0.45f).coerceIn(0f, 1f),
                     phase = phase,
-                    accent = accent,
-                    warmColor = warmColor,
-                    coolColor = coolColor,
-                    violetColor = violetColor,
+                    brushCache = fluidMeshCache,
                     intensity = clampedIntensity,
                     isDark = tokens.isDark,
                 )
@@ -248,6 +249,7 @@ fun SmartAudioVisualizer(
                     isSecondaryLayer = true,
                     linePath = wavePath,
                     fillPath = waveFill,
+                    brushCache = spectrumCache,
                     regionHeight = h,
                 )
             }

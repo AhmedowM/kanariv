@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlaybackTelemetry
@@ -80,6 +81,13 @@ fun CavaVisualizer(
     var frameTick by remember { mutableIntStateOf(0) }
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
+    val spectrumCache = remember { SpectrumBrushCache() }
+    val edgeHaloCache = remember(accent, warmColor, coolColor, violetColor) {
+        EdgeHaloBrushCache(accent, warmColor, coolColor, violetColor)
+    }
+    val fluidMeshCache = remember(accent, warmColor, coolColor, violetColor) {
+        FluidMeshBrushCache(accent, warmColor, coolColor, violetColor)
+    }
 
     if (liveFromTelemetry && !reducedMotion) {
         LaunchedEffect(barCount, style) {
@@ -165,10 +173,7 @@ fun CavaVisualizer(
                 leftEnergy = if (live) ambientSmooth[0] else 0.45f,
                 rightEnergy = if (live) (ambientSmooth[1] * 0.65f + ambientSmooth[2] * 0.35f) else 0.42f,
                 phase = phaseHolder[0],
-                accent = accent,
-                warmColor = warmColor,
-                coolColor = coolColor,
-                violetColor = violetColor,
+                brushCache = edgeHaloCache,
                 intensity = clampedAlpha,
                 isDark = tokens.isDark,
             )
@@ -178,10 +183,7 @@ fun CavaVisualizer(
                 mids = if (live) ambientSmooth[1] else 0.40f,
                 highs = if (live) ambientSmooth[2] else 0.36f,
                 phase = phaseHolder[0],
-                accent = accent,
-                warmColor = warmColor,
-                coolColor = coolColor,
-                violetColor = violetColor,
+                brushCache = fluidMeshCache,
                 intensity = clampedAlpha,
                 isDark = tokens.isDark,
             )
@@ -201,6 +203,7 @@ fun CavaVisualizer(
                 isSecondaryLayer = false,
                 linePath = linePath,
                 fillPath = fillPath,
+                brushCache = spectrumCache,
             )
         }
     }
@@ -214,6 +217,167 @@ fun CavaVisualizer(
  * enabling [mirrored] extends reflections **below** `axisY` into the darkened cover-to-background
  * transition zone without ever shifting the main visualizer upward.
  */
+private val SilkAmpMuls = floatArrayOf(1.0f, 0.78f, 0.56f)
+private val SilkFreqs = floatArrayOf(2.1f, 3.0f, 1.5f)
+private val SilkSpeedsPrimary = floatArrayOf(1.8f, -1.35f, 2.1f)
+private val SilkSpeedsSecondary = floatArrayOf(-1.4f, 1.7f, -2.0f)
+private val SilkAlphaScales = floatArrayOf(0.92f, 0.68f, 0.50f)
+
+internal class SpectrumBrushCache {
+    private var barKeyPrimary: Color = Color.Unspecified
+    private var barKeySecondary: Color = Color.Unspecified
+    private var barKeyMirrored: Boolean = false
+    private var barKeyAlpha: Float = -1f
+    private var barKeyTop: Float = -1f
+    private var barKeyAxis: Float = -1f
+    private var barKeyDownBot: Float = -1f
+    var barUpBrush: Brush? = null
+    var barDownBrush: Brush? = null
+
+    fun ensureBarBrushes(
+        primary: Color,
+        secondary: Color,
+        mirrored: Boolean,
+        alpha: Float,
+        topY: Float,
+        axisY: Float,
+        downStart: Float,
+        downBot: Float,
+    ) {
+        if (barUpBrush != null &&
+            barKeyPrimary == primary &&
+            barKeySecondary == secondary &&
+            barKeyMirrored == mirrored &&
+            abs(barKeyAlpha - alpha) < 0.005f &&
+            abs(barKeyTop - topY) < 0.5f &&
+            abs(barKeyAxis - axisY) < 0.5f &&
+            abs(barKeyDownBot - downBot) < 0.5f
+        ) {
+            return
+        }
+        barKeyPrimary = primary
+        barKeySecondary = secondary
+        barKeyMirrored = mirrored
+        barKeyAlpha = alpha
+        barKeyTop = topY
+        barKeyAxis = axisY
+        barKeyDownBot = downBot
+        barUpBrush = Brush.verticalGradient(
+            colors = listOf(
+                primary.copy(alpha = alpha),
+                (if (mirrored) secondary else primary).copy(alpha = alpha * (if (mirrored) 0.56f else 0.36f)),
+            ),
+            startY = topY,
+            endY = axisY,
+        )
+        barDownBrush = Brush.verticalGradient(
+            colors = listOf(
+                primary.copy(alpha = alpha * 0.44f),
+                Color.Transparent,
+            ),
+            startY = downStart,
+            endY = downBot,
+        )
+    }
+
+    private var waveKeyColor = Array(4) { Color.Unspecified }
+    private var waveKeyAlpha = FloatArray(4) { -1f }
+    private var waveKeyTop = FloatArray(4) { -1f }
+    private var waveKeyBot = FloatArray(4) { -1f }
+    private var waveBrushes = arrayOfNulls<Brush>(4)
+
+    fun waveFillBrush(slot: Int, color: Color, fillAlpha: Float, gradTop: Float, gradBot: Float): Brush {
+        val existing = waveBrushes[slot]
+        if (existing != null &&
+            waveKeyColor[slot] == color &&
+            abs(waveKeyAlpha[slot] - fillAlpha) < 0.005f &&
+            abs(waveKeyTop[slot] - gradTop) < 0.5f &&
+            abs(waveKeyBot[slot] - gradBot) < 0.5f
+        ) {
+            return existing
+        }
+        val b = Brush.verticalGradient(
+            colors = listOf(color.copy(alpha = fillAlpha), Color.Transparent),
+            startY = gradTop,
+            endY = gradBot,
+        )
+        waveKeyColor[slot] = color
+        waveKeyAlpha[slot] = fillAlpha
+        waveKeyTop[slot] = gradTop
+        waveKeyBot[slot] = gradBot
+        waveBrushes[slot] = b
+        return b
+    }
+
+    private var lastDensity: Float = -1f
+    var strokePrimaryMain: Stroke = Stroke(width = 2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var strokePrimarySec: Stroke = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var strokeWaveThin: Stroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var strokeReflMain: Stroke = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var strokeReflThin: Stroke = Stroke(width = 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var silkGlowWide: Stroke = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var silkGlowNarrow: Stroke = Stroke(width = 5.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var silkCoreWide: Stroke = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    var silkCoreNarrow: Stroke = Stroke(width = 1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    fun ensureStrokes(density: Float) {
+        if (abs(lastDensity - density) < 0.001f) return
+        lastDensity = density
+        strokePrimaryMain = Stroke(width = 2.8f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        strokePrimarySec = Stroke(width = 2.2f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        strokeWaveThin = Stroke(width = 1.8f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        strokeReflMain = Stroke(width = 1.6f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        strokeReflThin = Stroke(width = 1.2f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        silkGlowWide = Stroke(width = 8f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        silkGlowNarrow = Stroke(width = 5.5f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        silkCoreWide = Stroke(width = 2.5f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        silkCoreNarrow = Stroke(width = 1.7f * density, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+}
+
+private fun unitRadialBrush(color: Color): Brush = Brush.radialGradient(
+    colors = listOf(color, color.copy(alpha = 0.40f), Color.Transparent),
+    center = Offset.Zero,
+    radius = 1f,
+)
+
+internal class EdgeHaloBrushCache(
+    accent: Color,
+    warmColor: Color,
+    coolColor: Color,
+    violetColor: Color,
+) {
+    val leftBrushes: Array<Brush>
+    val rightBrushes: Array<Brush>
+
+    init {
+        val leftPrimary = lerp(accent, violetColor, 0.25f)
+        val leftSecondary = lerp(accent, coolColor, 0.40f)
+        val rightPrimary = lerp(warmColor, accent, 0.28f)
+        val rightSecondary = lerp(coolColor, violetColor, 0.35f)
+        leftBrushes = Array(5) { k ->
+            val t = k / 4f
+            unitRadialBrush(lerp(leftPrimary, leftSecondary, t * 0.65f))
+        }
+        rightBrushes = Array(5) { k ->
+            val t = k / 4f
+            unitRadialBrush(lerp(rightPrimary, rightSecondary, t * 0.65f))
+        }
+    }
+}
+
+internal class FluidMeshBrushCache(
+    accent: Color,
+    warmColor: Color,
+    coolColor: Color,
+    violetColor: Color,
+) {
+    val accentBrush: Brush = unitRadialBrush(accent)
+    val warmBrush: Brush = unitRadialBrush(warmColor)
+    val coolBrush: Brush = unitRadialBrush(coolColor)
+    val violetBrush: Brush = unitRadialBrush(violetColor)
+}
+
 internal fun DrawScope.drawSpectrumForm(
     style: CavaStyle,
     bandCount: Int,
@@ -229,11 +393,14 @@ internal fun DrawScope.drawSpectrumForm(
     isSecondaryLayer: Boolean,
     linePath: Path,
     fillPath: Path,
+    brushCache: SpectrumBrushCache,
     regionHeight: Float = size.height,
 ) {
     val w = size.width
     val h = regionHeight
     if (w <= 1f || h <= 1f || bandCount <= 1) return
+
+    brushCache.ensureStrokes(density)
 
     // Fixed horizon baseline: main visualizer sits above `axisY` (at cover bottom),
     // reflections extend below `axisY` into the background without shifting the main visualizer.
@@ -249,6 +416,22 @@ internal fun DrawScope.drawSpectrumForm(
             val radius = CornerRadius(barW / 2f, barW / 2f)
             val capH = 2.2.dp.toPx()
             val capGap = 3.5.dp.toPx()
+            val capCorner = CornerRadius(capH / 2f, capH / 2f)
+            val startDn = axisY + 2.dp.toPx()
+
+            brushCache.ensureBarBrushes(
+                primary = primaryColor,
+                secondary = secondaryColor,
+                mirrored = mirrored,
+                alpha = alpha,
+                topY = axisY - upMaxH,
+                axisY = axisY,
+                downStart = startDn,
+                downBot = startDn + downMaxH,
+            )
+            val upBrush = brushCache.barUpBrush ?: return
+            val downBrush = brushCache.barDownBrush
+            val capColor = Color.White.copy(alpha = (alpha * 0.72f).coerceIn(0f, 0.85f))
 
             if (mirrored) {
                 drawLine(
@@ -266,14 +449,7 @@ internal fun DrawScope.drawSpectrumForm(
                 val topY = axisY - upH
 
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = alpha),
-                            (if (mirrored) secondaryColor else primaryColor).copy(alpha = alpha * (if (mirrored) 0.56f else 0.36f)),
-                        ),
-                        startY = topY,
-                        endY = axisY,
-                    ),
+                    brush = upBrush,
                     topLeft = Offset(x, topY),
                     size = Size(barW, upH),
                     cornerRadius = radius,
@@ -283,25 +459,17 @@ internal fun DrawScope.drawSpectrumForm(
                     val peak = peakAt(i).coerceIn(0.05f, 1f)
                     val capY = (axisY - upMaxH * peak - capGap).coerceAtLeast(0f)
                     drawRoundRect(
-                        color = Color.White.copy(alpha = (alpha * 0.72f).coerceIn(0f, 0.85f)),
+                        color = capColor,
                         topLeft = Offset(x, capY),
                         size = Size(barW, capH),
-                        cornerRadius = CornerRadius(capH / 2f, capH / 2f),
+                        cornerRadius = capCorner,
                     )
                 }
 
-                if (mirrored && downMaxH > 2f) {
+                if (mirrored && downMaxH > 2f && downBrush != null) {
                     val dnH = downMaxH * amp
-                    val startDn = axisY + 2.dp.toPx()
                     drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                primaryColor.copy(alpha = alpha * 0.44f),
-                                Color.Transparent,
-                            ),
-                            startY = startDn,
-                            endY = startDn + dnH,
-                        ),
+                        brush = downBrush,
                         topLeft = Offset(x, startDn),
                         size = Size(barW, dnH),
                         cornerRadius = radius,
@@ -319,6 +487,7 @@ internal fun DrawScope.drawSpectrumForm(
             }
 
             fun drawSplinePass(
+                slot: Int,
                 dirSign: Float,
                 maxAmpPx: Float,
                 ampScale: Float,
@@ -326,7 +495,7 @@ internal fun DrawScope.drawSpectrumForm(
                 strokeAlpha: Float,
                 fillAlpha: Float,
                 shift: Int,
-                strokeWidthDp: Float,
+                stroke: Stroke,
             ) {
                 linePath.reset()
                 fillPath.reset()
@@ -354,21 +523,18 @@ internal fun DrawScope.drawSpectrumForm(
                 val gradBot = if (dirSign < 0f) axisY else axisY + maxAmpPx
                 drawPath(
                     path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(col.copy(alpha = fillAlpha), Color.Transparent),
-                        startY = gradTop,
-                        endY = gradBot,
-                    ),
+                    brush = brushCache.waveFillBrush(slot, col, fillAlpha, gradTop, gradBot),
                 )
                 drawPath(
                     path = linePath,
                     color = col.copy(alpha = strokeAlpha),
-                    style = Stroke(width = strokeWidthDp.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    style = stroke,
                 )
             }
 
-            drawSplinePass(-1f, upMaxH, 1.0f, primaryColor, alpha, alpha * 0.30f, 0, if (isSecondaryLayer) 2.2f else 2.8f)
-            drawSplinePass(-1f, upMaxH, 0.72f, secondaryColor, alpha * 0.62f, alpha * 0.16f, 3, 1.8f)
+            val mainStroke = if (isSecondaryLayer) brushCache.strokePrimarySec else brushCache.strokePrimaryMain
+            drawSplinePass(0, -1f, upMaxH, 1.0f, primaryColor, alpha, alpha * 0.30f, 0, mainStroke)
+            drawSplinePass(1, -1f, upMaxH, 0.72f, secondaryColor, alpha * 0.62f, alpha * 0.16f, 3, brushCache.strokeWaveThin)
 
             if (mirrored && downMaxH > 2f) {
                 drawLine(
@@ -377,8 +543,8 @@ internal fun DrawScope.drawSpectrumForm(
                     end = Offset(w, axisY),
                     strokeWidth = 1.dp.toPx(),
                 )
-                drawSplinePass(1f, downMaxH, 0.85f, primaryColor, alpha * 0.44f, alpha * 0.18f, 0, 1.6f)
-                drawSplinePass(1f, downMaxH, 0.60f, secondaryColor, alpha * 0.28f, alpha * 0.10f, 3, 1.2f)
+                drawSplinePass(2, 1f, downMaxH, 0.85f, primaryColor, alpha * 0.44f, alpha * 0.18f, 0, brushCache.strokeReflMain)
+                drawSplinePass(3, 1f, downMaxH, 0.60f, secondaryColor, alpha * 0.28f, alpha * 0.10f, 3, brushCache.strokeReflThin)
             }
         }
 
@@ -398,42 +564,45 @@ internal fun DrawScope.drawSpectrumForm(
                 )
             }
 
-            val colors = arrayOf(primaryColor, secondaryColor, warmColor)
-            val ampMuls = floatArrayOf(1.0f, 0.78f, 0.56f)
-            val freqs = floatArrayOf(2.1f, 3.0f, 1.5f)
-            val speeds = if (isSecondaryLayer) floatArrayOf(-1.4f, 1.7f, -2.0f) else floatArrayOf(1.8f, -1.35f, 2.1f)
-            val alphas = floatArrayOf(alpha * 0.92f, alpha * 0.68f, alpha * 0.50f)
+            val speeds = if (isSecondaryLayer) SilkSpeedsSecondary else SilkSpeedsPrimary
 
-            fun drawRibbon(wi: Int, signY: Float, maxAmpPx: Float, alphaScale: Float) {
+            fun drawRibbon(wi: Int, col: Color, signY: Float, maxAmpPx: Float, alphaScale: Float) {
                 linePath.reset()
                 for (i in 0..pts) {
                     val frac = i.toFloat() / pts.toFloat()
                     val x = frac * w
                     val env = sin(frac * PI).toFloat()
                     val bIdx = ((frac * bandCount).toInt()).coerceIn(0, bandCount - 1)
-                    val energy = (0.14f + ampAt(bIdx).coerceIn(0.04f, 1f) * 0.92f) * ampMuls[wi]
-                    val osc = sin((frac * 2.0 * PI * freqs[wi]) + phase * speeds[wi] + wi).toFloat()
+                    val energy = (0.14f + ampAt(bIdx).coerceIn(0.04f, 1f) * 0.92f) * SilkAmpMuls[wi]
+                    val osc = sin((frac * 2.0 * PI * SilkFreqs[wi]) + phase * speeds[wi] + wi).toFloat()
                     val dy = signY * (0.24f + 0.76f * abs(osc)) * maxAmpPx * energy * env
                     val y = centerY + dy
                     if (i == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
                 }
-                val baseA = (alphas[wi] * alphaScale).coerceIn(0f, 1f)
+                val baseA = (alpha * SilkAlphaScales[wi] * alphaScale).coerceIn(0f, 1f)
+                val glowStroke = if (wi == 0) brushCache.silkGlowWide else brushCache.silkGlowNarrow
+                val coreStroke = if (wi == 0) brushCache.silkCoreWide else brushCache.silkCoreNarrow
                 drawPath(
                     path = linePath,
-                    color = colors[wi].copy(alpha = baseA * 0.26f),
-                    style = Stroke(width = (if (wi == 0) 8f else 5.5f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    color = col.copy(alpha = baseA * 0.26f),
+                    style = glowStroke,
                 )
                 drawPath(
                     path = linePath,
-                    color = colors[wi].copy(alpha = baseA),
-                    style = Stroke(width = (if (wi == 0) 2.5f else 1.7f).dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    color = col.copy(alpha = baseA),
+                    style = coreStroke,
                 )
             }
 
             for (wi in 0..2) {
-                drawRibbon(wi, -1f, waveUpPx, 1.0f)
+                val col = when (wi) {
+                    0 -> primaryColor
+                    1 -> secondaryColor
+                    else -> warmColor
+                }
+                drawRibbon(wi, col, -1f, waveUpPx, 1.0f)
                 if (mirrored && waveDnPx > 2f) {
-                    drawRibbon(wi, 1f, waveDnPx, 0.46f)
+                    drawRibbon(wi, col, 1f, waveDnPx, 0.46f)
                 }
             }
         }
@@ -457,10 +626,7 @@ internal fun DrawScope.drawCurvedEdgeHalo(
     leftEnergy: Float,
     rightEnergy: Float,
     phase: Float,
-    accent: Color,
-    warmColor: Color,
-    coolColor: Color,
-    violetColor: Color,
+    brushCache: EdgeHaloBrushCache,
     intensity: Float,
     isDark: Boolean,
 ) {
@@ -475,11 +641,6 @@ internal fun DrawScope.drawCurvedEdgeHalo(
     val dynR = (eR * eR * 0.55f + eR * 0.45f).coerceIn(0f, 1f)
 
     val maxAlpha = if (isDark) 0.92f else 0.78f
-    val leftPrimary = lerp(accent, violetColor, 0.25f)
-    val leftSecondary = lerp(accent, coolColor, 0.40f)
-    val rightPrimary = lerp(warmColor, accent, 0.28f)
-    val rightSecondary = lerp(coolColor, violetColor, 0.35f)
-
     val plumes = 5
     for (k in 0 until plumes) {
         val t = (k + 0.5f) / plumes.toFloat() // 0.10 .. 0.90 along vertical edge
@@ -487,26 +648,23 @@ internal fun DrawScope.drawCurvedEdgeHalo(
         val waveL = 0.5f + 0.5f * sin(phase * 1.35f + k * 1.15f)
         val waveR = 0.5f + 0.5f * cos(phase * 1.25f + k * 1.20f + 0.8f)
 
-        // Left edge undulating soft halo plume (zero border, pure radial light)
+        // Left edge undulating soft halo plume (zero border, cached unit radial gradient)
         val reachL = w * (0.10f + dynL * 0.26f + waveL * dynL * 0.10f) * (0.65f + 0.35f * env)
         val radiusL = maxOf(reachL * 1.45f, h * 0.22f)
         val alphaL = ((0.04f + dynL * 0.84f * (0.72f + 0.28f * waveL)) * env * intensity).coerceIn(0f, maxAlpha)
         if (alphaL > 0.01f) {
-            val colL = lerp(leftPrimary, leftSecondary, waveL * 0.65f)
-            val centerL = Offset(-radiusL * 0.36f, h * t)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        colL.copy(alpha = alphaL),
-                        colL.copy(alpha = alphaL * 0.38f),
-                        Color.Transparent,
-                    ),
-                    center = centerL,
-                    radius = radiusL,
-                ),
-                radius = radiusL,
-                center = centerL,
-            )
+            val cy = h * t
+            withTransform({
+                translate(left = -radiusL * 0.36f, top = cy)
+                scale(scaleX = radiusL, scaleY = radiusL, pivot = Offset.Zero)
+            }) {
+                drawCircle(
+                    brush = brushCache.leftBrushes[k],
+                    radius = 1f,
+                    center = Offset.Zero,
+                    alpha = alphaL,
+                )
+            }
         }
 
         // Right edge undulating soft halo plume
@@ -514,21 +672,18 @@ internal fun DrawScope.drawCurvedEdgeHalo(
         val radiusR = maxOf(reachR * 1.45f, h * 0.22f)
         val alphaR = ((0.04f + dynR * 0.84f * (0.72f + 0.28f * waveR)) * env * intensity).coerceIn(0f, maxAlpha)
         if (alphaR > 0.01f) {
-            val colR = lerp(rightPrimary, rightSecondary, waveR * 0.65f)
-            val centerR = Offset(w + radiusR * 0.36f, h * t)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        colR.copy(alpha = alphaR),
-                        colR.copy(alpha = alphaR * 0.38f),
-                        Color.Transparent,
-                    ),
-                    center = centerR,
-                    radius = radiusR,
-                ),
-                radius = radiusR,
-                center = centerR,
-            )
+            val cy = h * t
+            withTransform({
+                translate(left = w + radiusR * 0.36f, top = cy)
+                scale(scaleX = radiusR, scaleY = radiusR, pivot = Offset.Zero)
+            }) {
+                drawCircle(
+                    brush = brushCache.rightBrushes[k],
+                    radius = 1f,
+                    center = Offset.Zero,
+                    alpha = alphaR,
+                )
+            }
         }
     }
 }
@@ -543,10 +698,7 @@ internal fun DrawScope.drawVibrantFluidMesh(
     mids: Float,
     highs: Float,
     phase: Float,
-    accent: Color,
-    warmColor: Color,
-    coolColor: Color,
-    violetColor: Color,
+    brushCache: FluidMeshBrushCache,
     intensity: Float,
     isDark: Boolean,
 ) {
@@ -564,50 +716,49 @@ internal fun DrawScope.drawVibrantFluidMesh(
     val baseDim = min(w, h)
     val boost = if (isDark) 1.0f else 0.84f
 
-    fun blob(cx: Float, cy: Float, radius: Float, color: Color, peakAlpha: Float) {
+    fun blob(cx: Float, cy: Float, radius: Float, brush: Brush, peakAlpha: Float) {
         val a = (peakAlpha * intensity * boost).coerceIn(0f, 0.88f)
         if (a <= 0.01f) return
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    color.copy(alpha = a),
-                    color.copy(alpha = a * 0.42f),
-                    Color.Transparent,
-                ),
-                center = Offset(cx, cy),
-                radius = radius.coerceAtLeast(16f),
-            ),
-            radius = radius.coerceAtLeast(16f),
-            center = Offset(cx, cy),
-        )
+        val r = radius.coerceAtLeast(16f)
+        withTransform({
+            translate(left = cx, top = cy)
+            scale(scaleX = r, scaleY = r, pivot = Offset.Zero)
+        }) {
+            drawCircle(
+                brush = brush,
+                radius = 1f,
+                center = Offset.Zero,
+                alpha = a,
+            )
+        }
     }
 
     blob(
         cx = w * (0.24f + sin(phase * 0.55f) * 0.20f),
         cy = h * (0.34f + cos(phase * 0.42f) * 0.16f),
         radius = baseDim * (0.26f + dynB * 0.40f),
-        color = accent,
+        brush = brushCache.accentBrush,
         peakAlpha = 0.08f + dynB * 0.78f,
     )
     blob(
         cx = w * (0.76f + cos(phase * 0.48f) * 0.18f),
         cy = h * (0.46f + sin(phase * 0.56f) * 0.16f),
         radius = baseDim * (0.24f + dynM * 0.38f),
-        color = warmColor,
+        brush = brushCache.warmBrush,
         peakAlpha = 0.07f + dynM * 0.74f,
     )
     blob(
         cx = w * (0.46f + sin(phase * 0.38f + 2.1f) * 0.22f),
         cy = h * (0.68f + cos(phase * 0.50f) * 0.14f),
         radius = baseDim * (0.24f + dynH * 0.36f),
-        color = coolColor,
+        brush = brushCache.coolBrush,
         peakAlpha = 0.07f + dynH * 0.72f,
     )
     blob(
         cx = w * (0.62f + cos(phase * 0.42f + 4.2f) * 0.20f),
         cy = h * (0.26f + sin(phase * 0.46f + 1.4f) * 0.14f),
         radius = baseDim * (0.22f + (dynB + dynH) * 0.22f),
-        color = violetColor,
+        brush = brushCache.violetBrush,
         peakAlpha = 0.06f + (dynM * 0.6f + dynB * 0.4f) * 0.66f,
     )
 }

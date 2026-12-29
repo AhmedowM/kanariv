@@ -7,12 +7,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.kanariv.shared.controller.KanarivController
 import com.kanariv.shared.controller.KanarivPlatformHooks
@@ -663,6 +666,13 @@ class KanarivUiAndRepoTest {
             settle()
             onNodeWithText("Appearance & Visuals").performClick()
             settle()
+            repeat(6) {
+                if (onAllNodes(androidx.compose.ui.test.hasText("Animations & Transitions")).fetchSemanticsNodes().isNotEmpty()) {
+                    return@repeat
+                }
+                onNode(hasScrollAction()).performTouchInput { swipeUp() }
+                settle()
+            }
             onNodeWithText("Animations & Transitions").assertExists()
             onNodeWithText("Liquid Dock Squeeze").assertExists()
             onNodeWithText("Island + Refraction").assertExists()

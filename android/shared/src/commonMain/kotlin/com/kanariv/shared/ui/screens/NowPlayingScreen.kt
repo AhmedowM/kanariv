@@ -1221,7 +1221,9 @@ private fun MorphingCoverLayer(
     val curY = lerp(cardY, 0.dp, clampedT)
     val curW = lerp(cardSizeDp, fullW, clampedT)
     val curH = lerp(cardSizeDp, fullHeroH, clampedT)
-    val curCorner = lerp(30.dp, 0.dp, clampedT)
+    val coverCornerShapes = remember { Array(31) { RoundedCornerShape(it.dp) } }
+    val curCornerIdx = lerp(30.dp, 0.dp, clampedT).value.toInt().coerceIn(0, 30)
+    val curCornerShape = coverCornerShapes[curCornerIdx]
     val curShadowDp = lerp(if (tokens.isDark) 20.dp else 10.dp, 0.dp, clampedT)
     val targetHeroScale = 1f + (morphT - 1f).coerceAtLeast(0f) * 0.35f
     val curScale = coverRestScale + (targetHeroScale - coverRestScale) * clampedT
@@ -1235,7 +1237,7 @@ private fun MorphingCoverLayer(
                 scaleX = curScale
                 scaleY = curScale
                 shadowElevation = curShadowDp.toPx()
-                shape = RoundedCornerShape(curCorner)
+                shape = curCornerShape
                 clip = true
                 if (motionMode == MotionMode.REDUCED) {
                     alpha = 0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)

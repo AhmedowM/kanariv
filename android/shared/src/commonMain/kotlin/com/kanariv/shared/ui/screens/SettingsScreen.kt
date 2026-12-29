@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -625,19 +627,18 @@ internal fun AppearanceSectionContent(
         MotionTokens.cheapFadeExit(motionMode)
     }
 
-    Column(
-        modifier = Modifier
-            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (inFloatingDock) 0.dp else 14.dp,
-                end = if (inFloatingDock) 0.dp else 14.dp,
-                top = if (inFloatingDock) 4.dp else 78.dp,
-                bottom = if (inFloatingDock) 8.dp else 28.dp,
-            ),
+    LazyColumn(
+        modifier = if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = if (inFloatingDock) 0.dp else 14.dp,
+            end = if (inFloatingDock) 0.dp else 14.dp,
+            top = if (inFloatingDock) 4.dp else 78.dp,
+            bottom = if (inFloatingDock) 8.dp else 28.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SettingsSection("Color Mode") {
+        item(key = "app_color") {
+            SettingsSection("Color Mode") {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 ColorMode.entries.forEach { mode ->
                     GlassOptionPill(
@@ -649,8 +650,10 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Surface Theme & Geometry") {
+        item(key = "app_surface") {
+            SettingsSection("Surface Theme & Geometry") {
             Text("Surface Material", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 GLASS_STYLE_ROWS.forEach { rowItems ->
@@ -679,8 +682,10 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Backdrop Mode") {
+        item(key = "app_backdrop") {
+            SettingsSection("Backdrop Mode") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BACKDROP_MODE_ROWS.forEach { rowItems ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -717,8 +722,10 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Accent Color") {
+        item(key = "app_accent") {
+            SettingsSection("Accent Color") {
             Text(
                 text = if (app.accentMode == AccentMode.ADAPTIVE_COVER) {
                     "Adapts dynamically to the current track's album art"
@@ -744,8 +751,10 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Visualizers & Cover Behavior") {
+        item(key = "app_visualizers") {
+            SettingsSection("Visualizers & Cover Behavior") {
             SwitchRow(
                 title = "Auto-Minimize Cover When Paused",
                 subtitle = "Collapse Full-Bleed hero cover back to Card when paused or stopped",
@@ -868,8 +877,10 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Animations & Transitions") {
+        item(key = "app_animations") {
+            SettingsSection("Animations & Transitions") {
             Text("Motion Level", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 MotionMode.entries.forEach { mode ->
@@ -973,16 +984,19 @@ internal fun AppearanceSectionContent(
                 }
             }
         }
+        }
 
-        SettingsSection("Backdrop Tuning") {
-            SliderRow("Blur radius", "${app.blurDp.roundToInt()} dp", app.blurDp, 0f..80f, step = 2f, defaultValue = 44f) { v ->
-                actions.onUpdateAppearance { it.copy(blurDp = v) }
-            }
-            SliderRow("Readability scrim", "${(app.scrimAlpha * 100).roundToInt()}%", app.scrimAlpha, 0f..0.95f, step = 0.05f, defaultValue = 0.62f) { v ->
-                actions.onUpdateAppearance { it.copy(scrimAlpha = v) }
-            }
-            SliderRow("Texture intensity", "${(app.textureIntensity * 100).roundToInt()}%", app.textureIntensity, 0f..1f, step = 0.05f, defaultValue = 0.55f) { v ->
-                actions.onUpdateAppearance { it.copy(textureIntensity = v) }
+        item(key = "app_tuning") {
+            SettingsSection("Backdrop Tuning") {
+                SliderRow("Blur radius", "${app.blurDp.roundToInt()} dp", app.blurDp, 0f..80f, step = 2f, defaultValue = 44f) { v ->
+                    actions.onUpdateAppearance { it.copy(blurDp = v) }
+                }
+                SliderRow("Readability scrim", "${(app.scrimAlpha * 100).roundToInt()}%", app.scrimAlpha, 0f..0.95f, step = 0.05f, defaultValue = 0.62f) { v ->
+                    actions.onUpdateAppearance { it.copy(scrimAlpha = v) }
+                }
+                SliderRow("Texture intensity", "${(app.textureIntensity * 100).roundToInt()}%", app.textureIntensity, 0f..1f, step = 0.05f, defaultValue = 0.55f) { v ->
+                    actions.onUpdateAppearance { it.copy(textureIntensity = v) }
+                }
             }
         }
     }
@@ -998,20 +1012,19 @@ internal fun PlaybackSectionContent(
     val app = state.appearance
     var deviceMenuOpen by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .then(if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = if (inFloatingDock) 0.dp else 14.dp,
-                end = if (inFloatingDock) 0.dp else 14.dp,
-                top = if (inFloatingDock) 4.dp else 78.dp,
-                bottom = if (inFloatingDock) 8.dp else 28.dp,
-            ),
+    LazyColumn(
+        modifier = if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = if (inFloatingDock) 0.dp else 14.dp,
+            end = if (inFloatingDock) 0.dp else 14.dp,
+            top = if (inFloatingDock) 4.dp else 78.dp,
+            bottom = if (inFloatingDock) 8.dp else 28.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Audio Output Device & Internal Engine Volume
-        SettingsSection("Audio Output & Engine Gain") {
+        item(key = "pb_output") {
+            SettingsSection("Audio Output & Engine Gain") {
             val activeDeviceId = state.engineConfig["device"].orEmpty().ifBlank { "auto" }
             val activeDeviceName = state.devices.firstOrNull { it.id == activeDeviceId }?.name
                 ?: if (activeDeviceId == "auto") "System Default Audio" else activeDeviceId
@@ -1090,8 +1103,11 @@ internal fun PlaybackSectionContent(
             )
         }
 
+        }
+
         // Transitions & Gapless
-        SettingsSection("Transitions & Gapless") {
+        item(key = "pb_transitions") {
+            SettingsSection("Transitions & Gapless") {
             val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull()?.coerceIn(0, 8000) ?: 0
             var localCrossfadeSec by remember(crossfadeMs) { mutableStateOf(crossfadeMs / 1000f) }
             ConfigSliderRow(
@@ -1158,8 +1174,11 @@ internal fun PlaybackSectionContent(
             )
         }
 
+        }
+
         // Queue & Startup Policies
-        SettingsSection("Queue & Startup Behavior") {
+        item(key = "pb_queue") {
+            SettingsSection("Queue & Startup Behavior") {
             val autoResume = state.engineConfig["autoResumeOnPlay"]?.equals("true", ignoreCase = true) ?: false
             SwitchRow(
                 title = "Auto-Resume Saved Position",
@@ -1268,8 +1287,11 @@ internal fun PlaybackSectionContent(
             }
         }
 
+        }
+
         // Play History Thresholds & Engine Diagnostics
-        SettingsSection("Play History & Diagnostics") {
+        item(key = "pb_history") {
+            SettingsSection("Play History & Diagnostics") {
             val histPct = state.engineConfig["historyThresholdPct"]?.toIntOrNull()?.coerceIn(10, 100) ?: 60
             var localHistPct by remember(histPct) { mutableStateOf(histPct.toFloat()) }
             ConfigSliderRow(
@@ -1316,6 +1338,7 @@ internal fun PlaybackSectionContent(
                     )
                 }
             }
+        }
         }
     }
 }

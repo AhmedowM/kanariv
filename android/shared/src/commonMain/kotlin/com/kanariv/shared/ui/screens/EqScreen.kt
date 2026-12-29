@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -579,27 +582,27 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
 @Composable
 private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
     val tokens = LocalKanarivTokens.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 168.dp, bottom = 84.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 168.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text("Series Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                KanarivSwitch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
+        item(key = "peq_header") {
+            GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text("Series Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+                    KanarivSwitch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
+                }
             }
         }
 
-        dsp.parametricBands.forEachIndexed { idx, band ->
+        itemsIndexed(dsp.parametricBands, key = { idx, band -> "peq_${idx}_${band.type}" }) { idx, band ->
             val logMin = ln(20.0)
             val logMax = ln(20000.0)
             val freqNorm = ((ln(band.freqHz.coerceIn(20f, 20000f).toDouble()) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
@@ -675,15 +678,17 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
             }
         }
 
-        GlassSurface(
-            shape = tokens.pillShape,
-            prominentTint = tokens.accent,
-            onClick = actions::onAddParametricBand,
-            modifier = Modifier.fillMaxWidth().height(42.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
-                Text("Add Parametric Band", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+        item(key = "peq_add") {
+            GlassSurface(
+                shape = tokens.pillShape,
+                prominentTint = tokens.accent,
+                onClick = actions::onAddParametricBand,
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                    Text("Add Parametric Band", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                }
             }
         }
     }

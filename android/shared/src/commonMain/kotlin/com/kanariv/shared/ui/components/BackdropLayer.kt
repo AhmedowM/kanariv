@@ -25,6 +25,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
@@ -317,6 +320,9 @@ private fun ProceduralAbstract3DBackdrop(
 
 /**
  * Lightweight dotted noise grain overlay that removes digital flatness.
+ * Renders a small repeating tile into an [ImageBitmap] once per theme/intensity/density
+ * so redraws execute a single [drawRect] with a repeating [ImageShader] instead of
+ * looping thousands of `drawCircle` calls.
  */
 @Composable
 private fun GrainOverlay(
@@ -325,20 +331,34 @@ private fun GrainOverlay(
     modifier: Modifier = Modifier,
 ) {
     val dotColor = if (isDark) Color.White.copy(alpha = intensity * 0.055f) else Color.Black.copy(alpha = intensity * 0.045f)
-    Canvas(modifier = modifier.clipToBounds()) {
-        val step = 18.dp.toPx()
-        var y = 0f
-        var row = 0
-        while (y < size.height) {
-            var x = if (row % 2 == 0) 0f else step * 0.5f
-            while (x < size.width) {
-                drawCircle(color = dotColor, radius = 1.2f, center = Offset(x, y))
-                x += step
-            }
-            y += step
-            row++
-        }
-    }
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .drawWithCache {
+                if (size.width <= 0f || size.height <= 0f || intensity <= 0f) {
+                    return@drawWithCache onDrawBehind {}
+                }
+                val stepPx = 18.dp.toPx().toInt().coerceAtLeast(8)
+                val tileW = stepPx
+                val tileH = stepPx * 2
+                val tile = ImageBitmap(tileW, tileH)
+                val canvas = androidx.compose.ui.graphics.Canvas(tile)
+                val paint = androidx.compose.ui.graphics.Paint().apply {
+                    color = dotColor
+                    isAntiAlias = true
+                }
+                // Matches the staggered hex grid: row 0 at x=0, row 1 at x=step/2
+                canvas.drawCircle(Offset(0f, 0f), 1.2f, paint)
+                canvas.drawCircle(Offset(tileW.toFloat(), 0f), 1.2f, paint)
+                canvas.drawCircle(Offset(stepPx * 0.5f, stepPx.toFloat()), 1.2f, paint)
+                canvas.drawCircle(Offset(0f, tileH.toFloat()), 1.2f, paint)
+                canvas.drawCircle(Offset(tileW.toFloat(), tileH.toFloat()), 1.2f, paint)
+                val brush = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+                onDrawBehind {
+                    drawRect(brush = brush)
+                }
+            },
+    )
 }
 
 private fun seededColors(seed: String, isDark: Boolean): Triple<Color, Color, Color> {

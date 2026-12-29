@@ -46,27 +46,54 @@ expect fun platformDynamicColorScheme(isDark: Boolean): ColorScheme?
 
 /**
  * Mathematical continuous superellipse (squircle) Compose [Shape]: `|x|^n + |y|^n = 1`.
- * Ideal for square icon buttons and the hero Play/Pause button.
+ * Precomputes normalized unit vertices once so `createOutline` performs zero trig/pow calls.
  */
-private fun SquircleShape(exponent: Float = 4.0f): Shape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    if (w <= 0f || h <= 0f) return@GenericShape
-    val rx = w / 2f
-    val ry = h / 2f
-    val cx = rx
-    val cy = ry
-    val exp = 2.0 / exponent.toDouble()
-    val steps = 64
-    for (i in 0..steps) {
-        val theta = (2.0 * PI * i) / steps
-        val ct = cos(theta)
-        val st = sin(theta)
-        val x = cx + (rx * sign(ct) * abs(ct).pow(exp)).toFloat()
-        val y = cy + (ry * sign(st) * abs(st).pow(exp)).toFloat()
-        if (i == 0) moveTo(x, y) else lineTo(x, y)
+private class SquircleShape(
+    private val exponent: Float = 4.0f,
+) : Shape {
+    private val unitVertices: FloatArray
+
+    init {
+        val steps = 64
+        val exp = 2.0 / exponent.toDouble()
+        val verts = FloatArray((steps + 1) * 2)
+        for (i in 0..steps) {
+            val theta = (2.0 * PI * i) / steps
+            val ct = cos(theta)
+            val st = sin(theta)
+            verts[i * 2] = (sign(ct) * abs(ct).pow(exp)).toFloat()
+            verts[i * 2 + 1] = (sign(st) * abs(st).pow(exp)).toFloat()
+        }
+        unitVertices = verts
     }
-    close()
+
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val w = size.width
+        val h = size.height
+        val path = Path()
+        if (w <= 0f || h <= 0f) return Outline.Generic(path)
+        val rx = w * 0.5f
+        val ry = h * 0.5f
+        val count = unitVertices.size / 2
+        for (i in 0 until count) {
+            val x = rx + rx * unitVertices[i * 2]
+            val y = ry + ry * unitVertices[i * 2 + 1]
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return Outline.Generic(path)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        return other is SquircleShape && exponent == other.exponent
+    }
+
+    override fun hashCode(): Int = exponent.hashCode()
 }
 
 /**
@@ -74,11 +101,35 @@ private fun SquircleShape(exponent: Float = 4.0f): Shape = GenericShape { size, 
  * keeps edges straight while giving each corner a smooth superellipse curvature
  * (`exponent = 3.2`) bounded by [cornerRadius] so wide cards never bow into ovals
  * or clip section headers at any display density.
+ *
+ * Precomputes the 4 unit corner arcs once so `createOutline` performs zero trig/pow calls.
  */
 private class ContinuousSquircleShape(
     private val cornerRadius: Dp,
     private val exponent: Float = 3.2f,
 ) : Shape {
+    private val seg = 14
+    private val cornerOffsets: FloatArray // (seg + 1) * 4 corners * 2 (x, y)
+
+    init {
+        val exp = 2.0 / exponent.toDouble()
+        val ptsPerCorner = seg + 1
+        val offsets = FloatArray(ptsPerCorner * 4 * 2)
+        val startAngles = doubleArrayOf(-PI / 2.0, 0.0, PI / 2.0, PI)
+        var idx = 0
+        for (c in 0 until 4) {
+            val start = startAngles[c]
+            for (i in 0..seg) {
+                val angle = start + (PI / 2.0) * i / seg
+                val ct = cos(angle)
+                val st = sin(angle)
+                offsets[idx++] = (sign(ct) * abs(ct).pow(exp)).toFloat()
+                offsets[idx++] = (sign(st) * abs(st).pow(exp)).toFloat()
+            }
+        }
+        cornerOffsets = offsets
+    }
+
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
@@ -89,28 +140,17 @@ private class ContinuousSquircleShape(
         val path = Path()
         if (w <= 0f || h <= 0f) return Outline.Generic(path)
         val r = with(density) { cornerRadius.toPx() }.coerceAtMost(minOf(w, h) * 0.48f)
-        val exp = 2.0 / exponent.toDouble()
-        val seg = 14
+        val ptsPerCorner = seg + 1
+        var idx = 0
 
-        fun lineCorner(cx: Float, cy: Float, angleRad: Double, move: Boolean) {
-            val ct = cos(angleRad)
-            val st = sin(angleRad)
-            val x = cx + (r * sign(ct) * abs(ct).pow(exp)).toFloat()
-            val y = cy + (r * sign(st) * abs(st).pow(exp)).toFloat()
-            if (move) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-
-        for (i in 0..seg) {
-            lineCorner(w - r, r, -PI / 2.0 + (PI / 2.0) * i / seg, move = i == 0)
-        }
-        for (i in 0..seg) {
-            lineCorner(w - r, h - r, (PI / 2.0) * i / seg, move = false)
-        }
-        for (i in 0..seg) {
-            lineCorner(r, h - r, PI / 2.0 + (PI / 2.0) * i / seg, move = false)
-        }
-        for (i in 0..seg) {
-            lineCorner(r, r, PI + (PI / 2.0) * i / seg, move = false)
+        for (c in 0 until 4) {
+            val cx = if (c == 0 || c == 1) w - r else r
+            val cy = if (c == 1 || c == 2) h - r else r
+            for (i in 0 until ptsPerCorner) {
+                val x = cx + r * cornerOffsets[idx++]
+                val y = cy + r * cornerOffsets[idx++]
+                if (c == 0 && i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
         }
         path.close()
         return Outline.Generic(path)

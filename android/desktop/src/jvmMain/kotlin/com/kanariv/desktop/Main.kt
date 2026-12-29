@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,8 +52,25 @@ import com.kanariv.shared.data.KanarivTransport
 import com.kanariv.shared.data.MockKanarivTransport
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.KanarivApp
+import com.kanariv.shared.ui.components.KanarivSlider
 import com.kanariv.shared.ui.state.AppScreen
+import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.AppearanceSettings
+import com.kanariv.shared.ui.theme.BackdropMode
+import com.kanariv.shared.ui.theme.CavaStyle
+import com.kanariv.shared.ui.theme.ColorMode
+import com.kanariv.shared.ui.theme.CoverGestureAction
+import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.CoverTransitionStyle
+import com.kanariv.shared.ui.theme.GlassStyle
+import com.kanariv.shared.ui.theme.KanarivTheme
+import com.kanariv.shared.ui.theme.LocalKanarivTokens
+import com.kanariv.shared.ui.theme.MenuTransitionStyle
+import com.kanariv.shared.ui.theme.MotionMode
+import com.kanariv.shared.ui.theme.NavigationTransitionStyle
+import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
+import com.kanariv.shared.ui.theme.ShapeStyle
+import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -63,6 +79,7 @@ import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import java.util.Properties
 import kotlin.math.roundToInt
 
 fun main(args: Array<String>) = application {
@@ -106,7 +123,9 @@ fun main(args: Array<String>) = application {
             transport = transport,
             scope = scope,
             hooks = object : KanarivPlatformHooks {
-                override fun persistAppearance(settings: AppearanceSettings) = Unit
+                override fun persistAppearance(settings: AppearanceSettings) {
+                    scope.launch(Dispatchers.IO) { saveDesktopAppearance(settings) }
+                }
                 override fun onExportPlaylist(playlistName: String, format: String, content: String) {
                     val safe = playlistName.replace(Regex("""[^\w\-. ]"""), "_").ifBlank { "playlist" }
                     pickDesktopFile("Export Playlist", FileDialog.SAVE, "$safe.$format")?.let { file ->
@@ -152,7 +171,7 @@ fun main(args: Array<String>) = application {
                     controller.nowPlayingActions.onSetVolume(controller.uiState.volumePct + deltaSteps * 5f)
                 }
             },
-            initialAppearance = AppearanceSettings(),
+            initialAppearance = loadDesktopAppearance(),
         )
     }
 
@@ -233,74 +252,80 @@ fun main(args: Array<String>) = application {
         },
     ) {
         val state = controller.uiState
-        Column(modifier = Modifier.fillMaxSize().background(Color(0xFF101216))) {
-            // Compact desktop toolbar with live Volume/Mute control + frame toggle
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .background(Color(0xFF161920))
-                    .padding(horizontal = 10.dp),
-            ) {
-                Text(
-                    text = if (isLiveEngine) "LIVE ($pipeArg)" else "MOCK (${File(".").canonicalFile.name})",
-                    color = if (isLiveEngine) Color(0xFF7CD4C0) else Color(0xFFF5B553),
-                    fontSize = 11.sp,
-                )
+        KanarivTheme(
+            appearance = state.appearance,
+            coverBitmap = state.currentTrack?.artwork,
+        ) {
+            val tokens = LocalKanarivTokens.current
+            Column(modifier = Modifier.fillMaxSize().background(tokens.baseBackground)) {
+                // Compact desktop toolbar with themed Volume/Mute control + frame toggle
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .background(tokens.elevatedSurface)
+                        .padding(horizontal = 10.dp),
                 ) {
-                    IconButton(
-                        onClick = { controller.nowPlayingActions.onToggleMute() },
-                        modifier = Modifier.size(26.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (state.isMuted || state.volumePct <= 0.5f) {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            },
-                            contentDescription = "Mute toggle",
-                            tint = Color(0xFFE8EAED),
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Slider(
-                        value = if (state.isMuted) 0f else state.volumePct,
-                        onValueChange = { controller.nowPlayingActions.onSetVolume(it) },
-                        valueRange = 0f..100f,
-                        modifier = Modifier.width(92.dp).height(24.dp),
-                    )
                     Text(
-                        text = if (state.isMuted) "Mute" else "${state.volumePct.roundToInt()}%",
-                        color = Color(0xFFB8C0CC),
-                        fontSize = 10.sp,
+                        text = if (isLiveEngine) "LIVE ($pipeArg)" else "MOCK (${File(".").canonicalFile.name})",
+                        color = if (isLiveEngine) tokens.accent else Color(0xFFF5B553),
+                        fontSize = 11.sp,
                     )
-                    if (showPerfHud) {
-                        FpsBadge()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = { controller.nowPlayingActions.onToggleMute() },
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (state.isMuted || state.volumePct <= 0.5f) {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
+                                contentDescription = "Mute toggle",
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        KanarivSlider(
+                            value = if (state.isMuted) 0f else state.volumePct,
+                            onValueChange = { controller.nowPlayingActions.onSetVolume(it) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.width(96.dp).height(24.dp),
+                        )
+                        Text(
+                            text = if (state.isMuted) "Mute" else "${state.volumePct.roundToInt()}%",
+                            color = tokens.textMuted,
+                            fontSize = 10.sp,
+                        )
+                        if (showPerfHud) {
+                            FpsBadge()
+                        }
+                        ToolbarPill(if (phoneFrame) "Phone" else "Wide") { phoneFrame = !phoneFrame }
+                        ToolbarPill(if (showPerfHud) "FPS" else "HUD") { showPerfHud = !showPerfHud }
                     }
-                    ToolbarPill(if (phoneFrame) "Phone" else "Wide") { phoneFrame = !phoneFrame }
-                    ToolbarPill(if (showPerfHud) "FPS" else "HUD") { showPerfHud = !showPerfHud }
                 }
-            }
 
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) {
-                val frameMod = if (phoneFrame) {
-                    Modifier
-                        .width(412.dp)
-                        .fillMaxSize()
-                        .padding(vertical = 8.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                } else {
-                    Modifier.fillMaxSize()
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    val frameMod = if (phoneFrame) {
+                        Modifier
+                            .width(412.dp)
+                            .fillMaxSize()
+                            .padding(vertical = 8.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    KanarivApp(controller = controller, modifier = frameMod)
                 }
-                KanarivApp(controller = controller, modifier = frameMod)
             }
         }
     }
@@ -340,6 +365,97 @@ private fun FpsBadge() {
         color = if (fps >= 55) Color(0xFF7CD4C0) else Color(0xFFF5B553),
         fontSize = 10.sp,
     )
+}
+
+private fun desktopPrefsFile(): File =
+    File(System.getProperty("user.home"), ".kanariv/desktop_appearance.properties")
+
+private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, fallback: T): T =
+    if (name.isNullOrBlank()) fallback else runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
+
+private fun loadDesktopAppearance(): AppearanceSettings {
+    val file = desktopPrefsFile()
+    if (!file.isFile) return AppearanceSettings()
+    val props = Properties()
+    runCatching { file.inputStream().use(props::load) }.onFailure { return AppearanceSettings() }
+    return AppearanceSettings(
+        colorMode = enumOrDefault(props.getProperty("color_mode"), ColorMode.DARK),
+        backdropMode = enumOrDefault(props.getProperty("backdrop_mode"), BackdropMode.COVER_BLUR),
+        glassStyle = enumOrDefault(props.getProperty("glass_style"), GlassStyle.LIQUID_GLASS),
+        shapeStyle = enumOrDefault(props.getProperty("shape_style"), ShapeStyle.CIRCLE),
+        accentMode = enumOrDefault(props.getProperty("accent_mode"), AccentMode.KANARIV_TEAL),
+        coverLayoutMode = enumOrDefault(props.getProperty("cover_layout"), CoverLayoutMode.CARD),
+        visualizerEnabled = props.getProperty("visualizer_enabled")?.toBooleanStrictOrNull() ?: true,
+        cavaStyle = enumOrDefault(props.getProperty("cava_style"), CavaStyle.BARS),
+        primaryVisualizerMirror = props.getProperty("primary_vis_mirror")?.toBooleanStrictOrNull() ?: true,
+        primaryVisualizerPeaks = props.getProperty("primary_vis_peaks")?.toBooleanStrictOrNull() ?: true,
+        cavaAlpha = props.getProperty("cava_alpha")?.toFloatOrNull()?.coerceIn(0.2f, 1f) ?: 0.85f,
+        secondaryVisualizerStyle = enumOrDefault(props.getProperty("secondary_vis_style"), SecondaryVisualizerStyle.FLUID_MESH),
+        secondaryVisualizerMirror = props.getProperty("secondary_vis_mirror")?.toBooleanStrictOrNull() ?: false,
+        secondaryVisualizerIntensity = props.getProperty("secondary_vis_intensity")?.toFloatOrNull()?.coerceIn(0.2f, 1f) ?: 0.75f,
+        motionMode = enumOrDefault(props.getProperty("motion_mode"), MotionMode.FULL),
+        navTransitionStyle = enumOrDefault(props.getProperty("nav_transition_style"), NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE),
+        navOpticalVeilAlpha = props.getProperty("nav_optical_veil_alpha")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0.55f,
+        menuTransitionStyle = enumOrDefault(props.getProperty("menu_transition_style"), MenuTransitionStyle.ISLAND_REFRACTION),
+        coverTransitionStyle = enumOrDefault(props.getProperty("cover_transition_style"), CoverTransitionStyle.HERO_MORPH),
+        trackTransitionStyle = enumOrDefault(props.getProperty("track_transition_style"), TrackTransitionStyle.CROSS_DISSOLVE),
+        autoMinimizeOnPause = props.getProperty("auto_minimize_on_pause")?.toBooleanStrictOrNull() ?: true,
+        coverGesturesEnabled = props.getProperty("cover_gestures_enabled")?.toBooleanStrictOrNull() ?: true,
+        gestureSwipeLeft = enumOrDefault(props.getProperty("gesture_left"), CoverGestureAction.NEXT_TRACK),
+        gestureSwipeRight = enumOrDefault(props.getProperty("gesture_right"), CoverGestureAction.PREV_TRACK),
+        gestureSwipeVertical = enumOrDefault(props.getProperty("gesture_vertical"), CoverGestureAction.SYSTEM_VOLUME),
+        gestureDoubleTap = enumOrDefault(props.getProperty("gesture_double_tap"), CoverGestureAction.PLAY_PAUSE),
+        gestureLongPress = enumOrDefault(props.getProperty("gesture_long_press"), CoverGestureAction.OPEN_INFO),
+        holdSeekSeconds = props.getProperty("hold_seek_sec")?.toIntOrNull()?.coerceIn(5, 30) ?: 10,
+        blurDp = props.getProperty("blur_dp")?.toFloatOrNull()?.coerceIn(0f, 80f) ?: 44f,
+        scrimAlpha = props.getProperty("scrim_alpha")?.toFloatOrNull()?.coerceIn(0f, 0.95f) ?: 0.62f,
+        textureIntensity = props.getProperty("texture_intensity")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 0.55f,
+        customImageUri = props.getProperty("custom_image_uri")?.takeIf { it.isNotBlank() },
+    )
+}
+
+private fun saveDesktopAppearance(settings: AppearanceSettings) {
+    val file = desktopPrefsFile()
+    val props = Properties().apply {
+        setProperty("color_mode", settings.colorMode.name)
+        setProperty("backdrop_mode", settings.backdropMode.name)
+        setProperty("glass_style", settings.glassStyle.name)
+        setProperty("shape_style", settings.shapeStyle.name)
+        setProperty("accent_mode", settings.accentMode.name)
+        setProperty("cover_layout", settings.coverLayoutMode.name)
+        setProperty("visualizer_enabled", settings.visualizerEnabled.toString())
+        setProperty("cava_style", settings.cavaStyle.name)
+        setProperty("primary_vis_mirror", settings.primaryVisualizerMirror.toString())
+        setProperty("primary_vis_peaks", settings.primaryVisualizerPeaks.toString())
+        setProperty("cava_alpha", settings.cavaAlpha.toString())
+        setProperty("secondary_vis_style", settings.secondaryVisualizerStyle.name)
+        setProperty("secondary_vis_mirror", settings.secondaryVisualizerMirror.toString())
+        setProperty("secondary_vis_intensity", settings.secondaryVisualizerIntensity.toString())
+        setProperty("motion_mode", settings.motionMode.name)
+        setProperty("nav_transition_style", settings.navTransitionStyle.name)
+        setProperty("nav_optical_veil_alpha", settings.navOpticalVeilAlpha.toString())
+        setProperty("menu_transition_style", settings.menuTransitionStyle.name)
+        setProperty("cover_transition_style", settings.coverTransitionStyle.name)
+        setProperty("track_transition_style", settings.trackTransitionStyle.name)
+        setProperty("auto_minimize_on_pause", settings.autoMinimizeOnPause.toString())
+        setProperty("cover_gestures_enabled", settings.coverGesturesEnabled.toString())
+        setProperty("gesture_left", settings.gestureSwipeLeft.name)
+        setProperty("gesture_right", settings.gestureSwipeRight.name)
+        setProperty("gesture_vertical", settings.gestureSwipeVertical.name)
+        setProperty("gesture_double_tap", settings.gestureDoubleTap.name)
+        setProperty("gesture_long_press", settings.gestureLongPress.name)
+        setProperty("hold_seek_sec", settings.holdSeekSeconds.toString())
+        setProperty("blur_dp", settings.blurDp.toString())
+        setProperty("scrim_alpha", settings.scrimAlpha.toString())
+        setProperty("texture_intensity", settings.textureIntensity.toString())
+        if (!settings.customImageUri.isNullOrBlank()) {
+            setProperty("custom_image_uri", settings.customImageUri)
+        }
+    }
+    runCatching {
+        file.parentFile?.mkdirs()
+        file.outputStream().use { props.store(it, "Kanariv Desktop Appearance") }
+    }
 }
 
 private fun pickDesktopFile(title: String, mode: Int, defaultFile: String? = null): File? {
