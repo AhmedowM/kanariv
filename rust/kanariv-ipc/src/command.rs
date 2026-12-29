@@ -502,6 +502,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
     },
+    /// Request a synchronized spectrum + raw-PCM reactivity frame.
+    VisualizerFrameReq {
+        /// Number of output bands (`1..=128`, default 32).
+        #[serde(default = "default_spectrum_bands")]
+        bands: u16,
+        /// Optional bar backend override (`"cava"`, `"smart"`, or `"fft"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
+        /// Optional reactivity preset (`"calm"`, `"balanced"`, or `"punchy"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactivity: Option<String>,
+    },
     /// Request real-time multi-feature audio analysis snapshot for the active stream.
     AudioFeaturesReq,
     /// Fetch current inline DSP settings (EQ, limiter, balance, mono, crossfeed).

@@ -20,6 +20,7 @@
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
+#include <kanariv/dsp/visualizer.hpp>
 #endif
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
@@ -187,6 +188,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Shutdown&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SpectrumReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result>
+    handle(const kanariv::ipc::VisualizerFrameReq& req);
+    kanariv::utils::Expected<kanariv::ipc::Result>
     handle(const kanariv::ipc::AudioFeaturesReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspGet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::BuildInfoReq& req);
@@ -283,6 +286,10 @@ struct Service::Impl {
     std::unique_ptr<kanariv::dsp::analyzer::SmartSpectrumAnalyzer> smart_;
     std::uint64_t smartCursor_{0};
     std::vector<std::uint8_t> lastSmartBands_;
+
+    std::mutex visMtx_;
+    std::unique_ptr<kanariv::dsp::visualizer::VisualizerTracker> visTracker_;
+    std::uint64_t visCursor_{0};
 
     std::mutex waveformMtx_;
     std::vector<std::pair<std::pair<std::string, int>, kanariv::ipc::WaveformData>> waveformCache_;

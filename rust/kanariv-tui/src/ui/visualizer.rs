@@ -44,9 +44,14 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         " Visualizer "
     };
 
+    let border_style = if state.vis_bass_punch > 0.35 && !state.tui_config.reduced_motion {
+        Style::new().fg(theme.accent)
+    } else {
+        theme.border(false)
+    };
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(theme.border(false))
+        .border_style(border_style)
         .title(Span::styled(title, theme.muted()));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -55,10 +60,65 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme)
         return;
     }
 
+    let (vis_area, meter_area) = if inner.height >= 4 {
+        (
+            Rect {
+                height: inner.height - 1,
+                ..inner
+            },
+            Some(Rect {
+                y: inner.y + inner.height - 1,
+                height: 1,
+                ..inner
+            }),
+        )
+    } else {
+        (inner, None)
+    };
+
     match state.tui_config.visualizer_style {
-        VisualizerStyle::Bars => render_bars(frame, inner, &state.spectrum_bands, theme),
-        VisualizerStyle::Mirrored => render_mirrored(frame, inner, &state.spectrum_bands, theme),
-        VisualizerStyle::Braille => render_braille(frame, inner, &state.spectrum_bands, theme),
+        VisualizerStyle::Bars => render_bars(frame, vis_area, &state.spectrum_bands, theme),
+        VisualizerStyle::Mirrored => render_mirrored(frame, vis_area, &state.spectrum_bands, theme),
+        VisualizerStyle::Braille => render_braille(frame, vis_area, &state.spectrum_bands, theme),
+    }
+
+    if let Some(meters) = meter_area {
+        render_reactivity_strip(frame, meters, state, theme);
+    }
+}
+
+fn render_reactivity_strip(frame: &mut Frame<'_>, area: Rect, state: &AppState, theme: Theme) {
+    let meter = |val: f32| -> String {
+        const CELLS: usize = 6;
+        let filled = ((val.clamp(0.0, 1.0) * CELLS as f32).round() as usize).min(CELLS);
+        let mut s = String::with_capacity(CELLS * 3);
+        for i in 0..CELLS {
+            s.push(if i < filled { '▮' } else { '▯' });
+        }
+        s
+    };
+    let preset = state.active_vis_reactivity;
+    let line = format!(
+        "BASS {}  MID {}  HIGH {}  ENG {}  [{}|{}]",
+        meter(state.vis_bass_punch),
+        meter(state.vis_mid_punch),
+        meter(state.vis_high_energy),
+        meter(state.vis_overall_energy),
+        state.active_vis_backend,
+        preset,
+    );
+    let max_w = usize::from(area.width);
+    let clipped: String = line.chars().take(max_w).collect();
+    let style = if state.vis_bass_punch > 0.45 && !state.tui_config.reduced_motion {
+        Style::new().fg(theme.accent)
+    } else {
+        theme.muted()
+    };
+    let buf = frame.buffer_mut();
+    for (i, ch) in clipped.chars().enumerate() {
+        if let Some(cell) = buf.cell_mut((area.x + i as u16, area.y)) {
+            cell.set_char(ch).set_style(style);
+        }
     }
 }
 

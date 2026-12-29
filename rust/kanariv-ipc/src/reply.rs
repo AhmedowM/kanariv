@@ -343,6 +343,27 @@ pub enum Reply {
         /// Normalized `0..=255` band levels.
         bands: Vec<u8>,
     },
+    /// Synchronized spectrum bars + raw-PCM reactivity signals.
+    VisualizerFrame {
+        /// Whether playback is actively producing audio.
+        active: bool,
+        /// Normalized `0..=255` band levels from the chosen backend.
+        bands: Vec<u8>,
+        /// Sustained sub-bass energy (`30..120 Hz`) in `0.0..=1.0`.
+        bass_energy: f32,
+        /// Transient sub-bass kick/drop punch in `0.0..=1.0`.
+        bass_punch: f32,
+        /// Transient snare/mid punch (`150..500 Hz`) in `0.0..=1.0`.
+        mid_punch: f32,
+        /// Treble/hi-hat shimmer (`>= 4 kHz`) in `0.0..=1.0`.
+        high_energy: f32,
+        /// Slow-tracked loudness baseline in `0.0..=1.0`.
+        overall_energy: f32,
+        /// Active bar backend label (`"cava"`, `"smart"`, or `"fft"`).
+        backend: String,
+        /// Active reactivity preset label (`"calm"`, `"balanced"`, or `"punchy"`).
+        reactivity: String,
+    },
     /// Real-time multi-feature audio analysis snapshot (bands, HPSS, onsets, descriptors, beat).
     AudioFeatures(AudioFeaturesData),
     /// Current inline DSP settings snapshot.
@@ -657,6 +678,32 @@ impl Reply {
                 active: bool_field(j, "active").unwrap_or(false),
                 bands: array(j, "bands")?,
             }),
+            "VisualizerFrame" => {
+                let f32_field = |key: &str| {
+                    j.get(key)
+                        .and_then(Value::as_f64)
+                        .map_or(0.0_f32, |v| v as f32)
+                };
+                Ok(Self::VisualizerFrame {
+                    active: bool_field(j, "active").unwrap_or(false),
+                    bands: array(j, "bands")?,
+                    bass_energy: f32_field("bass_energy"),
+                    bass_punch: f32_field("bass_punch"),
+                    mid_punch: f32_field("mid_punch"),
+                    high_energy: f32_field("high_energy"),
+                    overall_energy: f32_field("overall_energy"),
+                    backend: j
+                        .get("backend")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cava")
+                        .to_string(),
+                    reactivity: j
+                        .get("reactivity")
+                        .and_then(Value::as_str)
+                        .unwrap_or("balanced")
+                        .to_string(),
+                })
+            }
             "AudioFeatures" => Ok(Self::AudioFeatures(
                 serde_json::from_value(j.clone())
                     .map_err(|err| WireError::corrupt(format!("malformed AudioFeatures: {err}")))?,

@@ -118,6 +118,10 @@ fn interface_rows(state: &AppState, theme: Theme) -> Vec<ListItem<'static>> {
             "Visualizer Backend",
             cfg.visualizer_backend.label().to_string(),
         ),
+        (
+            "Visualizer Reactivity",
+            cfg.visualizer_reactivity.label().to_string(),
+        ),
         ("Visualizer FPS", format!("{} fps", cfg.visualizer_fps)),
         ("Mouse Support", on_off(cfg.mouse_enabled).to_string()),
         ("Reduced Motion", on_off(cfg.reduced_motion).to_string()),

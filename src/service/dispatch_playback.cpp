@@ -9,6 +9,7 @@
 #include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
+#include <kanariv/dsp/visualizer.hpp>
 #include <kanariv/dsp/waveform.hpp>
 #endif
 #include <filesystem>
@@ -383,6 +384,75 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     sp.active = true;
     sp.bands = std::move(*bands);
     return Result{std::move(sp)};
+#endif
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)req;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
+    using kanariv::dsp::visualizer::parseReactivityPreset;
+    using kanariv::dsp::visualizer::toString;
+    using kanariv::dsp::visualizer::VisualizerTracker;
+
+    const std::size_t bandCount = std::clamp<std::size_t>(req.bands == 0 ? 32 : req.bands, 1, 128);
+    const std::string backendName =
+        (req.backend && !req.backend->empty()) ? *req.backend : std::string{"cava"};
+    const auto preset =
+        parseReactivityPreset(req.reactivity ? std::string_view{*req.reactivity} : "balanced");
+
+    VisualizerFrame out{};
+    out.backend = backendName;
+    out.reactivity = std::string{toString(preset)};
+
+    if (!engine_) {
+        out.bands.assign(bandCount, 0);
+        return Result{std::move(out)};
+    }
+
+    // Reuse existing SpectrumReq handler for bars (zero duplicated FFT/cava/smart code).
+    SpectrumReq spReq{};
+    spReq.bands = static_cast<std::uint16_t>(bandCount);
+    spReq.backend = backendName;
+    auto spRes = handle(spReq);
+    if (!spRes)
+        return std::unexpected{spRes.error()};
+    if (auto* sp = std::get_if<Spectrum>(&*spRes)) {
+        out.active = sp->active;
+        out.bands = std::move(sp->bands);
+    } else {
+        out.bands.assign(bandCount, 0);
+    }
+
+    // Compute raw-PCM punch & slow-gain signals independently of bar auto-gain.
+    std::array<float, 4096> pcm{};
+    std::uint32_t sampleRate = 48000;
+    std::size_t newSamples = 0;
+    std::scoped_lock lock(visMtx_);
+    if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, visCursor_, newSamples)) {
+        if (visTracker_)
+            visTracker_->reset();
+        out.active = false;
+        return Result{std::move(out)};
+    }
+    if (!visTracker_) {
+        visTracker_ = std::make_unique<VisualizerTracker>(sampleRate, preset);
+    } else {
+        visTracker_->setSampleRate(sampleRate);
+        visTracker_->setPreset(preset);
+    }
+    const auto signals = (newSamples > 0)
+                             ? visTracker_->push(std::span<const float>(pcm.data(), newSamples))
+                             : visTracker_->latest();
+    out.bass_energy = signals.bassEnergy;
+    out.bass_punch = signals.bassPunch;
+    out.mid_punch = signals.midPunch;
+    out.high_energy = signals.highEnergy;
+    out.overall_energy = signals.overallEnergy;
+    return Result{std::move(out)};
 #endif
 }
 

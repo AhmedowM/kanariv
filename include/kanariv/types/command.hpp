@@ -1656,10 +1656,29 @@ struct LibraryImport final {
 struct SpectrumReq final {
     /// Requested number of frequency bands.
     std::uint16_t bands{32};
-    /// Optional DSP backend override (e.g. `cava` or `fft`).
+    /// Optional DSP backend override (e.g. `cava`, `smart`, or `fft`).
     std::optional<std::string> backend{};
     /// When true, return compact binary band levels instead of JSON array.
     bool binary{false};
+};
+
+/**
+ * @struct VisualizerFrameReq
+ * @brief Request a synchronized spectrum + raw-PCM reactivity frame.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "VisualizerFrameReq", "bands": 32, "backend": "cava", "reactivity": "balanced"}
+ *
+ * @return VisualizerFrame containing `bands` from the chosen backend plus
+ * raw-PCM transient punch and slow-gain energy signals.
+ */
+struct VisualizerFrameReq final {
+    /// Requested number of frequency bands.
+    std::uint16_t bands{32};
+    /// Optional bar backend override (`cava` default, `smart`, or `fft`).
+    std::optional<std::string> backend{};
+    /// Optional reactivity preset (`calm`, `balanced` default, or `punchy`).
+    std::optional<std::string> reactivity{};
 };
 
 /**
@@ -1794,9 +1813,9 @@ using Command = std::variant<
     TagGet, ConfigGet, ConfigSet, ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList,
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
-    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq, DspGet,
-    DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq, WaveformGet,
-    TagSetCover, LibraryExport, LibraryImport>;
+    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, VisualizerFrameReq, QueueJump,
+    AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
+    BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport>;
 
 // helper concepts
 namespace detail {

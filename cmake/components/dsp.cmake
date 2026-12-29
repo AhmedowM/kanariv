@@ -13,6 +13,7 @@ set(KANARIV_DSP_SOURCES
   src/dsp/timestretch.cpp
   src/dsp/waveform.cpp
   src/dsp/cava_spectrum.cpp
+  src/dsp/visualizer.cpp
 )
 kanariv_add_component(dsp SOURCES ${KANARIV_DSP_SOURCES} MODULE_SOURCES ${KANARIV_DSP_MODULE_SOURCES} DEPS kanariv::utils PRIVATE_DEPS kissfft cavacore)
 target_compile_options(dsp_objects PRIVATE $<$<CONFIG:MinSizeRel>:$<IF:$<CXX_COMPILER_ID:MSVC>,/O2,-O2>>)

@@ -147,6 +147,7 @@ constexpr std::array commandSchemas{
     commandSchema<StatusWait>("StatusWait"),
     commandSchema<TagBatchEdit>("TagBatchEdit", TransportPolicy::Batch),
     commandSchema<SpectrumReq>("SpectrumReq"),
+    commandSchema<VisualizerFrameReq>("VisualizerFrameReq"),
     commandSchema<QueueJump>("QueueJump"),
     commandSchema<AudioFeaturesReq>("AudioFeaturesReq"),
     commandSchema<DspGet>("DspGet"),
@@ -547,6 +548,12 @@ Json toJson(const Command& cmd) {
                     j["backend"] = *v.backend;
                 if (v.binary)
                     j["binary"] = true;
+            } else if constexpr (std::is_same_v<T, VisualizerFrameReq>) {
+                j["bands"] = v.bands;
+                if (v.backend)
+                    j["backend"] = *v.backend;
+                if (v.reactivity)
+                    j["reactivity"] = *v.reactivity;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -1172,6 +1179,19 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (j.contains("binary") && j["binary"].isBoolean())
                 v.binary = j["binary"].getOrThrow<bool>();
+            return v;
+        } else if constexpr (std::is_same_v<T, VisualizerFrameReq>) {
+            VisualizerFrameReq v{};
+            if (j.contains("bands") && !j["bands"].isNull()) {
+                std::uint16_t b = 32;
+                if (auto r = detail::requiredNumber(j, "bands", b); !r)
+                    return std::unexpected{std::move(r.error())};
+                v.bands = b;
+            }
+            if (auto r = detail::optionalString(j, "backend", v.backend); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "reactivity", v.reactivity); !r)
+                return std::unexpected{std::move(r.error())};
             return v;
         } else {
             static_assert(alwaysFalse<T>, "Command alternative has no JSON parser");

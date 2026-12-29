@@ -241,6 +241,30 @@ pub fn result(reply: &Reply) -> Option<Value> {
             body.insert("bands".to_string(), json!(bands));
             Some(Value::Object(body))
         }
+        Reply::VisualizerFrame {
+            active,
+            bands,
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy,
+            backend,
+            reactivity,
+        } => {
+            let mut body = object();
+            body.insert("type".to_string(), json!("VisualizerFrame"));
+            body.insert("active".to_string(), json!(active));
+            body.insert("bands".to_string(), json!(bands));
+            body.insert("bass_energy".to_string(), json!(bass_energy));
+            body.insert("bass_punch".to_string(), json!(bass_punch));
+            body.insert("mid_punch".to_string(), json!(mid_punch));
+            body.insert("high_energy".to_string(), json!(high_energy));
+            body.insert("overall_energy".to_string(), json!(overall_energy));
+            body.insert("backend".to_string(), json!(backend));
+            body.insert("reactivity".to_string(), json!(reactivity));
+            Some(Value::Object(body))
+        }
         Reply::AudioFeatures(features) => {
             let mut value = serde_json::to_value(features).unwrap_or_else(|_| json!({}));
             if let Value::Object(ref mut map) = value {

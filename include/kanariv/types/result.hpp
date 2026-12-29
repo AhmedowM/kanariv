@@ -926,6 +926,23 @@ struct Spectrum final {
 };
 
 /**
+ * @struct VisualizerFrame
+ * @brief Synchronized spectrum bars + raw-PCM reactivity signals for any visualizer.
+ * @ingroup kanariv_ipc
+ */
+struct VisualizerFrame final {
+    bool active{false};
+    std::vector<std::uint8_t> bands{};
+    float bass_energy{0.0f};
+    float bass_punch{0.0f};
+    float mid_punch{0.0f};
+    float high_energy{0.0f};
+    float overall_energy{0.0f};
+    std::string backend{"cava"};
+    std::string reactivity{"balanced"};
+};
+
+/**
  * @struct AudioFeatures
  * @brief Real-time multi-feature audio analysis snapshot for the active playback stream.
  * @ingroup kanariv_ipc
@@ -1052,7 +1069,8 @@ using Result =
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum, AudioFeatures, DspSettings, EqPresets, BuildInfo, WaveformData>;
+                 Spectrum, VisualizerFrame, AudioFeatures, DspSettings, EqPresets, BuildInfo,
+                 WaveformData>;
 
 /**
  * @brief Expected type for replies that can fail.

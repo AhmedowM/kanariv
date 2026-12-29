@@ -49,6 +49,12 @@ struct WireSpectrumReq {
     bool binary{false};
 };
 
+struct WireVisualizerFrameReq {
+    std::optional<uint16_t> bands;
+    std::optional<std::string> backend;
+    std::optional<std::string> reactivity;
+};
+
 struct WireSeek {
     double seconds{0.0};
 };
@@ -183,6 +189,12 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
                 if (detail::parseFast(cmdSv, w))
                     return IpcRequest{id, SpectrumReq{w.bands.value_or(32), std::move(w.backend),
                                                       w.binary}};
+            } else if (ct.type == "VisualizerFrameReq") {
+                detail::WireVisualizerFrameReq w{};
+                if (detail::parseFast(cmdSv, w))
+                    return IpcRequest{id, VisualizerFrameReq{w.bands.value_or(32),
+                                                             std::move(w.backend),
+                                                             std::move(w.reactivity)}};
             } else if (ct.type == "Seek") {
                 detail::WireSeek w{};
                 if (detail::parseFast(cmdSv, w))
