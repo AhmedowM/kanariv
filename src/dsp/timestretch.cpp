@@ -1,9 +1,11 @@
+#include <signalsmith-stretch.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/timestretch.hpp>
 #include <kanariv/utils/error.hpp>
+#include <memory>
 #include <vector>
 
 namespace kanariv::dsp::timestretch {
@@ -17,18 +19,71 @@ inline constexpr double kMinSampleRate = 8000.0;
 inline constexpr double kMaxSampleRate = 384000.0;
 inline constexpr std::size_t kMaxChannels = 8;
 
+struct PlanarView {
+    float* data{nullptr};
+    std::size_t stride{0};
+
+    float* operator[](int ch) noexcept { return data + static_cast<std::size_t>(ch) * stride; }
+    const float* operator[](int ch) const noexcept {
+        return data + static_cast<std::size_t>(ch) * stride;
+    }
+};
+
 } // namespace
 
-WsolaStretcher::WsolaStretcher(double sampleRate, std::size_t channels) noexcept
-    : sampleRate_(sampleRate), channels_(channels) {
-    // ~40 ms analysis window, 50% overlap (20 ms hop), +/-10 ms similarity search.
-    winFrames_ = std::max<std::size_t>(256, static_cast<std::size_t>(std::lround(sampleRate * 0.04)));
-    if ((winFrames_ & 1U) != 0U)
-        ++winFrames_;
-    synHop_ = winFrames_ / 2;
-    searchFrames_ = std::max<std::size_t>(32, static_cast<std::size_t>(std::lround(sampleRate * 0.01)));
-    window_ = fft::window::hann(winFrames_);
-}
+struct WsolaStretcher::Impl {
+    signalsmith::stretch::SignalsmithStretch<float> stretch;
+    std::size_t channels{2};
+    std::vector<float> inPlanar;
+    std::vector<float> outPlanar;
+    double fracOutFrames{0.0};
+    bool active{false};
+    int pendingLatency{0};
+
+    Impl(double sampleRate, std::size_t ch) : channels(ch) {
+        // Default preset (~120 ms block, 30 ms interval) gives strong polyphonic
+        // and transient quality without excessive latency on seek/speed changes.
+        stretch.presetDefault(static_cast<int>(ch), static_cast<float>(sampleRate));
+        stretch.setTransposeSemitones(0.0f);
+    }
+
+    void reset() noexcept {
+        stretch.reset();
+        fracOutFrames = 0.0;
+        active = false;
+        pendingLatency = 0;
+    }
+
+    void deinterleave(std::span<const float> interleaved, std::size_t frames) {
+        inPlanar.resize(frames * channels);
+        for (std::size_t f = 0; f < frames; ++f) {
+            const std::size_t base = f * channels;
+            for (std::size_t c = 0; c < channels; ++c) {
+                inPlanar[c * frames + f] = interleaved[base + c];
+            }
+        }
+    }
+
+    std::vector<float> interleave(std::size_t frames) const {
+        std::vector<float> out(frames * channels);
+        for (std::size_t f = 0; f < frames; ++f) {
+            const std::size_t base = f * channels;
+            for (std::size_t c = 0; c < channels; ++c) {
+                out[base + c] = outPlanar[c * frames + f];
+            }
+        }
+        return out;
+    }
+};
+
+WsolaStretcher::WsolaStretcher(double sampleRate, std::size_t channels)
+    : sampleRate_(sampleRate),
+      channels_(channels),
+      impl_(std::make_unique<Impl>(sampleRate, channels)) {}
+
+WsolaStretcher::WsolaStretcher(WsolaStretcher&&) noexcept = default;
+WsolaStretcher& WsolaStretcher::operator=(WsolaStretcher&&) noexcept = default;
+WsolaStretcher::~WsolaStretcher() = default;
 
 kanariv::utils::Expected<WsolaStretcher> WsolaStretcher::create(double sampleRate,
                                                                 std::size_t channels) {
@@ -48,208 +103,121 @@ void WsolaStretcher::setRate(double rate) noexcept {
 }
 
 void WsolaStretcher::reset() noexcept {
-    streamIn_.clear();
-    overlapTail_.clear();
-    prevRef_.clear();
-    hasOverlap_ = false;
-    nextIdealIn_ = 0.0;
+    if (impl_)
+        impl_->reset();
 }
 
 std::vector<float> WsolaStretcher::processStreaming(std::span<const float> input) {
-    if (std::fabs(rate_ - 1.0) < 1.0e-4 && streamIn_.empty() && !hasOverlap_)
+    if (!impl_)
+        return {};
+    if (std::fabs(rate_ - 1.0) < 1.0e-4 && !impl_->active)
         return std::vector<float>(input.begin(), input.end());
 
-    if (!input.empty())
-        streamIn_.insert(streamIn_.end(), input.begin(), input.end());
+    const std::size_t inFrames = input.size() / channels_;
+    if (inFrames == 0)
+        return {};
 
-    const std::size_t inFrames = streamIn_.size() / channels_;
-    std::vector<float> out;
+    // Track fractional output frames so long-term speed ratio has zero drift.
+    const double exactOut = static_cast<double>(inFrames) / rate_ + impl_->fracOutFrames;
+    const auto outFrames = static_cast<std::size_t>(std::max(0.0, std::floor(exactOut)));
+    impl_->fracOutFrames = exactOut - static_cast<double>(outFrames);
 
-    // Seed initial overlap state once we have at least one full window.
-    if (!hasOverlap_) {
-        if (inFrames < winFrames_)
-            return out;
-        out.resize(synHop_ * channels_);
-        overlapTail_.resize(synHop_ * channels_);
-        prevRef_.resize(synHop_ * channels_);
-        for (std::size_t i = 0; i < synHop_; ++i) {
-            const float wTail = window_[synHop_ + i];
+    impl_->deinterleave(input, inFrames);
+    impl_->outPlanar.resize(outFrames * channels_);
+
+    PlanarView inView{impl_->inPlanar.data(), inFrames};
+    PlanarView outView{impl_->outPlanar.data(), outFrames};
+
+    if (!impl_->active) {
+        impl_->active = true;
+        impl_->pendingLatency = impl_->stretch.outputLatency();
+    }
+
+    if (outFrames > 0) {
+        impl_->stretch.process(inView, static_cast<int>(inFrames), outView,
+                               static_cast<int>(outFrames));
+    }
+
+    // Trim initial synthesis latency so streamed output matches audio timeline closely.
+    if (impl_->pendingLatency > 0 && outFrames > 0) {
+        const auto drop = std::min<std::size_t>(static_cast<std::size_t>(impl_->pendingLatency),
+                                                outFrames);
+        impl_->pendingLatency -= static_cast<int>(drop);
+        const std::size_t keep = outFrames - drop;
+        if (keep == 0)
+            return {};
+        std::vector<float> trimmed(keep * channels_);
+        for (std::size_t f = 0; f < keep; ++f) {
+            const std::size_t base = f * channels_;
+            const std::size_t src = f + drop;
             for (std::size_t c = 0; c < channels_; ++c) {
-                out[i * channels_ + c] = streamIn_[i * channels_ + c];
-                const float tailSample = streamIn_[(synHop_ + i) * channels_ + c];
-                overlapTail_[i * channels_ + c] = tailSample * wTail;
-                prevRef_[i * channels_ + c] = tailSample;
+                trimmed[base + c] = impl_->outPlanar[c * outFrames + src];
             }
         }
-        hasOverlap_ = true;
-        nextIdealIn_ = static_cast<double>(synHop_) * rate_;
+        return trimmed;
     }
 
-    // Emit COLA-exact 50%-overlap Hann hops while enough lookahead is buffered.
-    while (true) {
-        const auto idealIn = static_cast<std::size_t>(std::max<long long>(
-            0LL, static_cast<long long>(std::llround(nextIdealIn_))));
-        if (idealIn + searchFrames_ + winFrames_ > inFrames)
-            break;
-
-        const std::size_t lo = (idealIn > searchFrames_) ? (idealIn - searchFrames_) : 0;
-        const std::size_t hi =
-            std::min(idealIn + searchFrames_, inFrames - winFrames_);
-
-        std::size_t bestPos = std::clamp(idealIn, lo, std::max(lo, hi));
-        double bestScore = -1.0e30;
-
-        for (std::size_t cand = lo; cand <= hi; cand += 2) {
-            double num = 0.0;
-            double denA = 0.0;
-            double denB = 0.0;
-            for (std::size_t i = 0; i < synHop_; i += 2) {
-                float a = 0.0f;
-                float b = 0.0f;
-                for (std::size_t c = 0; c < channels_; ++c) {
-                    a += prevRef_[i * channels_ + c];
-                    b += streamIn_[(cand + i) * channels_ + c];
-                }
-                num += static_cast<double>(a) * static_cast<double>(b);
-                denA += static_cast<double>(a) * static_cast<double>(a);
-                denB += static_cast<double>(b) * static_cast<double>(b);
-            }
-            const double denom = std::sqrt(denA * denB);
-            const double score = (denom > 1.0e-12) ? (num / denom) : 0.0;
-            if (score > bestScore) {
-                bestScore = score;
-                bestPos = cand;
-            }
-        }
-
-        const std::size_t outOff = out.size();
-        out.resize(outOff + synHop_ * channels_);
-        for (std::size_t i = 0; i < synHop_; ++i) {
-            const float wHead = window_[i];
-            const float wTail = window_[synHop_ + i];
-            const float norm = wHead + wTail;
-            const float invNorm = (norm > 1.0e-5f) ? (1.0f / norm) : 1.0f;
-            for (std::size_t c = 0; c < channels_; ++c) {
-                const float headSample = streamIn_[(bestPos + i) * channels_ + c];
-                out[outOff + i * channels_ + c] =
-                    (overlapTail_[i * channels_ + c] + headSample * wHead) * invNorm;
-                const float tailSample = streamIn_[(bestPos + synHop_ + i) * channels_ + c];
-                overlapTail_[i * channels_ + c] = tailSample * wTail;
-                prevRef_[i * channels_ + c] = tailSample;
-            }
-        }
-        nextIdealIn_ += static_cast<double>(synHop_) * rate_;
-    }
-
-    // Compact consumed prefix while keeping `searchFrames_` of lookbehind.
-    const std::size_t floorIdeal =
-        nextIdealIn_ > 0.0 ? static_cast<std::size_t>(std::floor(nextIdealIn_)) : 0;
-    if (floorIdeal > searchFrames_ + synHop_) {
-        const std::size_t dropFrames = floorIdeal - searchFrames_;
-        const std::size_t dropSamples = std::min(streamIn_.size(), dropFrames * channels_);
-        streamIn_.erase(streamIn_.begin(),
-                        streamIn_.begin() + static_cast<std::ptrdiff_t>(dropSamples));
-        nextIdealIn_ = std::max(0.0, nextIdealIn_ - static_cast<double>(dropFrames));
-    }
-    return out;
+    return impl_->interleave(outFrames);
 }
 
 std::vector<float> WsolaStretcher::flush() {
-    std::vector<float> out;
-    if (hasOverlap_) {
-        // Emit the decaying tail smoothly with zero-padded second half.
-        out = overlapTail_;
-    } else if (!streamIn_.empty()) {
-        out = streamIn_;
+    if (!impl_ || !impl_->active) {
+        reset();
+        return {};
     }
+    const auto tailFrames =
+        static_cast<std::size_t>(std::max(0, impl_->stretch.outputLatency() - impl_->pendingLatency));
+    if (tailFrames == 0) {
+        reset();
+        return {};
+    }
+    // Feed silence to drain the synthesis overlap tail cleanly.
+    const std::size_t padIn =
+        static_cast<std::size_t>(std::max<long>(1L, std::lround(static_cast<double>(tailFrames) * rate_)));
+    impl_->inPlanar.assign(padIn * channels_, 0.0f);
+    impl_->outPlanar.resize(tailFrames * channels_);
+    PlanarView inView{impl_->inPlanar.data(), padIn};
+    PlanarView outView{impl_->outPlanar.data(), tailFrames};
+    impl_->stretch.process(inView, static_cast<int>(padIn), outView, static_cast<int>(tailFrames));
+    auto out = impl_->interleave(tailFrames);
     reset();
     return out;
 }
 
 std::vector<float> WsolaStretcher::process(std::span<const float> input) {
-    if (input.empty() || std::fabs(rate_ - 1.0) < 1.0e-4)
+    if (!impl_ || input.empty() || std::fabs(rate_ - 1.0) < 1.0e-4)
         return std::vector<float>(input.begin(), input.end());
 
     const std::size_t inFrames = input.size() / channels_;
-    if (inFrames <= winFrames_)
-        return std::vector<float>(input.begin(), input.end());
+    if (inFrames == 0)
+        return {};
 
-    const auto outFrames = std::max<std::size_t>(
-        winFrames_, static_cast<std::size_t>(std::llround(static_cast<double>(inFrames) / rate_)));
-    std::vector<float> out(outFrames * channels_, 0.0f);
-    std::vector<float> weight(outFrames, 0.0f);
+    const auto outFrames =
+        std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(static_cast<double>(inFrames) / rate_)));
 
-    // Seed first frame directly.
-    for (std::size_t i = 0; i < winFrames_ && i < inFrames; ++i) {
-        const float w = window_[i];
-        weight[i] += w;
-        for (std::size_t c = 0; c < channels_; ++c)
-            out[i * channels_ + c] += input[i * channels_ + c] * w;
+    // Use a dedicated local stretcher state so standalone calls never disturb streaming state.
+    Impl local(sampleRate_, channels_);
+    local.deinterleave(input, inFrames);
+    local.outPlanar.resize(outFrames * channels_);
+
+    PlanarView inView{local.inPlanar.data(), inFrames};
+    PlanarView outView{local.outPlanar.data(), outFrames};
+
+    const auto preRoll =
+        static_cast<std::size_t>(std::clamp(local.stretch.outputSeekLength(static_cast<float>(rate_)),
+                                            0, static_cast<int>(inFrames)));
+    if (preRoll > 0 && preRoll < inFrames) {
+        local.stretch.outputSeek(inView, static_cast<int>(preRoll));
+        const std::size_t remIn = inFrames - preRoll;
+        PlanarView remView{local.inPlanar.data() + preRoll, inFrames};
+        local.stretch.process(remView, static_cast<int>(remIn), outView,
+                              static_cast<int>(outFrames));
+    } else {
+        local.stretch.process(inView, static_cast<int>(inFrames), outView,
+                              static_cast<int>(outFrames));
     }
 
-    std::size_t prevInPos = 0;
-    std::size_t outPos = synHop_;
-    while (outPos + winFrames_ <= outFrames) {
-        const auto idealIn =
-            static_cast<std::size_t>(std::llround(static_cast<double>(outPos) * rate_));
-        if (idealIn >= inFrames)
-            break;
-
-        const std::size_t lo = (idealIn > searchFrames_) ? (idealIn - searchFrames_) : 0;
-        const std::size_t hi =
-            std::min(idealIn + searchFrames_, inFrames > winFrames_ ? inFrames - winFrames_ : 0);
-
-        // Reference tail: the natural continuation of the previous input frame.
-        const std::size_t refPos = std::min(prevInPos + synHop_, inFrames > synHop_ ? inFrames - synHop_ : 0);
-
-        std::size_t bestPos = std::clamp(idealIn, lo, std::max(lo, hi));
-        double bestScore = -1.0e30;
-        const std::size_t cmpLen = std::min<std::size_t>(synHop_, inFrames - refPos);
-
-        // Normalized cross-correlation search (mono-summed for phase coherence across channels).
-        for (std::size_t cand = lo; cand <= hi && cand + cmpLen <= inFrames; cand += 2) {
-            double num = 0.0;
-            double denA = 0.0;
-            double denB = 0.0;
-            for (std::size_t i = 0; i < cmpLen; i += 2) {
-                float a = 0.0f;
-                float b = 0.0f;
-                for (std::size_t c = 0; c < channels_; ++c) {
-                    a += input[(refPos + i) * channels_ + c];
-                    b += input[(cand + i) * channels_ + c];
-                }
-                num += static_cast<double>(a) * static_cast<double>(b);
-                denA += static_cast<double>(a) * static_cast<double>(a);
-                denB += static_cast<double>(b) * static_cast<double>(b);
-            }
-            const double denom = std::sqrt(denA * denB);
-            const double score = (denom > 1.0e-12) ? (num / denom) : 0.0;
-            if (score > bestScore) {
-                bestScore = score;
-                bestPos = cand;
-            }
-        }
-
-        // Overlap-add best matching frame with Hann window.
-        for (std::size_t i = 0; i < winFrames_ && (bestPos + i) < inFrames; ++i) {
-            const float w = window_[i];
-            weight[outPos + i] += w;
-            for (std::size_t c = 0; c < channels_; ++c)
-                out[(outPos + i) * channels_ + c] += input[(bestPos + i) * channels_ + c] * w;
-        }
-        prevInPos = bestPos;
-        outPos += synHop_;
-    }
-
-    // Normalize by accumulated Hann window weights (COLAs cleanly to unity).
-    for (std::size_t f = 0; f < outFrames; ++f) {
-        if (weight[f] > 1.0e-4f) {
-            const float invW = 1.0f / weight[f];
-            for (std::size_t c = 0; c < channels_; ++c)
-                out[f * channels_ + c] *= invW;
-        }
-    }
-    return out;
+    return local.interleave(outFrames);
 }
 
 } // namespace kanariv::dsp::timestretch

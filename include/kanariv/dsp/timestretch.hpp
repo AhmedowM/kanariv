@@ -2,25 +2,26 @@
 
 /**
  * @file timestretch.hpp
- * @brief Pure C++ WSOLA (Waveform Similarity Overlap-Add) time-stretcher.
+ * @brief High-quality pitch-preserving time-stretcher powered by `signalsmith-stretch` (MIT).
  * @ingroup kanariv_dsp
  * @defgroup kanariv_dsp_timestretch kanariv.dsp.timestretch
  *
- * Preserves pitch across playback speeds in `[0.5, 2.0]` using Hann-windowed
- * overlap-add with normalized cross-correlation best-match alignment. Zero
- * third-party dependencies.
+ * Preserves pitch across playback speeds in `[0.5, 2.0]` using Signalsmith Stretch's
+ * phase-vocoder, transient-preserving STFT engine (MIT licensed, header-only).
+ * Keeps the `WsolaStretcher` class name for full API compatibility with callers.
  */
 
 #include <cstddef>
 #include <kanariv/fwd.hpp>
 #include <kanariv/utils/error.hpp>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace kanariv::dsp::timestretch {
 
 /**
- * @brief Multi-channel WSOLA time-stretcher preserving pitch across `0.5x..2.0x`.
+ * @brief Multi-channel pitch-preserving time-stretcher across `0.5x..2.0x`.
  * @ingroup kanariv_dsp_timestretch
  */
 class KANARIV_API WsolaStretcher {
@@ -34,13 +35,19 @@ class KANARIV_API WsolaStretcher {
     [[nodiscard]] static kanariv::utils::Expected<WsolaStretcher>
     create(double sampleRate, std::size_t channels);
 
+    WsolaStretcher(WsolaStretcher&&) noexcept;
+    WsolaStretcher& operator=(WsolaStretcher&&) noexcept;
+    ~WsolaStretcher();
+    WsolaStretcher(const WsolaStretcher&) = delete;
+    WsolaStretcher& operator=(const WsolaStretcher&) = delete;
+
     /// Set playback speed ratio (clamped to `[0.5, 2.0]`; `1.0` = neutral passthrough).
     void setRate(double rate) noexcept;
     [[nodiscard]] double rate() const noexcept { return rate_; }
     [[nodiscard]] double sampleRate() const noexcept { return sampleRate_; }
     [[nodiscard]] std::size_t channels() const noexcept { return channels_; }
 
-    /// Clear internal streaming input and overlap state (call on seek or track change).
+    /// Clear internal streaming state (call on seek or track change).
     void reset() noexcept;
 
     /**
@@ -51,34 +58,24 @@ class KANARIV_API WsolaStretcher {
 
     /**
      * @brief Time-stretch a streaming chunk of interleaved float PCM (any chunk size).
-     * @details Buffers incoming frames internally and emits seamless Hann overlap-add
-     *          hops as soon as enough lookahead is available, preserving pitch across
-     *          arbitrary small decoder chunks (e.g. 512..1024 frames).
+     * @details Emits phase-coherent stretched frames preserving pitch across arbitrary
+     *          decoder chunk sizes (e.g. 512..1024 frames) with zero long-term drift.
      */
     [[nodiscard]] std::vector<float> processStreaming(std::span<const float> input);
 
     /**
-     * @brief Drain remaining buffered streaming frames at end-of-stream and reset state.
+     * @brief Drain remaining latency-buffered frames at end-of-stream and reset state.
      */
     [[nodiscard]] std::vector<float> flush();
 
   private:
-    WsolaStretcher(double sampleRate, std::size_t channels) noexcept;
+    struct Impl;
+    WsolaStretcher(double sampleRate, std::size_t channels);
 
     double sampleRate_{48000.0};
     std::size_t channels_{2};
     double rate_{1.0};
-    std::size_t winFrames_{1024};
-    std::size_t synHop_{512};
-    std::size_t searchFrames_{256};
-    std::vector<float> window_;
-
-    // Streaming WSOLA state.
-    std::vector<float> streamIn_;
-    std::vector<float> overlapTail_;
-    std::vector<float> prevRef_;
-    bool hasOverlap_{false};
-    double nextIdealIn_{0.0};
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace kanariv::dsp::timestretch

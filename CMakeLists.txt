@@ -375,7 +375,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3.h")
     list(APPEND _kanariv_libs "BLAKE3 ${CMAKE_MATCH_1}")
   endif()
 endif()
-list(APPEND _kanariv_libs "TagLib 2.3.2" "Glaze 43b175e" "KissFFT" "cava 1.0.0")
+list(APPEND _kanariv_libs "TagLib 2.3.2" "Glaze 43b175e" "KissFFT" "cava 1.0.0" "signalsmith-stretch 88061fd")
 string(JOIN ", " KANARIV_CXX_LIBS ${_kanariv_libs})
 
 # Configure version header (template lives in cmake/ -- canonical for CMake @ONLY files)
@@ -558,6 +558,28 @@ target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 message(STATUS "cavacore fetched (73496b1): native Cava DSP enabled")
+
+# Header-only signalsmith-stretch (MIT) + signalsmith-linear (MIT) for
+# phase-vocoder, transient-preserving time-stretching in kanariv::dsp.
+FetchContent_Declare(
+  signalsmith_linear
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+  GIT_TAG        7bb1c8f36794d6980080ce817c91f8da8fe56a66
+  SOURCE_SUBDIR  _kanariv_no_cmake
+)
+FetchContent_Declare(
+  signalsmith_stretch
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+  GIT_TAG        88061fd4eda56a2353c5d65c74aa3f4ccf76f9da
+  SOURCE_SUBDIR  _kanariv_no_cmake
+)
+FetchContent_MakeAvailable(signalsmith_linear signalsmith_stretch)
+add_library(signalsmith_stretch INTERFACE)
+target_include_directories(signalsmith_stretch SYSTEM INTERFACE
+  $<BUILD_INTERFACE:${signalsmith_stretch_SOURCE_DIR}>
+  $<BUILD_INTERFACE:${signalsmith_linear_SOURCE_DIR}/include>
+)
+message(STATUS "signalsmith-stretch fetched (88061fd): MIT phase-vocoder stretcher enabled")
 endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers
