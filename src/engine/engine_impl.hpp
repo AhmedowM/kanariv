@@ -574,7 +574,7 @@ struct Engine::Impl {
     bool crossfadeRefused_{false}; ///< decodeMtx_ only.
     std::atomic<double> playbackSpeed_{1.0};
 #ifdef KANARIV_ENABLE_DSP
-    std::optional<kanariv::dsp::timestretch::WsolaStretcher> stretcher_; ///< decodeMtx_ only.
+    std::optional<kanariv::dsp::timestretch::TimeStretcher> stretcher_; ///< decodeMtx_ only.
     std::vector<float> stretchOverflow_; ///< decodeMtx_ only: leftover stretched samples.
 #endif
     mutable detail::QueueLock queueMutex_;

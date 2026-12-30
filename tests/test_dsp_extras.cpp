@@ -63,13 +63,13 @@ TEST_CASE("Waveform computeOverview computes min/max/rms and normalized peaks",
     CHECK(peaks[24] > 230);
 }
 
-TEST_CASE("WsolaStretcher preserves passthrough at 1.0 and stretches duration at 0.5/2.0",
+TEST_CASE("TimeStretcher preserves passthrough at 1.0 and stretches duration at 0.5/2.0",
           "[dsp][timestretch]") {
     using namespace kanariv::dsp::timestretch;
-    CHECK_FALSE(WsolaStretcher::create(100.0, 2).has_value());
-    CHECK_FALSE(WsolaStretcher::create(48000.0, 0).has_value());
+    CHECK_FALSE(TimeStretcher::create(100.0, 2).has_value());
+    CHECK_FALSE(TimeStretcher::create(48000.0, 0).has_value());
 
-    auto stRes = WsolaStretcher::create(48000.0, 1);
+    auto stRes = TimeStretcher::create(48000.0, 1);
     REQUIRE(stRes.has_value());
     auto st = std::move(*stRes);
 
@@ -93,10 +93,10 @@ TEST_CASE("WsolaStretcher preserves passthrough at 1.0 and stretches duration at
     CHECK(slow.size() == Catch::Approx(static_cast<double>(n * 2)).margin(200.0));
 }
 
-TEST_CASE("WsolaStretcher processStreaming stretches 1024-frame stereo chunks accurately",
+TEST_CASE("TimeStretcher processStreaming stretches 1024-frame stereo chunks accurately",
           "[dsp][timestretch]") {
     using namespace kanariv::dsp::timestretch;
-    auto stRes = WsolaStretcher::create(48000.0, 2);
+    auto stRes = TimeStretcher::create(48000.0, 2);
     REQUIRE(stRes.has_value());
     auto st = std::move(*stRes);
 

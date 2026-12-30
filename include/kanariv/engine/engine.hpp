@@ -337,10 +337,10 @@ class KANARIV_API Engine final {
                      std::array<double, 10>& gainsDb, float& balance, bool& mono,
                      std::uint8_t& crossfeedPreset) const noexcept;
 
-    /** @brief Set WSOLA pitch-preserving playback speed in `[0.5, 2.0]`. */
+    /** @brief Set pitch-preserving playback speed in `[0.5, 2.0]` (signalsmith-stretch). */
     void setPlaybackSpeed(double speed) noexcept;
 
-    /** @brief Read current WSOLA playback speed (`1.0` = neutral passthrough). */
+    /** @brief Read current pitch-preserving playback speed (`1.0` = neutral passthrough). */
     [[nodiscard]] double playbackSpeed() const noexcept;
 
     /** @brief Replace the series parametric EQ stage settings. */

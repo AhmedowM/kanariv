@@ -691,7 +691,7 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
         if (std::abs(speed - 1.0) > 1e-4) {
             if (!e.stretcher_.has_value() || e.stretcher_->channels() != ch ||
                 std::abs(e.stretcher_->sampleRate() - static_cast<double>(sampleRate)) > 0.5) {
-                if (auto st = kanariv::dsp::timestretch::WsolaStretcher::create(
+                if (auto st = kanariv::dsp::timestretch::TimeStretcher::create(
                         static_cast<double>(sampleRate), ch)) {
                     e.stretcher_ = std::move(*st);
                     e.stretchOverflow_.clear();

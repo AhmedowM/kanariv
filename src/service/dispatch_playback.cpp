@@ -324,7 +324,7 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         }
         if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
             smart_->sampleRate() != sampleRate) {
-            smart_ = std::make_unique<kanariv::dsp::analyzer::SmartSpectrumAnalyzer>(
+            smart_ = std::make_unique<kanariv::dsp::analyzer::SpectrumAnalyzer>(
                 static_cast<std::uint16_t>(bandCount), sampleRate);
             lastSmartBands_.clear();
         }
@@ -444,7 +444,7 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
         }
         if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
             smart_->sampleRate() != sampleRate) {
-            smart_ = std::make_unique<kanariv::dsp::analyzer::SmartSpectrumAnalyzer>(
+            smart_ = std::make_unique<kanariv::dsp::analyzer::SpectrumAnalyzer>(
                 static_cast<std::uint16_t>(bandCount), sampleRate);
             lastSmartBands_.clear();
         }

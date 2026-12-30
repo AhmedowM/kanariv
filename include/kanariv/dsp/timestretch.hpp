@@ -24,7 +24,7 @@ namespace kanariv::dsp::timestretch {
  * @brief Multi-channel pitch-preserving time-stretcher across `0.5x..2.0x`.
  * @ingroup kanariv_dsp_timestretch
  */
-class KANARIV_API WsolaStretcher {
+class KANARIV_API TimeStretcher {
   public:
     static constexpr double kMinRate = 0.5;
     static constexpr double kMaxRate = 2.0;
@@ -32,14 +32,14 @@ class KANARIV_API WsolaStretcher {
     /**
      * @brief Create a stretcher for `sampleRate` (8000..384000 Hz) and `channels` (1..8).
      */
-    [[nodiscard]] static kanariv::utils::Expected<WsolaStretcher>
+    [[nodiscard]] static kanariv::utils::Expected<TimeStretcher>
     create(double sampleRate, std::size_t channels);
 
-    WsolaStretcher(WsolaStretcher&&) noexcept;
-    WsolaStretcher& operator=(WsolaStretcher&&) noexcept;
-    ~WsolaStretcher();
-    WsolaStretcher(const WsolaStretcher&) = delete;
-    WsolaStretcher& operator=(const WsolaStretcher&) = delete;
+    TimeStretcher(TimeStretcher&&) noexcept;
+    TimeStretcher& operator=(TimeStretcher&&) noexcept;
+    ~TimeStretcher();
+    TimeStretcher(const TimeStretcher&) = delete;
+    TimeStretcher& operator=(const TimeStretcher&) = delete;
 
     /// Set playback speed ratio (clamped to `[0.5, 2.0]`; `1.0` = neutral passthrough).
     void setRate(double rate) noexcept;
@@ -70,7 +70,7 @@ class KANARIV_API WsolaStretcher {
 
   private:
     struct Impl;
-    WsolaStretcher(double sampleRate, std::size_t channels);
+    TimeStretcher(double sampleRate, std::size_t channels);
 
     double sampleRate_{48000.0};
     std::size_t channels_{2};

@@ -283,7 +283,7 @@ struct Service::Impl {
     std::uint64_t analyzerCursor_{0};
 
     std::mutex smartMtx_;
-    std::unique_ptr<kanariv::dsp::analyzer::SmartSpectrumAnalyzer> smart_;
+    std::unique_ptr<kanariv::dsp::analyzer::SpectrumAnalyzer> smart_;
     std::uint64_t smartCursor_{0};
     std::vector<std::uint8_t> lastSmartBands_;
 

@@ -190,7 +190,7 @@ TEST_CASE("analyzer validates analyzeFrame size and reset clears state", "[dsp][
 }
 
 TEST_CASE("SmartSpectrumAnalyzer responds to silence and sine bursts", "[dsp][analyzer]") {
-    SmartSpectrumAnalyzer smart(48, 48000);
+    SpectrumAnalyzer smart(48, 48000);
     CHECK(smart.bands() == 48);
     CHECK(smart.sampleRate() == 48000);
 

@@ -31,7 +31,7 @@ struct PlanarView {
 
 } // namespace
 
-struct WsolaStretcher::Impl {
+struct TimeStretcher::Impl {
     signalsmith::stretch::SignalsmithStretch<float> stretch;
     std::size_t channels{2};
     std::vector<float> inPlanar;
@@ -76,25 +76,25 @@ struct WsolaStretcher::Impl {
     }
 };
 
-WsolaStretcher::WsolaStretcher(double sampleRate, std::size_t channels)
+TimeStretcher::TimeStretcher(double sampleRate, std::size_t channels)
     : sampleRate_(sampleRate),
       channels_(channels),
       impl_(std::make_unique<Impl>(sampleRate, channels)) {}
 
-WsolaStretcher::WsolaStretcher(WsolaStretcher&&) noexcept = default;
-WsolaStretcher& WsolaStretcher::operator=(WsolaStretcher&&) noexcept = default;
-WsolaStretcher::~WsolaStretcher() = default;
+TimeStretcher::TimeStretcher(TimeStretcher&&) noexcept = default;
+TimeStretcher& TimeStretcher::operator=(TimeStretcher&&) noexcept = default;
+TimeStretcher::~TimeStretcher() = default;
 
-kanariv::utils::Expected<WsolaStretcher> WsolaStretcher::create(double sampleRate,
-                                                                std::size_t channels) {
+kanariv::utils::Expected<TimeStretcher> TimeStretcher::create(double sampleRate,
+                                                              std::size_t channels) {
     if (!std::isfinite(sampleRate) || sampleRate < kMinSampleRate || sampleRate > kMaxSampleRate)
-        return std::unexpected(Error{StatusCode::InvalidArg, "invalid sample rate for WSOLA"});
+        return std::unexpected(Error{StatusCode::InvalidArg, "invalid sample rate for time-stretcher"});
     if (channels == 0 || channels > kMaxChannels)
         return std::unexpected(Error{StatusCode::InvalidArg, "channels must be in 1..8"});
-    return WsolaStretcher(sampleRate, channels);
+    return TimeStretcher(sampleRate, channels);
 }
 
-void WsolaStretcher::setRate(double rate) noexcept {
+void TimeStretcher::setRate(double rate) noexcept {
     if (!std::isfinite(rate)) {
         rate_ = 1.0;
         return;
@@ -102,12 +102,12 @@ void WsolaStretcher::setRate(double rate) noexcept {
     rate_ = std::clamp(rate, kMinRate, kMaxRate);
 }
 
-void WsolaStretcher::reset() noexcept {
+void TimeStretcher::reset() noexcept {
     if (impl_)
         impl_->reset();
 }
 
-std::vector<float> WsolaStretcher::processStreaming(std::span<const float> input) {
+std::vector<float> TimeStretcher::processStreaming(std::span<const float> input) {
     if (!impl_)
         return {};
     if (std::fabs(rate_ - 1.0) < 1.0e-4 && !impl_->active)
@@ -160,7 +160,7 @@ std::vector<float> WsolaStretcher::processStreaming(std::span<const float> input
     return impl_->interleave(outFrames);
 }
 
-std::vector<float> WsolaStretcher::flush() {
+std::vector<float> TimeStretcher::flush() {
     if (!impl_ || !impl_->active) {
         reset();
         return {};
@@ -184,7 +184,7 @@ std::vector<float> WsolaStretcher::flush() {
     return out;
 }
 
-std::vector<float> WsolaStretcher::process(std::span<const float> input) {
+std::vector<float> TimeStretcher::process(std::span<const float> input) {
     if (!impl_ || input.empty() || std::fabs(rate_ - 1.0) < 1.0e-4)
         return std::vector<float>(input.begin(), input.end());
 

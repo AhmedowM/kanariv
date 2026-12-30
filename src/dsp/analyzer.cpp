@@ -588,7 +588,7 @@ AudioFeatures AudioAnalyzer::latest() const noexcept { return impl_->latest; }
 const AnalyzerConfig& AudioAnalyzer::config() const noexcept { return impl_->cfg; }
 void AudioAnalyzer::reset() noexcept { impl_->reset(); }
 
-struct SmartSpectrumAnalyzer::Impl {
+struct SpectrumAnalyzer::Impl {
     static constexpr std::size_t kFftSize = 2048;
     static constexpr std::size_t kHopSize = 512;
     static constexpr std::size_t kHpssTimeFrames = 9;
@@ -796,17 +796,17 @@ struct SmartSpectrumAnalyzer::Impl {
     }
 };
 
-SmartSpectrumAnalyzer::SmartSpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate)
+SpectrumAnalyzer::SpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate)
     : bands_(static_cast<std::uint16_t>(std::clamp<std::uint16_t>(bands == 0 ? 64 : bands, 1, 128))),
       sampleRate_(std::clamp<std::uint32_t>(sampleRate == 0 ? 48000 : sampleRate, 8000, 384000)),
       impl_(std::make_unique<Impl>(bands_, sampleRate_)) {}
 
-SmartSpectrumAnalyzer::~SmartSpectrumAnalyzer() = default;
-SmartSpectrumAnalyzer::SmartSpectrumAnalyzer(SmartSpectrumAnalyzer&&) noexcept = default;
-SmartSpectrumAnalyzer&
-SmartSpectrumAnalyzer::operator=(SmartSpectrumAnalyzer&&) noexcept = default;
+SpectrumAnalyzer::~SpectrumAnalyzer() = default;
+SpectrumAnalyzer::SpectrumAnalyzer(SpectrumAnalyzer&&) noexcept = default;
+SpectrumAnalyzer&
+SpectrumAnalyzer::operator=(SpectrumAnalyzer&&) noexcept = default;
 
-std::vector<std::uint8_t> SmartSpectrumAnalyzer::execute(std::span<const float> pcm) {
+std::vector<std::uint8_t> SpectrumAnalyzer::execute(std::span<const float> pcm) {
     for (const float s : pcm) {
         impl_->inputRing[impl_->ringWrite] = s;
         impl_->ringWrite = (impl_->ringWrite + 1) % Impl::kFftSize;
@@ -818,6 +818,6 @@ std::vector<std::uint8_t> SmartSpectrumAnalyzer::execute(std::span<const float> 
     return impl_->output;
 }
 
-void SmartSpectrumAnalyzer::reset() noexcept { impl_->reset(); }
+void SpectrumAnalyzer::reset() noexcept { impl_->reset(); }
 
 } // namespace kanariv::dsp::analyzer
