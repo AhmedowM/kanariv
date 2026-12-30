@@ -421,7 +421,9 @@ class KanarivController(
             uiState.appearance.visualizerEnabled &&
             !uiState.appearance.reducedMotion
         if (active) {
-            repository.getSpectrum(bars = 28)?.let { PlaybackTelemetry.updateSpectrum(it) }
+            repository.getVisualizerFrame(bars = 28)?.let { (bands, signals) ->
+                PlaybackTelemetry.updateVisualizerFrame(bands, signals)
+            }
         }
         return active
     }

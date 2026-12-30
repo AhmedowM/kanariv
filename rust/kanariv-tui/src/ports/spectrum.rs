@@ -84,7 +84,7 @@ fn encode_visualizer_req(
         backend: backend.map(str::to_string),
         reactivity: Some(reactivity.to_string()),
     };
-    let req = kanariv_ipc::encode_request(1, &cmd).map_err(|err| err.message)?;
+    let req = encode_request_binary(1, &cmd).map_err(|err| err.message)?;
     let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
     encode(&bytes).map_err(|err| err.message)
 }

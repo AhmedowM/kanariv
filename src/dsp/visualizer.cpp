@@ -8,10 +8,7 @@ namespace kanariv::dsp::visualizer {
 
 namespace {
 
-[[nodiscard]] float onePoleCoeff(float cutoffHz, float sampleRate) noexcept {
-    const float wc = 2.0f * std::numbers::pi_v<float> * cutoffHz / std::max(sampleRate, 8000.0f);
-    return std::clamp(1.0f - std::exp(-wc), 0.0001f, 0.9999f);
-}
+inline constexpr float kButterworthQ = 0.7071067811865476f;
 
 [[nodiscard]] float expSmoothCoeff(float hopSeconds, float timeMs) noexcept {
     if (timeMs <= 0.0f)
@@ -23,8 +20,8 @@ namespace {
                                     float gain) noexcept {
     if (rawDelta <= deadzone)
         return 0.0f;
-    const float scaled = std::clamp((rawDelta - deadzone) / std::max(1.0f - deadzone, 0.05f),
-                                    0.0f, 1.0f);
+    const float scaled =
+        std::clamp((rawDelta - deadzone) / std::max(1.0f - deadzone, 0.05f), 0.0f, 1.0f);
     return std::clamp(std::pow(scaled, exponent) * gain, 0.0f, 1.0f);
 }
 
@@ -86,6 +83,42 @@ VisualizerTracker::PresetParams VisualizerTracker::paramsFor(ReactivityPreset pr
     return paramsFor(ReactivityPreset::Balanced);
 }
 
+VisualizerTracker::Biquad VisualizerTracker::makeButterworthLowpass(float cutoffHz,
+                                                                    float sampleRate) noexcept {
+    const float sr = std::max(sampleRate, 8000.0f);
+    const float fc = std::clamp(cutoffHz, 5.0f, sr * 0.45f);
+    const float w0 = 2.0f * std::numbers::pi_v<float> * fc / sr;
+    const float cosW0 = std::cos(w0);
+    const float alpha = std::sin(w0) / (2.0f * kButterworthQ);
+    const float invA0 = 1.0f / (1.0f + alpha);
+
+    Biquad b{};
+    b.b0 = ((1.0f - cosW0) * 0.5f) * invA0;
+    b.b1 = (1.0f - cosW0) * invA0;
+    b.b2 = b.b0;
+    b.a1 = (-2.0f * cosW0) * invA0;
+    b.a2 = (1.0f - alpha) * invA0;
+    return b;
+}
+
+VisualizerTracker::Biquad VisualizerTracker::makeButterworthHighpass(float cutoffHz,
+                                                                     float sampleRate) noexcept {
+    const float sr = std::max(sampleRate, 8000.0f);
+    const float fc = std::clamp(cutoffHz, 5.0f, sr * 0.45f);
+    const float w0 = 2.0f * std::numbers::pi_v<float> * fc / sr;
+    const float cosW0 = std::cos(w0);
+    const float alpha = std::sin(w0) / (2.0f * kButterworthQ);
+    const float invA0 = 1.0f / (1.0f + alpha);
+
+    Biquad b{};
+    b.b0 = ((1.0f + cosW0) * 0.5f) * invA0;
+    b.b1 = -(1.0f + cosW0) * invA0;
+    b.b2 = b.b0;
+    b.a1 = (-2.0f * cosW0) * invA0;
+    b.a2 = (1.0f - alpha) * invA0;
+    return b;
+}
+
 VisualizerTracker::VisualizerTracker(std::uint32_t sampleRate, ReactivityPreset preset) noexcept
     : sampleRate_(std::clamp<std::uint32_t>(sampleRate == 0 ? 48000 : sampleRate, 8000, 384000)),
       preset_(preset) {
@@ -111,21 +144,20 @@ void VisualizerTracker::recomputeCoeffs() noexcept {
     const float sr = static_cast<float>(sampleRate_);
     // ~5.3 ms hop @ 48 kHz for crisp transient detection across 60 FPS polling.
     hopSize_ = std::max<std::size_t>(sampleRate_ / 180, 64);
-    lpDcCoeff_ = onePoleCoeff(25.0f, sr);
-    lpBassCoeff_ = onePoleCoeff(120.0f, sr);
-    lpMidLoCoeff_ = onePoleCoeff(150.0f, sr);
-    lpMidHiCoeff_ = onePoleCoeff(500.0f, sr);
-    lpHighCoeff_ = onePoleCoeff(4000.0f, sr);
+    dcHighpass_ = makeButterworthHighpass(28.0f, sr);
+    bassLowpass_ = makeButterworthLowpass(120.0f, sr);
+    midHighpass_ = makeButterworthHighpass(150.0f, sr);
+    midLowpass_ = makeButterworthLowpass(500.0f, sr);
+    highHighpass_ = makeButterworthHighpass(4000.0f, sr);
 }
 
 void VisualizerTracker::reset() noexcept {
     samplesInHop_ = 0;
-    dcState_ = 0.0f;
-    bassState1_ = 0.0f;
-    bassState2_ = 0.0f;
-    midLoState_ = 0.0f;
-    midHiState_ = 0.0f;
-    highState_ = 0.0f;
+    dcHighpass_.reset();
+    bassLowpass_.reset();
+    midHighpass_.reset();
+    midLowpass_.reset();
+    highHighpass_.reset();
     bassSumSq_ = 0.0;
     midSumSq_ = 0.0;
     highSumSq_ = 0.0;
@@ -144,36 +176,42 @@ void VisualizerTracker::reset() noexcept {
     latest_ = {};
 }
 
+void VisualizerTracker::processSample(float raw) noexcept {
+    if (!std::isfinite(raw))
+        return;
+    // Remove sub-28 Hz DC/rumble so slow drift never triggers false bass punch.
+    const float x = dcHighpass_.process(raw);
+
+    // 2nd-order Butterworth sub-bass band (28..120 Hz).
+    const float bass = bassLowpass_.process(x);
+
+    // 2nd-order Butterworth mid/snare bandpass (150..500 Hz).
+    const float mid = midLowpass_.process(midHighpass_.process(x));
+
+    // 2nd-order Butterworth treble highpass (>= 4 kHz).
+    const float high = highHighpass_.process(x);
+
+    bassSumSq_ += static_cast<double>(bass * bass);
+    midSumSq_ += static_cast<double>(mid * mid);
+    highSumSq_ += static_cast<double>(high * high);
+    overallSumSq_ += static_cast<double>(x * x);
+
+    if (++samplesInHop_ >= hopSize_) {
+        processHop();
+    }
+}
+
 VisualizerSignals VisualizerTracker::push(std::span<const float> mono) noexcept {
     for (const float raw : mono) {
-        if (!std::isfinite(raw))
-            continue;
-        // Remove sub-25 Hz DC offset so slow drift never triggers false bass punch.
-        dcState_ += lpDcCoeff_ * (raw - dcState_);
-        const float x = raw - dcState_;
+        processSample(raw);
+    }
+    return latest_;
+}
 
-        // Cascaded 2-pole sub-bass lowpass (<= 120 Hz).
-        bassState1_ += lpBassCoeff_ * (x - bassState1_);
-        bassState2_ += lpBassCoeff_ * (bassState1_ - bassState2_);
-        const float bass = bassState2_;
-
-        // Mid/snare bandpass (150..500 Hz) via difference of 1st-order lowpasses.
-        midLoState_ += lpMidLoCoeff_ * (x - midLoState_);
-        midHiState_ += lpMidHiCoeff_ * (x - midHiState_);
-        const float mid = midHiState_ - midLoState_;
-
-        // Treble highpass (>= 4 kHz).
-        highState_ += lpHighCoeff_ * (x - highState_);
-        const float high = x - highState_;
-
-        bassSumSq_ += static_cast<double>(bass * bass);
-        midSumSq_ += static_cast<double>(mid * mid);
-        highSumSq_ += static_cast<double>(high * high);
-        overallSumSq_ += static_cast<double>(x * x);
-
-        if (++samplesInHop_ >= hopSize_) {
-            processHop();
-        }
+VisualizerSignals VisualizerTracker::pushInterleavedStereo(std::span<const float> stereo) noexcept {
+    const std::size_t usable = stereo.size() & ~std::size_t{1};
+    for (std::size_t i = 0; i < usable; i += 2) {
+        processSample(0.5f * (stereo[i] + stereo[i + 1]));
     }
     return latest_;
 }
@@ -193,8 +231,8 @@ void VisualizerTracker::processHop() noexcept {
     overallSumSq_ = 0.0;
     samplesInHop_ = 0;
 
-    // Very slow loudness tracker (~6-10s decay, faster upward catch-up ~0.8s) so
-    // quiet acoustic songs remain visible while drops stay dramatic relative to verses.
+    // Very slow loudness tracker (~9s decay, ~0.8s rise) so quiet tracks stay
+    // visible while loud drops retain explosive contrast relative to verses.
     const auto updateSlowBaseline = [&](float& baseline, float value, float floorVal) noexcept {
         const float rise = expSmoothCoeff(hopSeconds, 800.0f);
         const float fall = expSmoothCoeff(hopSeconds, 9000.0f);
@@ -206,14 +244,13 @@ void VisualizerTracker::processHop() noexcept {
     updateSlowBaseline(slowMidRms_, midRms, 0.018f);
     updateSlowBaseline(slowHighRms_, highRms, 0.012f);
 
-    // Normalized energies relative to slow per-band baselines.
     const float bassNorm = std::clamp(bassRms / (slowBassRms_ * 2.1f), 0.0f, 1.0f);
     const float midNorm = std::clamp(midRms / (slowMidRms_ * 2.2f), 0.0f, 1.0f);
     const float highNorm = std::clamp(highRms / (slowHighRms_ * 2.4f), 0.0f, 1.0f);
     const float overallNorm = std::clamp(overallRms / (slowRms_ * 1.9f), 0.0f, 1.0f);
 
-    // Short rolling averages: sustained bass/organ drones rise into avgBass_ and
-    // settle back down, while kicks/snares spike sharply above the rolling average.
+    // Short rolling averages: sustained drones rise into avgBass_ and settle back
+    // down, while kicks/snares spike sharply above the rolling average.
     const float bassAvgCoeff = expSmoothCoeff(hopSeconds, 320.0f);
     const float midAvgCoeff = expSmoothCoeff(hopSeconds, 240.0f);
     const float bassDelta = std::max(0.0f, bassNorm - avgBass_);
@@ -222,8 +259,7 @@ void VisualizerTracker::processHop() noexcept {
     avgMid_ += (midNorm - avgMid_) * midAvgCoeff;
 
     const PresetParams p = paramsFor(preset_);
-    const float targetBassPunch =
-        applyPunchCurve(bassDelta, p.deadzone, p.exponent, p.gain);
+    const float targetBassPunch = applyPunchCurve(bassDelta, p.deadzone, p.exponent, p.gain);
     const float targetMidPunch =
         applyPunchCurve(midDelta, p.deadzone * 0.90f, p.exponent, p.gain * 0.95f);
 

@@ -68,3 +68,25 @@ TEST_CASE("VisualizerTracker treble signal drives highEnergy more than bassEnerg
     const auto sig = tracker.push(hi);
     CHECK(sig.highEnergy > sig.bassEnergy);
 }
+
+TEST_CASE("VisualizerTracker Butterworth biquads isolate bass vs treble and stereo push matches mono",
+          "[dsp][visualizer]") {
+    constexpr std::uint32_t kRate = 48000;
+    const auto bassMono = sineWave(kRate / 2, 60.0f, static_cast<float>(kRate), 0.5f);
+    std::vector<float> bassStereo(bassMono.size() * 2);
+    for (std::size_t i = 0; i < bassMono.size(); ++i) {
+        bassStereo[i * 2] = bassMono[i];
+        bassStereo[i * 2 + 1] = bassMono[i];
+    }
+
+    VisualizerTracker monoTracker(kRate, ReactivityPreset::Balanced);
+    VisualizerTracker stereoTracker(kRate, ReactivityPreset::Balanced);
+    const auto m = monoTracker.push(bassMono);
+    const auto s = stereoTracker.pushInterleavedStereo(bassStereo);
+
+    CHECK(std::fabs(m.bassEnergy - s.bassEnergy) < 1.0e-5f);
+    CHECK(std::fabs(m.bassPunch - s.bassPunch) < 1.0e-5f);
+    CHECK(m.bassEnergy > 0.3f);
+    // 2nd-order Butterworth 4 kHz HPF must strongly reject a 60 Hz sub-bass tone.
+    CHECK(m.highEnergy < 0.02f);
+}

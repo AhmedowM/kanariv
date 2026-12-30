@@ -6,6 +6,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * Raw-PCM reactivity snapshot returned alongside spectrum bands by `VisualizerFrameReq`.
+ */
+data class VisualizerSignalsSnapshot(
+    val bassEnergy: Float = 0f,
+    val bassPunch: Float = 0f,
+    val midPunch: Float = 0f,
+    val highEnergy: Float = 0f,
+    val overallEnergy: Float = 0f,
+)
+
+/**
  * High-frequency playback telemetry isolated from [com.kanariv.shared.ui.state.KanarivUiState]
  * so position ticks, live audio analysis frames, and 60 FPS Cava visualizer frames only recompose
  * the specific seekbar/time, mini-player progress strip, synced lyrics, analyzer, and visualizer
@@ -23,6 +34,9 @@ object PlaybackTelemetry {
 
     private val _spectrumBands = MutableStateFlow(FloatArray(28) { 0.04f })
     val spectrumBands: StateFlow<FloatArray> = _spectrumBands.asStateFlow()
+
+    private val _visualizerSignals = MutableStateFlow<VisualizerSignalsSnapshot?>(null)
+    val visualizerSignals: StateFlow<VisualizerSignalsSnapshot?> = _visualizerSignals.asStateFlow()
 
     private val _audioFeatures = MutableStateFlow<AudioFeaturesSnapshot?>(null)
     val audioFeatures: StateFlow<AudioFeaturesSnapshot?> = _audioFeatures.asStateFlow()
@@ -52,6 +66,11 @@ object PlaybackTelemetry {
         _spectrumBands.value = bands
     }
 
+    fun updateVisualizerFrame(bands: FloatArray, signals: VisualizerSignalsSnapshot?) {
+        _spectrumBands.value = bands
+        _visualizerSignals.value = signals
+    }
+
     fun updateAudioFeatures(snapshot: AudioFeaturesSnapshot?) {
         _audioFeatures.value = snapshot
     }
@@ -61,6 +80,7 @@ object PlaybackTelemetry {
         _durationSec.value = 0.0
         _isPlaying.value = false
         _spectrumBands.value = FloatArray(28) { 0.04f }
+        _visualizerSignals.value = null
         _audioFeatures.value = null
         _previewPositionSec.value = 0.0
         _previewDurationSec.value = 0.0

@@ -1679,6 +1679,8 @@ struct VisualizerFrameReq final {
     std::optional<std::string> backend{};
     /// Optional reactivity preset (`calm`, `balanced` default, or `punchy`).
     std::optional<std::string> reactivity{};
+    /// When true, return compact binary VisualizerFrame instead of JSON.
+    bool binary{false};
 };
 
 /**

@@ -346,6 +346,43 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
+    /**
+     * Fetches a synchronized spectrum + raw-PCM reactivity frame via `VisualizerFrameReq`,
+     * falling back gracefully to [getSpectrum] if connected to an older daemon.
+     */
+    suspend fun getVisualizerFrame(
+        bars: Int = 28,
+        backend: String = "cava",
+        reactivity: String = "balanced",
+    ): Pair<FloatArray, VisualizerSignalsSnapshot?>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "VisualizerFrameReq")
+                put("bands", bars)
+                put("backend", backend)
+                put("reactivity", reactivity)
+            },
+        )
+        if (res != null && res.str("type") == "VisualizerFrame") {
+            val arr = res.arr("bands")
+            if (arr != null && arr.isNotEmpty()) {
+                val bands = FloatArray(arr.size) { i ->
+                    (((arr[i] as? JsonPrimitive)?.intOrNull ?: 0) / 255f).coerceIn(0f, 1f)
+                }
+                val signals = VisualizerSignalsSnapshot(
+                    bassEnergy = res.dbl("bass_energy").toFloat().coerceIn(0f, 1f),
+                    bassPunch = res.dbl("bass_punch").toFloat().coerceIn(0f, 1f),
+                    midPunch = res.dbl("mid_punch").toFloat().coerceIn(0f, 1f),
+                    highEnergy = res.dbl("high_energy").toFloat().coerceIn(0f, 1f),
+                    overallEnergy = res.dbl("overall_energy").toFloat().coerceIn(0f, 1f),
+                )
+                return bands to signals
+            }
+        }
+        val fallback = getSpectrum(bars) ?: return null
+        return fallback to null
+    }
+
     suspend fun getWaveform(path: String? = null, buckets: Int = 48): List<Float>? {
         val res = dispatch(
             buildJsonObject {

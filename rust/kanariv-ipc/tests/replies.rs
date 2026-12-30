@@ -506,3 +506,90 @@ fn queue_reports_and_analyze_report_parse() {
     };
     assert_eq!((tracks, analyzed, failed, skipped), (120, 118, 2, 0));
 }
+
+#[test]
+fn visualizer_frame_json_and_binary_round_trip() {
+    let reply = parse(json!({
+        "type": "VisualizerFrame",
+        "active": true,
+        "bands": [10, 120, 255],
+        "bass_energy": 0.625,
+        "bass_punch": 0.875,
+        "mid_punch": 0.25,
+        "high_energy": 0.5,
+        "overall_energy": 0.75,
+        "backend": "smart",
+        "reactivity": "punchy"
+    }));
+    let Reply::VisualizerFrame {
+        active,
+        bands,
+        bass_energy,
+        bass_punch,
+        mid_punch,
+        high_energy,
+        overall_energy,
+        backend,
+        reactivity,
+    } = reply
+    else {
+        panic!("expected VisualizerFrame");
+    };
+    assert!(active);
+    assert_eq!(bands, vec![10, 120, 255]);
+    assert_eq!(
+        (
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy
+        ),
+        (0.625, 0.875, 0.25, 0.5, 0.75)
+    );
+    assert_eq!((backend.as_str(), reactivity.as_str()), ("smart", "punchy"));
+
+    // Binary kind=3 wire format check (exact match with C++ frameReply).
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&7u32.to_be_bytes());
+    raw.push(3); // BinaryFrameKind::VisualizerFrame
+    raw.push(1); // active
+    raw.push(2); // smart
+    raw.push(2); // punchy
+    for v in [0.625f32, 0.875, 0.25, 0.5, 0.75] {
+        raw.extend_from_slice(&v.to_le_bytes());
+    }
+    raw.extend_from_slice(&[10, 120, 255]);
+
+    let (payload, cover) =
+        kanariv_ipc::reply::parse_frame_with_cover(kanariv_ipc::frame::Frame::Binary(raw))
+            .expect("binary visualizer frame must decode");
+    assert!(cover.is_none());
+    let Reply::VisualizerFrame {
+        active,
+        bands,
+        bass_energy,
+        bass_punch,
+        mid_punch,
+        high_energy,
+        overall_energy,
+        backend,
+        reactivity,
+    } = payload.reply
+    else {
+        panic!("expected binary VisualizerFrame");
+    };
+    assert!(active);
+    assert_eq!(bands, vec![10, 120, 255]);
+    assert_eq!(
+        (
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy
+        ),
+        (0.625, 0.875, 0.25, 0.5, 0.75)
+    );
+    assert_eq!((backend.as_str(), reactivity.as_str()), ("smart", "punchy"));
+}

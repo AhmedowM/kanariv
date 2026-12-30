@@ -1090,6 +1090,83 @@ TEST_CASE("SpectrumReq and Spectrum JSON round-trip", "[ipc]") {
     CHECK(sp->bands == std::vector<std::uint8_t>{0, 128, 255});
 }
 
+TEST_CASE("VisualizerFrameReq and VisualizerFrame JSON + binary round-trip", "[ipc]") {
+    const Command cmd = VisualizerFrameReq{
+        .bands = 48,
+        .backend = std::string{"smart"},
+        .reactivity = std::string{"punchy"},
+        .binary = true,
+    };
+    const auto cmdJson = toJson(cmd);
+    REQUIRE(cmdJson.contains("type"));
+    CHECK(cmdJson["type"].getOrThrow<std::string>() == "VisualizerFrameReq");
+    CHECK(cmdJson["bands"].getOrThrow<int>() == 48);
+    CHECK(cmdJson["backend"].getOrThrow<std::string>() == "smart");
+    CHECK(cmdJson["reactivity"].getOrThrow<std::string>() == "punchy");
+    CHECK(cmdJson["binary"].getOrThrow<bool>() == true);
+
+    const auto parsedCmd = commandFromJson(cmdJson);
+    REQUIRE(parsedCmd.has_value());
+    const auto* req = std::get_if<VisualizerFrameReq>(&*parsedCmd);
+    REQUIRE(req != nullptr);
+    CHECK(req->bands == 48);
+    CHECK(req->backend == std::optional<std::string>{"smart"});
+    CHECK(req->reactivity == std::optional<std::string>{"punchy"});
+    CHECK(req->binary);
+
+    // Fast-path wire parser check.
+    const auto reqLine = serializeRequest(IpcRequest{.id = 7, .cmd = cmd});
+    const auto fastParsed = deserializeRequest(reqLine);
+    REQUIRE(fastParsed.has_value());
+    CHECK(fastParsed->id == 7);
+    const auto* fastReq = std::get_if<VisualizerFrameReq>(&fastParsed->cmd);
+    REQUIRE(fastReq != nullptr);
+    CHECK(fastReq->bands == 48);
+    CHECK(fastReq->backend == std::optional<std::string>{"smart"});
+    CHECK(fastReq->reactivity == std::optional<std::string>{"punchy"});
+    CHECK(fastReq->binary);
+
+    const VisualizerFrame vf{
+        .active = true,
+        .bands = {10, 120, 255},
+        .bass_energy = 0.625f,
+        .bass_punch = 0.875f,
+        .mid_punch = 0.25f,
+        .high_energy = 0.5f,
+        .overall_energy = 0.75f,
+        .backend = "smart",
+        .reactivity = "punchy",
+    };
+    const auto resJson = toJson(Result{vf});
+    CHECK(resJson["type"].getOrThrow<std::string>() == "VisualizerFrame");
+    const auto parsedRes = resultFromJson(resJson);
+    REQUIRE(parsedRes.has_value());
+    const auto* out = std::get_if<VisualizerFrame>(&*parsedRes);
+    REQUIRE(out != nullptr);
+    CHECK(out->active);
+    CHECK(out->bands == vf.bands);
+    CHECK(out->bass_energy == vf.bass_energy);
+    CHECK(out->bass_punch == vf.bass_punch);
+    CHECK(out->mid_punch == vf.mid_punch);
+    CHECK(out->high_energy == vf.high_energy);
+    CHECK(out->overall_energy == vf.overall_energy);
+    CHECK(out->backend == "smart");
+    CHECK(out->reactivity == "punchy");
+
+    // Compact binary frame check: 4-byte length hdr + 4-byte id + 1 kind + 3 flags + 20 f32 + 3 bands.
+    const auto binFrame = frameReply(IpcReply{.id = 7, .result = Result{vf}}, true);
+    REQUIRE(binFrame.has_value());
+    REQUIRE(binFrame->size() == 4 + 28 + 3);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[8]) ==
+          static_cast<std::uint8_t>(BinaryFrameKind::VisualizerFrame));
+    CHECK(static_cast<std::uint8_t>((*binFrame)[9]) == 1);  // active
+    CHECK(static_cast<std::uint8_t>((*binFrame)[10]) == 2); // smart
+    CHECK(static_cast<std::uint8_t>((*binFrame)[11]) == 2); // punchy
+    CHECK(static_cast<std::uint8_t>((*binFrame)[32]) == 10);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[33]) == 120);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[34]) == 255);
+}
+
 TEST_CASE("AudioFeaturesReq and AudioFeatures JSON round-trip", "[ipc]") {
     const Command cmd = AudioFeaturesReq{};
     const auto cmdJson = toJson(cmd);

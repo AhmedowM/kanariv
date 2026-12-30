@@ -294,6 +294,39 @@ class MockKanarivTransport(
                     )
                 }.toString()
             }
+            "VisualizerFrameReq" -> {
+                val n = cmd["bands"]?.jsonPrimitive?.intOrNull ?: 28
+                val backend = cmd["backend"]?.jsonPrimitive?.contentOrNull ?: "cava"
+                val reactivity = cmd["reactivity"]?.jsonPrimitive?.contentOrNull ?: "balanced"
+                spectrumTick++
+                val active = stateValue == 2
+                val pulse = if (active) (0.5 + 0.5 * sin(spectrumTick * 0.35)).coerceIn(0.0, 1.0) else 0.0
+                buildJsonObject {
+                    put("type", "VisualizerFrame")
+                    put("active", active)
+                    put("backend", backend)
+                    put("reactivity", reactivity)
+                    put("bass_energy", if (active) 0.35 + 0.35 * pulse else 0.0)
+                    put("bass_punch", if (active) (pulse * pulse) else 0.0)
+                    put("mid_punch", if (active) 0.25 + 0.35 * (1.0 - pulse) else 0.0)
+                    put("high_energy", if (active) 0.30 + 0.25 * pulse else 0.0)
+                    put("overall_energy", if (active) 0.55 else 0.0)
+                    put(
+                        "bands",
+                        buildJsonArray {
+                            for (i in 0 until n) {
+                                val v = if (active) {
+                                    val wave = 0.5 + 0.45 * sin(spectrumTick * 0.28 + i * 0.36) * sin(i * 0.14 + 0.4)
+                                    (wave * 240).toInt().coerceIn(12, 255)
+                                } else {
+                                    0
+                                }
+                                add(JsonPrimitive(v))
+                            }
+                        },
+                    )
+                }.toString()
+            }
             "WaveformGet" -> buildJsonObject {
                 put("type", "WaveformData")
                 put("path", currentTrack()?.path.orEmpty())

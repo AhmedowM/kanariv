@@ -554,6 +554,8 @@ Json toJson(const Command& cmd) {
                     j["backend"] = *v.backend;
                 if (v.reactivity)
                     j["reactivity"] = *v.reactivity;
+                if (v.binary)
+                    j["binary"] = true;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -1192,6 +1194,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::optionalString(j, "reactivity", v.reactivity); !r)
                 return std::unexpected{std::move(r.error())};
+            if (j.contains("binary") && j["binary"].isBoolean())
+                v.binary = j["binary"].getOrThrow<bool>();
             return v;
         } else {
             static_assert(alwaysFalse<T>, "Command alternative has no JSON parser");

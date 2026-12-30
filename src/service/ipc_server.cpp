@@ -371,6 +371,9 @@ void IpcServer::Impl::serveClient(ClientHandle handle, std::stop_token ct,
                 reply.id = reqExp->id;
                 if (const auto* sr = std::get_if<kanariv::ipc::SpectrumReq>(&reqExp->cmd)) {
                     wantBinary = sr->binary;
+                } else if (const auto* vr =
+                               std::get_if<kanariv::ipc::VisualizerFrameReq>(&reqExp->cmd)) {
+                    wantBinary = vr->binary;
                 } else if (const auto* tg = std::get_if<kanariv::ipc::TagGet>(&reqExp->cmd)) {
                     wantBinary = tg->binary;
                 }

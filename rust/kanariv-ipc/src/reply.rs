@@ -953,6 +953,55 @@ pub fn parse_frame_with_cover(frame: crate::frame::Frame) -> Result<(Payload, Op
                     let cover = bytes[meta_end..].to_vec();
                     Ok((payload, Some(cover)))
                 }
+                3 => {
+                    if bytes.len() < 28 {
+                        return Err(WireError::corrupt("binary visualizer frame too short"));
+                    }
+                    let active = bytes[5] != 0;
+                    let backend = match bytes[6] {
+                        1 => "fft",
+                        2 => "smart",
+                        _ => "cava",
+                    }
+                    .to_string();
+                    let reactivity = match bytes[7] {
+                        0 => "calm",
+                        2 => "punchy",
+                        _ => "balanced",
+                    }
+                    .to_string();
+                    let read_f32 = |off: usize| -> f32 {
+                        f32::from_le_bytes([
+                            bytes[off],
+                            bytes[off + 1],
+                            bytes[off + 2],
+                            bytes[off + 3],
+                        ])
+                    };
+                    let bass_energy = read_f32(8);
+                    let bass_punch = read_f32(12);
+                    let mid_punch = read_f32(16);
+                    let high_energy = read_f32(20);
+                    let overall_energy = read_f32(24);
+                    let bands = bytes[28..].to_vec();
+                    Ok((
+                        Payload {
+                            json: Value::Null,
+                            reply: Reply::VisualizerFrame {
+                                active,
+                                bands,
+                                bass_energy,
+                                bass_punch,
+                                mid_punch,
+                                high_energy,
+                                overall_energy,
+                                backend,
+                                reactivity,
+                            },
+                        },
+                        None,
+                    ))
+                }
                 other => Err(WireError::corrupt(format!(
                     "unknown binary frame kind: {other}"
                 ))),

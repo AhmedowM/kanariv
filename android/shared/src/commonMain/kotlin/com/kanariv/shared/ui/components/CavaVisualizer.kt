@@ -124,11 +124,31 @@ fun CavaVisualizer(
                         }
                     }
 
-                    // Responsive musical EMA for ambient primary styles (Edge Halo / Fluid Mesh):
-                    // punchy contrast on beats & swells without harsh binary flicker
-                    val bTarget = if (playing) (bassAcc / third).coerceIn(0f, 1f) else 0f
-                    val mTarget = if (playing) (midAcc / third).coerceIn(0f, 1f) else 0f
-                    val hTarget = if (playing) (highAcc / (displayBands.size - third * 2).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
+                    // Prefer raw-PCM Butterworth biquad reactivity signals from VisualizerFrameReq
+                    // when available (preserves kick/drop contrast & resists sustained-drone inflation);
+                    // otherwise fall back cleanly to bar averages.
+                    val sig = PlaybackTelemetry.visualizerSignals.value
+                    val bTarget = if (!playing) {
+                        0f
+                    } else if (sig != null) {
+                        (sig.bassEnergy * 0.40f + sig.bassPunch * 0.85f).coerceIn(0f, 1f)
+                    } else {
+                        (bassAcc / third).coerceIn(0f, 1f)
+                    }
+                    val mTarget = if (!playing) {
+                        0f
+                    } else if (sig != null) {
+                        (sig.overallEnergy * 0.45f + sig.midPunch * 0.75f).coerceIn(0f, 1f)
+                    } else {
+                        (midAcc / third).coerceIn(0f, 1f)
+                    }
+                    val hTarget = if (!playing) {
+                        0f
+                    } else if (sig != null) {
+                        sig.highEnergy.coerceIn(0f, 1f)
+                    } else {
+                        (highAcc / (displayBands.size - third * 2).coerceAtLeast(1)).coerceIn(0f, 1f)
+                    }
                     for (k in 0..2) {
                         val targetVal = when (k) {
                             0 -> bTarget

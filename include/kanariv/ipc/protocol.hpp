@@ -266,6 +266,7 @@ KANARIV_API kanariv::utils::Expected<std::vector<std::byte>> frame(std::string_v
 enum class BinaryFrameKind : std::uint8_t {
     Spectrum = 1,
     SingleTrackCover = 2,
+    VisualizerFrame = 3,
 };
 
 /// MSB bit in the 4-byte frame length header indicating a binary reply frame.

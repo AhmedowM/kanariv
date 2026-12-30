@@ -5,9 +5,10 @@
  * @brief Raw-PCM transient punch & slow-gain reactivity tracker for visualizers.
  * @ingroup kanariv_dsp
  *
- * Computes genre-resilient visualizer reactivity signals directly from raw mono
- * float PCM (completely independent of bar-spectrum auto-gain in `cava` or `smart`):
- * - `bassEnergy`: normalized sustained sub-bass energy (30..120 Hz)
+ * Computes genre-resilient visualizer reactivity signals directly from raw PCM
+ * (completely independent of bar-spectrum auto-gain in `cava` or `smart`), using
+ * zero-allocation 2nd-order Butterworth biquad band splitters:
+ * - `bassEnergy`: normalized sustained sub-bass energy (28..120 Hz)
  * - `bassPunch`: transient spike above a rolling bass average (deadzone + power curve +
  *   fast-attack / snappy-decay envelope) — sustained drones settle, kicks/drops explode
  * - `midPunch`: snare / mid-range transient spike (150..500 Hz)
@@ -57,7 +58,7 @@ enum class ReactivityPreset : std::uint8_t {
  * @ingroup kanariv_dsp
  */
 struct VisualizerSignals final {
-    float bassEnergy{0.0f};    ///< Sustained sub-bass level (30..120 Hz) in [0, 1].
+    float bassEnergy{0.0f};    ///< Sustained sub-bass level (28..120 Hz) in [0, 1].
     float bassPunch{0.0f};     ///< Transient sub-bass kick/drop spike in [0, 1].
     float midPunch{0.0f};      ///< Transient snare/mid spike (150..500 Hz) in [0, 1].
     float highEnergy{0.0f};    ///< Treble/hi-hat energy (>= 4 kHz) in [0, 1].
@@ -65,7 +66,7 @@ struct VisualizerSignals final {
 };
 
 /**
- * @brief Stateful zero-allocation raw-PCM reactivity tracker.
+ * @brief Stateful zero-allocation raw-PCM reactivity tracker (2nd-order Butterworth biquads).
  * @ingroup kanariv_dsp
  */
 class KANARIV_API VisualizerTracker {
@@ -75,6 +76,9 @@ class KANARIV_API VisualizerTracker {
 
     /// Feeds newly captured mono float PCM samples and returns the latest `[0, 1]` signals.
     VisualizerSignals push(std::span<const float> mono) noexcept;
+
+    /// Feeds interleaved stereo (L, R) float PCM directly without allocating a mono copy.
+    VisualizerSignals pushInterleavedStereo(std::span<const float> stereo) noexcept;
 
     /// Updates sample rate and recomputes filter coefficients (resets state if rate changed).
     void setSampleRate(std::uint32_t sampleRate) noexcept;
@@ -90,6 +94,35 @@ class KANARIV_API VisualizerTracker {
     void reset() noexcept;
 
   private:
+    struct Biquad {
+        float b0{1.0f};
+        float b1{0.0f};
+        float b2{0.0f};
+        float a1{0.0f};
+        float a2{0.0f};
+        float z1{0.0f};
+        float z2{0.0f};
+
+        float process(float x) noexcept {
+            const float y = b0 * x + z1;
+            float nz1 = b1 * x - a1 * y + z2;
+            float nz2 = b2 * x - a2 * y;
+            // Flush denormals to zero to avoid CPU slowdowns on quiet tails.
+            if (nz1 > -1.0e-20f && nz1 < 1.0e-20f)
+                nz1 = 0.0f;
+            if (nz2 > -1.0e-20f && nz2 < 1.0e-20f)
+                nz2 = 0.0f;
+            z1 = nz1;
+            z2 = nz2;
+            return y;
+        }
+
+        void reset() noexcept {
+            z1 = 0.0f;
+            z2 = 0.0f;
+        }
+    };
+
     struct PresetParams {
         float deadzone;
         float exponent;
@@ -99,6 +132,10 @@ class KANARIV_API VisualizerTracker {
     };
 
     static PresetParams paramsFor(ReactivityPreset preset) noexcept;
+    static Biquad makeButterworthLowpass(float cutoffHz, float sampleRate) noexcept;
+    static Biquad makeButterworthHighpass(float cutoffHz, float sampleRate) noexcept;
+
+    void processSample(float raw) noexcept;
     void recomputeCoeffs() noexcept;
     void processHop() noexcept;
 
@@ -107,19 +144,12 @@ class KANARIV_API VisualizerTracker {
     std::size_t hopSize_{256};
     std::size_t samplesInHop_{0};
 
-    // Lightweight 1st-order RC filter states for zero-overhead band splitting.
-    float lpDcCoeff_{0.0f};
-    float lpBassCoeff_{0.0f};
-    float lpMidLoCoeff_{0.0f};
-    float lpMidHiCoeff_{0.0f};
-    float lpHighCoeff_{0.0f};
-
-    float dcState_{0.0f};
-    float bassState1_{0.0f};
-    float bassState2_{0.0f};
-    float midLoState_{0.0f};
-    float midHiState_{0.0f};
-    float highState_{0.0f};
+    // 2nd-order Butterworth biquad splitters (12 dB/oct rolloff per band edge).
+    Biquad dcHighpass_{};
+    Biquad bassLowpass_{};
+    Biquad midHighpass_{};
+    Biquad midLowpass_{};
+    Biquad highHighpass_{};
 
     // Per-hop squared accumulators.
     double bassSumSq_{0.0};

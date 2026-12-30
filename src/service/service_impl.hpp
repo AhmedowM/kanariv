@@ -290,6 +290,9 @@ struct Service::Impl {
     std::mutex visMtx_;
     std::unique_ptr<kanariv::dsp::visualizer::VisualizerTracker> visTracker_;
     std::uint64_t visCursor_{0};
+    std::array<float, 2048> visFftRing_{};
+    std::size_t visFftWrite_{0};
+    bool visFftPrimed_{false};
 
     std::mutex waveformMtx_;
     std::vector<std::pair<std::pair<std::string, int>, kanariv::ipc::WaveformData>> waveformCache_;
