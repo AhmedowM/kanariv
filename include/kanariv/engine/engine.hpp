@@ -58,6 +58,7 @@
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/types/parametric_band.hpp>
 #include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -344,13 +345,7 @@ class KANARIV_API Engine final {
     [[nodiscard]] double playbackSpeed() const noexcept;
 
     /** @brief Replace the series parametric EQ stage settings. */
-    struct ParametricBand {
-        std::string type{"peaking"};
-        double frequencyHz{1000.0};
-        double q{0.7071067811865476};
-        double gainDb{0.0};
-        bool enabled{true};
-    };
+    using ParametricBand = kanariv::types::ParametricBand;
     void setParametricEq(bool enabled, std::span<const ParametricBand> bands);
 
     /** @brief Read the series parametric EQ enabled flag and bands. */

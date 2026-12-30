@@ -19,7 +19,7 @@
 #include <kanariv/contracts/storage.hpp>
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
-#include <kanariv/dsp/cava.hpp>
+#include <dsp/cava.hpp>
 #include <kanariv/dsp/visualizer.hpp>
 #endif
 #include <kanariv/engine/engine.hpp>

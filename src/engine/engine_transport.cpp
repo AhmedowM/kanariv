@@ -593,17 +593,7 @@ void Engine::setParametricEq(bool enabled, std::span<const ParametricBand> bands
         return;
     auto s = impl_->pipeline_->dspSettings();
     s.parametricEnabled = enabled;
-    s.parametricBands.clear();
-    s.parametricBands.reserve(bands.size());
-    for (const auto& b : bands) {
-        s.parametricBands.push_back(kanariv::player::OutputParametricBand{
-            .type = b.type,
-            .frequencyHz = b.frequencyHz,
-            .q = b.q,
-            .gainDb = b.gainDb,
-            .enabled = b.enabled,
-        });
-    }
+    s.parametricBands.assign(bands.begin(), bands.end());
     impl_->pipeline_->setDspSettings(s);
 }
 
@@ -614,16 +604,7 @@ void Engine::parametricEq(bool& enabled, std::vector<ParametricBand>& bands) con
         return;
     const auto s = impl_->pipeline_->dspSettings();
     enabled = s.parametricEnabled;
-    bands.reserve(s.parametricBands.size());
-    for (const auto& b : s.parametricBands) {
-        bands.push_back(ParametricBand{
-            .type = b.type,
-            .frequencyHz = b.frequencyHz,
-            .q = b.q,
-            .gainDb = b.gainDb,
-            .enabled = b.enabled,
-        });
-    }
+    bands = s.parametricBands;
 }
 
 int64_t Engine::Impl::currentTrackId() const noexcept {
