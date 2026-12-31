@@ -60,6 +60,8 @@ data class StatusReply(
     val abPointB: Double? = null,
     val sleepTimerMode: String = "off",
     val sleepTimerRemainingSec: Long = 0L,
+    val sleepTimerRemainingTracks: Int = 0,
+    val sleepTimerFinishTrack: Boolean = false,
 )
 
 data class LyricsPayload(
@@ -186,6 +188,8 @@ class KanarivRepository(val transport: KanarivTransport) {
             abPointB = (res["ab_b"] as? JsonPrimitive)?.doubleOrNull,
             sleepTimerMode = res.str("sleep_mode", "off"),
             sleepTimerRemainingSec = res.long("sleep_rem_sec", 0L).coerceAtLeast(0L),
+            sleepTimerRemainingTracks = res.int("sleep_rem_tracks", 0).coerceAtLeast(0),
+            sleepTimerFinishTrack = res.bool("sleep_finish_track", false),
         )
     }
 
@@ -426,12 +430,19 @@ class KanarivRepository(val transport: KanarivTransport) {
         "Status",
     )
 
-    suspend fun setSleepTimer(mode: String, durationSec: Long = 0L): Boolean = isOk(
+    suspend fun setSleepTimer(
+        mode: String,
+        durationSec: Long = 0L,
+        tracksCount: Int = 0,
+        finishTrack: Boolean = false,
+    ): Boolean = isOk(
         dispatch(
             buildJsonObject {
                 put("type", "SleepTimerSet")
                 put("mode", mode)
                 if (durationSec > 0L) put("duration_sec", durationSec)
+                if (tracksCount > 0) put("tracks_count", tracksCount)
+                if (finishTrack) put("finish_track", true)
             },
         ),
         "Status",

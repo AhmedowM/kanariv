@@ -66,6 +66,10 @@ Json toJson(const Result& r) {
                 if (!v.sleep_timer_mode.empty() && v.sleep_timer_mode != "off") {
                     j["sleep_mode"] = v.sleep_timer_mode;
                     j["sleep_rem_sec"] = v.sleep_timer_remaining_sec;
+                    if (v.sleep_timer_remaining_tracks > 0)
+                        j["sleep_rem_tracks"] = v.sleep_timer_remaining_tracks;
+                    if (v.sleep_timer_finish_track)
+                        j["sleep_finish_track"] = true;
                 }
                 return j;
             } else if constexpr (std::is_same_v<T, QueueTracks>) {
@@ -593,6 +597,10 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.sleep_timer_mode = j["sleep_mode"].getOrThrow<std::string>();
             if (j.contains("sleep_rem_sec") && j["sleep_rem_sec"].isNumber())
                 s.sleep_timer_remaining_sec = j["sleep_rem_sec"].getOrThrow<int64_t>();
+            if (j.contains("sleep_rem_tracks") && j["sleep_rem_tracks"].isNumber())
+                s.sleep_timer_remaining_tracks = j["sleep_rem_tracks"].getOrThrow<int32_t>();
+            if (j.contains("sleep_finish_track") && j["sleep_finish_track"].isBoolean())
+                s.sleep_timer_finish_track = j["sleep_finish_track"].getOrThrow<bool>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {

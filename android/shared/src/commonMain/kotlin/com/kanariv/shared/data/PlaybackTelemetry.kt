@@ -67,6 +67,13 @@ object PlaybackTelemetry {
     private val _previewDurationSec = MutableStateFlow(0.0)
     val previewDurationSec: StateFlow<Double> = _previewDurationSec.asStateFlow()
 
+    private val _sleepRemainingSec = MutableStateFlow(0L)
+    val sleepRemainingSec: StateFlow<Long> = _sleepRemainingSec.asStateFlow()
+
+    fun updateSleepRemainingSec(remainingSec: Long) {
+        _sleepRemainingSec.value = remainingSec.coerceAtLeast(0L)
+    }
+
     fun updatePlayback(positionSec: Double, durationSec: Double, isPlaying: Boolean) {
         _positionSec.value = positionSec.coerceAtLeast(0.0)
         if (durationSec > 0.0) {
@@ -117,6 +124,7 @@ object PlaybackTelemetry {
         _positionSec.value = 0.0
         _durationSec.value = 0.0
         _isPlaying.value = false
+        _sleepRemainingSec.value = 0L
         _spectrumBands.value = FloatArray(28) { 0.04f }
         _visualizerSignals.value = null
         _visualizerFeeds.value = emptyMap()

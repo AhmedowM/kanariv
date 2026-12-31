@@ -223,6 +223,10 @@ Json toJson(const Command& cmd) {
                 j["mode"] = v.mode;
                 if (v.duration_sec > 0)
                     j["duration_sec"] = v.duration_sec;
+                if (v.tracks_count > 0)
+                    j["tracks_count"] = v.tracks_count;
+                if (v.finish_track)
+                    j["finish_track"] = true;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -623,6 +627,10 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.mode = j["mode"].getOrThrow<std::string>();
             if (j.contains("duration_sec") && j["duration_sec"].isNumber())
                 v.duration_sec = j["duration_sec"].getOrThrow<int64_t>();
+            if (j.contains("tracks_count") && j["tracks_count"].isNumber())
+                v.tracks_count = j["tracks_count"].getOrThrow<int32_t>();
+            if (j.contains("finish_track") && j["finish_track"].isBoolean())
+                v.finish_track = j["finish_track"].getOrThrow<bool>();
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};

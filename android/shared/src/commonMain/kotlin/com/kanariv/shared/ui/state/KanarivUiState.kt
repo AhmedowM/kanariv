@@ -59,6 +59,7 @@ data class KanarivUiState(
     val spectrumBands: List<Float> = DEFAULT_SPECTRUM,
     val dsp: DspState = DspState(),
     val sleepTimer: SleepTimerOption = SleepTimerOption.OFF,
+    val sleepTimerState: SleepTimerState = SleepTimerState(),
     val abRepeat: AbRepeatState = AbRepeatState(),
     val appearance: AppearanceSettings = AppearanceSettings(),
     val activeSettingsCategory: SettingsCategory? = null,

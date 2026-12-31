@@ -53,6 +53,10 @@ class MockKanarivTransport(
     private var previewPosSec: Double = 0.0
     private var previewDurSec: Double = 180.0
     private var previewPausedQueue: Boolean = false
+    private var sleepMode: String = "off"
+    private var sleepRemSec: Long = 0L
+    private var sleepRemTracks: Int = 0
+    private var sleepFinishTrack: Boolean = false
 
     private val playlists = mutableListOf(
         MockPlaylist(1L, "Favorites", mutableListOf(1L, 4L)),
@@ -257,7 +261,40 @@ class MockKanarivTransport(
                 posSec = (posSec + delta).coerceIn(0.0, dur)
                 statusJson().toString()
             }
-            "AbRepeatSet", "SleepTimerSet" -> statusJson().toString()
+            "AbRepeatSet" -> statusJson().toString()
+            "SleepTimerSet" -> {
+                val mode = cmd["mode"]?.jsonPrimitive?.contentOrNull ?: "off"
+                val dur = cmd["duration_sec"]?.jsonPrimitive?.longOrNull ?: 0L
+                val tracksCount = cmd["tracks_count"]?.jsonPrimitive?.intOrNull ?: 0
+                val finish = cmd["finish_track"]?.jsonPrimitive?.booleanOrNull ?: false
+                when {
+                    mode == "duration" && dur > 0L -> {
+                        sleepMode = "duration"
+                        sleepRemSec = dur
+                        sleepRemTracks = 0
+                        sleepFinishTrack = finish
+                    }
+                    mode == "tracks" && tracksCount > 0 -> {
+                        sleepMode = "tracks"
+                        sleepRemSec = 0L
+                        sleepRemTracks = tracksCount
+                        sleepFinishTrack = false
+                    }
+                    mode == "end_of_track" -> {
+                        sleepMode = "end_of_track"
+                        sleepRemSec = 0L
+                        sleepRemTracks = 1
+                        sleepFinishTrack = false
+                    }
+                    else -> {
+                        sleepMode = "off"
+                        sleepRemSec = 0L
+                        sleepRemTracks = 0
+                        sleepFinishTrack = false
+                    }
+                }
+                statusJson().toString()
+            }
             "Restart" -> {
                 posSec = 0.0
                 stateValue = 2
@@ -954,6 +991,12 @@ class MockKanarivTransport(
                 put("preview_pos", previewPosSec)
                 put("preview_dur", previewDurSec)
                 put("preview_file", previewingFile)
+            }
+            if (sleepMode != "off") {
+                put("sleep_mode", sleepMode)
+                put("sleep_rem_sec", sleepRemSec)
+                if (sleepRemTracks > 0) put("sleep_rem_tracks", sleepRemTracks)
+                if (sleepFinishTrack) put("sleep_finish_track", true)
             }
         }
     }

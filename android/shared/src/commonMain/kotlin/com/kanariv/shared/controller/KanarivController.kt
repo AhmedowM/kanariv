@@ -295,9 +295,26 @@ class KanarivController(
         val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
         val trackCleared = !hasTrackPayload && uiState.currentTrack != null
 
-        // Sync daemon-authoritative sleep timer expiration back to UI state.
-        if (uiState.sleepTimer != SleepTimerOption.OFF && status.sleepTimerMode == "off") {
-            uiState = uiState.copy(sleepTimer = SleepTimerOption.OFF)
+        // High-frequency sleep timer countdown goes straight to PlaybackTelemetry (0 shell recompositions).
+        PlaybackTelemetry.updateSleepRemainingSec(status.sleepTimerRemainingSec)
+
+        // Sync daemon-authoritative sleep timer mode/track-count changes back to UI state.
+        val curSleep = uiState.sleepTimerState
+        val sleepModeChanged = status.sleepTimerMode != curSleep.mode ||
+            status.sleepTimerRemainingTracks != curSleep.remainingTracks ||
+            (status.sleepTimerMode != "off" && status.sleepTimerFinishTrack != curSleep.finishTrack)
+        if (sleepModeChanged) {
+            val nextSleepState = curSleep.copy(
+                mode = status.sleepTimerMode,
+                remainingTracks = status.sleepTimerRemainingTracks,
+                finishTrack = if (status.sleepTimerMode == "off") curSleep.finishTrack else status.sleepTimerFinishTrack,
+            )
+            val nextLegacyOption = when (status.sleepTimerMode) {
+                "off" -> SleepTimerOption.OFF
+                "end_of_track" -> SleepTimerOption.END_OF_TRACK
+                else -> uiState.sleepTimer
+            }
+            uiState = uiState.copy(sleepTimer = nextLegacyOption, sleepTimerState = nextSleepState)
         }
 
         val fileName = extractTitleFromPath(status.path)
@@ -1181,18 +1198,79 @@ class KanarivController(
         }
         override fun onSelectSleepTimer(option: SleepTimerOption) {
             sleepTimerJob?.cancel()
-            uiState = uiState.copy(sleepTimer = option)
-            scope.launch {
-                when (option) {
-                    SleepTimerOption.OFF -> repository.setSleepTimer("off", 0L)
-                    SleepTimerOption.END_OF_TRACK -> repository.setSleepTimer("end_of_track", 0L)
-                    else -> {
-                        val mins = option.minutes ?: 0
-                        repository.setSleepTimer("duration", mins * 60L)
-                    }
+            when (option) {
+                SleepTimerOption.OFF -> onCancelSleepTimer()
+                SleepTimerOption.END_OF_TRACK -> onStartSleepTracks(1)
+                else -> {
+                    val mins = option.minutes ?: 30
+                    onStartSleepDuration(mins, uiState.sleepTimerState.finishTrack)
                 }
             }
-            showMessage("Sleep timer: ${option.label}")
+        }
+        override fun onStartSleepDuration(minutes: Int, finishTrack: Boolean) {
+            sleepTimerJob?.cancel()
+            val clamped = minutes.coerceIn(1, 360)
+            val sec = clamped * 60L
+            val legacy = SleepTimerOption.entries.firstOrNull { it.minutes == clamped } ?: SleepTimerOption.MIN_30
+            PlaybackTelemetry.updateSleepRemainingSec(sec)
+            uiState = uiState.copy(
+                sleepTimer = legacy,
+                sleepTimerState = uiState.sleepTimerState.copy(
+                    mode = "duration",
+                    targetMinutes = clamped,
+                    remainingTracks = 0,
+                    finishTrack = finishTrack,
+                ),
+            )
+            scope.launch {
+                repository.setSleepTimer(mode = "duration", durationSec = sec, finishTrack = finishTrack)
+            }
+            val suffix = if (finishTrack) " · finish track" else ""
+            showMessage("Sleep timer: ${clamped} min$suffix")
+        }
+        override fun onStartSleepTracks(tracksCount: Int) {
+            sleepTimerJob?.cancel()
+            val clamped = tracksCount.coerceIn(1, 50)
+            PlaybackTelemetry.updateSleepRemainingSec(0L)
+            uiState = uiState.copy(
+                sleepTimer = if (clamped == 1) SleepTimerOption.END_OF_TRACK else SleepTimerOption.MIN_15,
+                sleepTimerState = uiState.sleepTimerState.copy(
+                    mode = if (clamped == 1) "end_of_track" else "tracks",
+                    targetTracks = clamped,
+                    remainingTracks = clamped,
+                ),
+            )
+            scope.launch {
+                if (clamped == 1) {
+                    repository.setSleepTimer(mode = "end_of_track")
+                } else {
+                    repository.setSleepTimer(mode = "tracks", tracksCount = clamped)
+                }
+            }
+            showMessage(if (clamped == 1) "Sleep after current song" else "Sleep after $clamped songs")
+        }
+        override fun onSetSleepFinishTrack(finishTrack: Boolean) {
+            val cur = uiState.sleepTimerState
+            uiState = uiState.copy(sleepTimerState = cur.copy(finishTrack = finishTrack))
+            if (cur.mode == "duration") {
+                val remSec = PlaybackTelemetry.sleepRemainingSec.value.coerceAtLeast(1L)
+                scope.launch {
+                    repository.setSleepTimer(mode = "duration", durationSec = remSec, finishTrack = finishTrack)
+                }
+            }
+        }
+        override fun onCancelSleepTimer() {
+            sleepTimerJob?.cancel()
+            PlaybackTelemetry.updateSleepRemainingSec(0L)
+            uiState = uiState.copy(
+                sleepTimer = SleepTimerOption.OFF,
+                sleepTimerState = uiState.sleepTimerState.copy(
+                    mode = "off",
+                    remainingTracks = 0,
+                ),
+            )
+            scope.launch { repository.setSleepTimer(mode = "off") }
+            showMessage("Sleep timer off")
         }
         override fun onToggleAbCard() {
             uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(visible = !uiState.abRepeat.visible))

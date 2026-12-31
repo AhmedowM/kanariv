@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -49,8 +50,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -85,6 +88,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -127,6 +131,8 @@ import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.FallbackCoverArt
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.KanarivSliderRow
+import com.kanariv.shared.ui.components.KanarivSwitch
 import com.kanariv.shared.ui.components.SeededAmbientGradient
 import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
@@ -135,6 +141,7 @@ import com.kanariv.shared.ui.state.AbRepeatState
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.RepeatMode
 import com.kanariv.shared.ui.state.SleepTimerOption
+import com.kanariv.shared.ui.state.SleepTimerState
 import com.kanariv.shared.ui.state.SyncedLyricLine
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDecimal
@@ -189,6 +196,10 @@ interface NowPlayingActions {
     fun onRemoveCurrentFromQueue() {}
     fun onAddCurrentToPlaylist(playlistId: Long) {}
     fun onSelectSleepTimer(option: SleepTimerOption)
+    fun onStartSleepDuration(minutes: Int, finishTrack: Boolean) {}
+    fun onStartSleepTracks(tracksCount: Int) {}
+    fun onSetSleepFinishTrack(finishTrack: Boolean) {}
+    fun onCancelSleepTimer() {}
     fun onToggleAbCard()
     fun onSetAbPointA()
     fun onSetAbPointB()
@@ -895,16 +906,17 @@ fun NowPlayingScreen(
                     )
                 }
 
+                val sleepActive = state.sleepTimerState.isActive
                 val sleepIx = remember { MutableInteractionSource() }
                 GlassIconPill(
-                    prominentTint = if (state.sleepTimer != SleepTimerOption.OFF) tokens.accent else null,
+                    prominentTint = if (sleepActive) tokens.accent else null,
                     modifier = Modifier.size(42.dp).pressScale(sleepIx),
                 ) {
                     IconButton(onClick = { showSleepSheet = true }, interactionSource = sleepIx) {
                         Icon(
                             imageVector = Icons.Rounded.NightlightRound,
                             contentDescription = "Sleep timer",
-                            tint = if (state.sleepTimer != SleepTimerOption.OFF) tokens.accent else tokens.textPrimary,
+                            tint = if (sleepActive) tokens.accent else tokens.textPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -1077,48 +1089,24 @@ fun NowPlayingScreen(
             )
         }
 
-        // Floating squeeze-animated Sleep Timer overlay (matches Top Menu & Audio Info theme!)
+        // Floating squeeze-animated Sleep Timer overlay (two sections: By Time & By Songs + live countdown)
         ThemedFloatingOverlay(
             visible = showSleepSheet,
             onDismiss = { showSleepSheet = false },
             anchor = Alignment.BottomCenter,
-            maxWidthDp = 360,
+            maxWidthDp = 380,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
-                Text(
-                    text = "Sleep Timer",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = tokens.textPrimary,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    SleepTimerOption.entries.take(3).forEach { opt ->
-                        SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
-                            actions.onSelectSleepTimer(opt)
-                            showSleepSheet = false
-                        }
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    SleepTimerOption.entries.drop(3).forEach { opt ->
-                        SleepChip(opt, state.sleepTimer == opt, Modifier.weight(1f)) {
-                            actions.onSelectSleepTimer(opt)
-                            showSleepSheet = false
-                        }
-                    }
-                }
-            }
+            SleepTimerSheetContent(
+                sleepState = state.sleepTimerState,
+                onStartDuration = { mins, finishTrack ->
+                    actions.onStartSleepDuration(mins, finishTrack)
+                },
+                onStartTracks = { tracksCount ->
+                    actions.onStartSleepTracks(tracksCount)
+                },
+                onToggleFinishTrack = actions::onSetSleepFinishTrack,
+                onCancel = actions::onCancelSleepTimer,
+            )
         }
     }
 }
@@ -1851,8 +1839,269 @@ private fun AbRepeatCard(
 }
 
 @Composable
-private fun SleepChip(
-    option: SleepTimerOption,
+private fun SleepTimerSheetContent(
+    sleepState: SleepTimerState,
+    onStartDuration: (Int, Boolean) -> Unit,
+    onStartTracks: (Int) -> Unit,
+    onToggleFinishTrack: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    val haptics = LocalHapticFeedback.current
+    val daemonRemSec by PlaybackTelemetry.sleepRemainingSec.collectAsState()
+    var displayRemSec by remember { mutableLongStateOf(daemonRemSec) }
+    LaunchedEffect(daemonRemSec, sleepState.mode) {
+        displayRemSec = daemonRemSec
+        if (sleepState.mode == "duration" && displayRemSec > 0L) {
+            while (displayRemSec > 0L) {
+                delay(1000L)
+                displayRemSec = (displayRemSec - 1L).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    var customMinutes by remember(sleepState.targetMinutes) {
+        mutableIntStateOf(sleepState.targetMinutes.coerceIn(5, 180))
+    }
+    var customTracks by remember(sleepState.targetTracks) {
+        mutableIntStateOf(sleepState.targetTracks.coerceIn(1, 20))
+    }
+
+    val minutePresets = listOf(15, 30, 45, 60)
+    val trackPresets = listOf(1, 2, 3, 5)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 560.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Sleep Timer",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = tokens.textPrimary,
+            )
+            if (sleepState.isActive) {
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCancel()
+                    },
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text(
+                        text = "Turn Off",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+            }
+        }
+
+        // Live countdown card when timer is active
+        if (sleepState.isActive) {
+            GlassSurface(
+                shape = tokens.cardShape,
+                prominentTint = tokens.accent,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val primaryReadout = when (sleepState.mode) {
+                        "duration" -> formatDuration(displayRemSec.toDouble())
+                        "end_of_track" -> "End of current song"
+                        "tracks" -> {
+                            val rem = sleepState.remainingTracks.coerceAtLeast(1)
+                            "$rem ${if (rem == 1) "song" else "songs"} left"
+                        }
+                        else -> "Active"
+                    }
+                    val subtitle = when {
+                        sleepState.mode == "duration" && sleepState.finishTrack ->
+                            "Will finish the active song before pausing"
+                        sleepState.mode == "duration" ->
+                            "Playback pauses when the timer reaches 0:00"
+                        sleepState.mode == "end_of_track" && sleepState.finishTrack ->
+                            "Timer ended · finishing current song"
+                        else ->
+                            "Playback pauses automatically after countdown"
+                    }
+                    Text(
+                        text = primaryReadout,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.accent,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textMuted,
+                    )
+                }
+            }
+        }
+
+        // Section 1: By Time (Minutes)
+        GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "By Time",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    minutePresets.forEach { mins ->
+                        val isSelected = sleepState.mode == "duration" && sleepState.targetMinutes == mins
+                        SleepPresetPill(
+                            label = "${mins}m",
+                            selected = isSelected,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customMinutes = mins
+                                onStartDuration(mins, sleepState.finishTrack)
+                            },
+                        )
+                    }
+                }
+                KanarivSliderRow(
+                    label = "Custom duration",
+                    value = customMinutes.toFloat(),
+                    range = 5f..180f,
+                    step = 5f,
+                    defaultValue = 30f,
+                    valueText = "$customMinutes min",
+                    onValueChange = { customMinutes = it.roundToInt().coerceIn(5, 180) },
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Finish current track",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.textPrimary,
+                        )
+                        Text(
+                            text = "Let the song finish when time runs out",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textMuted,
+                        )
+                    }
+                    KanarivSwitch(
+                        checked = sleepState.finishTrack,
+                        onCheckedChange = onToggleFinishTrack,
+                    )
+                }
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onStartDuration(customMinutes, sleepState.finishTrack)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                ) {
+                    Text(
+                        text = "Start $customMinutes min timer",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+
+        // Section 2: By Songs (Tracks)
+        GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "By Songs",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    trackPresets.forEach { count ->
+                        val isSelected = (sleepState.mode == "tracks" || sleepState.mode == "end_of_track") &&
+                            sleepState.targetTracks == count
+                        SleepPresetPill(
+                            label = if (count == 1) "1 song" else "$count",
+                            selected = isSelected,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customTracks = count
+                                onStartTracks(count)
+                            },
+                        )
+                    }
+                }
+                KanarivSliderRow(
+                    label = "Custom songs",
+                    value = customTracks.toFloat(),
+                    range = 1f..20f,
+                    step = 1f,
+                    defaultValue = 3f,
+                    valueText = "$customTracks ${if (customTracks == 1) "song" else "songs"}",
+                    onValueChange = { customTracks = it.roundToInt().coerceIn(1, 20) },
+                )
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = tokens.accent,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onStartTracks(customTracks)
+                    },
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                ) {
+                    Text(
+                        text = if (customTracks == 1) "Stop after current song" else "Stop after $customTracks songs",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.accent,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepPresetPill(
+    label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -1862,10 +2111,10 @@ private fun SleepChip(
         shape = tokens.pillShape,
         prominentTint = if (selected) tokens.accent else null,
         onClick = onClick,
-        modifier = modifier.height(42.dp),
+        modifier = modifier.height(38.dp),
     ) {
         Text(
-            text = option.label,
+            text = label,
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),

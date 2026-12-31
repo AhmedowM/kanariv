@@ -244,12 +244,23 @@ Service::Impl::handle(const kanariv::ipc::SleepTimerSet& cmd) {
             sleepDeadline_ =
                 std::chrono::steady_clock::now() + std::chrono::seconds(cmd.duration_sec);
             sleepTrackId_ = 0;
+            sleepRemainingTracks_ = 0;
+            sleepFinishTrack_ = cmd.finish_track;
+        } else if (cmd.mode == "tracks" && cmd.tracks_count > 0) {
+            sleepMode_ = "tracks";
+            sleepTrackId_ = engine_->currentTrack().id();
+            sleepRemainingTracks_ = cmd.tracks_count;
+            sleepFinishTrack_ = false;
         } else if (cmd.mode == "end_of_track") {
             sleepMode_ = "end_of_track";
             sleepTrackId_ = engine_->currentTrack().id();
+            sleepRemainingTracks_ = 1;
+            sleepFinishTrack_ = false;
         } else {
             sleepMode_ = "off";
             sleepTrackId_ = 0;
+            sleepRemainingTracks_ = 0;
+            sleepFinishTrack_ = false;
         }
     }
     return statusAfterChange();
@@ -261,7 +272,7 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
     bool fastLoop = false;
     std::optional<double> seekTarget;
     bool shouldPauseForSleep = false;
-    bool abCleared = false;
+    bool timerStateChanged = false;
 
     const auto state = engine_->playbackState();
     const int64_t curTrackId = engine_->currentTrack().id();
@@ -275,7 +286,7 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
                 abPointA_.reset();
                 abPointB_.reset();
                 abTrackId_ = 0;
-                abCleared = true;
+                timerStateChanged = true;
             } else if (state == kanariv::types::PlaybackState::Playing && abPointA_.has_value() &&
                        abPointB_.has_value() && *abPointB_ > *abPointA_) {
                 fastLoop = true;
@@ -287,17 +298,35 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
 
         if (sleepMode_ == "duration") {
             if (std::chrono::steady_clock::now() >= sleepDeadline_) {
-                sleepMode_ = "off";
-                sleepTrackId_ = 0;
-                shouldPauseForSleep = true;
+                if (sleepFinishTrack_ && state == kanariv::types::PlaybackState::Playing &&
+                    curTrackId != 0) {
+                    sleepMode_ = "end_of_track";
+                    sleepTrackId_ = curTrackId;
+                    sleepRemainingTracks_ = 1;
+                    timerStateChanged = true;
+                } else {
+                    sleepMode_ = "off";
+                    sleepTrackId_ = 0;
+                    sleepRemainingTracks_ = 0;
+                    sleepFinishTrack_ = false;
+                    shouldPauseForSleep = true;
+                }
             }
-        } else if (sleepMode_ == "end_of_track") {
+        } else if (sleepMode_ == "tracks" || sleepMode_ == "end_of_track") {
             if (sleepTrackId_ == 0 && curTrackId != 0) {
                 sleepTrackId_ = curTrackId;
             } else if (sleepTrackId_ != 0 && curTrackId != sleepTrackId_) {
-                sleepMode_ = "off";
-                sleepTrackId_ = 0;
-                shouldPauseForSleep = true;
+                sleepRemainingTracks_ = std::max(0, sleepRemainingTracks_ - 1);
+                sleepTrackId_ = curTrackId;
+                if (sleepRemainingTracks_ <= 0 || state == kanariv::types::PlaybackState::Stopped) {
+                    sleepMode_ = "off";
+                    sleepTrackId_ = 0;
+                    sleepRemainingTracks_ = 0;
+                    sleepFinishTrack_ = false;
+                    shouldPauseForSleep = true;
+                } else {
+                    timerStateChanged = true;
+                }
             }
         }
     }
@@ -315,7 +344,7 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
         }
         requestMediaSessionRefresh();
         noteStateChanged();
-    } else if (abCleared) {
+    } else if (timerStateChanged) {
         noteStateChanged();
     }
     return fastLoop;
@@ -326,6 +355,8 @@ void Service::Impl::populateTimerStatus(kanariv::ipc::Status& status) noexcept {
     status.ab_point_a = abPointA_;
     status.ab_point_b = abPointB_;
     status.sleep_timer_mode = sleepMode_;
+    status.sleep_timer_remaining_tracks = sleepRemainingTracks_;
+    status.sleep_timer_finish_track = sleepFinishTrack_;
     if (sleepMode_ == "duration") {
         const auto now = std::chrono::steady_clock::now();
         if (sleepDeadline_ > now) {

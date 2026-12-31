@@ -35,6 +35,22 @@ enum class SleepTimerOption(val label: String, val minutes: Int?) {
 }
 
 /**
+ * Authoritative sleep timer mode & configuration mirrored from the C++ daemon.
+ * Live per-second remaining countdown lives in
+ * [com.kanariv.shared.data.PlaybackTelemetry.sleepRemainingSec] so ticking never recomposes the root shell.
+ */
+@Immutable
+data class SleepTimerState(
+    val mode: String = "off", // "off", "duration", "tracks", "end_of_track"
+    val targetMinutes: Int = 30,
+    val targetTracks: Int = 3,
+    val remainingTracks: Int = 0,
+    val finishTrack: Boolean = false,
+) {
+    val isActive: Boolean get() = mode != "off"
+}
+
+/**
  * Library browse categories exposed as filter chips.
  */
 enum class LibraryCategory(val label: String) {

@@ -181,8 +181,10 @@ struct AbRepeatSet final {
  * @json_example {"type": "SleepTimerSet", "mode": "duration", "duration_sec": 900}
  */
 struct SleepTimerSet final {
-    std::string mode{"off"}; ///< "off", "duration", or "end_of_track".
-    int64_t duration_sec{0}; ///< Duration in seconds when mode == "duration".
+    std::string mode{"off"};  ///< "off", "duration", "tracks", or "end_of_track".
+    int64_t duration_sec{0};  ///< Duration in seconds when mode == "duration".
+    int32_t tracks_count{0};  ///< Number of tracks to finish when mode == "tracks".
+    bool finish_track{false}; ///< When true with mode == "duration", finishes the active track after time expires.
 };
 
 /**

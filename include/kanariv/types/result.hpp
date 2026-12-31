@@ -131,10 +131,14 @@ struct Status final {
     std::optional<double> ab_point_a{};
     /// Optional daemon-side A-B repeat loop end (seconds).
     std::optional<double> ab_point_b{};
-    /// Active daemon-side sleep timer mode ("off", "duration", or "end_of_track").
+    /// Active daemon-side sleep timer mode ("off", "duration", "tracks", or "end_of_track").
     std::string sleep_timer_mode{"off"};
-    /// Remaining seconds for timed sleep timer (0 when off or end_of_track).
+    /// Remaining seconds for timed sleep timer (0 when off, tracks, or end_of_track).
     int64_t sleep_timer_remaining_sec{0};
+    /// Remaining tracks for track-count sleep timer (or 1 when waiting for end_of_track).
+    int32_t sleep_timer_remaining_tracks{0};
+    /// True when timed sleep timer finishes the active track after time expires.
+    bool sleep_timer_finish_track{false};
 };
 
 // ---------------------------------------------------------------------------

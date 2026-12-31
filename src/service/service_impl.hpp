@@ -283,9 +283,11 @@ struct Service::Impl {
     std::optional<double> abPointA_{};
     std::optional<double> abPointB_{};
     int64_t abTrackId_{0};
-    std::string sleepMode_{"off"}; // "off", "duration", "end_of_track"
+    std::string sleepMode_{"off"}; // "off", "duration", "tracks", "end_of_track"
     std::chrono::steady_clock::time_point sleepDeadline_{};
     int64_t sleepTrackId_{0};
+    int32_t sleepRemainingTracks_{0};
+    bool sleepFinishTrack_{false};
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;
