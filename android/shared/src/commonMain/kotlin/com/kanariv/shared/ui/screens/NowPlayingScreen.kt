@@ -320,45 +320,57 @@ fun NowPlayingScreen(
         lastAnimatedTrackId = id
     }
 
-    // Reusable AIMP-style cover gesture modifier (interactive rubber-band horizontal swipe,
-    // Swipe Up/Down system volume, Tap to expand/minimize, Double-Tap, Long-Press).
+    // Resolve previous & next queue tracks so horizontal cover swipes peek the real neighbor cover!
+    val prevTrack = remember(state.queueTracks, currentQueueIndex, state.repeat) {
+        when {
+            currentQueueIndex > 0 -> state.queueTracks.getOrNull(currentQueueIndex - 1)
+            state.repeat == RepeatMode.ALL && state.queueTracks.size > 1 -> state.queueTracks.lastOrNull()
+            else -> null
+        }
+    }
+    val nextTrack = remember(state.queueTracks, currentQueueIndex, state.repeat) {
+        when {
+            currentQueueIndex >= 0 && currentQueueIndex + 1 < state.queueTracks.size ->
+                state.queueTracks.getOrNull(currentQueueIndex + 1)
+            state.repeat == RepeatMode.ALL && state.queueTracks.size > 1 -> state.queueTracks.firstOrNull()
+            else -> null
+        }
+    }
+    var prevCoverArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    var nextCoverArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(prevTrack?.path) {
+        val p = prevTrack?.path.orEmpty()
+        prevCoverArt = if (p.isBlank()) null else {
+            PlatformArtwork.peekThumbnail(p) ?: PlatformArtwork.loadThumbnail(p)
+        }
+    }
+    LaunchedEffect(nextTrack?.path) {
+        val p = nextTrack?.path.orEmpty()
+        nextCoverArt = if (p.isBlank()) null else {
+            PlatformArtwork.peekThumbnail(p) ?: PlatformArtwork.loadThumbnail(p)
+        }
+    }
+
+    // Reusable AIMP-style cover gesture modifier:
+    // - Shared drag guard ensures swiping a minimized cover NEVER fires onTap / maximizes it.
+    // - Horizontal swipes scrub the user's chosen TrackTransitionStyle against the real neighbor cover.
     val coverGestureScope = rememberCoroutineScope()
     val coverSwipeFraction = remember { Animatable(0f) }
-    val coverGestureModifier = Modifier
-        .pointerInput(
-            app.coverGesturesEnabled,
-            app.gestureDoubleTap,
-            app.gestureLongPress,
-            app.autoMinimizeOnPause,
-            wantsFullBleed,
-            state.isPlaying,
-            state.showLyrics,
-        ) {
-            detectTapGestures(
-                onTap = {
-                    if (!state.showLyrics) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (wantsFullBleed && app.autoMinimizeOnPause && !state.isPlaying) {
-                            latestActions.onTogglePlayPause()
-                        } else {
-                            latestActions.onToggleCoverLayout()
-                        }
-                    }
-                },
-                onDoubleTap = {
-                    if (!state.showLyrics && app.coverGesturesEnabled && app.gestureDoubleTap != CoverGestureAction.NONE) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestActions.onCoverGesture(app.gestureDoubleTap)
-                    }
-                },
-                onLongPress = {
-                    if (!state.showLyrics && app.coverGesturesEnabled && app.gestureLongPress != CoverGestureAction.NONE) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        latestActions.onCoverGesture(app.gestureLongPress)
-                    }
-                },
-            )
+    var coverSwipeSettling by remember { mutableStateOf(false) }
+    var skipNextTrackCoverAnim by remember { mutableStateOf(false) }
+    val dragGuard = remember { BooleanArray(1) }
+
+    LaunchedEffect(track?.id) {
+        // When the new track arrives after an interactive cover swipe, reset cleanly with zero double-anim.
+        if (skipNextTrackCoverAnim || coverSwipeSettling) {
+            coverSwipeFraction.snapTo(0f)
+            coverSwipeSettling = false
+            delay(40)
+            skipNextTrackCoverAnim = false
         }
+    }
+
+    val coverGestureModifier = Modifier
         .then(
             if (app.coverGesturesEnabled && !state.showLyrics) {
                 Modifier.pointerInput(
@@ -368,6 +380,7 @@ fun NowPlayingScreen(
                     motionMode,
                 ) {
                     val horizontalThresholdPx = 72.dp.toPx()
+                    val fullSwipePx = (size.width * 0.72f).coerceAtLeast(180.dp.toPx())
                     val verticalStepPx = 28.dp.toPx()
                     var totalDx = 0f
                     var totalDy = 0f
@@ -375,25 +388,30 @@ fun NowPlayingScreen(
                     var axis = 0 // 0=undecided, 1=horizontal, 2=vertical
                     detectDragGestures(
                         onDragStart = {
+                            if (coverSwipeSettling) return@detectDragGestures
                             totalDx = 0f
                             totalDy = 0f
                             verticalStepAccum = 0f
                             axis = 0
                         },
                         onDrag = { change, dragAmount ->
+                            if (coverSwipeSettling) return@detectDragGestures
                             totalDx += dragAmount.x
                             totalDy += dragAmount.y
-                            if (axis == 0 && (abs(totalDx) > 16f || abs(totalDy) > 16f)) {
+                            if (axis == 0 && (abs(totalDx) > 14f || abs(totalDy) > 14f)) {
                                 axis = if (abs(totalDx) >= abs(totalDy) * 1.15f) 1 else 2
+                                dragGuard[0] = true
                             }
                             if (axis == 1 && (app.gestureSwipeLeft != CoverGestureAction.NONE || app.gestureSwipeRight != CoverGestureAction.NONE)) {
                                 change.consume()
-                                val hasDirAction = (totalDx < 0f && app.gestureSwipeLeft != CoverGestureAction.NONE) ||
-                                    (totalDx > 0f && app.gestureSwipeRight != CoverGestureAction.NONE)
-                                val norm = if (hasDirAction) {
-                                    (totalDx / horizontalThresholdPx).coerceIn(-1.25f, 1.25f)
+                                val action = if (totalDx < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
+                                val isTrackAction = action == CoverGestureAction.NEXT_TRACK || action == CoverGestureAction.PREV_TRACK
+                                val norm = if (isTrackAction) {
+                                    (totalDx / fullSwipePx).coerceIn(-1f, 1f)
+                                } else if (action != CoverGestureAction.NONE) {
+                                    (totalDx / (fullSwipePx * 1.4f)).coerceIn(-0.6f, 0.6f)
                                 } else {
-                                    (totalDx / (horizontalThresholdPx * 3.5f)).coerceIn(-0.22f, 0.22f)
+                                    0f
                                 }
                                 coverGestureScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                     coverSwipeFraction.snapTo(norm)
@@ -419,24 +437,58 @@ fun NowPlayingScreen(
                             if (axis == 1 && abs(totalDx) >= horizontalThresholdPx) {
                                 val action = if (totalDx < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
                                 if (action != CoverGestureAction.NONE) {
+                                    val isTrackAction = action == CoverGestureAction.NEXT_TRACK || action == CoverGestureAction.PREV_TRACK
                                     if (action == CoverGestureAction.NEXT_TRACK) trackNavDir = 1
                                     else if (action == CoverGestureAction.PREV_TRACK) trackNavDir = -1
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestActions.onCoverGesture(action)
-                                }
-                            } else if (axis == 2 &&
-                                app.gestureSwipeVertical != CoverGestureAction.SYSTEM_VOLUME &&
-                                app.gestureSwipeVertical != CoverGestureAction.NONE &&
-                                abs(totalDy) >= horizontalThresholdPx
-                            ) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestActions.onCoverGesture(app.gestureSwipeVertical)
-                            }
-                            coverGestureScope.launch {
-                                if (motionMode == MotionMode.OFF) {
-                                    coverSwipeFraction.snapTo(0f)
+                                    if (isTrackAction) {
+                                        val endSign = if (totalDx < 0f) -1f else 1f
+                                        coverSwipeSettling = true
+                                        coverGestureScope.launch {
+                                            if (motionMode == MotionMode.OFF) {
+                                                coverSwipeFraction.snapTo(endSign)
+                                            } else {
+                                                coverSwipeFraction.animateTo(
+                                                    endSign,
+                                                    spring(dampingRatio = 0.90f, stiffness = 460f),
+                                                )
+                                            }
+                                            skipNextTrackCoverAnim = true
+                                            latestActions.onCoverGesture(action)
+                                            // Safety reset in case queue has only 1 track and track.id doesn't change.
+                                            delay(220)
+                                            if (coverSwipeSettling) {
+                                                coverSwipeFraction.snapTo(0f)
+                                                coverSwipeSettling = false
+                                                skipNextTrackCoverAnim = false
+                                            }
+                                        }
+                                    } else {
+                                        latestActions.onCoverGesture(action)
+                                        coverGestureScope.launch {
+                                            coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+                                        }
+                                    }
                                 } else {
-                                    coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 480f))
+                                    coverGestureScope.launch {
+                                        coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+                                    }
+                                }
+                            } else {
+                                if (axis == 2 &&
+                                    app.gestureSwipeVertical != CoverGestureAction.SYSTEM_VOLUME &&
+                                    app.gestureSwipeVertical != CoverGestureAction.NONE &&
+                                    abs(totalDy) >= horizontalThresholdPx
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestActions.onCoverGesture(app.gestureSwipeVertical)
+                                }
+                                coverGestureScope.launch {
+                                    if (motionMode == MotionMode.OFF) {
+                                        coverSwipeFraction.snapTo(0f)
+                                    } else {
+                                        coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 520f))
+                                    }
                                 }
                             }
                             totalDx = 0f
@@ -449,7 +501,7 @@ fun NowPlayingScreen(
                                 if (motionMode == MotionMode.OFF) {
                                     coverSwipeFraction.snapTo(0f)
                                 } else {
-                                    coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 480f))
+                                    coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 520f))
                                 }
                             }
                             totalDx = 0f
@@ -463,6 +515,44 @@ fun NowPlayingScreen(
                 Modifier
             },
         )
+        .pointerInput(
+            app.coverGesturesEnabled,
+            app.gestureDoubleTap,
+            app.gestureLongPress,
+            app.autoMinimizeOnPause,
+            wantsFullBleed,
+            state.isPlaying,
+            state.showLyrics,
+        ) {
+            detectTapGestures(
+                onPress = {
+                    dragGuard[0] = false
+                    tryAwaitRelease()
+                },
+                onTap = {
+                    if (!dragGuard[0] && !state.showLyrics) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (wantsFullBleed && app.autoMinimizeOnPause && !state.isPlaying) {
+                            latestActions.onTogglePlayPause()
+                        } else {
+                            latestActions.onToggleCoverLayout()
+                        }
+                    }
+                },
+                onDoubleTap = {
+                    if (!dragGuard[0] && !state.showLyrics && app.coverGesturesEnabled && app.gestureDoubleTap != CoverGestureAction.NONE) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestActions.onCoverGesture(app.gestureDoubleTap)
+                    }
+                },
+                onLongPress = {
+                    if (!dragGuard[0] && !state.showLyrics && app.coverGesturesEnabled && app.gestureLongPress != CoverGestureAction.NONE) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestActions.onCoverGesture(app.gestureLongPress)
+                    }
+                },
+            )
+        }
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var cardSlotBounds by remember { mutableStateOf<Rect?>(null) }
@@ -567,11 +657,16 @@ fun NowPlayingScreen(
         if (!state.showLyrics || isFullBleed) {
             MorphingCoverLayer(
                 track = track,
+                prevTrack = prevTrack,
+                prevCoverArt = prevCoverArt,
+                nextTrack = nextTrack,
+                nextCoverArt = nextCoverArt,
                 spectrumBands = state.spectrumBands,
                 isPlaying = state.isPlaying,
                 effectiveFullBleed = isFullBleed,
                 showVisualizer = showVisualizer,
                 trackNavDir = trackNavDir,
+                skipNextTrackCoverAnim = skipNextTrackCoverAnim,
                 preBlurredCover = preBlurredCover,
                 vinylPeekProgress = { vinylPeekProgress.value },
                 blurThroughProgress = { blurThroughProgress.value },
@@ -1262,11 +1357,16 @@ private fun LiveProgressSection(
 @Composable
 private fun MorphingCoverLayer(
     track: TrackItem?,
+    prevTrack: TrackItem?,
+    prevCoverArt: ImageBitmap?,
+    nextTrack: TrackItem?,
+    nextCoverArt: ImageBitmap?,
     spectrumBands: List<Float>,
     isPlaying: Boolean,
     effectiveFullBleed: Boolean,
     showVisualizer: Boolean,
     trackNavDir: Int,
+    skipNextTrackCoverAnim: Boolean,
     preBlurredCover: ImageBitmap?,
     vinylPeekProgress: () -> Float,
     blurThroughProgress: () -> Float,
@@ -1325,27 +1425,13 @@ private fun MorphingCoverLayer(
             .offset { IntOffset(curX.roundToPx(), curY.roundToPx()) }
             .size(curW, curH)
             .graphicsLayer {
-                val swipe = coverSwipeFraction()
-                val absSwipe = abs(swipe).coerceIn(0f, 1.25f)
-                val swipeScale = if (motionMode == MotionMode.FULL) 1f - 0.06f * absSwipe.coerceAtMost(1f) else 1f
-                scaleX = curScale * swipeScale
-                scaleY = curScale * swipeScale
-                translationX = swipe * (if (effectiveFullBleed) 58.dp.toPx() else 84.dp.toPx())
-                rotationZ = if (motionMode == MotionMode.FULL && !effectiveFullBleed) swipe * 4.5f else 0f
+                scaleX = curScale
+                scaleY = curScale
                 shadowElevation = curShadowDp.toPx()
                 shape = curCornerShape
                 clip = true
-                val baseAlpha = if (motionMode == MotionMode.REDUCED) {
-                    0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
-                } else {
-                    1f
-                }
-                alpha = (baseAlpha * (1f - 0.28f * absSwipe.coerceAtMost(1f))).coerceIn(0f, 1f)
-                if (motionMode == MotionMode.FULL && app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH && absSwipe > 0.05f) {
-                    val bPx = (absSwipe.coerceAtMost(1f) * 8.dp.toPx())
-                    renderEffect = if (bPx >= 0.75f) BlurEffect(bPx, bPx, TileMode.Clamp) else null
-                } else {
-                    renderEffect = null
+                if (motionMode == MotionMode.REDUCED) {
+                    alpha = 0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
                 }
             }
             .then(coverGestureModifier),
@@ -1376,20 +1462,23 @@ private fun MorphingCoverLayer(
                     }
                 },
         ) {
-            // Procedural spinning vinyl disc peek behind sliding sleeves (Draw-phase only!)
+            // Procedural spinning vinyl disc peek behind sliding sleeves (fires for BOTH button skip AND live swipe!)
             if (motionMode == MotionMode.FULL && app.trackTransitionStyle == TrackTransitionStyle.SLEEVE_SLIDE) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val vProg = vinylPeekProgress()
+                            val swipe = coverSwipeFraction()
+                            val vProg = if (abs(swipe) > 0.005f) abs(swipe).coerceIn(0f, 1f) else vinylPeekProgress()
+                            val dir = if (abs(swipe) > 0.005f) (if (swipe < 0f) 1 else -1) else trackNavDir
                             val peekFactor = if (vProg > 0.005f && vProg < 0.995f) sin(vProg * PI).toFloat() else 0f
                             alpha = peekFactor
-                            translationX = trackNavDir * size.width * 0.16f * peekFactor
-                            rotationZ = trackNavDir * vProg * 210f
+                            translationX = dir * size.width * 0.16f * peekFactor
+                            rotationZ = dir * vProg * 210f
                         },
                 ) {
-                    if (vinylPeekProgress() > 0.005f) {
+                    val swipe = coverSwipeFraction()
+                    if (abs(swipe) > 0.005f || vinylPeekProgress() > 0.005f) {
                         val r = minOf(size.width, size.height) * 0.42f
                         val c = center
                         drawCircle(color = Color(0xFF121419), radius = r, center = c)
@@ -1411,49 +1500,185 @@ private fun MorphingCoverLayer(
                     artwork = track?.artwork,
                 )
             }
-            AnimatedContent(
-                targetState = coverSnapshot,
-                contentKey = { it.id to it.path },
-                transitionSpec = {
-                    when (motionMode) {
-                        MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
-                        MotionMode.REDUCED ->
-                            fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
-                                fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
-
-                        MotionMode.FULL -> when (trackStyle) {
-                            TrackTransitionStyle.CROSS_DISSOLVE ->
-                                (fadeIn(tween(300, easing = MotionTokens.ExpressiveEasing)) +
-                                    scaleIn(tween(300, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f)) togetherWith
-                                    (fadeOut(tween(220, easing = MotionTokens.ExitEasing)) +
-                                        scaleOut(tween(220, easing = MotionTokens.ExitEasing), targetScale = 1.03f))
-
-                            TrackTransitionStyle.DECK_SWIPE ->
-                                (slideInHorizontally(tween(310, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
-                                    scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 0.91f) +
-                                    fadeIn(tween(240))) togetherWith
-                                    (slideOutHorizontally(tween(290, easing = MotionTokens.ExpressiveEasing)) { -trackNavDir * it } +
-                                        scaleOut(tween(290, easing = MotionTokens.ExitEasing), targetScale = 0.91f) +
-                                        fadeOut(tween(210)))
-
-                            TrackTransitionStyle.SLEEVE_SLIDE ->
-                                (slideInHorizontally(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
-                                    scaleIn(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing), initialScale = 0.94f) +
-                                    fadeIn(tween(220, delayMillis = 50))) togetherWith
-                                    (slideOutHorizontally(tween(260, easing = MotionTokens.ExitEasing)) { -trackNavDir * it } +
-                                        fadeOut(tween(220)))
-
-                            TrackTransitionStyle.BLUR_THROUGH ->
-                                (fadeIn(tween(320, easing = MotionTokens.ExpressiveEasing)) +
-                                    scaleIn(tween(340, easing = MotionTokens.ExpressiveEasing), initialScale = 1.06f)) togetherWith
-                                    (fadeOut(tween(240, easing = MotionTokens.ExitEasing)) +
-                                        scaleOut(tween(240, easing = MotionTokens.ExitEasing), targetScale = 1.06f))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val swipe = coverSwipeFraction()
+                        val p = abs(swipe).coerceIn(0f, 1f)
+                        if (p <= 0.002f) {
+                            alpha = 1f
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            renderEffect = null
+                        } else if (motionMode != MotionMode.FULL) {
+                            alpha = 1f - p
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationX = 0f
+                            renderEffect = null
+                        } else {
+                            val dir = if (swipe < 0f) 1f else -1f // +1 swiping left (next), -1 swiping right (prev)
+                            when (trackStyle) {
+                                TrackTransitionStyle.CROSS_DISSOLVE -> {
+                                    val s = 1f + 0.03f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = 0f
+                                    alpha = (1f - p).coerceIn(0f, 1f)
+                                    renderEffect = null
+                                }
+                                TrackTransitionStyle.DECK_SWIPE -> {
+                                    val s = 1f - 0.09f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = -dir * size.width * p
+                                    alpha = (1f - p * 0.85f).coerceIn(0f, 1f)
+                                    renderEffect = null
+                                }
+                                TrackTransitionStyle.SLEEVE_SLIDE -> {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = -dir * size.width * p
+                                    alpha = (1f - p * 0.9f).coerceIn(0f, 1f)
+                                    renderEffect = null
+                                }
+                                TrackTransitionStyle.BLUR_THROUGH -> {
+                                    val s = 1f + 0.06f * p
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = 0f
+                                    alpha = (1f - p).coerceIn(0f, 1f)
+                                    val bPx = sin(p * PI).toFloat().coerceIn(0f, 1f) * 14.dp.toPx()
+                                    renderEffect = if (bPx >= 0.75f) BlurEffect(bPx, bPx, TileMode.Clamp) else null
+                                }
+                            }
                         }
+                    },
+            ) {
+                AnimatedContent(
+                    targetState = coverSnapshot,
+                    contentKey = { it.id to it.path },
+                    transitionSpec = {
+                        when {
+                            skipNextTrackCoverAnim || motionMode == MotionMode.OFF ->
+                                EnterTransition.None togetherWith ExitTransition.None
+                            motionMode == MotionMode.REDUCED ->
+                                fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
+                                    fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
+
+                            else -> when (trackStyle) {
+                                TrackTransitionStyle.CROSS_DISSOLVE ->
+                                    (fadeIn(tween(300, easing = MotionTokens.ExpressiveEasing)) +
+                                        scaleIn(tween(300, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f)) togetherWith
+                                        (fadeOut(tween(220, easing = MotionTokens.ExitEasing)) +
+                                            scaleOut(tween(220, easing = MotionTokens.ExitEasing), targetScale = 1.03f))
+
+                                TrackTransitionStyle.DECK_SWIPE ->
+                                    (slideInHorizontally(tween(310, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
+                                        scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 0.91f) +
+                                        fadeIn(tween(240))) togetherWith
+                                        (slideOutHorizontally(tween(290, easing = MotionTokens.ExpressiveEasing)) { -trackNavDir * it } +
+                                            scaleOut(tween(290, easing = MotionTokens.ExitEasing), targetScale = 0.91f) +
+                                            fadeOut(tween(210)))
+
+                                TrackTransitionStyle.SLEEVE_SLIDE ->
+                                    (slideInHorizontally(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing)) { trackNavDir * it } +
+                                        scaleIn(tween(320, delayMillis = 50, easing = MotionTokens.ExpressiveEasing), initialScale = 0.94f) +
+                                        fadeIn(tween(220, delayMillis = 50))) togetherWith
+                                        (slideOutHorizontally(tween(260, easing = MotionTokens.ExitEasing)) { -trackNavDir * it } +
+                                            fadeOut(tween(220)))
+
+                                TrackTransitionStyle.BLUR_THROUGH ->
+                                    (fadeIn(tween(320, easing = MotionTokens.ExpressiveEasing)) +
+                                        scaleIn(tween(340, easing = MotionTokens.ExpressiveEasing), initialScale = 1.06f)) togetherWith
+                                        (fadeOut(tween(240, easing = MotionTokens.ExitEasing)) +
+                                            scaleOut(tween(240, easing = MotionTokens.ExitEasing), targetScale = 1.06f))
+                            }
+                        }
+                    },
+                    label = "coverTrackTransition",
+                ) { snap ->
+                    CoverArtCard(album = snap.album, title = snap.title, artwork = snap.artwork)
+                }
+            }
+
+            // Live neighbor cover peek rendered strictly during horizontal cover swipes,
+            // matching the user's selected TrackTransitionStyle pixel-for-pixel!
+            val swipeNow = coverSwipeFraction()
+            if (abs(swipeNow) > 0.002f) {
+                val action = if (swipeNow < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
+                val peekTrack = when (action) {
+                    CoverGestureAction.NEXT_TRACK -> nextTrack
+                    CoverGestureAction.PREV_TRACK -> prevTrack
+                    else -> null
+                }
+                val peekArt = when (action) {
+                    CoverGestureAction.NEXT_TRACK -> nextCoverArt
+                    CoverGestureAction.PREV_TRACK -> prevCoverArt
+                    else -> null
+                }
+                if (peekTrack != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val swipe = coverSwipeFraction()
+                                val p = abs(swipe).coerceIn(0f, 1f)
+                                val dir = if (swipe < 0f) 1f else -1f
+                                if (motionMode != MotionMode.FULL) {
+                                    alpha = p
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    translationX = 0f
+                                    renderEffect = null
+                                } else {
+                                    when (trackStyle) {
+                                        TrackTransitionStyle.CROSS_DISSOLVE -> {
+                                            val s = 0.96f + 0.04f * p
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = 0f
+                                            alpha = p
+                                            renderEffect = null
+                                        }
+                                        TrackTransitionStyle.DECK_SWIPE -> {
+                                            val s = 0.91f + 0.09f * p
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = dir * size.width * (1f - p)
+                                            alpha = p
+                                            renderEffect = null
+                                        }
+                                        TrackTransitionStyle.SLEEVE_SLIDE -> {
+                                            val s = 0.94f + 0.06f * p
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = dir * size.width * (1f - p)
+                                            alpha = p
+                                            renderEffect = null
+                                        }
+                                        TrackTransitionStyle.BLUR_THROUGH -> {
+                                            val s = 1.06f - 0.06f * p
+                                            scaleX = s
+                                            scaleY = s
+                                            translationX = 0f
+                                            alpha = p
+                                            val bPx = sin(p * PI).toFloat().coerceIn(0f, 1f) * 14.dp.toPx()
+                                            renderEffect = if (bPx >= 0.75f) BlurEffect(bPx, bPx, TileMode.Clamp) else null
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        CoverArtCard(
+                            album = peekTrack.album,
+                            title = peekTrack.title,
+                            artwork = peekArt ?: peekTrack.artwork,
+                        )
                     }
-                },
-                label = "coverTrackTransition",
-            ) { snap ->
-                CoverArtCard(album = snap.album, title = snap.title, artwork = snap.artwork)
+                }
             }
 
             // Pre-blurred optical veil for Blur Curtain & Blur Through (Draw-phase alpha, zero live blur!)

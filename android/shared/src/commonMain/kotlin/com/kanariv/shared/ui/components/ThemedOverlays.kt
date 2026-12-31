@@ -2,6 +2,7 @@ package com.kanariv.shared.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
@@ -44,15 +45,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -390,13 +387,16 @@ fun ThemedFloatingOverlay(
     val dismissOffsetPx = remember { Animatable(0f) }
     val dismissRangePx = with(density) { 210.dp.toPx() }
     val dismissThresholdPx = with(density) { 64.dp.toPx() }
-    val dismissFlingVelPx = with(density) { 480.dp.toPx() }
+    val dismissFlingVelPx = with(density) { 460.dp.toPx() }
+    val handleStripHeightPx = with(density) { 54.dp.toPx() }
     val scrubShiftPx = with(density) { 48.dp.toPx() }
     var dismissSettling by remember { mutableStateOf(false) }
+    var skipNextExit by remember { mutableStateOf(false) }
 
     LaunchedEffect(visible) {
         if (visible) {
             dismissSettling = false
+            skipNextExit = false
             dismissOffsetPx.snapTo(0f)
         }
     }
@@ -417,8 +417,10 @@ fun ThemedFloatingOverlay(
                 if (motionMode == MotionMode.OFF) {
                     dismissOffsetPx.snapTo(endOffset)
                 } else {
-                    dismissOffsetPx.animateTo(endOffset, tween(150, easing = MotionTokens.ExitEasing))
+                    dismissOffsetPx.animateTo(endOffset, tween(145, easing = MotionTokens.ExitEasing))
                 }
+                // Skip AnimatedVisibility's duplicate exit animation so there is ZERO mid-air freeze!
+                skipNextExit = true
                 onDismiss()
                 dismissSettling = false
             } else {
@@ -428,61 +430,6 @@ fun ThemedFloatingOverlay(
                     dismissOffsetPx.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 520f))
                 }
                 dismissSettling = false
-            }
-        }
-    }
-
-    val nestedScrollConn = remember(anchor, visible, dismissRangePx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!canDragDismiss || !visible || dismissSettling) return Offset.Zero
-                val cur = dismissOffsetPx.value
-                // If already pulled partway toward dismiss, let opposite drag pull it smoothly back to 0 first.
-                if (fromBottom && cur > 0f && available.y < 0f) {
-                    val next = (cur + available.y).coerceAtLeast(0f)
-                    val consumedY = next - cur
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dismissOffsetPx.snapTo(next) }
-                    return Offset(0f, consumedY)
-                }
-                if (fromTop && cur < 0f && available.y > 0f) {
-                    val next = (cur + available.y).coerceAtMost(0f)
-                    val consumedY = next - cur
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dismissOffsetPx.snapTo(next) }
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!canDragDismiss || !visible || dismissSettling) return Offset.Zero
-                if (fromBottom && available.y > 0f) {
-                    val next = (dismissOffsetPx.value + available.y).coerceIn(0f, dismissRangePx)
-                    val used = next - dismissOffsetPx.value
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dismissOffsetPx.snapTo(next) }
-                    return Offset(0f, used)
-                }
-                if (fromTop && available.y < 0f) {
-                    val next = (dismissOffsetPx.value + available.y).coerceIn(-dismissRangePx, 0f)
-                    val used = next - dismissOffsetPx.value
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) { dismissOffsetPx.snapTo(next) }
-                    return Offset(0f, used)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (canDragDismiss && visible && abs(dismissOffsetPx.value) > 0.5f) {
-                    settleDragDismiss(available.y)
-                    return available
-                }
-                return Velocity.Zero
-            }
-
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (canDragDismiss && visible && abs(dismissOffsetPx.value) > 0.5f) {
-                    settleDragDismiss(available.y)
-                }
-                return Velocity.Zero
             }
         }
     }
@@ -535,7 +482,7 @@ fun ThemedFloatingOverlay(
     AnimatedVisibility(
         visible = visible,
         enter = if (skipNextEnter) EnterTransition.None else MotionTokens.cheapFadeEnter(motionMode),
-        exit = MotionTokens.cheapFadeExit(motionMode),
+        exit = if (skipNextExit) ExitTransition.None else MotionTokens.cheapFadeExit(motionMode),
         modifier = Modifier.fillMaxSize(),
     ) {
         Box(
@@ -567,12 +514,16 @@ fun ThemedFloatingOverlay(
                     motionMode = motionMode,
                 )
             },
-            exit = MotionTokens.menuExit(
-                style = style,
-                origin = origin,
-                fromBottom = fromBottom,
-                motionMode = motionMode,
-            ),
+            exit = if (skipNextExit) {
+                ExitTransition.None
+            } else {
+                MotionTokens.menuExit(
+                    style = style,
+                    origin = origin,
+                    fromBottom = fromBottom,
+                    motionMode = motionMode,
+                )
+            },
             modifier = Modifier
                 .align(anchor)
                 .statusBarsPadding()
@@ -585,18 +536,25 @@ fun ThemedFloatingOverlay(
                 modifier = Modifier
                     .widthIn(max = maxWidthDp.dp)
                     .fillMaxWidth()
-                    .nestedScroll(nestedScrollConn)
-                    .pointerInput(canDragDismiss, visible, fromBottom, fromTop) {
+                    .pointerInput(canDragDismiss, visible, fromBottom, fromTop, handleStripHeightPx) {
                         if (!canDragDismiss) return@pointerInput
                         var velY = 0f
                         var lastTimeMs = 0L
+                        var startedInHandleStrip = false
                         detectVerticalDragGestures(
-                            onDragStart = {
+                            onDragStart = { startOffset ->
                                 velY = 0f
                                 lastTimeMs = 0L
+                                // Strictly restrict drag-to-dismiss to the handle strip zone so scrolling
+                                // inside Settings / Sleep Timer / Track Options never accidentally closes them!
+                                startedInHandleStrip = when {
+                                    fromBottom -> startOffset.y <= handleStripHeightPx
+                                    fromTop -> startOffset.y >= (size.height - handleStripHeightPx)
+                                    else -> false
+                                }
                             },
                             onVerticalDrag = { change, dragAmount ->
-                                if (dismissSettling) return@detectVerticalDragGestures
+                                if (!startedInHandleStrip || dismissSettling) return@detectVerticalDragGestures
                                 val cur = dismissOffsetPx.value
                                 val allows = (fromBottom && (dragAmount > 0f || cur > 0f)) ||
                                     (fromTop && (dragAmount < 0f || cur < 0f))
@@ -618,8 +576,14 @@ fun ThemedFloatingOverlay(
                                     }
                                 }
                             },
-                            onDragEnd = { settleDragDismiss(velY) },
-                            onDragCancel = { settleDragDismiss(0f) },
+                            onDragEnd = {
+                                if (startedInHandleStrip) settleDragDismiss(velY)
+                                startedInHandleStrip = false
+                            },
+                            onDragCancel = {
+                                if (startedInHandleStrip) settleDragDismiss(0f)
+                                startedInHandleStrip = false
+                            },
                         )
                     }
                     .graphicsLayer {
@@ -627,10 +591,10 @@ fun ThemedFloatingOverlay(
                         val frac = (abs(offset) / dismissRangePx).coerceIn(0f, 1f)
                         transformOrigin = origin
                         translationY = offset
-                        val s = 1f - 0.08f * frac
+                        val s = 1f - 0.10f * frac
                         scaleX = s
                         scaleY = s
-                        alpha = (1f - 0.60f * frac).coerceIn(0f, 1f)
+                        alpha = (1f - frac).coerceIn(0f, 1f)
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

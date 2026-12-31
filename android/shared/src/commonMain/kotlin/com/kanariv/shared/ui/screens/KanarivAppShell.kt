@@ -9,12 +9,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.runtime.LaunchedEffect
@@ -189,19 +185,18 @@ fun KanarivAppShell(
     val navVeilPulse = remember { Animatable(0f) }
     var lastScreenForVeil by remember { mutableStateOf(state.activeScreen) }
 
-    // Interactive scrubbable tab-transition state (Queue <-> Now Playing <-> Library, plus Mini-Player swipe-up).
+    // Unified zero-remount screen transition state (handles BOTH interactive swipes AND tap navigation
+    // inside one keyed Box so incoming screens NEVER unmount/remount on settle -> zero flicker!).
     val coroutineScope = rememberCoroutineScope()
     val nowPlayingGestureZones = remember { NowPlayingGestureZones() }
     val interactiveProgress = remember { Animatable(0f) }
     var interactiveFrom by remember { mutableStateOf<AppScreen?>(null) }
     var interactiveTarget by remember { mutableStateOf<AppScreen?>(null) }
     var interactiveSettling by remember { mutableStateOf(false) }
-    var skipNavTarget by remember { mutableStateOf<AppScreen?>(null) }
-    // Crucially: stop applying outgoing/incoming GPU transforms synchronously on the exact frame
-    // state.activeScreen flips to interactiveTarget so there is ZERO 1-frame alpha=0 flicker!
+    var settledScreen by remember { mutableStateOf(state.activeScreen) }
     val isInteractiveTransition = interactiveFrom != null &&
         interactiveTarget != null &&
-        state.activeScreen != interactiveTarget
+        interactiveFrom != interactiveTarget
 
     // Interactive scrubbable Top-Edge Pull-Down -> Floating Settings & About Dock.
     val topMenuProgress = remember { Animatable(0f) }
@@ -210,24 +205,39 @@ fun KanarivAppShell(
     var skipTopMenuEnter by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeScreen, motionMode, app.navOpticalVeilAlpha) {
-        if (interactiveTarget != null && state.activeScreen == interactiveTarget) {
+        val prev = settledScreen
+        val next = state.activeScreen
+        if (interactiveTarget != null && next == interactiveTarget) {
+            // Interactive swipe just committed: keep the already-mounted target node cleanly in place.
+            settledScreen = next
             interactiveFrom = null
             interactiveTarget = null
             interactiveSettling = false
             interactiveProgress.snapTo(0f)
-        }
-        if (state.activeScreen != lastScreenForVeil) {
-            lastScreenForVeil = state.activeScreen
-            if (skipNavTarget == state.activeScreen) {
-                skipNavTarget = null
+            navVeilPulse.snapTo(0f)
+        } else if (next != prev) {
+            // Non-interactive tap navigation (buttons, back, EQ/Settings): animate smoothly in the same keyed Box.
+            settledScreen = next
+            if (motionMode == MotionMode.OFF) {
+                interactiveFrom = null
+                interactiveTarget = null
+                interactiveProgress.snapTo(0f)
                 navVeilPulse.snapTo(0f)
-            } else if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
-                navVeilPulse.snapTo(0f)
-                navVeilPulse.animateTo(1f, tween(135, easing = MotionTokens.StandardEasing))
-                navVeilPulse.animateTo(0f, tween(210, easing = MotionTokens.ExpressiveEasing))
             } else {
-                navVeilPulse.snapTo(0f)
+                interactiveFrom = prev
+                interactiveTarget = next
+                interactiveProgress.snapTo(0f)
+                val durMs = if (motionMode == MotionMode.REDUCED) MotionTokens.REDUCED_ENTER_MS else MotionTokens.PAGE_MS
+                interactiveProgress.animateTo(1f, tween(durMs, easing = MotionTokens.ExpressiveEasing))
+                if (interactiveTarget == next && !interactiveSettling) {
+                    interactiveFrom = null
+                    interactiveTarget = null
+                    interactiveProgress.snapTo(0f)
+                }
             }
+        }
+        if (next != lastScreenForVeil) {
+            lastScreenForVeil = next
         }
     }
 
@@ -396,7 +406,7 @@ fun KanarivAppShell(
                                                         spring(dampingRatio = 0.92f, stiffness = 460f),
                                                     )
                                                 }
-                                                skipNavTarget = target
+                                                settledScreen = target
                                                 latestOnNavigate(target)
                                                 delay(64)
                                                 if (interactiveTarget == target) {
@@ -595,177 +605,77 @@ fun KanarivAppShell(
             else -> 0f
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            AnimatedContent(
-                targetState = state.activeScreen,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .interactiveTabLayer(
-                        active = isInteractiveTransition,
-                        isIncoming = false,
-                        from = interactiveFrom,
-                        target = interactiveTarget,
-                        progressProvider = { interactiveProgress.value },
-                        navStyle = navStyle,
-                        motionMode = motionMode,
-                        maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
-                        dockOrigin = dockOrigin,
-                        islandOrigin = islandOrigin,
-                        liftOrigin = liftOrigin,
-                    ),
-                transitionSpec = {
-                    when {
-                        targetState == skipNavTarget || motionMode == MotionMode.OFF ->
-                            EnterTransition.None togetherWith ExitTransition.None
-                        motionMode == MotionMode.REDUCED ->
-                            fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
-                                fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
-
-                        else -> {
-                        val leavingNP = initialState == AppScreen.NOW_PLAYING &&
-                            (targetState == AppScreen.QUEUE || targetState == AppScreen.LIBRARY)
-                        val returningNP = targetState == AppScreen.NOW_PLAYING &&
-                            (initialState == AppScreen.QUEUE || initialState == AppScreen.LIBRARY)
-                        val dir = when {
-                            targetState == AppScreen.QUEUE || initialState == AppScreen.LIBRARY -> -1
-                            else -> 1
-                        }
-
-                        when {
-                            leavingNP -> when (navStyle) {
-                                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE ->
-                                    (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { dir * it / 3 } +
-                                        scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.95f) +
-                                        fadeIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (scaleOut(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExitEasing), targetScale = 0.24f, transformOrigin = dockOrigin) +
-                                            slideOutVertically(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExitEasing)) { it / 4 } +
-                                            fadeOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH ->
-                                    (slideInHorizontally(tween(300, easing = MotionTokens.ExpressiveEasing)) { dir * it / 6 } +
-                                        scaleIn(tween(300, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f) +
-                                        fadeIn(tween(260, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (scaleOut(tween(280, easing = MotionTokens.ExitEasing), targetScale = 0.18f, transformOrigin = islandOrigin) +
-                                            slideOutVertically(tween(280, easing = MotionTokens.ExitEasing)) { it / 5 } +
-                                            fadeOut(tween(220, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.LIQUID_BLUR_LIFT ->
-                                    (slideInHorizontally(tween(310, easing = MotionTokens.ExpressiveEasing)) { dir * it / 10 } +
-                                        scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 1.04f) +
-                                        fadeIn(tween(280, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (scaleOut(tween(270, easing = MotionTokens.ExitEasing), targetScale = 0.76f, transformOrigin = liftOrigin) +
-                                            slideOutVertically(tween(270, easing = MotionTokens.ExitEasing)) { it / 10 } +
-                                            fadeOut(tween(230, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP ->
-                                    (slideInHorizontally(tween(280, easing = MotionTokens.ExpressiveEasing)) { dir * it / 4 } +
-                                        scaleIn(tween(280, easing = MotionTokens.ExpressiveEasing), initialScale = 0.94f) +
-                                        fadeIn(tween(230, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (scaleOut(tween(250, easing = MotionTokens.ExitEasing), targetScale = 0.28f, transformOrigin = dockOrigin) +
-                                            slideOutVertically(tween(250, easing = MotionTokens.ExitEasing)) { it / 4 } +
-                                            fadeOut(tween(200, easing = MotionTokens.ExitEasing)))
-                            }
-
-                            returningNP -> when (navStyle) {
-                                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE ->
-                                    (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.24f, transformOrigin = dockOrigin) +
-                                        slideInVertically(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { it / 4 } +
-                                        fadeIn(tween(MotionTokens.BASE_MS, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { -dir * it / 3 } +
-                                            scaleOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing), targetScale = 0.95f) +
-                                            fadeOut(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH ->
-                                    (scaleIn(MotionTokens.IslandSpring, initialScale = 0.18f, transformOrigin = islandOrigin) +
-                                        slideInVertically(tween(300, easing = MotionTokens.ExpressiveEasing)) { it / 5 } +
-                                        fadeIn(tween(220, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (slideOutHorizontally(tween(220, easing = MotionTokens.ExitEasing)) { -dir * it / 6 } +
-                                            scaleOut(tween(220, easing = MotionTokens.ExitEasing), targetScale = 0.96f) +
-                                            fadeOut(tween(200, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.LIQUID_BLUR_LIFT ->
-                                    (scaleIn(tween(310, easing = MotionTokens.ExpressiveEasing), initialScale = 0.76f, transformOrigin = liftOrigin) +
-                                        slideInVertically(tween(310, easing = MotionTokens.ExpressiveEasing)) { it / 10 } +
-                                        fadeIn(tween(260, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (slideOutHorizontally(tween(240, easing = MotionTokens.ExitEasing)) { -dir * it / 10 } +
-                                            scaleOut(tween(240, easing = MotionTokens.ExitEasing), targetScale = 0.94f) +
-                                            fadeOut(tween(220, easing = MotionTokens.ExitEasing)))
-
-                                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP ->
-                                    (scaleIn(MotionTokens.BloomSpring, initialScale = 0.28f, transformOrigin = dockOrigin) +
-                                        slideInVertically(tween(280, easing = MotionTokens.ExpressiveEasing)) { it / 4 } +
-                                        fadeIn(tween(210, easing = MotionTokens.StandardEasing))) togetherWith
-                                        (slideOutHorizontally(tween(210, easing = MotionTokens.ExitEasing)) { -dir * it / 4 } +
-                                            scaleOut(tween(210, easing = MotionTokens.ExitEasing), targetScale = 0.94f) +
-                                            fadeOut(tween(190, easing = MotionTokens.ExitEasing)))
-                            }
-
-                            targetState == AppScreen.QUEUE ->
-                                (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { -it / 2 } + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
-                                    (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { it / 4 } + fadeOut(tween(MotionTokens.EXIT_MS)))
-
-                            targetState == AppScreen.LIBRARY ->
-                                (slideInHorizontally(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing)) { it / 2 } + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
-                                    (slideOutHorizontally(tween(MotionTokens.BASE_MS, easing = MotionTokens.ExitEasing)) { -it / 4 } + fadeOut(tween(MotionTokens.EXIT_MS)))
-
-                            targetState == AppScreen.EQ || targetState == AppScreen.SETTINGS ->
-                                (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.92f) + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
-                                    (scaleOut(tween(MotionTokens.EXIT_MS, easing = MotionTokens.ExitEasing), targetScale = 0.96f) + fadeOut(tween(MotionTokens.EXIT_MS)))
-
-                            initialState == AppScreen.EQ || initialState == AppScreen.SETTINGS ->
-                                (scaleIn(tween(MotionTokens.PAGE_MS, easing = MotionTokens.ExpressiveEasing), initialScale = 0.96f) + fadeIn(tween(MotionTokens.BASE_MS))) togetherWith
-                                    (scaleOut(tween(MotionTokens.EXIT_MS, easing = MotionTokens.ExitEasing), targetScale = 0.92f) + fadeOut(tween(MotionTokens.EXIT_MS)))
-
-                            else -> fadeIn(tween(MotionTokens.BASE_MS)) togetherWith fadeOut(tween(MotionTokens.EXIT_MS))
-                        }
-                    }
-                }
-            },
-            label = "kanarivScreenTransition",
-        ) { screen ->
-            when (screen) {
-                AppScreen.NOW_PLAYING -> {
-                    SideEffect { screenBackHandler = null }
-                    NowPlayingScreen(state, wrappedNow, gestureZones = nowPlayingGestureZones)
-                }
-                AppScreen.QUEUE -> QueueScreen(state, wrappedQueue, onRegisterBackHandler = { screenBackHandler = it })
-                AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib, onRegisterBackHandler = { screenBackHandler = it })
-                AppScreen.EQ -> {
-                    SideEffect { screenBackHandler = null }
-                    EqScreen(state.dsp, state.engineConfig, wrappedEq)
-                }
-                AppScreen.SETTINGS -> {
-                    SideEffect { screenBackHandler = null }
-                    SettingsScreen(state, wrappedSettings)
-                }
+        // Single unified keyed Box: each visible AppScreen keeps its exact Compose node & scroll/layout
+        // state across interactive scrub -> settle -> active, guaranteeing ZERO 1-frame remount flicker!
+        val visibleScreens = remember(isInteractiveTransition, interactiveFrom, interactiveTarget, state.activeScreen) {
+            if (isInteractiveTransition && interactiveFrom != null && interactiveTarget != null) {
+                listOf(interactiveFrom!!, interactiveTarget!!)
+            } else {
+                listOf(state.activeScreen)
             }
         }
 
-            // Live incoming preview layer rendered strictly while scrubbing/settling a tab swipe.
-            val incomingScreen = interactiveTarget
-            if (isInteractiveTransition && incomingScreen != null && incomingScreen != state.activeScreen) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .interactiveTabLayer(
-                            active = true,
-                            isIncoming = true,
-                            from = interactiveFrom,
-                            target = incomingScreen,
-                            progressProvider = { interactiveProgress.value },
-                            navStyle = navStyle,
-                            motionMode = motionMode,
-                            maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
-                            dockOrigin = dockOrigin,
-                            islandOrigin = islandOrigin,
-                            liftOrigin = liftOrigin,
-                        ),
-                ) {
-                    when (incomingScreen) {
-                        AppScreen.NOW_PLAYING -> NowPlayingScreen(state, wrappedNow, gestureZones = null)
-                        AppScreen.QUEUE -> QueueScreen(state, wrappedQueue)
-                        AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib)
-                        else -> Unit
+        Box(modifier = Modifier.fillMaxSize()) {
+            visibleScreens.forEach { screen ->
+                androidx.compose.runtime.key(screen) {
+                    val isIncoming = isInteractiveTransition && screen == interactiveTarget
+                    val layerActive = isInteractiveTransition &&
+                        (screen == interactiveFrom || screen == interactiveTarget)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .interactiveTabLayer(
+                                active = layerActive,
+                                isIncoming = isIncoming,
+                                from = interactiveFrom,
+                                target = interactiveTarget,
+                                progressProvider = { interactiveProgress.value },
+                                navStyle = navStyle,
+                                motionMode = motionMode,
+                                maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
+                                dockOrigin = dockOrigin,
+                                islandOrigin = islandOrigin,
+                                liftOrigin = liftOrigin,
+                            ),
+                    ) {
+                        when (screen) {
+                            AppScreen.NOW_PLAYING -> {
+                                if (!isInteractiveTransition || isIncoming) {
+                                    SideEffect { screenBackHandler = null }
+                                }
+                                NowPlayingScreen(state, wrappedNow, gestureZones = nowPlayingGestureZones)
+                            }
+                            AppScreen.QUEUE -> QueueScreen(
+                                state = state,
+                                actions = wrappedQueue,
+                                onRegisterBackHandler = if (!isInteractiveTransition || isIncoming) {
+                                    { screenBackHandler = it }
+                                } else {
+                                    null
+                                },
+                            )
+                            AppScreen.LIBRARY -> LibraryScreen(
+                                state = state,
+                                actions = wrappedLib,
+                                onRegisterBackHandler = if (!isInteractiveTransition || isIncoming) {
+                                    { screenBackHandler = it }
+                                } else {
+                                    null
+                                },
+                            )
+                            AppScreen.EQ -> {
+                                if (!isInteractiveTransition || isIncoming) {
+                                    SideEffect { screenBackHandler = null }
+                                }
+                                EqScreen(state.dsp, state.engineConfig, wrappedEq)
+                            }
+                            AppScreen.SETTINGS -> {
+                                if (!isInteractiveTransition || isIncoming) {
+                                    SideEffect { screenBackHandler = null }
+                                }
+                                SettingsScreen(state, wrappedSettings)
+                            }
+                        }
                     }
                 }
             }
@@ -1318,8 +1228,17 @@ private fun Modifier.interactiveTabLayer(
 
         else -> {
             transformOrigin = TransformOrigin.Center
-            scaleX = 1f
-            scaleY = 1f
+            val enteringModal = target == AppScreen.EQ || target == AppScreen.SETTINGS
+            val leavingModal = from == AppScreen.EQ || from == AppScreen.SETTINGS
+            val s = when {
+                enteringModal && isIncoming -> lerpFloat(0.94f, 1f, p)
+                enteringModal && !isIncoming -> lerpFloat(1f, 0.97f, p)
+                leavingModal && isIncoming -> lerpFloat(0.97f, 1f, p)
+                leavingModal && !isIncoming -> lerpFloat(1f, 0.94f, p)
+                else -> 1f
+            }
+            scaleX = s
+            scaleY = s
             translationX = 0f
             translationY = 0f
             alpha = if (isIncoming) p else (1f - p)
