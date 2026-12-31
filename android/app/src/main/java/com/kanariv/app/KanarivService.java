@@ -259,12 +259,13 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private void startDaemon() {
         File dbFile = new File(getFilesDir(), "kanariv.db");
         File logDir = new File(getFilesDir(), "logs");
+        File configFile = new File(getFilesDir(), "config.json");
         logDir.mkdirs();
 
         long hostPtr = KanarivBridge.startDaemon(
                 dbFile.getAbsolutePath(),
                 logDir.getAbsolutePath(),
-                null);
+                configFile.getAbsolutePath());
         KanarivStateBus.setRunning(hostPtr != 0);
         Log.d(TAG, "daemon started: hostPtr=" + hostPtr);
         if (hostPtr != 0 && mCallbackHandler != null) {

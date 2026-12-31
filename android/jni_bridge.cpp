@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <jni_bridge.hpp>
 #include <jni_helpers.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/config/runtime.hpp>
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/ipc/protocol.hpp>
@@ -105,8 +106,15 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
     kanariv::config::RuntimePaths runtime;
     runtime.database = getStr(dbPath);
     runtime.logs = getStr(logsPath);
-    runtime.configuration = getStr(configPath);
+    std::string cfgPathStr = getStr(configPath);
+    if (cfgPathStr.empty() && !runtime.database.empty()) {
+        runtime.configuration = runtime.database.parent_path() / "config.json";
+    } else {
+        runtime.configuration = cfgPathStr;
+    }
     cfg.runtime = runtime;
+    cfg.base.dbPath = runtime.database;
+    cfg.base.configPath = runtime.configuration;
 
     // Ensure runtime directories exist before creating the service.
     if (auto ec = runtime.ensureDirectories(); !ec) {
@@ -116,6 +124,22 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
                 env->ThrowNew(ieCls, ec.error().message.c_str());
         }
         return 0;
+    }
+
+    // Load persisted engine settings (crossfadeMs, gaplessMs, replayGain, policies, etc.)
+    // so ConfigSet changes survive app restarts.
+    std::error_code cfgEc;
+    if (!runtime.configuration.empty() && std::filesystem::exists(runtime.configuration, cfgEc)) {
+        if (auto loaded = kanariv::config::loadConfig(runtime.configuration)) {
+            cfg.base = std::move(*loaded);
+            cfg.base.dbPath = runtime.database;
+            cfg.base.configPath = runtime.configuration;
+            LOGD("nativeStartDaemon: loaded config from %s (crossfadeMs=%d gaplessMs=%d)",
+                 runtime.configuration.c_str(), cfg.base.crossfadeMs, cfg.base.gaplessMs);
+        } else {
+            LOGE("nativeStartDaemon: failed to load %s: %s (using defaults)",
+                 runtime.configuration.c_str(), loaded.error().message.c_str());
+        }
     }
 
     // Open the database before creating the service.

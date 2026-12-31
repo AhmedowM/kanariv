@@ -759,6 +759,7 @@ class KanarivController(
         refreshQueues()
         refreshLibrary()
         refreshDsp()
+        refreshSettingsData()
     }
 
     suspend fun refreshQueues() {
