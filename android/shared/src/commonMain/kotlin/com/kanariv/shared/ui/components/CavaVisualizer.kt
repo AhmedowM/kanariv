@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -112,6 +113,7 @@ fun CavaVisualizer(
     }
     val punchSmooth = remember { FloatArray(3) } // [0]=bassPunch, [1]=midPunch, [2]=highEnergy
 
+    val currentFeedKey by rememberUpdatedState(feedKey)
     if (liveFromTelemetry && !reducedMotion) {
         LaunchedEffect(barCount, style) {
             var lastNanos = 0L
@@ -120,7 +122,7 @@ fun CavaVisualizer(
                 withFrameNanos { nanos ->
                     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = nanos
-                    val feed = PlaybackTelemetry.feedFor(feedKey)
+                    val feed = PlaybackTelemetry.feedFor(currentFeedKey)
                     val target = feed?.bands ?: PlaybackTelemetry.spectrumBands.value
                     val playing = PlaybackTelemetry.isPlaying.value
                     var changed = false

@@ -231,11 +231,12 @@ void VisualizerTracker::processHop() noexcept {
     overallSumSq_ = 0.0;
     samplesInHop_ = 0;
 
-    // Very slow loudness tracker (~9s decay, ~0.8s rise) so quiet tracks stay
-    // visible while loud drops retain explosive contrast relative to verses.
+    // Very slow loudness tracker (~8s rise, ~14s fall) so quiet tracks stay
+    // visible AND an entire loud chorus/drop keeps its punch instead of
+    // normalizing itself back down to "normal" after 1 second.
     const auto updateSlowBaseline = [&](float& baseline, float value, float floorVal) noexcept {
-        const float rise = expSmoothCoeff(hopSeconds, 800.0f);
-        const float fall = expSmoothCoeff(hopSeconds, 9000.0f);
+        const float rise = expSmoothCoeff(hopSeconds, 8000.0f);
+        const float fall = expSmoothCoeff(hopSeconds, 14000.0f);
         const float c = (value > baseline) ? rise : fall;
         baseline = std::max(floorVal, baseline + (value - baseline) * c);
     };
@@ -244,19 +245,28 @@ void VisualizerTracker::processHop() noexcept {
     updateSlowBaseline(slowMidRms_, midRms, 0.018f);
     updateSlowBaseline(slowHighRms_, highRms, 0.012f);
 
-    const float bassNorm = std::clamp(bassRms / (slowBassRms_ * 2.1f), 0.0f, 1.0f);
-    const float midNorm = std::clamp(midRms / (slowMidRms_ * 2.2f), 0.0f, 1.0f);
-    const float highNorm = std::clamp(highRms / (slowHighRms_ * 2.4f), 0.0f, 1.0f);
-    const float overallNorm = std::clamp(overallRms / (slowRms_ * 1.9f), 0.0f, 1.0f);
+    // Compute unclamped headroom ratios BEFORE subtracting the valley baseline
+    // so a loud kick on top of a loud bassline/drop never clips away its delta!
+    const float bassNormRaw = std::clamp(bassRms / (slowBassRms_ * 2.1f), 0.0f, 3.0f);
+    const float midNormRaw = std::clamp(midRms / (slowMidRms_ * 2.2f), 0.0f, 3.0f);
+    const float bassNorm = std::min(bassNormRaw, 1.0f);
+    const float highNorm = std::clamp(highRms / (slowHighRms_ * 2.25f), 0.0f, 1.0f);
+    const float overallNorm = std::clamp(overallRms / (slowRms_ * 1.85f), 0.0f, 1.0f);
 
-    // Short rolling averages: sustained drones rise into avgBass_ and settle back
-    // down, while kicks/snares spike sharply above the rolling average.
-    const float bassAvgCoeff = expSmoothCoeff(hopSeconds, 320.0f);
-    const float midAvgCoeff = expSmoothCoeff(hopSeconds, 240.0f);
-    const float bassDelta = std::max(0.0f, bassNorm - avgBass_);
-    const float midDelta = std::max(0.0f, midNorm - avgMid_);
-    avgBass_ += (bassNorm - avgBass_) * bassAvgCoeff;
-    avgMid_ += (midNorm - avgMid_) * midAvgCoeff;
+    // Asymmetric valley-tracking baseline:
+    // - Rises slowly (~950 ms bass / ~700 ms mid) so repeated kicks during a
+    //   drop ALL spike sharply above the baseline instead of getting swallowed,
+    //   while a flat sustained drone still settles back down to zero.
+    // - Drops faster (~160 ms bass / ~140 ms mid) between beats so the next
+    //   kick hits from a clean valley.
+    const float bassDelta = std::max(0.0f, bassNormRaw - avgBass_);
+    const float midDelta = std::max(0.0f, midNormRaw - avgMid_);
+    const float bassAvgCoeff =
+        expSmoothCoeff(hopSeconds, (bassNormRaw > avgBass_) ? 950.0f : 160.0f);
+    const float midAvgCoeff =
+        expSmoothCoeff(hopSeconds, (midNormRaw > avgMid_) ? 700.0f : 140.0f);
+    avgBass_ += (bassNormRaw - avgBass_) * bassAvgCoeff;
+    avgMid_ += (midNormRaw - avgMid_) * midAvgCoeff;
 
     const PresetParams p = paramsFor(preset_);
     const float targetBassPunch = applyPunchCurve(bassDelta, p.deadzone, p.exponent, p.gain);

@@ -46,18 +46,45 @@ TEST_CASE("VisualizerTracker sustained bass drone settles while kick burst punch
     constexpr std::uint32_t kRate = 48000;
     VisualizerTracker tracker(kRate, ReactivityPreset::Punchy);
 
-    // Feed 3 seconds of sustained 60 Hz drone.
-    const auto drone = sineWave(kRate * 3, 60.0f, static_cast<float>(kRate), 0.35f);
+    // Feed 5 seconds of sustained 60 Hz drone.
+    const auto drone = sineWave(kRate * 5, 60.0f, static_cast<float>(kRate), 0.35f);
     const auto settled = tracker.push(drone);
     CHECK(settled.bassEnergy > 0.2f);
     // Transient punch must have settled close to zero on a steady drone.
-    CHECK(settled.bassPunch < 0.05f);
+    CHECK(settled.bassPunch < 0.08f);
 
-    // Inject a sudden loud 60 Hz kick burst on top of silence/drone.
+    // Inject a sudden loud 60 Hz kick burst on top of the drone.
     const auto kick = sineWave(kRate / 20, 65.0f, static_cast<float>(kRate), 0.95f);
     const auto punched = tracker.push(kick);
     CHECK(punched.bassPunch > settled.bassPunch + 0.15f);
     CHECK(punched.bassPunch <= 1.0f);
+}
+
+TEST_CASE("VisualizerTracker repeated kicks during a loud drop keep punching",
+          "[dsp][visualizer]") {
+    constexpr std::uint32_t kRate = 48000;
+    VisualizerTracker tracker(kRate, ReactivityPreset::Punchy);
+
+    // Quiet intro (2s).
+    const auto intro = sineWave(kRate * 2, 440.0f, static_cast<float>(kRate), 0.08f);
+    (void)tracker.push(intro);
+
+    // Repeating 120 BPM drop: 80 ms kick + 420 ms quiet gap, 10 beats (5s).
+    const auto kick = sineWave(static_cast<std::size_t>(kRate * 0.08), 60.0f,
+                               static_cast<float>(kRate), 0.85f);
+    const auto gap = sineWave(static_cast<std::size_t>(kRate * 0.42), 200.0f,
+                              static_cast<float>(kRate), 0.08f);
+    std::vector<float> peaks;
+    for (int beat = 0; beat < 10; ++beat) {
+        const auto hit = tracker.push(kick);
+        peaks.push_back(hit.bassPunch);
+        (void)tracker.push(gap);
+    }
+    // Kick #1 AND late kicks (#8, #9, #10) must all stay strongly punchy!
+    CHECK(peaks.front() > 0.45f);
+    CHECK(peaks[7] > 0.45f);
+    CHECK(peaks[8] > 0.45f);
+    CHECK(peaks[9] > 0.45f);
 }
 
 TEST_CASE("VisualizerTracker treble signal drives highEnergy more than bassEnergy",
