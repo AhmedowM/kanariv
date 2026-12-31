@@ -15,11 +15,11 @@ enum class RepeatMode(val nativeOrdinal: Int) {
 /**
  * Headphone crossfeed preset mirroring `kanariv::player::CrossfeedPreset`.
  */
-enum class CrossfeedPreset(val label: String) {
-    OFF("Off"),
-    DEFAULT("Default"),
-    CMOY("Cmoy"),
-    JMEIER("Jmeier"),
+enum class CrossfeedPreset(val label: String, val description: String) {
+    OFF("Off", "Normal stereo separation"),
+    DEFAULT("Default", "Natural speaker-like blend (700 Hz, 4.5 dB)"),
+    CMOY("Cmoy", "Lighter blend with brighter highs (700 Hz, 6.0 dB)"),
+    JMEIER("Jmeier", "Subtle, warm headphone blend (650 Hz, 9.5 dB)"),
 }
 
 /**

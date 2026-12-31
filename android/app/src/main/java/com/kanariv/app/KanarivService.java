@@ -5,10 +5,13 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothA2dp;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -64,6 +67,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private Thread mStatusWatcherThread;
     private volatile boolean mWatcherRunning = false;
     private NotificationActionReceiver mNotificationReceiver;
+    private BroadcastReceiver mAudioRouteReceiver;
 
     // Cached now-playing state, mirrored from the native media-session backend.
     private String mTitle = "";
@@ -97,11 +101,29 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             String safeArtist = artist != null ? artist : "";
             String safeAlbum = album != null ? album : "";
             String newMediaId = trackId != 0 ? Long.toString(trackId) : safeTitle;
-            boolean hasRealTrack = trackId != 0 || (path != null && !path.isEmpty());
-            boolean trackChanged = hasRealTrack && (!newMediaId.equals(svc.mMediaId)
+            boolean isStopped = androidState == PlaybackState.STATE_STOPPED;
+            boolean hasRealTrack = !isStopped && (trackId != 0 || (path != null && !path.isEmpty()));
+            if (!hasRealTrack) {
+                boolean hadMetadata = svc.mHasMetadata;
+                svc.mTitle = "";
+                svc.mArtist = "";
+                svc.mAlbum = "";
+                svc.mMediaId = "";
+                svc.mArtwork = null;
+                svc.mHasMetadata = false;
+                if (hadMetadata) {
+                    KanarivStateBus.updateMetadata(0L, "", "", "", null);
+                    if (svc.mMediaSession != null) {
+                        svc.mMediaSession.setMetadata(null);
+                    }
+                }
+                svc.updatePlaybackStateThrottled(androidState, 0.0, 0.0, hadMetadata);
+                return;
+            }
+            boolean trackChanged = (!newMediaId.equals(svc.mMediaId)
                     || !safeTitle.equals(svc.mTitle)
                     || !safeArtist.equals(svc.mArtist));
-            boolean needsArtwork = hasRealTrack && path != null && !path.isEmpty()
+            boolean needsArtwork = path != null && !path.isEmpty()
                     && (trackChanged || svc.mArtwork == null);
             boolean metadataChanged = trackChanged;
             if (trackChanged && !safeTitle.isEmpty()) {
@@ -188,6 +210,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         createMediaSession();
         createNotificationChannel();
         registerNotificationReceiver();
+        registerAudioRouteReceiver();
 
         KanarivBridge.setCallbackInstance(new KanarivBridge() {
             @Override
@@ -238,6 +261,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     public void onDestroy() {
         sInstance = null;
         Log.d(TAG, "service onDestroy");
+        unregisterAudioRouteReceiver();
         unregisterNotificationReceiver();
         stopDaemon();
         KanarivBridge.setCallbackInstance(null);
@@ -343,12 +367,12 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
         String path = obj.optString("path", "");
         String title = obj.optString("title", "");
         String artist = obj.optString("artist", "");
-        if (trackId == 0L && path.isEmpty() && title.isEmpty()) return;
+        int stateVal = obj.optInt("state_value", 0);
+        if (stateVal != 0 && trackId == 0L && path.isEmpty() && title.isEmpty()) return;
         if (title.isEmpty() && !path.isEmpty()) {
             int slash = path.lastIndexOf('/');
             title = slash >= 0 ? path.substring(slash + 1) : path;
         }
-        int stateVal = obj.optInt("state_value", 0);
         int androidState;
         switch (stateVal) {
             case 0: androidState = PlaybackState.STATE_STOPPED; break;
@@ -613,6 +637,61 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 // already unregistered
             }
             mNotificationReceiver = null;
+        }
+    }
+
+    private void registerAudioRouteReceiver() {
+        mAudioRouteReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) return;
+                String action = intent.getAction();
+                SharedPreferences prefs = getApplicationContext()
+                        .getSharedPreferences("kanariv_appearance", Context.MODE_PRIVATE);
+                boolean pauseOnDisconnect = prefs.getBoolean("pause_headset_disconnect", true);
+                boolean resumeOnConnect = prefs.getBoolean("resume_headset_connect", false);
+
+                if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(action)) {
+                    if (pauseOnDisconnect && mPlaybackState == PlaybackState.STATE_PLAYING) {
+                        Log.d(TAG, "audio becoming noisy -> pausing playback");
+                        KanarivBridge.pause();
+                    }
+                } else if (AudioManager.ACTION_HEADSET_PLUG.equals(action)) {
+                    if (isInitialStickyBroadcast()) return;
+                    int state = intent.getIntExtra("state", -1);
+                    if (state == 1 && resumeOnConnect && mPlaybackState != PlaybackState.STATE_PLAYING) {
+                        Log.d(TAG, "wired headset connected -> resuming playback");
+                        KanarivBridge.play();
+                    }
+                } else if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(action)) {
+                    int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+                    if (state == BluetoothProfile.STATE_CONNECTED && resumeOnConnect
+                            && mPlaybackState != PlaybackState.STATE_PLAYING) {
+                        Log.d(TAG, "Bluetooth A2DP connected -> resuming playback");
+                        KanarivBridge.play();
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        filter.addAction(AudioManager.ACTION_HEADSET_PLUG);
+        filter.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(mAudioRouteReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(mAudioRouteReceiver, filter);
+        }
+    }
+
+    private void unregisterAudioRouteReceiver() {
+        if (mAudioRouteReceiver != null) {
+            try {
+                unregisterReceiver(mAudioRouteReceiver);
+            } catch (IllegalArgumentException e) {
+                // already unregistered
+            }
+            mAudioRouteReceiver = null;
         }
     }
 

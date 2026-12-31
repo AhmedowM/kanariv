@@ -136,6 +136,7 @@ interface QueueActions {
 fun QueueScreen(
     state: KanarivUiState,
     actions: QueueActions,
+    onRegisterBackHandler: ((() -> Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -164,6 +165,18 @@ fun QueueScreen(
     LaunchedEffect(state.displayedQueueId) {
         selectionMode = false
         selectedIndices = emptySet()
+    }
+
+    androidx.compose.runtime.SideEffect {
+        onRegisterBackHandler?.invoke {
+            if (selectionMode || selectedIndices.isNotEmpty()) {
+                selectionMode = false
+                selectedIndices = emptySet()
+                true
+            } else {
+                false
+            }
+        }
     }
 
     val filtered = remember(displayedTracks, state.queueSearchQuery) {
@@ -308,7 +321,9 @@ fun QueueScreen(
                         onTap = {
                             if (selectionMode) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedIndices = if (isSelected) selectedIndices - actualIndex else selectedIndices + actualIndex
+                                val next = if (isSelected) selectedIndices - actualIndex else selectedIndices + actualIndex
+                                selectedIndices = next
+                                if (next.isEmpty()) selectionMode = false
                             } else {
                                 actions.onJumpToTrack(actualIndex)
                             }

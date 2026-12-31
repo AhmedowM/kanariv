@@ -392,13 +392,15 @@ fun TrackOptionsSheet(
                             )
                         }
 
-                        // Queue & Playlist operations (available everywhere)
-                        TrackMenuRow(
-                            label = "Play Next",
-                            subtitle = "After current track",
-                            icon = Icons.Rounded.QueuePlayNext,
-                            onClick = { onDismiss(); onAddToQueue(liveTrack, null, true) },
-                        )
+                        // Queue & Playlist operations
+                        if (activeReq.source != TrackMenuSource.QUEUE) {
+                            TrackMenuRow(
+                                label = "Play Next",
+                                subtitle = "After current track",
+                                icon = Icons.Rounded.QueuePlayNext,
+                                onClick = { onDismiss(); onAddToQueue(liveTrack, null, true) },
+                            )
+                        }
                         TrackMenuRow(
                             label = "Add to Queue",
                             subtitle = if (state.queues.size > 1) "${state.queues.size} queues" else state.activeQueueName,

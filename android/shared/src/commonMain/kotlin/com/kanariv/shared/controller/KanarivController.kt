@@ -289,9 +289,11 @@ class KanarivController(
         initialStatusFetched = true
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
+        val isStopped = status.stateValue == 0
         val trackKey = "${status.trackId}:${status.path}"
-        val hasTrackPayload = status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()
+        val hasTrackPayload = !isStopped && (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank())
         val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
+        val trackCleared = !hasTrackPayload && uiState.currentTrack != null
 
         // Handle "End of track" sleep timer cleanly when track changes.
         if (trackChanged && lastLoadedTrackKey.isNotEmpty() && uiState.sleepTimer == SleepTimerOption.END_OF_TRACK) {
@@ -301,11 +303,23 @@ class KanarivController(
         }
 
         val fileName = extractTitleFromPath(status.path)
-        val displayTitle = status.title.ifBlank { if (status.path.isNotBlank()) fileName else "No track loaded" }
-        val displayArtist = status.artist.ifBlank { if (status.path.isNotBlank()) "Unknown Artist" else "" }
+        val displayTitle = if (hasTrackPayload) {
+            status.title.ifBlank { if (status.path.isNotBlank()) fileName else "No track loaded" }
+        } else {
+            "No track loaded"
+        }
+        val displayArtist = if (hasTrackPayload) {
+            status.artist.ifBlank { if (status.path.isNotBlank()) "Unknown Artist" else "" }
+        } else {
+            ""
+        }
 
         // High-frequency telemetry update ONLY (0 shell recompositions!).
-        PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
+        if (hasTrackPayload) {
+            PlaybackTelemetry.updatePlayback(status.posSec, status.durSec, playing)
+        } else {
+            PlaybackTelemetry.updatePlayback(0.0, 0.0, false)
+        }
         if (status.previewActive) {
             PlaybackTelemetry.updatePreview(status.previewPosSec, status.previewDurSec)
         } else if (PlaybackTelemetry.previewDurationSec.value > 0.0 || PlaybackTelemetry.previewPositionSec.value > 0.0) {
@@ -334,14 +348,14 @@ class KanarivController(
         val nextVol = status.volPct.toFloat().coerceIn(0f, 100f)
         val volChanged = abs(nextVol - uiState.volumePct) >= 0.5f || status.muted != uiState.isMuted
         val curTrack = uiState.currentTrack
-        val titleOrArtistChanged = curTrack != null &&
+        val titleOrArtistChanged = hasTrackPayload && curTrack != null &&
             (curTrack.title != displayTitle || curTrack.artist != displayArtist)
-        val needsStateWrite = trackChanged || titleOrArtistChanged || playing != uiState.isPlaying ||
+        val needsStateWrite = trackChanged || trackCleared || titleOrArtistChanged || playing != uiState.isPlaying ||
             status.shuffle != uiState.shuffle ||
             status.repeatValue != uiState.repeat.nativeOrdinal ||
             durChanged || volChanged || previewSwitched || !uiState.daemonRunning
 
-        var syncedAlbum = curTrack?.album.orEmpty()
+        var syncedAlbum = if (hasTrackPayload) curTrack?.album.orEmpty() else ""
         if (needsStateWrite) {
             val isFav = status.trackId != 0L && status.trackId in uiState.favoriteTrackIds
             val track = if (hasTrackPayload) {
@@ -369,21 +383,28 @@ class KanarivController(
                     )
                 }
             } else {
-                curTrack
+                null
+            }
+
+            if (trackCleared) {
+                lastLoadedTrackKey = ""
             }
 
             uiState = uiState.copy(
                 daemonRunning = true,
                 currentTrack = track,
                 isPlaying = playing,
-                durationSec = if (status.durSec > 0.0) status.durSec else uiState.durationSec,
+                durationSec = if (track == null) 0.0 else if (status.durSec > 0.0) status.durSec else uiState.durationSec,
                 volumePct = nextVol,
                 isMuted = status.muted,
                 shuffle = status.shuffle,
                 repeat = RepeatMode.entries.getOrElse(status.repeatValue) { RepeatMode.OFF },
                 previewingTrackPath = nextPreviewPath,
                 previewingTrackTitle = nextPreviewTitle,
-                abRepeat = if (trackChanged) {
+                waveformPeaks = if (trackCleared) emptyList() else uiState.waveformPeaks,
+                lyricsLines = if (trackCleared) emptyList() else uiState.lyricsLines,
+                lyricsRawText = if (trackCleared) "" else uiState.lyricsRawText,
+                abRepeat = if (trackChanged || trackCleared) {
                     uiState.abRepeat.copy(pointASec = null, pointBSec = null)
                 } else {
                     uiState.abRepeat

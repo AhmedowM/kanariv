@@ -122,6 +122,8 @@ class AppearanceStore(context: Context) {
             gestureDoubleTap = enumOrDefault(prefs.getString(KEY_GESTURE_DOUBLE_TAP, null), CoverGestureAction.PLAY_PAUSE),
             gestureLongPress = enumOrDefault(prefs.getString(KEY_GESTURE_LONG_PRESS, null), CoverGestureAction.OPEN_INFO),
             holdSeekSeconds = prefs.getInt(KEY_HOLD_SEEK_SEC, 10).coerceIn(5, 30),
+            pauseOnHeadsetDisconnect = prefs.getBoolean(KEY_PAUSE_HEADSET_DISCONNECT, true),
+            resumeOnHeadsetConnect = prefs.getBoolean(KEY_RESUME_HEADSET_CONNECT, false),
             blurDp = prefs.getFloat(KEY_BLUR_DP, 44f).coerceIn(0f, 80f),
             scrimAlpha = prefs.getFloat(KEY_SCRIM_ALPHA, 0.62f).coerceIn(0f, 0.95f),
             textureIntensity = prefs.getFloat(KEY_TEXTURE, 0.55f).coerceIn(0f, 1f),
@@ -162,6 +164,8 @@ class AppearanceStore(context: Context) {
             .putString(KEY_GESTURE_DOUBLE_TAP, settings.gestureDoubleTap.name)
             .putString(KEY_GESTURE_LONG_PRESS, settings.gestureLongPress.name)
             .putInt(KEY_HOLD_SEEK_SEC, settings.holdSeekSeconds)
+            .putBoolean(KEY_PAUSE_HEADSET_DISCONNECT, settings.pauseOnHeadsetDisconnect)
+            .putBoolean(KEY_RESUME_HEADSET_CONNECT, settings.resumeOnHeadsetConnect)
             .putFloat(KEY_BLUR_DP, settings.blurDp)
             .putFloat(KEY_SCRIM_ALPHA, settings.scrimAlpha)
             .putFloat(KEY_TEXTURE, settings.textureIntensity)
@@ -292,6 +296,8 @@ class AppearanceStore(context: Context) {
         private const val KEY_GESTURE_DOUBLE_TAP = "gesture_double_tap"
         private const val KEY_GESTURE_LONG_PRESS = "gesture_long_press"
         private const val KEY_HOLD_SEEK_SEC = "hold_seek_sec"
+        private const val KEY_PAUSE_HEADSET_DISCONNECT = "pause_headset_disconnect"
+        private const val KEY_RESUME_HEADSET_CONNECT = "resume_headset_connect"
         private const val KEY_BLUR_DP = "blur_dp"
         private const val KEY_SCRIM_ALPHA = "scrim_alpha"
         private const val KEY_TEXTURE = "texture_intensity"

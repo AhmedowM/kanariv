@@ -96,6 +96,7 @@ import com.kanariv.shared.ui.theme.TrackTransitionStyle
 import com.kanariv.shared.ui.theme.VisualizerBackend
 import com.kanariv.shared.ui.theme.VisualizerLayer
 import com.kanariv.shared.ui.theme.VisualizerReactivity
+import com.kanariv.shared.ui.theme.defaultVisualizerLayers
 import com.kanariv.shared.ui.theme.isHorizonStyle
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -1004,33 +1005,55 @@ internal fun VisualizersSectionContent(
                     color = tokens.textMuted,
                 )
                 val canAdd = layers.size < MAX_VISUALIZER_LAYERS
-                GlassSurface(
-                    shape = tokens.pillShape,
-                    onClick = if (canAdd) ::addLayer else null,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = if (canAdd) ::addLayer else null,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = null,
-                            tint = if (canAdd) tokens.accent else tokens.textMuted,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 10.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = if (canAdd) tokens.accent else tokens.textMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (canAdd) {
+                                    "Add Layer"
+                                } else {
+                                    "Max $MAX_VISUALIZER_LAYERS/$MAX_VISUALIZER_LAYERS"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (canAdd) tokens.accent else tokens.textMuted,
+                            )
+                        }
+                    }
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        onClick = {
+                            val defaults = defaultVisualizerLayers()
+                            actions.onUpdateAppearance {
+                                it.copy(visualizerEnabled = true, visualizerLayers = defaults)
+                            }
+                            expandedLayerId = defaults.firstOrNull()?.id
+                        },
+                    ) {
                         Text(
-                            text = if (canAdd) {
-                                "Add Visualizer Layer"
-                            } else {
-                                "Layer Cap Reached ($MAX_VISUALIZER_LAYERS/$MAX_VISUALIZER_LAYERS)"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (canAdd) tokens.accent else tokens.textMuted,
+                            text = "Reset",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = tokens.textMuted,
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp),
                         )
                     }
                 }
@@ -1292,9 +1315,32 @@ internal fun PlaybackSectionContent(
 
         }
 
+        // Headphones & Bluetooth
+        item(key = "pb_headset") {
+            SettingsSection("Headphones & Bluetooth") {
+                SwitchRow(
+                    title = "Pause on Disconnect",
+                    subtitle = "Pause playback automatically when headphones or Bluetooth audio disconnect",
+                    checked = app.pauseOnHeadsetDisconnect,
+                    onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(pauseOnHeadsetDisconnect = v) } },
+                )
+                SwitchRow(
+                    title = "Auto-Play on Connect",
+                    subtitle = "Resume playback automatically when wired or Bluetooth headphones connect",
+                    checked = app.resumeOnHeadsetConnect,
+                    onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(resumeOnHeadsetConnect = v) } },
+                )
+            }
+        }
+
         // Transitions & Gapless
         item(key = "pb_transitions") {
             SettingsSection("Transitions & Gapless") {
+            Text(
+                text = "Crossfade overlaps the end of one track with the start of the next. Gapless lookahead preloads the next track to prevent silence between seamless songs.",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted,
+            )
             val crossfadeMs = state.engineConfig["crossfadeMs"]?.toIntOrNull()?.coerceIn(0, 8000) ?: 0
             var localCrossfadeSec by remember(crossfadeMs) { mutableStateOf(crossfadeMs / 1000f) }
             ConfigSliderRow(

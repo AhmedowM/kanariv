@@ -192,6 +192,7 @@ interface NowPlayingActions {
     fun onCoverGesture(action: com.kanariv.shared.ui.theme.CoverGestureAction, verticalDeltaSteps: Int = 0) {}
     fun onToggleCoverLayout()
     fun onOpenTrackOptions() {}
+    fun onAddFolder() {}
 }
 
 /**
@@ -765,14 +766,31 @@ fun NowPlayingScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = artist ?: "No artist",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
+                    if (track == null && state.libraryTracks.isEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = tokens.accent,
+                            onClick = actions::onAddFolder,
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Text(
+                                text = "Add Music Folder",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = tokens.accent,
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = artist ?: if (track == null) "Pick a track from Library or Queue" else "Unknown Artist",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     if (!album.isNullOrBlank()) {
                         Text(
                             text = album,

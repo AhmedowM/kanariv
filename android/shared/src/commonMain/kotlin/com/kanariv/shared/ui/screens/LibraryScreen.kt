@@ -190,6 +190,7 @@ interface LibraryActions {
 fun LibraryScreen(
     state: KanarivUiState,
     actions: LibraryActions,
+    onRegisterBackHandler: ((() -> Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -216,6 +217,17 @@ fun LibraryScreen(
     LaunchedEffect(state.libraryCategory, state.activeCollection, state.activePlaylist, state.activeDrillTitle) {
         selectedTrackIds = emptySet()
         drillSortKey = "default"
+    }
+
+    androidx.compose.runtime.SideEffect {
+        onRegisterBackHandler?.invoke {
+            if (selectedTrackIds.isNotEmpty()) {
+                selectedTrackIds = emptySet()
+                true
+            } else {
+                false
+            }
+        }
     }
 
     val sortedCollectionTracks = remember(state.collectionTracks, drillSortKey) {

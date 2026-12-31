@@ -596,7 +596,14 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Text("Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Parametric EQ", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
+                        Text(
+                            text = "Fine-tune exact frequencies. Freq sets pitch, Gain sets boost or cut, Q sets width.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted,
+                        )
+                    }
                     KanarivSwitch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
                 }
             }
@@ -713,6 +720,15 @@ private fun OutputDspTab(
         GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ReplayGain Mode", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.textPrimary)
+                Text(
+                    text = when (rgMode.lowercase()) {
+                        "track" -> "Evens out volume between individual songs using loudness tags."
+                        "album" -> "Keeps volume consistent across albums while preserving quiet and loud tracks within each album."
+                        else -> "Off. Plays tracks at their original mastered volume."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     listOf("off" to "Off", "track" to "Track", "album" to "Album").forEach { (key, label) ->
                         val selected = rgMode.equals(key, ignoreCase = true)
@@ -756,7 +772,7 @@ private fun OutputDspTab(
         }
 
         GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 KanarivSliderRow(
                     label = "Playback Speed",
                     valueText = "${formatDecimal(dsp.speed, 2)}x",
@@ -765,6 +781,11 @@ private fun OutputDspTab(
                     step = 0.05f,
                     defaultValue = 1.0f,
                     onValueChange = actions::onSetSpeed,
+                )
+                Text(
+                    text = "Changes tempo without shifting musical pitch.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
                 )
             }
         }
@@ -805,13 +826,23 @@ private fun OutputDspTab(
             onClick = actions::onCycleCrossfeed,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("Crossfeed (bs2b)", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
-                Text(dsp.crossfeed.label, style = MaterialTheme.typography.labelMedium, color = tokens.accent)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Crossfeed (bs2b)", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+                    Text(dsp.crossfeed.label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = tokens.accent)
+                }
+                Text(
+                    text = "Blends left and right channels slightly for more natural headphone listening. ${dsp.crossfeed.description}.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
             }
         }
 
@@ -819,9 +850,16 @@ private fun OutputDspTab(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text("Soft Limiter", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Soft Limiter", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+                    Text(
+                        text = "Gently rounds off loud peaks to prevent clipping distortion when EQ or preamp is boosted.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
+                }
                 KanarivSwitch(checked = dsp.limiterEnabled, onCheckedChange = { actions.onToggleLimiter() })
             }
         }

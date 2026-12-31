@@ -374,6 +374,10 @@ data class AppearanceSettings(
     val gestureLongPress: CoverGestureAction = CoverGestureAction.OPEN_INFO,
     /** Hold-to-seek and gesture seek interval in seconds (5, 10, 15, or 30). */
     val holdSeekSeconds: Int = 10,
+    /** Pause playback automatically when wired headphones or Bluetooth audio disconnect. */
+    val pauseOnHeadsetDisconnect: Boolean = true,
+    /** Automatically start/resume playback when headphones or Bluetooth audio connect. */
+    val resumeOnHeadsetConnect: Boolean = false,
     /** Blur radius in dp (applied to Cover Blur, Abstract 3D, and Custom Image modes). */
     val blurDp: Float = 44f,
     /** Readability scrim opacity in `[0f, 0.95f]`. */

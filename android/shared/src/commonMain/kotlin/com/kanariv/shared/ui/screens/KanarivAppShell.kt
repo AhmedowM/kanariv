@@ -138,6 +138,7 @@ fun KanarivAppShell(
     var dockSettingsSection by remember { mutableStateOf<FloatingDockSection?>(null) }
     var showDockResetConfigConfirm by remember { mutableStateOf(false) }
     var trackOptionsRequest by remember { mutableStateOf<TrackOptionsRequest?>(null) }
+    var screenBackHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
     val effectiveLiveAnalysis = showLiveAnalysis
     val latestOnNavigate by rememberUpdatedState(onNavigate)
     val latestOnDismissLiveAnalysis by rememberUpdatedState(onDismissLiveAnalysis)
@@ -152,6 +153,7 @@ fun KanarivAppShell(
                     latestOnDismissLiveAnalysis()
                     true
                 }
+                screenBackHandler?.invoke() == true -> true
                 else -> false
             }
         }
@@ -188,9 +190,10 @@ fun KanarivAppShell(
     }
 
     val openMenu: () -> Unit = { showTopMenu = true }
-    val wrappedNow = remember(nowPlayingActions, state.currentTrack) {
+    val wrappedNow = remember(nowPlayingActions, libraryActions, state.currentTrack) {
         object : NowPlayingActions by nowPlayingActions {
             override fun onOpenDrawer() = openMenu()
+            override fun onAddFolder() = libraryActions.onAddFolder()
             override fun onOpenTrackOptions() {
                 state.currentTrack?.let { cur ->
                     trackOptionsRequest = TrackOptionsRequest(track = cur, source = TrackMenuSource.NOW_PLAYING)
@@ -418,11 +421,20 @@ fun KanarivAppShell(
             label = "kanarivScreenTransition",
         ) { screen ->
             when (screen) {
-                AppScreen.NOW_PLAYING -> NowPlayingScreen(state, wrappedNow)
-                AppScreen.QUEUE -> QueueScreen(state, wrappedQueue)
-                AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib)
-                AppScreen.EQ -> EqScreen(state.dsp, state.engineConfig, wrappedEq)
-                AppScreen.SETTINGS -> SettingsScreen(state, wrappedSettings)
+                AppScreen.NOW_PLAYING -> {
+                    SideEffect { screenBackHandler = null }
+                    NowPlayingScreen(state, wrappedNow)
+                }
+                AppScreen.QUEUE -> QueueScreen(state, wrappedQueue, onRegisterBackHandler = { screenBackHandler = it })
+                AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib, onRegisterBackHandler = { screenBackHandler = it })
+                AppScreen.EQ -> {
+                    SideEffect { screenBackHandler = null }
+                    EqScreen(state.dsp, state.engineConfig, wrappedEq)
+                }
+                AppScreen.SETTINGS -> {
+                    SideEffect { screenBackHandler = null }
+                    SettingsScreen(state, wrappedSettings)
+                }
             }
         }
 
