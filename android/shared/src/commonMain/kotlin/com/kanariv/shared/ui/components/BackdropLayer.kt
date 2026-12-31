@@ -166,14 +166,24 @@ fun KanarivBackdrop(
                 }
 
                 BackdropMode.ABSTRACT_3D_BLUR -> {
-                    ProceduralAbstract3DBackdrop(
+                    val effectiveMotion = if (reducedMotion) Abstract3DMotion.STATIC else settings.abstract3DMotion
+                    val renderedNative = PlatformStudio3DBackdrop(
                         isDark = tokens.isDark,
                         accent = tokens.accent,
                         shape = settings.abstract3DShape,
-                        motion = if (reducedMotion) Abstract3DMotion.STATIC else settings.abstract3DMotion,
+                        motion = effectiveMotion,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (settings.textureIntensity > 0f) {
+                    if (!renderedNative) {
+                        ProceduralAbstract3DBackdrop(
+                            isDark = tokens.isDark,
+                            accent = tokens.accent,
+                            shape = settings.abstract3DShape,
+                            motion = effectiveMotion,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (settings.textureIntensity > 0f && !renderedNative) {
                         GrainOverlay(
                             intensity = settings.textureIntensity * 0.35f,
                             isDark = tokens.isDark,
@@ -185,7 +195,12 @@ fun KanarivBackdrop(
                             .fillMaxSize()
                             .background(
                                 tokens.scrimBase.copy(
-                                    alpha = if (tokens.isDark) settings.scrimAlpha else settings.scrimAlpha * 0.55f,
+                                    alpha = when {
+                                        renderedNative && tokens.isDark -> settings.scrimAlpha * 0.32f
+                                        renderedNative -> settings.scrimAlpha * 0.22f
+                                        tokens.isDark -> settings.scrimAlpha
+                                        else -> settings.scrimAlpha * 0.55f
+                                    },
                                 ),
                             ),
                     )
@@ -411,7 +426,7 @@ private fun ProceduralAbstract3DBackdrop(
         }
 
         when (shape) {
-            Abstract3DShape.ORBS -> {
+            Abstract3DShape.LIQUID_CLAY -> {
                 val r3 = w * (0.64f + high * 0.14f)
                 withTransform({
                     translate(left = w * (0.52f + 0.10f * sin(phase * 0.8f)), top = h * (0.48f - 0.06f * cos(phase * 0.8f)))
@@ -449,7 +464,7 @@ private fun ProceduralAbstract3DBackdrop(
                 }
             }
 
-            Abstract3DShape.CRYSTAL -> {
+            Abstract3DShape.MONOLITH_CLUSTER, Abstract3DShape.ZEN_STONES -> {
                 drawReactivePolyhedron(
                     phase = phase,
                     bass = bass,
@@ -466,7 +481,7 @@ private fun ProceduralAbstract3DBackdrop(
                 )
             }
 
-            Abstract3DShape.TORUS_RINGS -> {
+            Abstract3DShape.OBSIDIAN_ARCH -> {
                 drawReactiveTorusRings(
                     phase = phase,
                     bass = bass,
@@ -479,7 +494,7 @@ private fun ProceduralAbstract3DBackdrop(
                 )
             }
 
-            Abstract3DShape.RIBBON_HELIX -> {
+            Abstract3DShape.SCULPTED_WAVES -> {
                 drawReactiveHelix(
                     phase = phase,
                     bass = bass,

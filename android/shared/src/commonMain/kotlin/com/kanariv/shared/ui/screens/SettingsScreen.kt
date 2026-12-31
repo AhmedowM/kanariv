@@ -747,7 +747,7 @@ internal fun AppearanceSectionContent(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider(color = tokens.pillBorder)
-                    Text("3D Object", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Text("3D Studio Scene", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ABSTRACT_3D_SHAPE_ROWS.forEach { rowItems ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -759,6 +759,7 @@ internal fun AppearanceSectionContent(
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
+                                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }

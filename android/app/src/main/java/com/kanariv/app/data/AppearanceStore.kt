@@ -69,7 +69,7 @@ class AppearanceStore(context: Context) {
         return AppearanceSettings(
             colorMode = enumOrDefault(prefs.getString(KEY_COLOR_MODE, null), ColorMode.DARK),
             backdropMode = enumOrDefault(prefs.getString(KEY_BACKDROP_MODE, null), BackdropMode.COVER_BLUR),
-            abstract3DShape = enumOrDefault(prefs.getString(KEY_ABSTRACT_3D_SHAPE, null), Abstract3DShape.CRYSTAL),
+            abstract3DShape = enumOrDefault(prefs.getString(KEY_ABSTRACT_3D_SHAPE, null), Abstract3DShape.MONOLITH_CLUSTER),
             abstract3DMotion = enumOrDefault(prefs.getString(KEY_ABSTRACT_3D_MOTION, null), Abstract3DMotion.REACTIVE),
             glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
             shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),

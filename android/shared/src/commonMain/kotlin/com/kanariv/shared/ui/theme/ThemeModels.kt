@@ -275,13 +275,14 @@ enum class FallbackCoverStyle(val label: String) {
 }
 
 /**
- * 3D object style rendered when [BackdropMode.ABSTRACT_3D_BLUR] is active.
+ * 3D matte studio sculpture scene rendered when [BackdropMode.ABSTRACT_3D_BLUR] is active.
  */
 enum class Abstract3DShape(val label: String) {
-    ORBS("Luminous Orbs"),
-    CRYSTAL("Polyhedron"),
-    TORUS_RINGS("Torus Rings"),
-    RIBBON_HELIX("3D Helix"),
+    MONOLITH_CLUSTER("Monolith Cluster"),
+    LIQUID_CLAY("Liquid Clay"),
+    SCULPTED_WAVES("Sculpted Waves"),
+    ZEN_STONES("Zen Stones"),
+    OBSIDIAN_ARCH("Obsidian Arch"),
 }
 
 /**
@@ -358,7 +359,7 @@ enum class CoverGestureAction(val label: String) {
 data class AppearanceSettings(
     val colorMode: ColorMode = ColorMode.DARK,
     val backdropMode: BackdropMode = BackdropMode.COVER_BLUR,
-    val abstract3DShape: Abstract3DShape = Abstract3DShape.CRYSTAL,
+    val abstract3DShape: Abstract3DShape = Abstract3DShape.MONOLITH_CLUSTER,
     val abstract3DMotion: Abstract3DMotion = Abstract3DMotion.REACTIVE,
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
