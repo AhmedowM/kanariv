@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,10 +102,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -164,7 +167,9 @@ import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Callbacks emitted by [NowPlayingScreen].
@@ -315,8 +320,10 @@ fun NowPlayingScreen(
         lastAnimatedTrackId = id
     }
 
-    // Reusable AIMP-style cover gesture modifier (Swipe Left/Right, Swipe Up/Down system volume,
-    // Tap to expand/minimize, Double-Tap, Long-Press).
+    // Reusable AIMP-style cover gesture modifier (interactive rubber-band horizontal swipe,
+    // Swipe Up/Down system volume, Tap to expand/minimize, Double-Tap, Long-Press).
+    val coverGestureScope = rememberCoroutineScope()
+    val coverSwipeFraction = remember { Animatable(0f) }
     val coverGestureModifier = Modifier
         .pointerInput(
             app.coverGesturesEnabled,
@@ -358,8 +365,9 @@ fun NowPlayingScreen(
                     app.gestureSwipeLeft,
                     app.gestureSwipeRight,
                     app.gestureSwipeVertical,
+                    motionMode,
                 ) {
-                    val horizontalThresholdPx = 68.dp.toPx()
+                    val horizontalThresholdPx = 72.dp.toPx()
                     val verticalStepPx = 28.dp.toPx()
                     var totalDx = 0f
                     var totalDy = 0f
@@ -380,6 +388,16 @@ fun NowPlayingScreen(
                             }
                             if (axis == 1 && (app.gestureSwipeLeft != CoverGestureAction.NONE || app.gestureSwipeRight != CoverGestureAction.NONE)) {
                                 change.consume()
+                                val hasDirAction = (totalDx < 0f && app.gestureSwipeLeft != CoverGestureAction.NONE) ||
+                                    (totalDx > 0f && app.gestureSwipeRight != CoverGestureAction.NONE)
+                                val norm = if (hasDirAction) {
+                                    (totalDx / horizontalThresholdPx).coerceIn(-1.25f, 1.25f)
+                                } else {
+                                    (totalDx / (horizontalThresholdPx * 3.5f)).coerceIn(-0.22f, 0.22f)
+                                }
+                                coverGestureScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    coverSwipeFraction.snapTo(norm)
+                                }
                             } else if (axis == 2 && app.gestureSwipeVertical != CoverGestureAction.NONE) {
                                 change.consume()
                                 if (app.gestureSwipeVertical == CoverGestureAction.SYSTEM_VOLUME) {
@@ -414,12 +432,26 @@ fun NowPlayingScreen(
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 latestActions.onCoverGesture(app.gestureSwipeVertical)
                             }
+                            coverGestureScope.launch {
+                                if (motionMode == MotionMode.OFF) {
+                                    coverSwipeFraction.snapTo(0f)
+                                } else {
+                                    coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 480f))
+                                }
+                            }
                             totalDx = 0f
                             totalDy = 0f
                             verticalStepAccum = 0f
                             axis = 0
                         },
                         onDragCancel = {
+                            coverGestureScope.launch {
+                                if (motionMode == MotionMode.OFF) {
+                                    coverSwipeFraction.snapTo(0f)
+                                } else {
+                                    coverSwipeFraction.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 480f))
+                                }
+                            }
                             totalDx = 0f
                             totalDy = 0f
                             verticalStepAccum = 0f
@@ -543,6 +575,7 @@ fun NowPlayingScreen(
                 preBlurredCover = preBlurredCover,
                 vinylPeekProgress = { vinylPeekProgress.value },
                 blurThroughProgress = { blurThroughProgress.value },
+                coverSwipeFraction = { coverSwipeFraction.value },
                 cardX = cardX,
                 cardY = cardY,
                 cardSizeDp = cardSizeDp,
@@ -1237,6 +1270,7 @@ private fun MorphingCoverLayer(
     preBlurredCover: ImageBitmap?,
     vinylPeekProgress: () -> Float,
     blurThroughProgress: () -> Float,
+    coverSwipeFraction: () -> Float,
     cardX: androidx.compose.ui.unit.Dp,
     cardY: androidx.compose.ui.unit.Dp,
     cardSizeDp: androidx.compose.ui.unit.Dp,
@@ -1291,13 +1325,27 @@ private fun MorphingCoverLayer(
             .offset { IntOffset(curX.roundToPx(), curY.roundToPx()) }
             .size(curW, curH)
             .graphicsLayer {
-                scaleX = curScale
-                scaleY = curScale
+                val swipe = coverSwipeFraction()
+                val absSwipe = abs(swipe).coerceIn(0f, 1.25f)
+                val swipeScale = if (motionMode == MotionMode.FULL) 1f - 0.06f * absSwipe.coerceAtMost(1f) else 1f
+                scaleX = curScale * swipeScale
+                scaleY = curScale * swipeScale
+                translationX = swipe * (if (effectiveFullBleed) 58.dp.toPx() else 84.dp.toPx())
+                rotationZ = if (motionMode == MotionMode.FULL && !effectiveFullBleed) swipe * 4.5f else 0f
                 shadowElevation = curShadowDp.toPx()
                 shape = curCornerShape
                 clip = true
-                if (motionMode == MotionMode.REDUCED) {
-                    alpha = 0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
+                val baseAlpha = if (motionMode == MotionMode.REDUCED) {
+                    0.85f + 0.15f * abs(rawExpandState.value * 2f - 1f)
+                } else {
+                    1f
+                }
+                alpha = (baseAlpha * (1f - 0.28f * absSwipe.coerceAtMost(1f))).coerceIn(0f, 1f)
+                if (motionMode == MotionMode.FULL && app.trackTransitionStyle == TrackTransitionStyle.BLUR_THROUGH && absSwipe > 0.05f) {
+                    val bPx = (absSwipe.coerceAtMost(1f) * 8.dp.toPx())
+                    renderEffect = if (bPx >= 0.75f) BlurEffect(bPx, bPx, TileMode.Clamp) else null
+                } else {
+                    renderEffect = null
                 }
             }
             .then(coverGestureModifier),

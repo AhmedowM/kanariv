@@ -189,15 +189,25 @@ fun KanarivAppShell(
     val navVeilPulse = remember { Animatable(0f) }
     var lastScreenForVeil by remember { mutableStateOf(state.activeScreen) }
 
-    // Interactive scrubbable tab-transition state (Queue <-> Now Playing <-> Library).
+    // Interactive scrubbable tab-transition state (Queue <-> Now Playing <-> Library, plus Mini-Player swipe-up).
     val coroutineScope = rememberCoroutineScope()
     val nowPlayingGestureZones = remember { NowPlayingGestureZones() }
     val interactiveProgress = remember { Animatable(0f) }
     var interactiveFrom by remember { mutableStateOf<AppScreen?>(null) }
     var interactiveTarget by remember { mutableStateOf<AppScreen?>(null) }
     var interactiveSettling by remember { mutableStateOf(false) }
-    var skipNextNavTransition by remember { mutableStateOf(false) }
-    val isInteractiveTransition = interactiveFrom != null && interactiveTarget != null
+    var skipNavTarget by remember { mutableStateOf<AppScreen?>(null) }
+    // Crucially: stop applying outgoing/incoming GPU transforms synchronously on the exact frame
+    // state.activeScreen flips to interactiveTarget so there is ZERO 1-frame alpha=0 flicker!
+    val isInteractiveTransition = interactiveFrom != null &&
+        interactiveTarget != null &&
+        state.activeScreen != interactiveTarget
+
+    // Interactive scrubbable Top-Edge Pull-Down -> Floating Settings & About Dock.
+    val topMenuProgress = remember { Animatable(0f) }
+    var topMenuScrubbing by remember { mutableStateOf(false) }
+    var topMenuSettling by remember { mutableStateOf(false) }
+    var skipTopMenuEnter by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.activeScreen, motionMode, app.navOpticalVeilAlpha) {
         if (interactiveTarget != null && state.activeScreen == interactiveTarget) {
@@ -208,8 +218,8 @@ fun KanarivAppShell(
         }
         if (state.activeScreen != lastScreenForVeil) {
             lastScreenForVeil = state.activeScreen
-            if (skipNextNavTransition) {
-                skipNextNavTransition = false
+            if (skipNavTarget == state.activeScreen) {
+                skipNavTarget = null
                 navVeilPulse.snapTo(0f)
             } else if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
                 navVeilPulse.snapTo(0f)
@@ -218,6 +228,17 @@ fun KanarivAppShell(
             } else {
                 navVeilPulse.snapTo(0f)
             }
+        }
+    }
+
+    LaunchedEffect(showTopMenu) {
+        if (showTopMenu && topMenuScrubbing) {
+            topMenuScrubbing = false
+            topMenuSettling = false
+            topMenuProgress.snapTo(0f)
+        }
+        if (!showTopMenu) {
+            skipTopMenuEnter = false
         }
     }
 
@@ -301,13 +322,15 @@ fun KanarivAppShell(
             ) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (anyOverlayOpen || interactiveSettling) return@awaitEachGesture
+                    if (anyOverlayOpen || interactiveSettling || topMenuSettling) return@awaitEachGesture
                     val activeScreen = state.activeScreen
                     val startPos = down.position
                     val inTopZone = startPos.y <= topZonePx
                     val inBottomDockZone = startPos.y >= (size.height - bottomDockSafePx)
                     val inMostPlayedPager = activeScreen == AppScreen.LIBRARY &&
                         state.activeCollection == LibraryCollection.MOST_PLAYED
+                    val canMiniPlayerSwipeUp = (activeScreen == AppScreen.QUEUE || activeScreen == AppScreen.LIBRARY) &&
+                        inBottomDockZone
 
                     val excludedOnNowPlaying = if (activeScreen == AppScreen.NOW_PLAYING) {
                         val rootPt = Offset(
@@ -336,60 +359,103 @@ fun KanarivAppShell(
                         else -> false
                     }
 
-                    var lockedHorizontal = false
-                    var lockedVertical = false
+                    // Gesture mode: 0 = undecided, 1 = horizontal tab scrub, 2 = top-edge menu scrub, 3 = mini-player swipe-up scrub
+                    var gestureMode = 0
+                    var lockedVerticalOther = false
                     var lockOriginX = startPos.x
+                    var lockOriginY = startPos.y
                     var activeTarget: AppScreen? = null
-                    var lastSignedDx = 0f
+                    var lastSignedDelta = 0f
                     var lastProgress = 0f
                     var lastEventTimeMs = down.uptimeMillis
                     var smoothedVelPxPerSec = 0f
                     val fullTravelPx = (size.width * 0.72f).coerceAtLeast(minFullTravelPx)
+                    val topMenuTravelPx = (size.height * 0.30f).coerceAtLeast(180f)
+                    val miniDockTravelPx = (size.height * 0.38f).coerceAtLeast(220f)
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            if (lockedHorizontal) {
-                                change.consume()
-                                val target = activeTarget
-                                if (target != null) {
-                                    val commit = (lastProgress >= 0.34f && smoothedVelPxPerSec > -flingCancelVelPx) ||
-                                        (lastProgress >= 0.12f && smoothedVelPxPerSec >= flingCommitVelPx)
-                                    interactiveSettling = true
+                            when (gestureMode) {
+                                1, 3 -> {
+                                    change.consume()
+                                    val target = activeTarget
+                                    if (target != null) {
+                                        val commit = (lastProgress >= 0.32f && smoothedVelPxPerSec > -flingCancelVelPx) ||
+                                            (lastProgress >= 0.12f && smoothedVelPxPerSec >= flingCommitVelPx)
+                                        interactiveSettling = true
+                                        coroutineScope.launch {
+                                            if (commit) {
+                                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                                if (motionMode == MotionMode.OFF) {
+                                                    interactiveProgress.snapTo(1f)
+                                                } else {
+                                                    interactiveProgress.animateTo(
+                                                        1f,
+                                                        spring(dampingRatio = 0.92f, stiffness = 460f),
+                                                    )
+                                                }
+                                                skipNavTarget = target
+                                                latestOnNavigate(target)
+                                                delay(64)
+                                                if (interactiveTarget == target) {
+                                                    interactiveFrom = null
+                                                    interactiveTarget = null
+                                                    interactiveSettling = false
+                                                    interactiveProgress.snapTo(0f)
+                                                }
+                                            } else {
+                                                if (motionMode == MotionMode.OFF) {
+                                                    interactiveProgress.snapTo(0f)
+                                                } else {
+                                                    interactiveProgress.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                    )
+                                                }
+                                                interactiveFrom = null
+                                                interactiveTarget = null
+                                                interactiveSettling = false
+                                            }
+                                        }
+                                    }
+                                }
+                                2 -> {
+                                    change.consume()
+                                    val commit = (lastProgress >= 0.28f && smoothedVelPxPerSec > -flingCancelVelPx) ||
+                                        (lastProgress >= 0.10f && smoothedVelPxPerSec >= flingCommitVelPx)
+                                    topMenuSettling = true
                                     coroutineScope.launch {
                                         if (commit) {
                                             haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
                                             if (motionMode == MotionMode.OFF) {
-                                                interactiveProgress.snapTo(1f)
+                                                topMenuProgress.snapTo(1f)
                                             } else {
-                                                interactiveProgress.animateTo(
+                                                topMenuProgress.animateTo(
                                                     1f,
-                                                    spring(dampingRatio = 0.92f, stiffness = 460f),
+                                                    spring(dampingRatio = 0.90f, stiffness = 480f),
                                                 )
                                             }
-                                            skipNextNavTransition = true
-                                            latestOnNavigate(target)
-                                            // Wait briefly for state.activeScreen to flip; clear defensively if no-op.
+                                            skipTopMenuEnter = true
+                                            showTopMenu = true
                                             delay(64)
-                                            if (interactiveTarget == target) {
-                                                interactiveFrom = null
-                                                interactiveTarget = null
-                                                interactiveSettling = false
-                                                interactiveProgress.snapTo(0f)
+                                            if (topMenuScrubbing) {
+                                                topMenuScrubbing = false
+                                                topMenuSettling = false
+                                                topMenuProgress.snapTo(0f)
                                             }
                                         } else {
                                             if (motionMode == MotionMode.OFF) {
-                                                interactiveProgress.snapTo(0f)
+                                                topMenuProgress.snapTo(0f)
                                             } else {
-                                                interactiveProgress.animateTo(
+                                                topMenuProgress.animateTo(
                                                     0f,
                                                     spring(dampingRatio = 0.88f, stiffness = 520f),
                                                 )
                                             }
-                                            interactiveFrom = null
-                                            interactiveTarget = null
-                                            interactiveSettling = false
+                                            topMenuScrubbing = false
+                                            topMenuSettling = false
                                         }
                                     }
                                 }
@@ -400,16 +466,30 @@ fun KanarivAppShell(
                         val dx = change.position.x - startPos.x
                         val dy = change.position.y - startPos.y
 
-                        // 1. Global top-edge swipe-down -> Floating Top Menu (from any tab)
-                        if (!lockedHorizontal && inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f) {
-                            showTopMenu = true
-                            change.consume()
-                            break
-                        }
-
-                        // 2. Interactive scrubbable tab swipes (Queue <-> Now Playing <-> Library)
-                        if (canTabSwipe && !lockedVertical) {
-                            if (!lockedHorizontal) {
+                        if (gestureMode == 0 && !lockedVerticalOther) {
+                            // 1. Top-edge pull-down -> interactive scrubbable Floating Settings Dock
+                            if (inTopZone && dy > horizLockSlopPx && dy > abs(dx) * 1.35f) {
+                                gestureMode = 2
+                                lockOriginY = change.position.y
+                                lastSignedDelta = 0f
+                                lastProgress = 0f
+                                lastEventTimeMs = change.uptimeMillis
+                                smoothedVelPxPerSec = 0f
+                                topMenuScrubbing = true
+                                change.consume()
+                            } else if (canMiniPlayerSwipeUp && dy < -horizLockSlopPx && abs(dy) > abs(dx) * 1.35f) {
+                                // 2. Bottom Mini-Player Dock swipe-up -> interactive bloom to Now Playing
+                                gestureMode = 3
+                                lockOriginY = change.position.y
+                                activeTarget = AppScreen.NOW_PLAYING
+                                lastSignedDelta = 0f
+                                lastProgress = 0f
+                                lastEventTimeMs = change.uptimeMillis
+                                smoothedVelPxPerSec = 0f
+                                interactiveFrom = activeScreen
+                                interactiveTarget = AppScreen.NOW_PLAYING
+                                change.consume()
+                            } else if (canTabSwipe) {
                                 val candidateTarget = when {
                                     activeScreen == AppScreen.NOW_PLAYING && dx > 0f -> AppScreen.QUEUE
                                     activeScreen == AppScreen.NOW_PLAYING && dx < 0f -> AppScreen.LIBRARY
@@ -418,12 +498,12 @@ fun KanarivAppShell(
                                     else -> null
                                 }
                                 if (abs(dy) > horizLockSlopPx && abs(dy) > abs(dx) * 1.25f) {
-                                    lockedVertical = true
+                                    lockedVerticalOther = true
                                 } else if (candidateTarget != null && abs(dx) > horizLockSlopPx && abs(dx) > abs(dy) * 1.35f) {
-                                    lockedHorizontal = true
+                                    gestureMode = 1
                                     lockOriginX = change.position.x
                                     activeTarget = candidateTarget
-                                    lastSignedDx = 0f
+                                    lastSignedDelta = 0f
                                     lastProgress = 0f
                                     lastEventTimeMs = change.uptimeMillis
                                     smoothedVelPxPerSec = 0f
@@ -432,10 +512,12 @@ fun KanarivAppShell(
                                     change.consume()
                                 }
                             }
-                            if (lockedHorizontal) {
+                        }
+
+                        when (gestureMode) {
+                            1 -> {
                                 change.consume()
                                 val travelDx = change.position.x - lockOriginX
-                                // On Now Playing, seamlessly switch target if user drags past origin in opposite direction.
                                 if (activeScreen == AppScreen.NOW_PLAYING) {
                                     val switched = when {
                                         travelDx > 2f -> AppScreen.QUEUE
@@ -445,7 +527,7 @@ fun KanarivAppShell(
                                     if (switched != null && switched != activeTarget) {
                                         activeTarget = switched
                                         interactiveTarget = switched
-                                        lastSignedDx = 0f
+                                        lastSignedDelta = 0f
                                         smoothedVelPxPerSec = 0f
                                     }
                                 }
@@ -457,11 +539,37 @@ fun KanarivAppShell(
                                     else -> travelDx
                                 }
                                 val dtMs = (change.uptimeMillis - lastEventTimeMs).coerceAtLeast(1L)
-                                val instVel = ((signedDx - lastSignedDx) / dtMs) * 1000f
+                                val instVel = ((signedDx - lastSignedDelta) / dtMs) * 1000f
                                 smoothedVelPxPerSec = smoothedVelPxPerSec * 0.6f + instVel * 0.4f
-                                lastSignedDx = signedDx
+                                lastSignedDelta = signedDx
                                 lastEventTimeMs = change.uptimeMillis
                                 lastProgress = (signedDx / fullTravelPx).coerceIn(0f, 1f)
+                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    interactiveProgress.snapTo(lastProgress)
+                                }
+                            }
+                            2 -> {
+                                change.consume()
+                                val signedDy = change.position.y - lockOriginY
+                                val dtMs = (change.uptimeMillis - lastEventTimeMs).coerceAtLeast(1L)
+                                val instVel = ((signedDy - lastSignedDelta) / dtMs) * 1000f
+                                smoothedVelPxPerSec = smoothedVelPxPerSec * 0.6f + instVel * 0.4f
+                                lastSignedDelta = signedDy
+                                lastEventTimeMs = change.uptimeMillis
+                                lastProgress = (signedDy / topMenuTravelPx).coerceIn(0f, 1f)
+                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    topMenuProgress.snapTo(lastProgress)
+                                }
+                            }
+                            3 -> {
+                                change.consume()
+                                val signedUp = lockOriginY - change.position.y
+                                val dtMs = (change.uptimeMillis - lastEventTimeMs).coerceAtLeast(1L)
+                                val instVel = ((signedUp - lastSignedDelta) / dtMs) * 1000f
+                                smoothedVelPxPerSec = smoothedVelPxPerSec * 0.6f + instVel * 0.4f
+                                lastSignedDelta = signedUp
+                                lastEventTimeMs = change.uptimeMillis
+                                lastProgress = (signedUp / miniDockTravelPx).coerceIn(0f, 1f)
                                 coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                     interactiveProgress.snapTo(lastProgress)
                                 }
@@ -507,7 +615,7 @@ fun KanarivAppShell(
                     ),
                 transitionSpec = {
                     when {
-                        skipNextNavTransition || motionMode == MotionMode.OFF ->
+                        targetState == skipNavTarget || motionMode == MotionMode.OFF ->
                             EnterTransition.None togetherWith ExitTransition.None
                         motionMode == MotionMode.REDUCED ->
                             fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
@@ -697,7 +805,7 @@ fun KanarivAppShell(
             )
         }
 
-        // Floating Settings & About Dock (accessible from ☰ on any screen; opens sections inline!)
+        // Floating Settings & About Dock (accessible from ☰ or top-edge pull-down on any screen)
         ThemedFloatingOverlay(
             visible = showTopMenu,
             onDismiss = {
@@ -706,6 +814,9 @@ fun KanarivAppShell(
             },
             anchor = Alignment.TopCenter,
             maxWidthDp = 376,
+            interactiveOpenActive = topMenuScrubbing && !showTopMenu,
+            interactiveOpenProgress = { topMenuProgress.value },
+            skipNextEnter = skipTopMenuEnter,
         ) {
             FloatingSettingsDockContent(
                 state = state,
