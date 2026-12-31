@@ -101,8 +101,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
             String safeArtist = artist != null ? artist : "";
             String safeAlbum = album != null ? album : "";
             String newMediaId = trackId != 0 ? Long.toString(trackId) : safeTitle;
-            boolean isStopped = androidState == PlaybackState.STATE_STOPPED;
-            boolean hasRealTrack = !isStopped && (trackId != 0 || (path != null && !path.isEmpty()));
+            boolean hasRealTrack = trackId != 0 || (path != null && !path.isEmpty());
             if (!hasRealTrack) {
                 boolean hadMetadata = svc.mHasMetadata;
                 svc.mTitle = "";

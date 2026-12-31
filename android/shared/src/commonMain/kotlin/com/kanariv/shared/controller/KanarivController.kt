@@ -289,9 +289,8 @@ class KanarivController(
         initialStatusFetched = true
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
-        val isStopped = status.stateValue == 0
         val trackKey = "${status.trackId}:${status.path}"
-        val hasTrackPayload = !isStopped && (status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank())
+        val hasTrackPayload = status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()
         val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
         val trackCleared = !hasTrackPayload && uiState.currentTrack != null
 

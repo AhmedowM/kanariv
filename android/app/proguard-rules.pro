@@ -7,6 +7,7 @@
     public <methods>;
     void on*(...);
 }
+-keep class * extends com.kanariv.app.KanarivBridge { *; }
 -keep class com.kanariv.app.KanarivService { *; }
 -keep class com.kanariv.app.MediaButtonReceiver { *; }
 -keep class com.kanariv.app.KanarivApp { *; }
