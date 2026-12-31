@@ -510,7 +510,7 @@ class KanarivUiAndRepoTest {
         // 6. EQ & DSP (Graphic Curve + Parametric + Output with ReplayGain)
         controller.navigateTo(AppScreen.EQ)
         settle()
-        onNodeWithText("Series DSP · Lock-free").assertIsDisplayed()
+        onNodeWithText("Real-time DSP").assertIsDisplayed()
         snap("desktop_08_eq_graphic")
 
         onNodeWithText("Output").performClick()

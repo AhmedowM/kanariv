@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -171,6 +172,7 @@ private class ContinuousSquircleShape(
 @Immutable
 data class KanarivTokens(
     val isDark: Boolean,
+    val isAmoled: Boolean = false,
     val baseBackground: Color,
     val elevatedSurface: Color,
     val pillBackground: Color,
@@ -189,7 +191,7 @@ data class KanarivTokens(
     val appearance: AppearanceSettings,
 ) {
     val useGlass: Boolean
-        get() = appearance.backdropMode != BackdropMode.FLAT && appearance.glassStyle != GlassStyle.MATERIAL
+        get() = appearance.glassStyle != GlassStyle.MATERIAL
 }
 
 private val DefaultSquircleButton = SquircleShape(3.8f)
@@ -274,30 +276,30 @@ private fun resolveAccent(
 ): Pair<Color, Color> =
     when (mode) {
         AccentMode.KANARIV_TEAL -> if (isDark) {
-            Color(0xFF7CD4C0) to Color(0xFF0D1715)
+            Color(0xFF6EE7CC) to Color(0xFF071A17)
         } else {
-            Color(0xFF0F766E) to Color(0xFFFFFFFF)
+            Color(0xFF0D7A71) to Color(0xFFFFFFFF)
         }
 
         AccentMode.AMBER_RIM -> if (isDark) {
-            Color(0xFFF5B553) to Color(0xFF1A1307)
+            Color(0xFFFBBF58) to Color(0xFF1F1404)
         } else {
             Color(0xFFB45309) to Color(0xFFFFFFFF)
         }
 
         AccentMode.MATERIAL_YOU -> {
             if (dynamicPrimary != null) {
-                dynamicPrimary to (dynamicOnPrimary ?: if (isDark) Color(0xFF0D1715) else Color(0xFFFFFFFF))
+                dynamicPrimary to (dynamicOnPrimary ?: if (isDark) Color(0xFF071A17) else Color(0xFFFFFFFF))
             } else {
-                if (isDark) Color(0xFF7CD4C0) to Color(0xFF0D1715) else Color(0xFF0F766E) to Color(0xFFFFFFFF)
+                if (isDark) Color(0xFF6EE7CC) to Color(0xFF071A17) else Color(0xFF0D7A71) to Color(0xFFFFFFFF)
             }
         }
 
         AccentMode.ADAPTIVE_COVER -> {
             coverAccent ?: if (isDark) {
-                Color(0xFF7CD4C0) to Color(0xFF0D1715)
+                Color(0xFF6EE7CC) to Color(0xFF071A17)
             } else {
-                Color(0xFF0F766E) to Color(0xFFFFFFFF)
+                Color(0xFF0D7A71) to Color(0xFFFFFFFF)
             }
         }
     }
@@ -361,14 +363,14 @@ fun KanarivTheme(
     )
 
     val baseBg = when {
-        !isDark -> Color(0xFFF4F5F7)
-        isAmoled -> Color(0xFF121212)
-        else -> Color(0xFF202124)
+        !isDark -> Color(0xFFF2F4F8)
+        isAmoled -> Color(0xFF0E0F12)
+        else -> Color(0xFF1B1D22)
     }
     val elevated = when {
         !isDark -> Color(0xFFFFFFFF)
-        isAmoled -> Color(0xFF1B1C1E)
-        else -> Color(0xFF272A2F)
+        isAmoled -> Color(0xFF17191E)
+        else -> Color(0xFF252830)
     }
     val textPrimary = if (isDark) Color(0xFFF3F6FA) else Color(0xFF101318)
     val textMuted = if (isDark) Color(0xFFBAC2CE) else Color(0xFF424A57)
@@ -401,45 +403,107 @@ fun KanarivTheme(
         }
     }
 
-    val colorScheme = remember(dynamicScheme, accent, onAccent, baseBg, elevated, textPrimary, textMuted, isDark) {
+    val colorScheme = remember(dynamicScheme, accent, onAccent, baseBg, elevated, textPrimary, textMuted, isDark, isAmoled) {
+        val primaryContainer = if (isDark) {
+            lerp(elevated, accent, 0.24f)
+        } else {
+            lerp(Color.White, accent, 0.16f)
+        }
+        val onPrimaryContainer = if (isDark) Color(0xFFF3F6FA) else Color(0xFF0E1716)
+        val secondary = lerp(accent, if (isDark) Color(0xFFA5B4FC) else Color(0xFF4F46E5), 0.30f)
+        val secondaryContainer = if (isDark) lerp(elevated, secondary, 0.20f) else lerp(Color.White, secondary, 0.14f)
+        val tertiary = lerp(accent, if (isDark) Color(0xFFFBBF58) else Color(0xFFD97706), 0.45f)
+        val surfaceLow = when {
+            !isDark -> Color(0xFFF7F9FC)
+            isAmoled -> Color(0xFF13151A)
+            else -> Color(0xFF20232A)
+        }
+        val surfaceHigh = when {
+            !isDark -> Color(0xFFEAEEF5)
+            isAmoled -> Color(0xFF1E2128)
+            else -> Color(0xFF2C303A)
+        }
+        val surfaceHighest = when {
+            !isDark -> Color(0xFFE1E6F0)
+            isAmoled -> Color(0xFF252932)
+            else -> Color(0xFF343945)
+        }
+
         dynamicScheme?.copy(
             primary = accent,
             onPrimary = onAccent,
+            primaryContainer = primaryContainer,
+            onPrimaryContainer = onPrimaryContainer,
             background = baseBg,
             surface = elevated,
+            surfaceContainerLowest = baseBg,
+            surfaceContainerLow = surfaceLow,
+            surfaceContainer = elevated,
+            surfaceContainerHigh = surfaceHigh,
+            surfaceContainerHighest = surfaceHighest,
             onBackground = textPrimary,
             onSurface = textPrimary,
+            onSurfaceVariant = textMuted,
         ) ?: if (isDark) {
             darkColorScheme(
                 primary = accent,
                 onPrimary = onAccent,
-                secondary = accent,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                secondary = secondary,
+                onSecondary = onAccent,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = textPrimary,
+                tertiary = tertiary,
                 background = baseBg,
                 surface = elevated,
-                surfaceVariant = elevated,
+                surfaceVariant = surfaceHigh,
+                surfaceContainerLowest = baseBg,
+                surfaceContainerLow = surfaceLow,
+                surfaceContainer = elevated,
+                surfaceContainerHigh = surfaceHigh,
+                surfaceContainerHighest = surfaceHighest,
                 onBackground = textPrimary,
                 onSurface = textPrimary,
                 onSurfaceVariant = textMuted,
-                outline = Color(0x2EFFFFFF),
+                outline = Color(0x38FFFFFF),
+                outlineVariant = Color(0x1EFFFFFF),
+                error = Color(0xFFFF7B7B),
+                onError = Color(0xFF2B0909),
             )
         } else {
             lightColorScheme(
                 primary = accent,
                 onPrimary = onAccent,
-                secondary = accent,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                secondary = secondary,
+                onSecondary = Color.White,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = textPrimary,
+                tertiary = tertiary,
                 background = baseBg,
                 surface = elevated,
-                surfaceVariant = Color(0xFFE8EAEE),
+                surfaceVariant = surfaceHigh,
+                surfaceContainerLowest = Color.White,
+                surfaceContainerLow = surfaceLow,
+                surfaceContainer = elevated,
+                surfaceContainerHigh = surfaceHigh,
+                surfaceContainerHighest = surfaceHighest,
                 onBackground = textPrimary,
                 onSurface = textPrimary,
                 onSurfaceVariant = textMuted,
-                outline = Color(0x26000000),
+                outline = Color(0x2E101624),
+                outlineVariant = Color(0x1A101624),
+                error = Color(0xFFDC2626),
+                onError = Color.White,
             )
         }
     }
 
     val tokens = remember(
         isDark,
+        isAmoled,
         baseBg,
         elevated,
         textPrimary,
@@ -451,16 +515,17 @@ fun KanarivTheme(
     ) {
         KanarivTokens(
             isDark = isDark,
+            isAmoled = isAmoled,
             baseBackground = baseBg,
             elevatedSurface = elevated,
             pillBackground = if (isDark) Color(0x28FFFFFF) else Color(0xCCFFFFFF),
-            pillBorder = if (isDark) Color(0x36FFFFFF) else Color(0x3214181E),
+            pillBorder = if (isDark) Color(0x36FFFFFF) else Color(0x2814181E),
             waveformInactive = if (isDark) Color(0x44FFFFFF) else Color(0x3814181E),
             textPrimary = textPrimary,
             textMuted = textMuted,
             accent = accent,
             onAccent = onAccent,
-            scrimBase = if (isDark) Color(0xFF0B0D12) else Color(0xFFF4F5F7),
+            scrimBase = if (isDark) Color(0xFF0A0C10) else Color(0xFFF2F4F8),
             buttonShape = shapeBundle.button,
             pillShape = shapeBundle.pill,
             cardShape = shapeBundle.card,

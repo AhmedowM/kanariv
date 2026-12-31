@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
@@ -288,33 +289,55 @@ private fun ProceduralAbstract3DBackdrop(
     val orb2 = if (isDark) Color(0xFF818CF8) to Color(0xFF312E81) else Color(0xFFA5B4FC) to Color(0xFFC7D2FE)
     val orb3 = if (isDark) Color(0xFFF5B553) to Color(0xFF78350F) else Color(0xFFFCD34D) to Color(0xFFFDE68A)
 
+    val orbBrushes = remember(isDark) {
+        Triple(
+            Brush.radialGradient(
+                colors = listOf(orb1.first.copy(alpha = 0.68f), orb1.second.copy(alpha = 0.28f), Color.Transparent),
+                center = Offset.Zero,
+                radius = 1f,
+            ),
+            Brush.radialGradient(
+                colors = listOf(orb2.first.copy(alpha = 0.64f), orb2.second.copy(alpha = 0.26f), Color.Transparent),
+                center = Offset.Zero,
+                radius = 1f,
+            ),
+            Brush.radialGradient(
+                colors = listOf(orb3.first.copy(alpha = 0.42f), orb3.second.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset.Zero,
+                radius = 1f,
+            ),
+        )
+    }
+
     Canvas(modifier = modifier.clipToBounds()) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
         val phase = phaseState?.value ?: 0.6f
 
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(orb1.first.copy(alpha = 0.68f), orb1.second.copy(alpha = 0.28f), Color.Transparent),
-                center = Offset(w * (0.18f + 0.08f * cos(phase)), h * (0.20f + 0.06f * sin(phase))),
-                radius = w * 0.88f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(orb2.first.copy(alpha = 0.64f), orb2.second.copy(alpha = 0.26f), Color.Transparent),
-                center = Offset(w * (0.82f - 0.08f * sin(phase)), h * (0.76f + 0.05f * cos(phase))),
-                radius = w * 0.94f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(orb3.first.copy(alpha = 0.42f), orb3.second.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(w * (0.52f + 0.10f * sin(phase * 0.8f)), h * (0.48f - 0.06f * cos(phase * 0.8f))),
-                radius = w * 0.68f,
-            ),
-        )
+        val r1 = w * 0.88f
+        withTransform({
+            translate(left = w * (0.18f + 0.08f * cos(phase)), top = h * (0.20f + 0.06f * sin(phase)))
+            scale(scaleX = r1, scaleY = r1, pivot = Offset.Zero)
+        }) {
+            drawCircle(brush = orbBrushes.first, radius = 1f, center = Offset.Zero)
+        }
+
+        val r2 = w * 0.94f
+        withTransform({
+            translate(left = w * (0.82f - 0.08f * sin(phase)), top = h * (0.76f + 0.05f * cos(phase)))
+            scale(scaleX = r2, scaleY = r2, pivot = Offset.Zero)
+        }) {
+            drawCircle(brush = orbBrushes.second, radius = 1f, center = Offset.Zero)
+        }
+
+        val r3 = w * 0.68f
+        withTransform({
+            translate(left = w * (0.52f + 0.10f * sin(phase * 0.8f)), top = h * (0.48f - 0.06f * cos(phase * 0.8f)))
+            scale(scaleX = r3, scaleY = r3, pivot = Offset.Zero)
+        }) {
+            drawCircle(brush = orbBrushes.third, radius = 1f, center = Offset.Zero)
+        }
     }
 }
 

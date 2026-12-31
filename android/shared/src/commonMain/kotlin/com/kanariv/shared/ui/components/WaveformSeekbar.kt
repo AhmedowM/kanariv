@@ -1,6 +1,7 @@
 package com.kanariv.shared.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,7 +26,8 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
-import com.kanariv.shared.ui.theme.LocalReducedMotion
+import com.kanariv.shared.ui.theme.LocalMotionMode
+import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
 import kotlin.math.abs
 
@@ -47,7 +49,7 @@ fun WaveformSeekbar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val reducedMotion = LocalReducedMotion.current
+    val motionMode = LocalMotionMode.current
     val haptics = LocalHapticFeedback.current
     val safePeaks = peaks.ifEmpty { DEFAULT_FALLBACK_PEAKS }
     val latestOnSeek by rememberUpdatedState(onSeek)
@@ -57,8 +59,8 @@ fun WaveformSeekbar(
     val clampedProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
 
     val scrubScale by animateFloatAsState(
-        targetValue = if (isScrubbing && !reducedMotion) 1f else 0f,
-        animationSpec = MotionTokens.TactileSpring,
+        targetValue = if (isScrubbing && motionMode == MotionMode.FULL) 1f else 0f,
+        animationSpec = if (motionMode == MotionMode.FULL) MotionTokens.TactileSpring else snap(),
         label = "waveformScrubScale",
     )
 

@@ -124,7 +124,7 @@ import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
-import com.kanariv.shared.ui.components.SmartAudioVisualizer
+import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.components.WaveformSeekbar
 import com.kanariv.shared.ui.state.AbRepeatState
@@ -221,9 +221,6 @@ fun NowPlayingScreen(
     // Auto-minimize Full-Bleed cover back to Card when paused or no playback is active.
     val isFullBleed = wantsFullBleed && (!app.autoMinimizeOnPause || (state.isPlaying && track != null))
     val showVisualizer = isFullBleed && !state.showLyrics && app.visualizerEnabled && motionMode != MotionMode.OFF
-    val showSecondaryVisualizer = isFullBleed && !state.showLyrics &&
-        app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF &&
-        motionMode == MotionMode.FULL
     var showSleepSheet by remember { mutableStateOf(false) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -462,7 +459,6 @@ fun NowPlayingScreen(
                 isPlaying = state.isPlaying,
                 effectiveFullBleed = isFullBleed,
                 showVisualizer = showVisualizer,
-                showSecondaryVisualizer = showSecondaryVisualizer,
                 trackNavDir = trackNavDir,
                 preBlurredCover = preBlurredCover,
                 vinylPeekProgress = { vinylPeekProgress.value },
@@ -1036,14 +1032,7 @@ fun NowPlayingScreen(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(tokens.textMuted.copy(alpha = 0.45f)),
-                )
+                SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
                 Text(
                     text = "Sleep Timer",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -1165,7 +1154,6 @@ private fun MorphingCoverLayer(
     isPlaying: Boolean,
     effectiveFullBleed: Boolean,
     showVisualizer: Boolean,
-    showSecondaryVisualizer: Boolean,
     trackNavDir: Int,
     preBlurredCover: ImageBitmap?,
     vinylPeekProgress: () -> Float,
@@ -1634,14 +1622,7 @@ internal fun LiveAudioAnalysisSheet(
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(tokens.textMuted.copy(alpha = 0.45f)),
-            )
+            SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1662,7 +1643,7 @@ internal fun LiveAudioAnalysisSheet(
 
             if (!active) {
                 Text(
-                    text = "Play a track to inspect live DSP loudness, spectral centroid, tempo, and harmonic balance.",
+                    text = "Play a track to see live loudness, tempo, and frequency stats.",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.textMuted,
                     modifier = Modifier.padding(vertical = 8.dp),

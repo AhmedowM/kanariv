@@ -152,7 +152,7 @@ fun ResetEngineConfigDialog(
         },
     ) {
         Text(
-            "Reset all playback, crossfade, ReplayGain, and queue rules to their factory defaults?",
+            "Reset playback, crossfade, ReplayGain, and queue settings to their defaults?",
         )
     }
 }

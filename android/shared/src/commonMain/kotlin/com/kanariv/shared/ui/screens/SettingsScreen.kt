@@ -349,7 +349,7 @@ private fun SettingsHubContent(
         SettingsCategoryTile(
             icon = Icons.Rounded.Backup,
             title = SettingsCategory.BACKUP.title,
-            subtitle = "Export & import library JSON and engine configuration",
+            subtitle = "Back up or restore your library and settings",
             onClick = { onSelectCategory(SettingsCategory.BACKUP) },
         )
 
@@ -481,7 +481,7 @@ internal fun BuildInfoCard(
                         )
                         Text(
                             text = if (daemonRunning) {
-                                "Native $cppStd Audio Engine · Active"
+                                "Audio engine running"
                             } else {
                                 "Starting audio engine..."
                             },
@@ -755,9 +755,9 @@ internal fun AppearanceSectionContent(
             SettingsSection("Accent Color") {
             Text(
                 text = if (app.accentMode == AccentMode.ADAPTIVE_COVER) {
-                    "Adapts dynamically to the current track's album art"
+                    "Matches colors from the current album cover"
                 } else {
-                    "Locked to a consistent accent across all tracks"
+                    "Uses one consistent accent across all tracks"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.textMuted,
@@ -784,7 +784,7 @@ internal fun AppearanceSectionContent(
             SettingsSection("Cover Behavior") {
                 SwitchRow(
                     title = "Auto-Minimize Cover When Paused",
-                    subtitle = "Collapse Full-Bleed hero cover back to Card when paused or stopped",
+                    subtitle = "Return to card view when paused or stopped",
                     checked = app.autoMinimizeOnPause,
                     onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(autoMinimizeOnPause = v) } },
                 )
@@ -834,7 +834,7 @@ internal fun AppearanceSectionContent(
                         }
                     }
                     SliderRow(
-                        label = "Navigation optical veil",
+                        label = "Transition dim",
                         valueText = "${(app.navOpticalVeilAlpha * 100).roundToInt()}%",
                         value = app.navOpticalVeilAlpha,
                         range = 0f..1f,
@@ -994,12 +994,12 @@ internal fun VisualizersSectionContent(
             SettingsSection("Visualizer Stack (${layers.size} / $MAX_VISUALIZER_LAYERS)") {
                 SwitchRow(
                     title = "Enable Visualizers",
-                    subtitle = "Render active layers in Full-Bleed cover mode; shared (backend, reactivity) feeds are polled once",
+                    subtitle = "Show active layers in full-bleed mode",
                     checked = app.visualizerEnabled,
                     onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
                 )
                 Text(
-                    text = "Draw order: top layer renders behind, bottom layer renders in front.",
+                    text = "Top layers draw behind bottom layers.",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted,
                 )
@@ -1102,7 +1102,7 @@ internal fun VisualizersSectionContent(
 
                     SwitchRow(
                         title = "Layer Enabled",
-                        subtitle = if (layer.style.isHorizonStyle) "Horizon (cover bottom edge)" else "Full-frame hero overlay",
+                        subtitle = if (layer.style.isHorizonStyle) "Bottom edge" else "Full cover",
                         checked = layer.enabled,
                         onCheckedChange = { on -> updateLayer(layer.id) { it.copy(enabled = on) } },
                     )
@@ -1168,7 +1168,7 @@ internal fun VisualizersSectionContent(
                             if (layer.style.isHorizonStyle) {
                                 SwitchRow(
                                     title = "Mirrored Reflection",
-                                    subtitle = "Reflect bars & waves downward into the blended cover edge",
+                                    subtitle = "Mirror bars and waves below the baseline",
                                     checked = layer.mirrored,
                                     onCheckedChange = { m -> updateLayer(layer.id) { it.copy(mirrored = m) } },
                                 )
@@ -1176,7 +1176,7 @@ internal fun VisualizersSectionContent(
                             if (layer.style == CavaStyle.BARS || layer.style == CavaStyle.LED_BARS) {
                                 SwitchRow(
                                     title = "Floating Peak Caps",
-                                    subtitle = "Subtle gravity peak-hold caps above each bar",
+                                    subtitle = "Show falling peak markers above each bar",
                                     checked = layer.showPeakCaps,
                                     onCheckedChange = { p -> updateLayer(layer.id) { it.copy(showPeakCaps = p) } },
                                 )
@@ -1274,7 +1274,7 @@ internal fun PlaybackSectionContent(
 
             var localEngineVol by remember(state.volumePct) { mutableStateOf(state.volumePct.coerceIn(0f, 100f)) }
             Text(
-                text = "Keep at 100% on Android to control full volume with phone buttons",
+                text = "Leave at 100% to use your phone's hardware volume buttons",
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.textMuted,
             )
@@ -1369,7 +1369,7 @@ internal fun PlaybackSectionContent(
             val autoResume = state.engineConfig["autoResumeOnPlay"]?.equals("true", ignoreCase = true) ?: false
             SwitchRow(
                 title = "Auto-Resume Saved Position",
-                subtitle = "Resume the last track & offset when pressing Play after restart",
+                subtitle = "Pick up where you left off after restarting the app",
                 checked = autoResume,
                 onCheckedChange = { actions.onSetEngineConfig("autoResumeOnPlay", it.toString()) },
             )
@@ -1377,7 +1377,7 @@ internal fun PlaybackSectionContent(
             val autostart = state.engineConfig["autostart"]?.equals("true", ignoreCase = true) ?: false
             SwitchRow(
                 title = "Auto-Start on First Queue Add",
-                subtitle = "Begin playing automatically when adding tracks to an empty queue",
+                subtitle = "Start playing as soon as you add tracks to an empty queue",
                 checked = autostart,
                 onCheckedChange = { actions.onSetEngineConfig("autostart", it.toString()) },
             )
@@ -1385,7 +1385,7 @@ internal fun PlaybackSectionContent(
             val clearStops = state.engineConfig["clearStopsPlayback"]?.equals("true", ignoreCase = true) ?: true
             SwitchRow(
                 title = "Clear Queue Stops Playback",
-                subtitle = "Stop audio immediately when clearing active queue",
+                subtitle = "Stop playback when you clear the active queue",
                 checked = clearStops,
                 onCheckedChange = { actions.onSetEngineConfig("clearStopsPlayback", it.toString()) },
             )
@@ -1555,7 +1555,7 @@ internal fun CoverGesturesSectionContent(
         SettingsSection("Cover Gestures") {
             SwitchRow(
                 title = "Enable Cover Art Gestures",
-                subtitle = "Swipe or double-tap the Now Playing cover art for fast one-handed control",
+                subtitle = "Control playback by swiping or tapping the album cover",
                 checked = app.coverGesturesEnabled,
                 onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(coverGesturesEnabled = enabled) } },
             )
@@ -1693,7 +1693,7 @@ internal fun BackupSectionContent(
     ) {
         SettingsSection("Library Catalog Backup") {
             Text(
-                text = "Export or restore your full library metadata, ratings, play counts, and playlists as a portable JSON file.",
+                text = "Save or restore your library, ratings, play counts, and playlists as a JSON file.",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.textMuted,
             )
@@ -1718,7 +1718,7 @@ internal fun BackupSectionContent(
 
         SettingsSection("Engine Configuration Backup") {
             Text(
-                text = "Export or import `config.json` (playback transitions, ReplayGain, EQ, queue policies, audio device).",
+                text = "Save or restore your playback, EQ, queue, and device settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.textMuted,
             )

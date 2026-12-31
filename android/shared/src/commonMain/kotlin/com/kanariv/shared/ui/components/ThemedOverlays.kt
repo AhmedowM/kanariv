@@ -317,17 +317,18 @@ fun ThemedDialog(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
-                        GlassSurface(
-                            shape = tokens.pillShape,
-                            prominentTint = tokens.accent,
-                            onClick = { finishWith(onConfirm) },
-                            modifier = Modifier.height(38.dp),
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(38.dp)
+                                .background(tokens.accent, tokens.pillShape)
+                                .clickable { finishWith(onConfirm) }
+                                .padding(horizontal = 18.dp),
                         ) {
                             Text(
                                 text = confirmText,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = tokens.accent,
-                                modifier = Modifier.padding(horizontal = 18.dp),
+                                color = tokens.onAccent,
                             )
                         }
                     }

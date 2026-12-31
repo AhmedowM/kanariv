@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
+import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
 import com.kanariv.shared.ui.components.TrackMenuSource
@@ -689,7 +690,7 @@ private fun FloatingSettingsDockContent(
                         color = tokens.textPrimary,
                     )
                     Text(
-                        text = "Kanariv · Native Audio Engine",
+                        text = "Kanariv",
                         style = MaterialTheme.typography.labelSmall,
                         color = tokens.textMuted,
                     )
@@ -776,14 +777,10 @@ private fun FloatingSettingsDockContent(
             }
         }
 
-        Box(
+        SheetDragHandle(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(top = 2.dp)
-                .width(36.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(tokens.textMuted.copy(alpha = 0.45f)),
+                .padding(top = 2.dp),
         )
     }
 }

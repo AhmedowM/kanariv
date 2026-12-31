@@ -51,9 +51,10 @@ fun SmartAudioVisualizer(
 
     val clampedIntensity = intensity.coerceIn(0f, 1f)
     val accent = tokens.accent
-    val warmColor = VisualizerPalette.warm(tokens.isDark)
-    val coolColor = VisualizerPalette.cool(tokens.isDark)
-    val violetColor = VisualizerPalette.violet(tokens.isDark)
+    val palette = remember(accent, tokens.isDark) { VisualizerPalette.forAccent(accent, tokens.isDark) }
+    val warmColor = palette.warm
+    val coolColor = palette.cool
+    val violetColor = palette.violet
 
     val harmonicSmooth = remember { FloatArray(6) { 0.14f } }
     val percussiveSmooth = remember { FloatArray(6) { 0.08f } }

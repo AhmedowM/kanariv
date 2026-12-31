@@ -65,163 +65,177 @@ fun GlassSurface(
         1f
     }
 
-    val fillBrush: Brush = when {
-        style == GlassStyle.MATERIAL || !useGlass -> {
-            val base = when {
-                isDock && tokens.isDark -> Color(0xFF282B33)
-                isDock && !tokens.isDark -> Color(0xFFFFFFFF)
-                tokens.isDark -> Color(0xFF23262E)
-                else -> Color(0xFFFDFEFF)
+    val fillBrush: Brush = remember(style, useGlass, tokens.isDark, tokens.isAmoled, isDock, prominentTint, tokens.accent) {
+        when {
+            style == GlassStyle.MATERIAL || !useGlass -> {
+                val base = when {
+                    !tokens.isDark && isDock -> Color(0xFFFFFFFF)
+                    !tokens.isDark -> Color(0xFFFDFEFF)
+                    tokens.isAmoled && isDock -> Color(0xFF1E2128)
+                    tokens.isAmoled -> Color(0xFF16181E)
+                    isDock -> Color(0xFF2B2F3A)
+                    else -> Color(0xFF232730)
+                }
+                val tonalBase = blendTint(base, tokens.accent, if (isDock) 0.045f else 0.025f)
+                val solid = if (prominentTint != null) {
+                    blendTint(tonalBase, prominentTint, if (tokens.isDark) 0.24f else 0.14f)
+                } else {
+                    tonalBase
+                }
+                Brush.verticalGradient(listOf(solid, solid))
             }
-            val solid = if (prominentTint != null) {
-                blendTint(base, prominentTint, if (tokens.isDark) 0.24f else 0.14f)
-            } else {
-                base
-            }
-            Brush.verticalGradient(listOf(solid, solid))
-        }
 
-        style == GlassStyle.LIQUID_GLASS -> {
-            // True optical Liquid Glass: ultra-clear water-drop translucency letting
-            // backdrop & scrolled items shine through, with gentle readability veil on docks.
-            val tint = prominentTint
-            if (tokens.isDark) {
-                val top = if (isDock) Color(0x7410141D) else Color(0x1EFFFFFF)
-                val mid = if (isDock) Color(0x5E0C1018) else Color(0x0EFFFFFF)
-                val bot = if (isDock) Color(0x780E121B) else Color(0x18FFFFFF)
-                Brush.verticalGradient(
-                    listOf(
-                        if (tint != null) blendTint(top, tint, 0.24f) else top,
-                        if (tint != null) blendTint(mid, tint, 0.16f) else mid,
-                        if (tint != null) blendTint(bot, tint, 0.20f) else bot,
-                    ),
-                )
-            } else {
-                val top = if (isDock) Color(0x9EFFFFFF) else Color(0x5AFFFFFF)
-                val mid = if (isDock) Color(0x82FFFFFF) else Color(0x38FFFFFF)
-                val bot = if (isDock) Color(0x96F6F9FF) else Color(0x4EFFFFFF)
-                Brush.verticalGradient(
-                    listOf(
-                        if (tint != null) blendTint(top, tint, 0.16f) else top,
-                        if (tint != null) blendTint(mid, tint, 0.10f) else mid,
-                        if (tint != null) blendTint(bot, tint, 0.14f) else bot,
-                    ),
-                )
+            style == GlassStyle.LIQUID_GLASS -> {
+                // Optical Liquid Glass: crystal-clear translucency with balanced legibility
+                // across both dark/AMOLED and bright daylight surfaces.
+                val tint = prominentTint
+                if (tokens.isDark) {
+                    val top = if (isDock) Color(0x8A121722) else Color(0x36141926)
+                    val mid = if (isDock) Color(0x740D111A) else Color(0x260F141F)
+                    val bot = if (isDock) Color(0x8C101520) else Color(0x32121824)
+                    Brush.verticalGradient(
+                        listOf(
+                            if (tint != null) blendTint(top, tint, 0.24f) else top,
+                            if (tint != null) blendTint(mid, tint, 0.16f) else mid,
+                            if (tint != null) blendTint(bot, tint, 0.20f) else bot,
+                        ),
+                    )
+                } else {
+                    val top = if (isDock) Color(0xB8FFFFFF) else Color(0x88FFFFFF)
+                    val mid = if (isDock) Color(0x98F8FAFF) else Color(0x64F7FAFF)
+                    val bot = if (isDock) Color(0xB0F2F6FD) else Color(0x7CF4F8FF)
+                    Brush.verticalGradient(
+                        listOf(
+                            if (tint != null) blendTint(top, tint, 0.16f) else top,
+                            if (tint != null) blendTint(mid, tint, 0.10f) else mid,
+                            if (tint != null) blendTint(bot, tint, 0.14f) else bot,
+                        ),
+                    )
+                }
             }
-        }
 
-        style == GlassStyle.LIQUID_METAL -> {
-            // Sleek brushed liquid-metal chrome with specular gradient & subtle accent cast.
-            val tint = prominentTint ?: tokens.accent
-            val tintAlpha = if (prominentTint != null) {
-                if (tokens.isDark) 0.24f else 0.18f
-            } else {
-                if (tokens.isDark) 0.06f else 0.05f
+            style == GlassStyle.LIQUID_METAL -> {
+                // Brushed liquid-metal chrome with 4-stop specular sheen & subtle accent reflection.
+                val tint = prominentTint ?: tokens.accent
+                val tintAlpha = if (prominentTint != null) {
+                    if (tokens.isDark) 0.24f else 0.18f
+                } else {
+                    if (tokens.isDark) 0.065f else 0.055f
+                }
+                if (tokens.isDark) {
+                    val c0 = if (isDock) Color(0xDA2D3342) else Color(0x9E2B313F)
+                    val c1 = if (isDock) Color(0xCE1C212C) else Color(0x8C1C202B)
+                    val c2 = if (isDock) Color(0xD8151922) else Color(0x94161A24)
+                    val c3 = if (isDock) Color(0xE0212734) else Color(0xA4222835)
+                    Brush.linearGradient(
+                        colors = listOf(
+                            blendTint(c0, tint, tintAlpha * 1.15f),
+                            blendTint(c1, tint, tintAlpha * 0.55f),
+                            blendTint(c2, tint, tintAlpha * 0.70f),
+                            blendTint(c3, tint, tintAlpha * 1.05f),
+                        ),
+                    )
+                } else {
+                    val c0 = if (isDock) Color(0xF0FFFFFF) else Color(0xE2FFFFFF)
+                    val c1 = if (isDock) Color(0xDCEAF0F7) else Color(0xCCE8EEF6)
+                    val c2 = if (isDock) Color(0xE6DEE6F1) else Color(0xD4DCE4F0)
+                    val c3 = if (isDock) Color(0xEEF5F8FC) else Color(0xE0F2F6FB)
+                    Brush.linearGradient(
+                        colors = listOf(
+                            blendTint(c0, tint, tintAlpha),
+                            blendTint(c1, tint, tintAlpha * 0.5f),
+                            blendTint(c2, tint, tintAlpha * 0.7f),
+                            blendTint(c3, tint, tintAlpha * 0.9f),
+                        ),
+                    )
+                }
             }
-            if (tokens.isDark) {
-                val topBase = if (isDock) Color(0xCC222732) else Color(0x36FFFFFF)
-                val midBase = if (isDock) Color(0xBE151922) else Color(0x1CFFFFFF)
-                val botBase = if (isDock) Color(0xD211151D) else Color(0x28FFFFFF)
-                Brush.linearGradient(
-                    colors = listOf(
-                        blendTint(topBase, tint, tintAlpha * 1.15f),
-                        blendTint(midBase, tint, tintAlpha * 0.6f),
-                        blendTint(botBase, tint, tintAlpha),
-                    ),
-                )
-            } else {
-                val topBase = if (isDock) Color(0xE4FFFFFF) else Color(0xD0FFFFFF)
-                val midBase = if (isDock) Color(0xCCF2F5FA) else Color(0xA4EEF2F8)
-                val botBase = if (isDock) Color(0xDCE8EEF6) else Color(0xBCEAF0F7)
-                Brush.linearGradient(
-                    colors = listOf(
-                        blendTint(topBase, tint, tintAlpha),
-                        blendTint(midBase, tint, tintAlpha * 0.5f),
-                        blendTint(botBase, tint, tintAlpha * 0.8f),
-                    ),
-                )
-            }
-        }
 
-        else -> {
-            // Frosted Glass: matte satin translucent diffusion with calm uniform tone.
-            val tint = prominentTint
-            if (tokens.isDark) {
-                val top = if (isDock) Color(0xC2171A21) else Color(0x28FFFFFF)
-                val bot = if (isDock) Color(0xB412151B) else Color(0x1AFFFFFF)
-                Brush.verticalGradient(
-                    listOf(
-                        if (tint != null) blendTint(top, tint, 0.22f) else top,
-                        if (tint != null) blendTint(bot, tint, 0.16f) else bot,
-                    ),
-                )
-            } else {
-                val top = if (isDock) Color(0xD8FFFFFF) else Color(0xBCFFFFFF)
-                val bot = if (isDock) Color(0xC8F3F5F8) else Color(0xA6F4F6F9)
-                Brush.verticalGradient(
-                    listOf(
-                        if (tint != null) blendTint(top, tint, 0.14f) else top,
-                        if (tint != null) blendTint(bot, tint, 0.10f) else bot,
-                    ),
-                )
+            else -> {
+                // Frosted Glass: matte satin translucent diffusion with calm uniform tone.
+                val tint = prominentTint
+                if (tokens.isDark) {
+                    val top = if (isDock) Color(0xD2191D26) else Color(0x6E1B202A)
+                    val bot = if (isDock) Color(0xC613171F) else Color(0x5E151922)
+                    Brush.verticalGradient(
+                        listOf(
+                            if (tint != null) blendTint(top, tint, 0.22f) else top,
+                            if (tint != null) blendTint(bot, tint, 0.16f) else bot,
+                        ),
+                    )
+                } else {
+                    val top = if (isDock) Color(0xE6FFFFFF) else Color(0xD2FFFFFF)
+                    val bot = if (isDock) Color(0xD8F2F5FA) else Color(0xC2F1F4F9)
+                    Brush.verticalGradient(
+                        listOf(
+                            if (tint != null) blendTint(top, tint, 0.14f) else top,
+                            if (tint != null) blendTint(bot, tint, 0.10f) else bot,
+                        ),
+                    )
+                }
             }
         }
     }
 
-    val borderStroke: BorderStroke = when {
-        style == GlassStyle.MATERIAL || !useGlass -> {
-            val edge = if (prominentTint != null) {
-                prominentTint.copy(alpha = 0.45f)
-            } else if (tokens.isDark) {
-                Color(0x26FFFFFF)
-            } else {
-                Color(0x1F000000)
+    val borderStroke: BorderStroke = remember(style, useGlass, tokens.isDark, prominentTint, tokens.accent) {
+        when {
+            style == GlassStyle.MATERIAL || !useGlass -> {
+                val edge = if (prominentTint != null) {
+                    prominentTint.copy(alpha = 0.48f)
+                } else if (tokens.isDark) {
+                    Color(0x24FFFFFF)
+                } else {
+                    Color(0x1E101624)
+                }
+                BorderStroke(1.dp, edge)
             }
-            BorderStroke(1.dp, edge)
-        }
 
-        style == GlassStyle.LIQUID_GLASS -> {
-            // Delicate optical caustic refraction rim: crisp luminous top lens edge ->
-            // near-invisible crystal sides -> subtle bottom light-exit bounce.
-            val topCaustic = Color.White.copy(alpha = if (tokens.isDark) 0.68f else 0.96f)
-            val midClear = Color.White.copy(alpha = if (tokens.isDark) 0.10f else 0.28f)
-            val botBounce = if (prominentTint != null) {
-                prominentTint.copy(alpha = if (tokens.isDark) 0.52f else 0.44f)
-            } else {
-                Color.White.copy(alpha = if (tokens.isDark) 0.34f else 0.66f)
-            }
-            BorderStroke(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    0.0f to topCaustic,
-                    0.35f to midClear,
-                    0.70f to midClear,
-                    1.0f to botBounce,
-                ),
-            )
-        }
-
-        style == GlassStyle.LIQUID_METAL -> {
-            // Diagonal metallic specular rim.
-            val specColor = Color.White
-            val bounceColor = (prominentTint ?: tokens.accent).copy(alpha = if (tokens.isDark) 0.38f else 0.32f)
-            BorderStroke(
-                width = 1.25.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        specColor.copy(alpha = if (tokens.isDark) 0.58f else 0.92f),
-                        specColor.copy(alpha = if (tokens.isDark) 0.14f else 0.28f),
-                        bounceColor,
+            style == GlassStyle.LIQUID_GLASS -> {
+                // Optical caustic refraction rim: luminous top lens edge, subtle crystal sides,
+                // and tinted bottom light-exit bounce (darkened sides in light mode for crisp definition).
+                val topCaustic = Color.White.copy(alpha = if (tokens.isDark) 0.64f else 0.98f)
+                val midClear = if (tokens.isDark) Color.White.copy(alpha = 0.12f) else Color(0x26101624)
+                val botBounce = if (prominentTint != null) {
+                    prominentTint.copy(alpha = if (tokens.isDark) 0.56f else 0.48f)
+                } else if (tokens.isDark) {
+                    Color.White.copy(alpha = 0.32f)
+                } else {
+                    Color(0x30101624)
+                }
+                BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        0.0f to topCaustic,
+                        0.32f to midClear,
+                        0.72f to midClear,
+                        1.0f to botBounce,
                     ),
-                ),
-            )
-        }
+                )
+            }
 
-        else -> {
-            // Frosted Glass subtle satin border.
-            val topRim = if (tokens.isDark) Color(0x38FFFFFF) else Color(0xB0FFFFFF)
-            val botRim = if (tokens.isDark) Color(0x16FFFFFF) else Color(0x2614181E)
-            BorderStroke(1.dp, Brush.verticalGradient(listOf(topRim, botRim)))
+            style == GlassStyle.LIQUID_METAL -> {
+                // Diagonal metallic specular rim.
+                val specColor = Color.White
+                val midMetal = if (tokens.isDark) Color.White.copy(alpha = 0.16f) else Color(0x34101624)
+                val bounceColor = (prominentTint ?: tokens.accent).copy(alpha = if (tokens.isDark) 0.42f else 0.36f)
+                BorderStroke(
+                    width = 1.25.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            specColor.copy(alpha = if (tokens.isDark) 0.62f else 0.95f),
+                            midMetal,
+                            bounceColor,
+                        ),
+                    ),
+                )
+            }
+
+            else -> {
+                // Frosted Glass subtle satin border.
+                val topRim = if (tokens.isDark) Color(0x3CFFFFFF) else Color(0xC8FFFFFF)
+                val botRim = if (tokens.isDark) Color(0x18FFFFFF) else Color(0x2814181E)
+                BorderStroke(1.dp, Brush.verticalGradient(listOf(topRim, botRim)))
+            }
         }
     }
 
@@ -239,6 +253,9 @@ fun GlassSurface(
         style == GlassStyle.MATERIAL && isDock -> 6.dp
         style == GlassStyle.MATERIAL -> 2.dp
         isDock && style == GlassStyle.LIQUID_GLASS -> if (tokens.isDark) 10.dp else 6.dp
+        isDock && style == GlassStyle.LIQUID_METAL -> if (tokens.isDark) 8.dp else 5.dp
+        isDock && style == GlassStyle.FROSTED_GLASS -> if (tokens.isDark) 6.dp else 4.dp
+        !tokens.isDark && style == GlassStyle.LIQUID_GLASS -> 2.dp
         else -> 0.dp
     }
 

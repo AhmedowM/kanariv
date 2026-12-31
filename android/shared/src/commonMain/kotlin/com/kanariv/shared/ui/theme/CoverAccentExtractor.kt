@@ -91,21 +91,26 @@ object CoverAccentExtractor {
         val rawVal = (bucketVal[bestBucket] / bw).coerceIn(0f, 1f)
 
         val accent = if (isDark) {
-            // Bright, luminous, comfortable pastel-vibrant accent on dark glass.
+            // Bright, luminous, comfortable accent on dark surfaces.
             Color.hsv(
                 hue = avgHue,
-                saturation = rawSat.coerceIn(0.36f, 0.72f),
-                value = max(rawVal, 0.84f).coerceAtMost(0.96f),
+                saturation = rawSat.coerceIn(0.40f, 0.76f),
+                value = max(rawVal, 0.86f).coerceAtMost(0.96f),
             )
         } else {
-            // Rich, high-contrast saturated accent on daylight surfaces.
+            // Rich, high-contrast accent on daylight surfaces.
             Color.hsv(
                 hue = avgHue,
-                saturation = rawSat.coerceIn(0.50f, 0.85f),
-                value = rawVal.coerceIn(0.34f, 0.56f),
+                saturation = rawSat.coerceIn(0.54f, 0.86f),
+                value = rawVal.coerceIn(0.32f, 0.54f),
             )
         }
-        val onAccent = if (accent.luminance() > 0.42f) Color(0xFF0E1315) else Color(0xFFFFFFFF)
+        val darkInk = Color(0xFF0A1114)
+        val lightInk = Color(0xFFFFFFFF)
+        val accentLum = accent.luminance()
+        val darkContrast = (max(accentLum, darkInk.luminance()) + 0.05f) / (min(accentLum, darkInk.luminance()) + 0.05f)
+        val lightContrast = (max(accentLum, lightInk.luminance()) + 0.05f) / (min(accentLum, lightInk.luminance()) + 0.05f)
+        val onAccent = if (darkContrast >= lightContrast) darkInk else lightInk
         return accent to onAccent
     }
 }

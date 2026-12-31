@@ -47,7 +47,7 @@ enum class CoverLayoutMode(val label: String) {
     CARD("Card"),
 
     /** Edge-to-edge hero cover with live dual visualizers. */
-    FULL_BLEED_CAVA("Full-Bleed + Viz"),
+    FULL_BLEED_CAVA("Full-Bleed"),
 }
 
 /**
@@ -55,13 +55,13 @@ enum class CoverLayoutMode(val label: String) {
  */
 enum class MotionMode(val label: String, val subtitle: String) {
     /** Full expressive GPU animations, springs, morphs, and sweeps. */
-    FULL("Full", "All morphs, springs, sweeps & transitions"),
+    FULL("Full", "Full animations and transitions"),
 
     /** Cheap, calm short crossfades only — zero spatial travel or overshoot. */
-    REDUCED("Reduced", "Fast fade in/out only; no slides, springs, or orb drift"),
+    REDUCED("Reduced", "Simple fades without slides or bounce"),
 
     /** Zero animations — instant 0 ms state cuts everywhere for max speed & battery. */
-    OFF("No Motion", "Instant state cuts with zero animation latency"),
+    OFF("No Motion", "Instant changes with no animations"),
 }
 
 /**

@@ -132,7 +132,7 @@ fun FloatingMiniPlayerDock(
         prominentTint = if (previewActive) tokens.accent else null,
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize()
+            .animateContentSize(animationSpec = MotionTokens.enterSpec(MotionTokens.BASE_MS, motionMode))
             .graphicsLayer {
                 translationX = animatedShiftX
                 translationY = animatedShiftY

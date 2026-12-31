@@ -45,12 +45,12 @@ val LocalReducedMotion = compositionLocalOf { false }
  * - [MotionMode.OFF]: Instant `0 ms` `snap()` / `EnterTransition.None` / `ExitTransition.None`.
  */
 object MotionTokens {
-    const val FAST_MS = 120
-    const val BASE_MS = 220
-    const val EXIT_MS = 175
-    const val PAGE_MS = 290
-    const val REDUCED_ENTER_MS = 110
-    const val REDUCED_EXIT_MS = 85
+    const val FAST_MS = 115
+    const val BASE_MS = 210
+    const val EXIT_MS = 150
+    const val PAGE_MS = 275
+    const val REDUCED_ENTER_MS = 105
+    const val REDUCED_EXIT_MS = 80
 
     val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val ExpressiveEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -205,23 +205,23 @@ object MotionTokens {
         MotionMode.REDUCED -> fadeOut(tween(REDUCED_EXIT_MS, easing = ExitEasing))
         MotionMode.FULL -> when (style) {
             MenuTransitionStyle.ISLAND_REFRACTION ->
-                fadeOut(tween(180, easing = ExitEasing)) +
-                    scaleOut(tween(200, easing = ExitEasing), targetScale = 0.56f, transformOrigin = origin) +
-                    slideOutVertically(tween(200, easing = ExitEasing)) { if (fromBottom) 24 else -24 }
+                fadeOut(tween(150, easing = ExitEasing)) +
+                    scaleOut(tween(165, easing = ExitEasing), targetScale = 0.58f, transformOrigin = origin) +
+                    slideOutVertically(tween(165, easing = ExitEasing)) { if (fromBottom) 20 else -20 }
 
             MenuTransitionStyle.LIQUID_PILL_BLOOM ->
-                fadeOut(tween(190, easing = ExitEasing)) +
-                    scaleOut(tween(210, easing = ExitEasing), targetScale = 0.48f, transformOrigin = origin) +
-                    slideOutVertically(tween(210, easing = ExitEasing)) { if (fromBottom) 32 else -32 }
+                fadeOut(tween(160, easing = ExitEasing)) +
+                    scaleOut(tween(175, easing = ExitEasing), targetScale = 0.50f, transformOrigin = origin) +
+                    slideOutVertically(tween(175, easing = ExitEasing)) { if (fromBottom) 28 else -28 }
 
             MenuTransitionStyle.CAUSTIC_IRIS ->
-                fadeOut(tween(165, easing = ExitEasing)) +
-                    scaleOut(tween(190, easing = ExitEasing), targetScale = 0.78f, transformOrigin = origin)
+                fadeOut(tween(140, easing = ExitEasing)) +
+                    scaleOut(tween(160, easing = ExitEasing), targetScale = 0.78f, transformOrigin = origin)
 
             MenuTransitionStyle.SOFT_GLASS_MORPH ->
-                fadeOut(tween(190, easing = ExitEasing)) +
-                    scaleOut(tween(200, easing = ExitEasing), targetScale = 0.88f, transformOrigin = origin) +
-                    slideOutVertically(tween(200, easing = ExitEasing)) { if (fromBottom) 18 else -18 }
+                fadeOut(tween(155, easing = ExitEasing)) +
+                    scaleOut(tween(170, easing = ExitEasing), targetScale = 0.88f, transformOrigin = origin) +
+                    slideOutVertically(tween(170, easing = ExitEasing)) { if (fromBottom) 16 else -16 }
         }
     }
 }

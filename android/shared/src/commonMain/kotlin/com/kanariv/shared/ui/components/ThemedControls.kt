@@ -550,14 +550,14 @@ fun KanarivSliderRow(
                 shape = tokens.buttonShape,
                 onClick = { stepBy(-step) },
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(32.dp)
                     .semantics { contentDescription = "Decrease $label" },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
                     contentDescription = null,
                     tint = tokens.textPrimary,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             KanarivSlider(
@@ -573,14 +573,14 @@ fun KanarivSliderRow(
                 shape = tokens.buttonShape,
                 onClick = { stepBy(step) },
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(32.dp)
                     .semantics { contentDescription = "Increase $label" },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
                     tint = tokens.textPrimary,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

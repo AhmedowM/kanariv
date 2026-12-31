@@ -66,10 +66,11 @@ fun CavaVisualizer(
     val reducedMotion = motionMode != MotionMode.FULL
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     val accent = tokens.accent
-    val warmColor = VisualizerPalette.warm(tokens.isDark)
-    val coolColor = VisualizerPalette.cool(tokens.isDark)
-    val violetColor = VisualizerPalette.violet(tokens.isDark)
-    val secondaryTint = lerp(accent, coolColor, 0.45f)
+    val palette = remember(accent, tokens.isDark) { VisualizerPalette.forAccent(accent, tokens.isDark) }
+    val warmColor = palette.warm
+    val coolColor = palette.cool
+    val violetColor = palette.violet
+    val secondaryTint = palette.analogous
 
     val barCount = if (bands.isEmpty()) 28 else bands.size
     val displayBands = remember(barCount) {
@@ -794,10 +795,49 @@ internal fun DrawScope.drawSpectrumForm(
  * Uses overlapping edge-anchored soft radial plumes whose reach undulates smoothly like waves
  * with strong musical dynamic range (subtle at quiet passages, vivid on kicks/snares/swells).
  */
+internal data class HarmonizedVisualizerPalette(
+    val primary: Color,
+    val analogous: Color,
+    val warm: Color,
+    val cool: Color,
+    val violet: Color,
+)
+
 internal object VisualizerPalette {
-    fun warm(isDark: Boolean): Color = if (isDark) Color(0xFFFF9F43) else Color(0xFFEA580C)
-    fun cool(isDark: Boolean): Color = if (isDark) Color(0xFF64A6FF) else Color(0xFF2563EB)
-    fun violet(isDark: Boolean): Color = if (isDark) Color(0xFFC084FC) else Color(0xFF7C3AED)
+    fun forAccent(accent: Color, isDark: Boolean): HarmonizedVisualizerPalette {
+        val (hue, sat, _) = rgbToHsv(accent)
+        val baseSat = sat.coerceIn(if (isDark) 0.56f else 0.64f, if (isDark) 0.86f else 0.90f)
+        val baseVal = if (isDark) 0.95f else 0.68f
+        val primary = Color.hsv(hue, baseSat, baseVal)
+        val analogous = Color.hsv((hue + 34f) % 360f, (baseSat * 0.95f).coerceIn(0.45f, 0.88f), if (isDark) 0.94f else 0.64f)
+        val warm = Color.hsv((hue + 318f) % 360f, (baseSat * 1.05f).coerceIn(0.62f, 0.92f), if (isDark) 0.98f else 0.72f)
+        val cool = Color.hsv((hue + 142f) % 360f, (baseSat * 0.96f).coerceIn(0.55f, 0.88f), if (isDark) 0.94f else 0.62f)
+        val violet = Color.hsv((hue + 228f) % 360f, (baseSat * 0.94f).coerceIn(0.52f, 0.86f), if (isDark) 0.92f else 0.60f)
+        return HarmonizedVisualizerPalette(
+            primary = primary,
+            analogous = analogous,
+            warm = warm,
+            cool = cool,
+            violet = violet,
+        )
+    }
+
+    private fun rgbToHsv(color: Color): Triple<Float, Float, Float> {
+        val r = color.red
+        val g = color.green
+        val b = color.blue
+        val maxC = maxOf(r, g, b)
+        val minC = minOf(r, g, b)
+        val delta = maxC - minC
+        val hue = when {
+            delta < 1e-5f -> 168f
+            maxC == r -> 60f * (((g - b) / delta) % 6f)
+            maxC == g -> 60f * (((b - r) / delta) + 2f)
+            else -> 60f * (((r - g) / delta) + 4f)
+        }.let { if (it < 0f) it + 360f else it }
+        val sat = if (maxC < 1e-5f) 0f else delta / maxC
+        return Triple(hue, sat, maxC)
+    }
 }
 
 internal fun DrawScope.drawCurvedEdgeHalo(

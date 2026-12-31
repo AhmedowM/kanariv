@@ -315,7 +315,7 @@ fun EqScreen(
                     .height(52.dp)
                     .padding(horizontal = 14.dp),
             ) {
-                Text("Series DSP · Lock-free", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted)
+                Text("Real-time DSP", style = MaterialTheme.typography.labelMedium, color = tokens.textMuted)
                 if (activeTab == 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassSurface(
@@ -490,7 +490,7 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
                                 }
                             }
                             Text(
-                                text = "Drag directly on curve to sculpt bands",
+                                text = "Drag on the curve to adjust bands",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textMuted,
                                 textAlign = TextAlign.Center,
@@ -596,7 +596,7 @@ private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Text("Series Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
+                    Text("Parametric EQ", style = MaterialTheme.typography.bodyMedium, color = tokens.textPrimary)
                     KanarivSwitch(checked = dsp.parametricEnabled, onCheckedChange = { actions.onToggleParametric() })
                 }
             }
@@ -758,7 +758,7 @@ private fun OutputDspTab(
         GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
                 KanarivSliderRow(
-                    label = "WSOLA Speed",
+                    label = "Playback Speed",
                     valueText = "${formatDecimal(dsp.speed, 2)}x",
                     value = dsp.speed,
                     range = 0.5f..2.0f,
