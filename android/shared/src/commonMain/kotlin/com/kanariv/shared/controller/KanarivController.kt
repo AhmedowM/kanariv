@@ -433,23 +433,40 @@ class KanarivController(
         }
     }
 
-    /** Polls deduplicated `(backend, reactivity)` feeds for all enabled visualizer layers. */
+    /** Polls deduplicated `(backend, reactivity)` feeds for all enabled visualizer layers and reactive 3D backdrop. */
     suspend fun pollSpectrumTick(): Boolean {
         val enabledLayers = uiState.appearance.visualizerLayers.filter { it.enabled }
-        val active = transport.isDaemonRunning() &&
+        val app = uiState.appearance
+        val visActive = transport.isDaemonRunning() &&
             PlaybackTelemetry.isPlaying.value &&
             uiState.activeScreen == AppScreen.NOW_PLAYING &&
-            uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
-            uiState.appearance.visualizerEnabled &&
-            !uiState.appearance.reducedMotion &&
+            app.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
+            app.visualizerEnabled &&
+            !app.reducedMotion &&
             enabledLayers.isNotEmpty()
+        val reactive3DBackdrop = transport.isDaemonRunning() &&
+            PlaybackTelemetry.isPlaying.value &&
+            app.backdropMode == com.kanariv.shared.ui.theme.BackdropMode.ABSTRACT_3D_BLUR &&
+            app.abstract3DMotion == com.kanariv.shared.ui.theme.Abstract3DMotion.REACTIVE &&
+            !app.reducedMotion
+        val active = visActive || reactive3DBackdrop
         if (active) {
             val uniqueKeys = LinkedHashSet<com.kanariv.shared.data.VisualizerFeedKey>()
-            for (layer in enabledLayers) {
+            if (visActive) {
+                for (layer in enabledLayers) {
+                    uniqueKeys.add(
+                        com.kanariv.shared.data.VisualizerFeedKey(
+                            backend = layer.backend.wireName,
+                            reactivity = layer.reactivity.wireName,
+                        ),
+                    )
+                }
+            }
+            if (uniqueKeys.isEmpty() && reactive3DBackdrop) {
                 uniqueKeys.add(
                     com.kanariv.shared.data.VisualizerFeedKey(
-                        backend = layer.backend.wireName,
-                        reactivity = layer.reactivity.wireName,
+                        backend = "cava",
+                        reactivity = "balanced",
                     ),
                 )
             }

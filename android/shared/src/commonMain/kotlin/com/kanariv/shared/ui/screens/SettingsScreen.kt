@@ -76,6 +76,8 @@ import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.SettingsCategory
+import com.kanariv.shared.ui.theme.Abstract3DMotion
+import com.kanariv.shared.ui.theme.Abstract3DShape
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import com.kanariv.shared.ui.theme.BackdropMode
@@ -108,6 +110,7 @@ import kotlin.math.roundToInt
 
 private val GLASS_STYLE_ROWS = GlassStyle.entries.chunked(2)
 private val BACKDROP_MODE_ROWS = BackdropMode.entries.chunked(2)
+private val ABSTRACT_3D_SHAPE_ROWS = Abstract3DShape.entries.chunked(2)
 private val ACCENT_MODE_ROWS = AccentMode.entries.chunked(2)
 private val FALLBACK_COVER_ROWS = FallbackCoverStyle.entries.chunked(2)
 private val CAVA_STYLE_ROWS = CavaStyle.entries.chunked(2)
@@ -734,6 +737,41 @@ internal fun AppearanceSectionContent(
                             )
                         }
                         if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = app.backdropMode == BackdropMode.ABSTRACT_3D_BLUR,
+                enter = sectionEnter,
+                exit = sectionExit,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = tokens.pillBorder)
+                    Text("3D Object", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ABSTRACT_3D_SHAPE_ROWS.forEach { rowItems ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowItems.forEach { shape ->
+                                    GlassOptionPill(
+                                        label = shape.label,
+                                        selected = app.abstract3DShape == shape,
+                                        onClick = { actions.onUpdateAppearance { it.copy(abstract3DShape = shape) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text("Motion & Audio Reactivity", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Abstract3DMotion.entries.forEach { m ->
+                            GlassOptionPill(
+                                label = m.label,
+                                selected = app.abstract3DMotion == m,
+                                onClick = { actions.onUpdateAppearance { it.copy(abstract3DMotion = m) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

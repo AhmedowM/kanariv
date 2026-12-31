@@ -275,6 +275,25 @@ enum class FallbackCoverStyle(val label: String) {
 }
 
 /**
+ * 3D object style rendered when [BackdropMode.ABSTRACT_3D_BLUR] is active.
+ */
+enum class Abstract3DShape(val label: String) {
+    ORBS("Luminous Orbs"),
+    CRYSTAL("Polyhedron"),
+    TORUS_RINGS("Torus Rings"),
+    RIBBON_HELIX("3D Helix"),
+}
+
+/**
+ * Motion and audio-reactivity mode for [BackdropMode.ABSTRACT_3D_BLUR].
+ */
+enum class Abstract3DMotion(val label: String) {
+    REACTIVE("Reactive"),
+    ACTIVE("Active"),
+    STATIC("Static"),
+}
+
+/**
  * Accent color strategy for active controls, waveform fill, and hero Play button.
  */
 enum class AccentMode(val label: String) {
@@ -339,6 +358,8 @@ enum class CoverGestureAction(val label: String) {
 data class AppearanceSettings(
     val colorMode: ColorMode = ColorMode.DARK,
     val backdropMode: BackdropMode = BackdropMode.COVER_BLUR,
+    val abstract3DShape: Abstract3DShape = Abstract3DShape.CRYSTAL,
+    val abstract3DMotion: Abstract3DMotion = Abstract3DMotion.REACTIVE,
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,

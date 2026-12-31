@@ -1,6 +1,8 @@
 package com.kanariv.app.data
 
 import android.content.Context
+import com.kanariv.shared.ui.theme.Abstract3DMotion
+import com.kanariv.shared.ui.theme.Abstract3DShape
 import com.kanariv.shared.ui.theme.AccentMode
 import com.kanariv.shared.ui.theme.AppearanceSettings
 import com.kanariv.shared.ui.theme.BackdropMode
@@ -67,6 +69,8 @@ class AppearanceStore(context: Context) {
         return AppearanceSettings(
             colorMode = enumOrDefault(prefs.getString(KEY_COLOR_MODE, null), ColorMode.DARK),
             backdropMode = enumOrDefault(prefs.getString(KEY_BACKDROP_MODE, null), BackdropMode.COVER_BLUR),
+            abstract3DShape = enumOrDefault(prefs.getString(KEY_ABSTRACT_3D_SHAPE, null), Abstract3DShape.CRYSTAL),
+            abstract3DMotion = enumOrDefault(prefs.getString(KEY_ABSTRACT_3D_MOTION, null), Abstract3DMotion.REACTIVE),
             glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
             shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
             accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
@@ -137,6 +141,8 @@ class AppearanceStore(context: Context) {
         prefs.edit()
             .putString(KEY_COLOR_MODE, settings.colorMode.name)
             .putString(KEY_BACKDROP_MODE, settings.backdropMode.name)
+            .putString(KEY_ABSTRACT_3D_SHAPE, settings.abstract3DShape.name)
+            .putString(KEY_ABSTRACT_3D_MOTION, settings.abstract3DMotion.name)
             .putString(KEY_GLASS_STYLE, settings.glassStyle.name)
             .putString(KEY_SHAPE_STYLE, settings.shapeStyle.name)
             .putString(KEY_ACCENT_MODE, settings.accentMode.name)
@@ -270,6 +276,8 @@ class AppearanceStore(context: Context) {
         private const val PREFS_NAME = "kanariv_appearance"
         private const val KEY_COLOR_MODE = "color_mode"
         private const val KEY_BACKDROP_MODE = "backdrop_mode"
+        private const val KEY_ABSTRACT_3D_SHAPE = "abstract_3d_shape"
+        private const val KEY_ABSTRACT_3D_MOTION = "abstract_3d_motion"
         private const val KEY_GLASS_STYLE = "glass_style"
         private const val KEY_SHAPE_STYLE = "shape_style"
         private const val KEY_ACCENT_MODE = "accent_mode"
