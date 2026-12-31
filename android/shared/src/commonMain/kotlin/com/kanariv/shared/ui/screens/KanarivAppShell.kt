@@ -238,9 +238,11 @@ fun KanarivAppShell(
     }
 
     val density = LocalDensity.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val topZonePx = with(density) { 120.dp.toPx() }
     val triggerDragPx = with(density) { 56.dp.toPx() }
-    val tabSwipePx = with(density) { 96.dp.toPx() }
+    val horizLockSlopPx = with(density) { 18.dp.toPx() }
+    val tabSwipePx = with(density) { 54.dp.toPx() }
     val bottomDockSafePx = with(density) { 110.dp.toPx() }
 
     val anyOverlayOpen = showTopMenu ||
@@ -253,7 +255,7 @@ fun KanarivAppShell(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(state.activeScreen, state.activeCollection, anyOverlayOpen, topZonePx, triggerDragPx, tabSwipePx) {
+            .pointerInput(state.activeScreen, state.activeCollection, anyOverlayOpen, topZonePx, triggerDragPx, horizLockSlopPx, tabSwipePx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (anyOverlayOpen) return@awaitEachGesture
@@ -262,39 +264,52 @@ fun KanarivAppShell(
                     val inBottomDockZone = startPos.y >= (size.height - bottomDockSafePx)
                     val inMostPlayedPager = state.activeScreen == AppScreen.LIBRARY &&
                         state.activeCollection == LibraryCollection.MOST_PLAYED
+                    val canTabSwipe = (state.activeScreen == AppScreen.QUEUE || state.activeScreen == AppScreen.LIBRARY) &&
+                        !inBottomDockZone && !inMostPlayedPager
+                    var lockedHorizontal = false
+                    var lockedVertical = false
                     var triggered = false
 
                     while (!triggered) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                        if (!change.pressed) {
+                            // If we locked horizontal, consume the up event too so buttons/rows never fire a tap.
+                            if (lockedHorizontal) change.consume()
+                            break
+                        }
                         val dx = change.position.x - startPos.x
                         val dy = change.position.y - startPos.y
 
                         // 1. Global top-edge swipe-down -> Floating Top Menu (from any tab)
-                        if (inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f) {
+                        if (!lockedHorizontal && inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f) {
                             showTopMenu = true
                             change.consume()
                             triggered = true
                             break
                         }
 
-                        // 2. Bidirectional horizontal tab swipes (ignore bottom dock track-skip swipes)
-                        if (!inBottomDockZone && !inMostPlayedPager &&
-                            abs(dx) > tabSwipePx && abs(dx) > abs(dy) * 1.6f
-                        ) {
-                            when (state.activeScreen) {
-                                AppScreen.QUEUE -> if (dx < 0f) {
-                                    latestOnNavigate(AppScreen.NOW_PLAYING)
+                        // 2. Early horizontal lock for Queue/Library -> Now Playing tab swipes.
+                        // Consuming as soon as horizontal intent exceeds 18dp prevents accidental
+                        // button presses and vertical LazyColumn scrolling while swiping one-handed.
+                        if (canTabSwipe && !lockedVertical) {
+                            val matchingDir = (state.activeScreen == AppScreen.QUEUE && dx < 0f) ||
+                                (state.activeScreen == AppScreen.LIBRARY && dx > 0f)
+                            if (!lockedHorizontal) {
+                                if (abs(dy) > horizLockSlopPx && abs(dy) > abs(dx) * 1.25f) {
+                                    lockedVertical = true
+                                } else if (matchingDir && abs(dx) > horizLockSlopPx && abs(dx) > abs(dy) * 1.45f) {
+                                    lockedHorizontal = true
                                     change.consume()
+                                }
+                            }
+                            if (lockedHorizontal) {
+                                change.consume()
+                                if (matchingDir && abs(dx) >= tabSwipePx) {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    latestOnNavigate(AppScreen.NOW_PLAYING)
                                     triggered = true
                                 }
-                                AppScreen.LIBRARY -> if (dx > 0f) {
-                                    latestOnNavigate(AppScreen.NOW_PLAYING)
-                                    change.consume()
-                                    triggered = true
-                                }
-                                else -> Unit
                             }
                         }
                     }

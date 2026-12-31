@@ -170,7 +170,8 @@ class KanarivController(
 
     fun updateCurrentArtwork(trackId: Long, artwork: ImageBitmap) {
         val cur = uiState.currentTrack
-        if (cur != null && (cur.id == trackId || (trackId == 0L && cur.artwork == null))) {
+        // Only fill missing artwork from MediaSession/StateBus; never overwrite an already-loaded full-res cover.
+        if (cur != null && cur.artwork == null && (cur.id == trackId || trackId == 0L)) {
             uiState = uiState.copy(currentTrack = cur.copy(artwork = artwork))
         }
     }
@@ -378,7 +379,7 @@ class KanarivController(
                         durationSec = status.durSec,
                         isFavorite = isFav,
                         path = status.path,
-                        artwork = null,
+                        artwork = if (status.path.isNotBlank()) PlatformArtwork.peekThumbnail(status.path) else null,
                     )
                 }
             } else {

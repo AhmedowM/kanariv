@@ -23,8 +23,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -405,7 +408,9 @@ fun NowPlayingScreen(
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
     var cardSlotBounds by remember { mutableStateOf<Rect?>(null) }
-    val screenSwipeThresholdPx = with(density) { 48.dp.toPx() }
+    var waveformBounds by remember { mutableStateOf<Rect?>(null) }
+    val screenSwipeSlopPx = with(density) { 18.dp.toPx() }
+    val screenSwipeThresholdPx = with(density) { 52.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
@@ -414,31 +419,61 @@ fun NowPlayingScreen(
                 val tl = coords.boundsInRoot().topLeft
                 if (tl != rootTopLeft) rootTopLeft = tl
             }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDrag = { _, dragAmount ->
-                        dragX += dragAmount.x
-                        dragY += dragAmount.y
-                    },
-                    onDragEnd = {
-                        when {
-                            // Swipe right -> Queue
-                            dragX > screenSwipeThresholdPx && abs(dragX) > abs(dragY) -> latestActions.onOpenQueue()
-                            // Swipe left -> Library
-                            dragX < -screenSwipeThresholdPx && abs(dragX) > abs(dragY) -> latestActions.onOpenLibrary()
+            .pointerInput(app.coverGesturesEnabled, isFullBleed, state.showLyrics, screenSwipeSlopPx, screenSwipeThresholdPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val startPos = down.position
+                    val rootX = rootTopLeft.x + startPos.x
+                    val rootY = rootTopLeft.y + startPos.y
+
+                    // Let the waveform seekbar and (when enabled) cover art handle their own horizontal gestures.
+                    val inWaveform = waveformBounds?.contains(Offset(rootX, rootY)) == true
+                    val inCoverZone = if (app.coverGesturesEnabled && !state.showLyrics) {
+                        if (isFullBleed) {
+                            startPos.y < size.height * 0.54f && startPos.y > 76.dp.toPx()
+                        } else {
+                            cardSlotBounds?.contains(Offset(rootX, rootY)) == true
                         }
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDragCancel = {
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                )
+                    } else {
+                        false
+                    }
+                    if (inWaveform || inCoverZone) return@awaitEachGesture
+
+                    var lockedHorizontal = false
+                    var lockedVertical = false
+                    var triggered = false
+
+                    while (!triggered) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (lockedHorizontal) change.consume()
+                            break
+                        }
+                        val dx = change.position.x - startPos.x
+                        val dy = change.position.y - startPos.y
+                        if (!lockedHorizontal && !lockedVertical) {
+                            if (abs(dy) > screenSwipeSlopPx && abs(dy) > abs(dx) * 1.25f) {
+                                lockedVertical = true
+                            } else if (abs(dx) > screenSwipeSlopPx && abs(dx) > abs(dy) * 1.45f) {
+                                lockedHorizontal = true
+                                change.consume()
+                            }
+                        }
+                        if (lockedHorizontal) {
+                            change.consume()
+                            if (dx >= screenSwipeThresholdPx) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestActions.onOpenQueue()
+                                triggered = true
+                            } else if (dx <= -screenSwipeThresholdPx) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestActions.onOpenLibrary()
+                                triggered = true
+                            }
+                        }
+                    }
+                }
             },
     ) {
         val fullW = maxWidth
@@ -901,6 +936,10 @@ fun NowPlayingScreen(
                 speed = state.dsp.speed,
                 onSeekFraction = actions::onSeekFraction,
                 onCycleSpeed = actions::onCycleSpeed,
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    val rect = coords.boundsInRoot()
+                    if (rect.width > 10f && rect != waveformBounds) waveformBounds = rect
+                },
             )
 
             Spacer(Modifier.height(10.dp))
@@ -1092,6 +1131,7 @@ private fun LiveProgressSection(
     speed: Float,
     onSeekFraction: (Float) -> Unit,
     onCycleSpeed: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
     val previewMode = LocalInspectionMode.current
@@ -1106,7 +1146,7 @@ private fun LiveProgressSection(
     val progress = if (duration > 0.0) (shownPos / duration).toFloat().coerceIn(0f, 1f) else 0f
     val motionMode = LocalMotionMode.current
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             WaveformSeekbar(
                 peaks = peaks,
@@ -1305,6 +1345,7 @@ private fun MorphingCoverLayer(
             }
             AnimatedContent(
                 targetState = coverSnapshot,
+                contentKey = { it.id to it.path },
                 transitionSpec = {
                     when (motionMode) {
                         MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
