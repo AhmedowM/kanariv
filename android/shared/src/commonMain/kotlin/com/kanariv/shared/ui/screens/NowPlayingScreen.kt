@@ -121,6 +121,7 @@ import com.kanariv.shared.data.PlaybackTelemetry
 import com.kanariv.shared.data.VisualizerFeedKey
 import com.kanariv.shared.ui.theme.isHorizonStyle
 import com.kanariv.shared.ui.components.CavaVisualizer
+import com.kanariv.shared.ui.components.FallbackCoverArt
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
@@ -1293,10 +1294,11 @@ private fun MorphingCoverLayer(
             }
 
             val trackStyle = app.trackTransitionStyle
-            val coverSnapshot = remember(track?.id, track?.path, track?.album, track?.artwork) {
+            val coverSnapshot = remember(track?.id, track?.path, track?.title, track?.album, track?.artwork) {
                 CoverSnapshot(
                     id = track?.id,
                     path = track?.path,
+                    title = track?.title,
                     album = track?.album,
                     artwork = track?.artwork,
                 )
@@ -1342,7 +1344,7 @@ private fun MorphingCoverLayer(
                 },
                 label = "coverTrackTransition",
             ) { snap ->
-                CoverArtCard(album = snap.album, artwork = snap.artwork)
+                CoverArtCard(album = snap.album, title = snap.title, artwork = snap.artwork)
             }
 
             // Pre-blurred optical veil for Blur Curtain & Blur Through (Draw-phase alpha, zero live blur!)
@@ -1418,13 +1420,13 @@ private fun MorphingCoverLayer(
 private data class CoverSnapshot(
     val id: Long?,
     val path: String?,
+    val title: String?,
     val album: String?,
     val artwork: ImageBitmap?,
 )
 
 @Composable
-private fun CoverArtCard(album: String?, artwork: ImageBitmap?) {
-    val tokens = LocalKanarivTokens.current
+private fun CoverArtCard(album: String?, title: String?, artwork: ImageBitmap?) {
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
         if (artwork != null) {
             Image(
@@ -1434,17 +1436,11 @@ private fun CoverArtCard(album: String?, artwork: ImageBitmap?) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            SeededAmbientGradient(
-                seedKey = album ?: "kanariv",
-                isDark = tokens.isDark,
-                subtle = false,
+            FallbackCoverArt(
+                seedKey = album.orEmpty().ifBlank { title.orEmpty().ifBlank { "kanariv" } },
+                title = title.orEmpty().ifBlank { album.orEmpty() },
+                compact = false,
                 modifier = Modifier.fillMaxSize(),
-            )
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = tokens.textPrimary.copy(alpha = 0.85f),
-                modifier = Modifier.size(56.dp),
             )
         }
     }

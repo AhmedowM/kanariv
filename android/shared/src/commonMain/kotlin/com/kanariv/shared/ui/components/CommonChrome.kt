@@ -84,17 +84,11 @@ fun TrackArtworkThumbnail(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            SeededAmbientGradient(
+            FallbackCoverArt(
                 seedKey = track.album.ifBlank { track.title },
-                isDark = tokens.isDark,
-                subtle = false,
+                title = track.title.ifBlank { track.album },
+                compact = true,
                 modifier = Modifier.fillMaxSize(),
-            )
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = tokens.textPrimary.copy(alpha = 0.85f),
-                modifier = Modifier.size(size * 0.45f),
             )
         }
         if (showPlayingOverlay) {

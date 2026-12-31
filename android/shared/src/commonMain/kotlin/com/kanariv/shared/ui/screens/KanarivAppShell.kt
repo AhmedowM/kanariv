@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
+import com.kanariv.shared.ui.components.KanarivBrandLockup
 import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
@@ -695,15 +696,20 @@ private fun FloatingSettingsDockContent(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.textPrimary,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    KanarivBrandLockup(
+                        markSize = 24.dp,
+                        wordmarkHeight = 17.dp,
+                        accentTint = tokens.accent,
+                        textTint = tokens.textPrimary,
                     )
                     Text(
-                        text = "Kanariv",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Settings",
+                        style = MaterialTheme.typography.labelMedium,
                         color = tokens.textMuted,
                     )
                 }

@@ -260,12 +260,11 @@ fun TrackOptionsSheet(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            SeededAmbientGradient(liveTrack.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = tokens.textPrimary.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp),
+                            FallbackCoverArt(
+                                seedKey = liveTrack.album.ifBlank { liveTrack.title },
+                                title = liveTrack.title,
+                                compact = true,
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }

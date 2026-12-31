@@ -9,6 +9,7 @@ import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
 import com.kanariv.shared.ui.theme.CoverTransitionStyle
+import com.kanariv.shared.ui.theme.FallbackCoverStyle
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.MenuTransitionStyle
 import com.kanariv.shared.ui.theme.MotionMode
@@ -69,6 +70,7 @@ class AppearanceStore(context: Context) {
             glassStyle = enumOrDefault(prefs.getString(KEY_GLASS_STYLE, null), GlassStyle.LIQUID_GLASS),
             shapeStyle = enumOrDefault(prefs.getString(KEY_SHAPE_STYLE, null), ShapeStyle.CIRCLE),
             accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
+            fallbackCoverStyle = enumOrDefault(prefs.getString(KEY_FALLBACK_COVER, null), FallbackCoverStyle.GRADIENT),
             coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
             visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
             cavaStyle = cavaStyle,
@@ -138,6 +140,7 @@ class AppearanceStore(context: Context) {
             .putString(KEY_GLASS_STYLE, settings.glassStyle.name)
             .putString(KEY_SHAPE_STYLE, settings.shapeStyle.name)
             .putString(KEY_ACCENT_MODE, settings.accentMode.name)
+            .putString(KEY_FALLBACK_COVER, settings.fallbackCoverStyle.name)
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
             .putBoolean(KEY_VISUALIZER_ENABLED, settings.visualizerEnabled)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
@@ -270,6 +273,7 @@ class AppearanceStore(context: Context) {
         private const val KEY_GLASS_STYLE = "glass_style"
         private const val KEY_SHAPE_STYLE = "shape_style"
         private const val KEY_ACCENT_MODE = "accent_mode"
+        private const val KEY_FALLBACK_COVER = "fallback_cover_style"
         private const val KEY_COVER_LAYOUT = "cover_layout"
         private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
         private const val KEY_CAVA_STYLE = "cava_style"

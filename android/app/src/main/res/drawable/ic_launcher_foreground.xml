@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Kanariv logo-mark.svg centered inside adaptive icon 66dp safe zone (scale 1.75, translate 26,26) -->
+    <group
+        android:translateX="26"
+        android:translateY="26"
+        android:scaleX="1.75"
+        android:scaleY="1.75">
+        <path
+            android:pathData="M8,2 L24,2 A6,6 0 0 1 30,8 L30,24 A6,6 0 0 1 24,30 L8,30 A6,6 0 0 1 2,24 L2,8 A6,6 0 0 1 8,2 Z"
+            android:strokeColor="#E59A3C"
+            android:strokeWidth="2.5"
+            android:fillColor="#00000000" />
+        <path
+            android:fillColor="#E59A3C"
+            android:pathData="M9.5,8 L11,8 A1,1 0 0 1 12,9 L12,23 A1,1 0 0 1 11,24 L9.5,24 A1,1 0 0 1 8.5,23 L8.5,9 A1,1 0 0 1 9.5,8 Z" />
+        <path
+            android:fillColor="#E59A3C"
+            android:pathData="M15.2,13 L16.7,13 A1,1 0 0 1 17.7,14 L17.7,18 A1,1 0 0 1 16.7,19 L15.2,19 A1,1 0 0 1 14.2,18 L14.2,14 A1,1 0 0 1 15.2,13 Z" />
+        <path
+            android:fillColor="#E59A3C"
+            android:pathData="M21,9 L22.5,9 A1,1 0 0 1 23.5,10 L23.5,13.5 A1,1 0 0 1 22.5,14.5 L21,14.5 A1,1 0 0 1 20,13.5 L20,10 A1,1 0 0 1 21,9 Z" />
+        <path
+            android:fillColor="#E59A3C"
+            android:pathData="M21,17.5 L22.5,17.5 A1,1 0 0 1 23.5,18.5 L23.5,23 A1,1 0 0 1 22.5,24 L21,24 A1,1 0 0 1 20,23 L20,18.5 A1,1 0 0 1 21,17.5 Z" />
+    </group>
+</vector>

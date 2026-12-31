@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlatformArtwork
+import com.kanariv.shared.ui.components.FallbackCoverArt
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.SeededAmbientGradient
@@ -200,8 +201,12 @@ private fun AudioInfoSheetBody(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    SeededAmbientGradient(track.album, tokens.isDark, subtle = false, Modifier.fillMaxSize())
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.textPrimary)
+                    FallbackCoverArt(
+                        seedKey = track.album.ifBlank { track.title },
+                        title = track.title,
+                        compact = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {

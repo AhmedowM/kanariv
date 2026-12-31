@@ -18,9 +18,24 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.dp
+import com.kanariv.shared.ui.components.KanarivBrandAmber
+import com.kanariv.shared.ui.components.KanarivBrandLockup
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -325,10 +340,54 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            KanarivApp(
-                controller = controller,
-                onRegisterShellBackHandler = { handler -> shellBackHandler = handler },
-            )
+            var splashVisible by remember { mutableStateOf(!controller.uiState.daemonRunning) }
+            LaunchedEffect(Unit) {
+                if (!splashVisible) return@LaunchedEffect
+                var waitedMs = 0L
+                while (!controller.uiState.daemonRunning && waitedMs < 1300L) {
+                    delay(40L)
+                    waitedMs += 40L
+                }
+                if (controller.uiState.daemonRunning) {
+                    // Brief grace window so initial track metadata & artwork settle before reveal.
+                    delay(180L)
+                }
+                splashVisible = false
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                KanarivApp(
+                    controller = controller,
+                    onRegisterShellBackHandler = { handler -> shellBackHandler = handler },
+                )
+
+                AnimatedVisibility(
+                    visible = splashVisible,
+                    exit = fadeOut(tween(240)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (isDark) androidx.compose.ui.graphics.Color(0xFF14161B)
+                                else androidx.compose.ui.graphics.Color(0xFFF2F4F8),
+                            ),
+                    ) {
+                        KanarivBrandLockup(
+                            markSize = 44.dp,
+                            wordmarkHeight = 32.dp,
+                            accentTint = KanarivBrandAmber,
+                            textTint = if (isDark) {
+                                androidx.compose.ui.graphics.Color(0xFFF2F0EB)
+                            } else {
+                                androidx.compose.ui.graphics.Color(0xFF14161B)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 

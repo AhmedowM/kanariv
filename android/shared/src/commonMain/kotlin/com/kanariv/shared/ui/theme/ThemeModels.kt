@@ -264,6 +264,17 @@ enum class ShapeStyle(val label: String) {
 }
 
 /**
+ * Built-in procedural artwork style shown for tracks without embedded or custom cover art.
+ */
+enum class FallbackCoverStyle(val label: String) {
+    GRADIENT("Gradient"),
+    TEXTURE("Vinyl Grain"),
+    GEOMETRIC("Geometric"),
+    ABSTRACT_3D("Abstract 3D"),
+    MINIMAL("Monogram"),
+}
+
+/**
  * Accent color strategy for active controls, waveform fill, and hero Play button.
  */
 enum class AccentMode(val label: String) {
@@ -331,6 +342,7 @@ data class AppearanceSettings(
     val glassStyle: GlassStyle = GlassStyle.LIQUID_GLASS,
     val shapeStyle: ShapeStyle = ShapeStyle.CIRCLE,
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
+    val fallbackCoverStyle: FallbackCoverStyle = FallbackCoverStyle.GRADIENT,
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
     /** Whether the primary live audio visualizer renders when the cover is maximized. */
     val visualizerEnabled: Boolean = true,

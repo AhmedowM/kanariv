@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
+import com.kanariv.shared.ui.components.KanarivBrandLockup
 import com.kanariv.shared.ui.components.KanarivSliderRow
 import com.kanariv.shared.ui.components.KanarivSwitch
 import com.kanariv.shared.ui.components.ThemedDialog
@@ -82,6 +83,7 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverTransitionStyle
+import com.kanariv.shared.ui.theme.FallbackCoverStyle
 import com.kanariv.shared.ui.theme.GlassStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
@@ -107,6 +109,7 @@ import kotlin.math.roundToInt
 private val GLASS_STYLE_ROWS = GlassStyle.entries.chunked(2)
 private val BACKDROP_MODE_ROWS = BackdropMode.entries.chunked(2)
 private val ACCENT_MODE_ROWS = AccentMode.entries.chunked(2)
+private val FALLBACK_COVER_ROWS = FallbackCoverStyle.entries.chunked(2)
 private val CAVA_STYLE_ROWS = CavaStyle.entries.chunked(2)
 private val SECONDARY_VIS_ROWS = SecondaryVisualizerStyle.entries.chunked(2)
 private val NAV_TRANSITION_ROWS = NavigationTransitionStyle.entries.chunked(2)
@@ -463,33 +466,38 @@ internal fun BuildInfoCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (daemonRunning) tokens.accent else tokens.textMuted),
+                    KanarivBrandLockup(
+                        markSize = 28.dp,
+                        wordmarkHeight = 20.dp,
+                        accentTint = tokens.accent,
+                        textTint = tokens.textPrimary,
                     )
-                    Column {
-                        Text(
-                            text = "Kanariv ${parsed["version"]?.ifBlank { "v3.0.0" } ?: "v3.0.0"}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = tokens.textPrimary,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (daemonRunning) tokens.accent else tokens.textMuted),
                         )
                         Text(
-                            text = if (daemonRunning) {
-                                "Audio engine running"
-                            } else {
-                                "Starting audio engine..."
-                            },
+                            text = "${parsed["version"]?.ifBlank { "v3.0.0" } ?: "v3.0.0"} · " +
+                                if (daemonRunning) "Audio engine running" else "Starting audio engine...",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (daemonRunning) tokens.accent else tokens.textMuted,
                         )
                     }
+                    Text(
+                        text = "Offline Hi-Res Audio Player · MIT License",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
                 }
                 GlassIconPill(modifier = Modifier.size(34.dp)) {
                     IconButton(onClick = onRefresh) {
@@ -782,7 +790,28 @@ internal fun AppearanceSectionContent(
         }
 
         item(key = "app_cover_behavior") {
-            SettingsSection("Cover Behavior") {
+            SettingsSection("Cover Art & Behavior") {
+                Text(
+                    text = "Built-in cover style when a track has no album art",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FALLBACK_COVER_ROWS.forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowItems.forEach { style ->
+                                GlassOptionPill(
+                                    label = style.label,
+                                    selected = app.fallbackCoverStyle == style,
+                                    onClick = { actions.onUpdateAppearance { it.copy(fallbackCoverStyle = style) } },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                HorizontalDivider(color = tokens.pillBorder)
                 SwitchRow(
                     title = "Auto-Minimize Cover When Paused",
                     subtitle = "Return to card view when paused or stopped",
