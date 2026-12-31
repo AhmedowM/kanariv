@@ -161,6 +161,8 @@ constexpr std::array commandSchemas{
     commandSchema<TagSetCover>("TagSetCover"),
     commandSchema<LibraryExport>("LibraryExport", TransportPolicy::Batch),
     commandSchema<LibraryImport>("LibraryImport", TransportPolicy::Batch),
+    commandSchema<AbRepeatSet>("AbRepeatSet"),
+    commandSchema<SleepTimerSet>("SleepTimerSet"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -210,6 +212,17 @@ Json toJson(const Command& cmd) {
                 j["seconds"] = v.seconds;
             } else if constexpr (std::is_same_v<T, SeekBy>) {
                 j["delta"] = v.delta;
+            } else if constexpr (std::is_same_v<T, AbRepeatSet>) {
+                if (v.clear)
+                    j["clear"] = true;
+                if (v.point_a.has_value())
+                    j["point_a"] = *v.point_a;
+                if (v.point_b.has_value())
+                    j["point_b"] = *v.point_b;
+            } else if constexpr (std::is_same_v<T, SleepTimerSet>) {
+                j["mode"] = v.mode;
+                if (v.duration_sec > 0)
+                    j["duration_sec"] = v.duration_sec;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -594,6 +607,22 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             SeekBy v{};
             if (auto r = detail::requiredNumber(j, "delta", v.delta); !r)
                 return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, AbRepeatSet>) {
+            AbRepeatSet v{};
+            if (j.contains("clear") && j["clear"].isBoolean())
+                v.clear = j["clear"].getOrThrow<bool>();
+            if (j.contains("point_a") && j["point_a"].isNumber())
+                v.point_a = j["point_a"].getOrThrow<double>();
+            if (j.contains("point_b") && j["point_b"].isNumber())
+                v.point_b = j["point_b"].getOrThrow<double>();
+            return v;
+        } else if constexpr (std::is_same_v<T, SleepTimerSet>) {
+            SleepTimerSet v{};
+            if (j.contains("mode") && j["mode"].isString())
+                v.mode = j["mode"].getOrThrow<std::string>();
+            if (j.contains("duration_sec") && j["duration_sec"].isNumber())
+                v.duration_sec = j["duration_sec"].getOrThrow<int64_t>();
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};

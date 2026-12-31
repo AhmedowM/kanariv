@@ -88,6 +88,10 @@ struct Service::Impl {
     void stopPreview(bool resumeDuckedQueue = false) noexcept;
     /** Checks if preview ended naturally and populates preview status fields. */
     void populatePreviewStatus(kanariv::ipc::Status& status) noexcept;
+    /** Evaluates daemon-side A-B repeat loop & sleep timer; returns true if high-rate loop active. */
+    bool tickPlaybackTimers() noexcept;
+    /** Populates daemon-side A-B repeat & sleep timer fields on Status replies. */
+    void populateTimerStatus(kanariv::ipc::Status& status) noexcept;
     /** Pushes config_.base ReplayGain/fade/crossfade/gap settings live into engine_. */
     void syncEnginePlaybackPolicy() noexcept;
     kanariv::utils::Expected<kanariv::ipc::Result> dispatch(const kanariv::ipc::Command& cmd);
@@ -185,6 +189,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Resume&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Seek& s);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SeekBy& s);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::AbRepeatSet& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SleepTimerSet& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Shutdown&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SpectrumReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result>
@@ -271,6 +277,15 @@ struct Service::Impl {
     bool previewPausedQueue_{false};
     // Serializes heavy LibraryScan / LibraryAnalyze outside dispatchMtx_.
     std::mutex scanAnalyzeMtx_;
+
+    // Daemon-side A-B repeat & sleep timer state (runs in Service::Impl::run() loop).
+    std::mutex timerMtx_;
+    std::optional<double> abPointA_{};
+    std::optional<double> abPointB_{};
+    int64_t abTrackId_{0};
+    std::string sleepMode_{"off"}; // "off", "duration", "end_of_track"
+    std::chrono::steady_clock::time_point sleepDeadline_{};
+    int64_t sleepTrackId_{0};
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;

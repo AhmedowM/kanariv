@@ -161,6 +161,31 @@ struct SeekBy final {
 };
 
 /**
+ * @struct AbRepeatSet
+ * @brief Configure or clear daemon-side A-B repeat loop points on the current track.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "AbRepeatSet", "point_a": 12.5, "point_b": 42.0}
+ */
+struct AbRepeatSet final {
+    std::optional<double> point_a{}; ///< Loop start in seconds (omit to keep existing).
+    std::optional<double> point_b{}; ///< Loop end in seconds (omit to keep existing).
+    bool clear{false};               ///< When true, clears both A and B points.
+};
+
+/**
+ * @struct SleepTimerSet
+ * @brief Configure or cancel the daemon-side sleep timer.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "SleepTimerSet", "mode": "duration", "duration_sec": 900}
+ */
+struct SleepTimerSet final {
+    std::string mode{"off"}; ///< "off", "duration", or "end_of_track".
+    int64_t duration_sec{0}; ///< Duration in seconds when mode == "duration".
+};
+
+/**
  * @struct StatusReq
  * @brief Request the current playback status.
  * @ingroup kanariv_ipc
@@ -1817,7 +1842,8 @@ using Command = std::variant<
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
     LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, VisualizerFrameReq, QueueJump,
     AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
-    BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport>;
+    BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
+    SleepTimerSet>;
 
 // helper concepts
 namespace detail {

@@ -59,6 +59,14 @@ Json toJson(const Result& r) {
                     if (!v.preview_file.empty())
                         j["preview_file"] = v.preview_file;
                 }
+                if (v.ab_point_a.has_value())
+                    j["ab_a"] = *v.ab_point_a;
+                if (v.ab_point_b.has_value())
+                    j["ab_b"] = *v.ab_point_b;
+                if (!v.sleep_timer_mode.empty() && v.sleep_timer_mode != "off") {
+                    j["sleep_mode"] = v.sleep_timer_mode;
+                    j["sleep_rem_sec"] = v.sleep_timer_remaining_sec;
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, QueueTracks>) {
                 Json j;
@@ -335,6 +343,16 @@ Json toJson(const Result& r) {
                 j["is_synced"] = v.is_synced;
                 j["source"] = v.source;
                 j["fetched_at"] = v.fetched_at;
+                if (!v.lines.empty()) {
+                    j["lines"] = Json::array();
+                    for (const auto& line : v.lines) {
+                        Json lo = Json::object();
+                        if (line.time_ms.has_value())
+                            lo["time_ms"] = *line.time_ms;
+                        lo["text"] = line.text;
+                        j["lines"].push_back(std::move(lo));
+                    }
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, TagBatchEditResult>) {
                 Json j;
@@ -567,6 +585,14 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.preview_dur = j["preview_dur"].getOrThrow<double>();
             if (j.contains("preview_file") && j["preview_file"].isString())
                 s.preview_file = j["preview_file"].getOrThrow<std::string>();
+            if (j.contains("ab_a") && j["ab_a"].isNumber())
+                s.ab_point_a = j["ab_a"].getOrThrow<double>();
+            if (j.contains("ab_b") && j["ab_b"].isNumber())
+                s.ab_point_b = j["ab_b"].getOrThrow<double>();
+            if (j.contains("sleep_mode") && j["sleep_mode"].isString())
+                s.sleep_timer_mode = j["sleep_mode"].getOrThrow<std::string>();
+            if (j.contains("sleep_rem_sec") && j["sleep_rem_sec"].isNumber())
+                s.sleep_timer_remaining_sec = j["sleep_rem_sec"].getOrThrow<int64_t>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {
@@ -1052,6 +1078,19 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 l.source = j["source"].getOrThrow<std::string>();
             if (j.contains("fetched_at") && j["fetched_at"].isNumber())
                 l.fetched_at = j["fetched_at"].getOrThrow<int64_t>();
+            if (j.contains("lines") && j["lines"].isArray()) {
+                for (std::size_t i = 0; i < j["lines"].size(); ++i) {
+                    const auto& item = j["lines"][i];
+                    if (!item.isObject())
+                        continue;
+                    LyricLine ln{};
+                    if (item.contains("time_ms") && item["time_ms"].isNumber())
+                        ln.time_ms = item["time_ms"].getOrThrow<int64_t>();
+                    if (item.contains("text") && item["text"].isString())
+                        ln.text = item["text"].getOrThrow<std::string>();
+                    l.lines.push_back(std::move(ln));
+                }
+            }
             return Result{std::move(l)};
         }
         if (t == "TagBatchEditResult") {

@@ -127,6 +127,14 @@ struct Status final {
     double preview_dur{0.0};
     /// File path of the active Preview clip.
     std::string preview_file{};
+    /// Optional daemon-side A-B repeat loop start (seconds).
+    std::optional<double> ab_point_a{};
+    /// Optional daemon-side A-B repeat loop end (seconds).
+    std::optional<double> ab_point_b{};
+    /// Active daemon-side sleep timer mode ("off", "duration", or "end_of_track").
+    std::string sleep_timer_mode{"off"};
+    /// Remaining seconds for timed sleep timer (0 when off or end_of_track).
+    int64_t sleep_timer_remaining_sec{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -843,6 +851,16 @@ namespace kanariv::ipc {
  * @param source Provenance label.
  * @param fetched_at Epoch milliseconds when the lyrics were stored.
  */
+/**
+ * @struct LyricLine
+ * @brief Single parsed lyric line (optional millisecond timestamp for synced LRC).
+ * @ingroup kanariv_ipc
+ */
+struct LyricLine final {
+    std::optional<int64_t> time_ms{};
+    std::string text{};
+};
+
 struct Lyrics final {
     /**
      * @brief Row id (PK).
@@ -868,6 +886,10 @@ struct Lyrics final {
      * @brief Epoch milliseconds when the lyrics were stored.
      */
     int64_t fetched_at{};
+    /**
+     * @brief Canonical SDK-parsed synced/plain lyric lines.
+     */
+    std::vector<LyricLine> lines{};
 };
 
 } // namespace kanariv::ipc

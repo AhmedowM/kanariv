@@ -12,6 +12,7 @@
 #include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/lrc.hpp>
 #include <string>
 #include <utility>
 
@@ -120,8 +121,9 @@ Service::Impl::handle(const kanariv::ipc::LyricsGet& cmd) {
     auto l = static_cast<kanariv::storage::Storage*>(storage_.database.get())->lyrics().get(tid);
     if (!l)
         return std::unexpected{l.error()};
+    auto parsedLines = kanariv::utils::parseLrcLines(l->lrc_text);
     return Result{kanariv::ipc::Lyrics{l->id, l->track_id, std::move(l->lrc_text), l->is_synced,
-                                       std::move(l->source), l->fetched_at}};
+                                       std::move(l->source), l->fetched_at, std::move(parsedLines)}};
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>

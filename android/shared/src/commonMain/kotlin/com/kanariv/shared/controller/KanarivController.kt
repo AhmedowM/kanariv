@@ -295,11 +295,9 @@ class KanarivController(
         val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
         val trackCleared = !hasTrackPayload && uiState.currentTrack != null
 
-        // Handle "End of track" sleep timer cleanly when track changes.
-        if (trackChanged && lastLoadedTrackKey.isNotEmpty() && uiState.sleepTimer == SleepTimerOption.END_OF_TRACK) {
-            transport.pause()
+        // Sync daemon-authoritative sleep timer expiration back to UI state.
+        if (uiState.sleepTimer != SleepTimerOption.OFF && status.sleepTimerMode == "off") {
             uiState = uiState.copy(sleepTimer = SleepTimerOption.OFF)
-            showMessage("Sleep timer paused playback")
         }
 
         val fileName = extractTitleFromPath(status.path)
@@ -423,13 +421,6 @@ class KanarivController(
         if (trackChanged) {
             lastLoadedTrackKey = trackKey
             scope.launch { refreshTrackExtras(status.trackId, status.path) }
-        }
-
-        val ab = uiState.abRepeat
-        if (playing && ab.pointASec != null && ab.pointBSec != null &&
-            ab.pointBSec > ab.pointASec && status.posSec >= ab.pointBSec
-        ) {
-            transport.seekTo(ab.pointASec)
         }
     }
 
@@ -1191,18 +1182,14 @@ class KanarivController(
         override fun onSelectSleepTimer(option: SleepTimerOption) {
             sleepTimerJob?.cancel()
             uiState = uiState.copy(sleepTimer = option)
-            val mins = option.minutes
-            if (mins != null && mins > 0) {
-                sleepTimerJob = scope.launch {
-                    delay(mins * 60_000L)
-                    if (transport.isDaemonRunning()) transport.pause()
-                    PlaybackTelemetry.updatePlayback(
-                        PlaybackTelemetry.positionSec.value,
-                        PlaybackTelemetry.durationSec.value,
-                        false,
-                    )
-                    uiState = uiState.copy(isPlaying = false, sleepTimer = SleepTimerOption.OFF)
-                    showMessage("Sleep timer paused playback")
+            scope.launch {
+                when (option) {
+                    SleepTimerOption.OFF -> repository.setSleepTimer("off", 0L)
+                    SleepTimerOption.END_OF_TRACK -> repository.setSleepTimer("end_of_track", 0L)
+                    else -> {
+                        val mins = option.minutes ?: 0
+                        repository.setSleepTimer("duration", mins * 60L)
+                    }
                 }
             }
             showMessage("Sleep timer: ${option.label}")
@@ -1213,13 +1200,16 @@ class KanarivController(
         override fun onSetAbPointA() {
             val pos = PlaybackTelemetry.positionSec.value.takeIf { it > 0.0 } ?: uiState.positionSec
             uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointASec = pos))
+            scope.launch { repository.setAbRepeat(pointA = pos) }
         }
         override fun onSetAbPointB() {
             val pos = PlaybackTelemetry.positionSec.value.takeIf { it > 0.0 } ?: uiState.positionSec
             uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointBSec = pos))
+            scope.launch { repository.setAbRepeat(pointB = pos) }
         }
         override fun onClearAbPoints() {
             uiState = uiState.copy(abRepeat = uiState.abRepeat.copy(pointASec = null, pointBSec = null))
+            scope.launch { repository.setAbRepeat(clear = true) }
         }
         override fun onToggleCoverLayout() {
             val next = if (uiState.appearance.coverLayoutMode == CoverLayoutMode.CARD) {

@@ -257,6 +257,7 @@ class MockKanarivTransport(
                 posSec = (posSec + delta).coerceIn(0.0, dur)
                 statusJson().toString()
             }
+            "AbRepeatSet", "SleepTimerSet" -> statusJson().toString()
             "Restart" -> {
                 posSec = 0.0
                 stateValue = 2

@@ -405,9 +405,10 @@ kanariv::utils::Expected<void> Service::Impl::run(std::stop_token st) {
     if (server_)
         server_->run(st, dispatcher);
 #endif
-    // block until stop requested
+    // block until stop requested (ticking daemon-side A-B repeat & sleep timers)
     while (!st.stop_requested() && !shutdownRequested_.load(std::memory_order_acquire)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const bool fastLoop = tickPlaybackTimers();
+        std::this_thread::sleep_for(std::chrono::milliseconds(fastLoop ? 20 : 50));
     }
     if (logger_)
         logger_->info("daemon stopping");
@@ -567,6 +568,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::statusResult() {
     if (!st)
         return std::unexpected{st.error()};
     populatePreviewStatus(*st);
+    populateTimerStatus(*st);
     return kanariv::ipc::Result{*st};
 }
 
@@ -761,6 +763,8 @@ bool commandRunsWithoutDatabase(const kanariv::ipc::Command& cmd) {
            std::holds_alternative<kanariv::ipc::Prev>(cmd) ||
            std::holds_alternative<kanariv::ipc::Seek>(cmd) ||
            std::holds_alternative<kanariv::ipc::SeekBy>(cmd) ||
+           std::holds_alternative<kanariv::ipc::AbRepeatSet>(cmd) ||
+           std::holds_alternative<kanariv::ipc::SleepTimerSet>(cmd) ||
            std::holds_alternative<kanariv::ipc::VolumeSet>(cmd) ||
            std::holds_alternative<kanariv::ipc::StatusReq>(cmd) ||
            std::holds_alternative<kanariv::ipc::StatusWait>(cmd) ||

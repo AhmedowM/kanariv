@@ -56,6 +56,10 @@ data class StatusReply(
     val previewPosSec: Double = 0.0,
     val previewDurSec: Double = 0.0,
     val previewFile: String = "",
+    val abPointA: Double? = null,
+    val abPointB: Double? = null,
+    val sleepTimerMode: String = "off",
+    val sleepTimerRemainingSec: Long = 0L,
 )
 
 data class LyricsPayload(
@@ -178,6 +182,10 @@ class KanarivRepository(val transport: KanarivTransport) {
             previewPosSec = res.dbl("preview_pos", 0.0).coerceAtLeast(0.0),
             previewDurSec = res.dbl("preview_dur", 0.0).coerceAtLeast(0.0),
             previewFile = res.str("preview_file", ""),
+            abPointA = (res["ab_a"] as? JsonPrimitive)?.doubleOrNull,
+            abPointB = (res["ab_b"] as? JsonPrimitive)?.doubleOrNull,
+            sleepTimerMode = res.str("sleep_mode", "off"),
+            sleepTimerRemainingSec = res.long("sleep_rem_sec", 0L).coerceAtLeast(0L),
         )
     }
 
@@ -401,6 +409,33 @@ class KanarivRepository(val transport: KanarivTransport) {
 
     suspend fun seekBy(deltaSec: Double): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "SeekBy"); put("delta", deltaSec) }), "Status")
+
+    suspend fun setAbRepeat(
+        pointA: Double? = null,
+        pointB: Double? = null,
+        clear: Boolean = false,
+    ): Boolean = isOk(
+        dispatch(
+            buildJsonObject {
+                put("type", "AbRepeatSet")
+                if (clear) put("clear", true)
+                if (pointA != null) put("point_a", pointA)
+                if (pointB != null) put("point_b", pointB)
+            },
+        ),
+        "Status",
+    )
+
+    suspend fun setSleepTimer(mode: String, durationSec: Long = 0L): Boolean = isOk(
+        dispatch(
+            buildJsonObject {
+                put("type", "SleepTimerSet")
+                put("mode", mode)
+                if (durationSec > 0L) put("duration_sec", durationSec)
+            },
+        ),
+        "Status",
+    )
 
     suspend fun restartTrack(): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "Restart") }), "Status")
@@ -1139,9 +1174,16 @@ class KanarivRepository(val transport: KanarivTransport) {
         val res = dispatch(buildJsonObject { put("type", "LyricsGet"); put("track_id", trackId) }) ?: return null
         if (res.str("type") != "Lyrics") return null
         val raw = res.str("lrc_text", "")
+        val sdkLines = res.arr("lines")?.mapNotNull { elem ->
+            val o = elem as? JsonObject ?: return@mapNotNull null
+            val text = o.str("text")
+            if (text.isBlank()) return@mapNotNull null
+            val timeMs = (o["time_ms"] as? JsonPrimitive)?.longOrNull
+            SyncedLyricLine(timeMs = timeMs, text = text)
+        }?.takeIf { it.isNotEmpty() }
         return LyricsPayload(
             rawText = raw,
-            lines = parseLrcLines(raw),
+            lines = sdkLines ?: parseLrcLines(raw),
             isSynced = res.bool("is_synced", false),
             source = res.str("source", ""),
         )

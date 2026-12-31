@@ -204,6 +204,142 @@ Service::Impl::handle(const kanariv::ipc::SeekBy& s) {
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::AbRepeatSet& cmd) {
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (cmd.clear) {
+            abPointA_.reset();
+            abPointB_.reset();
+            abTrackId_ = 0;
+        } else {
+            const int64_t tid = engine_->currentTrack().id();
+            if (tid != abTrackId_) {
+                abPointA_.reset();
+                abPointB_.reset();
+                abTrackId_ = tid;
+            }
+            if (cmd.point_a.has_value()) {
+                if (!std::isfinite(*cmd.point_a) || *cmd.point_a < 0.0)
+                    abPointA_.reset();
+                else
+                    abPointA_ = *cmd.point_a;
+            }
+            if (cmd.point_b.has_value()) {
+                if (!std::isfinite(*cmd.point_b) || *cmd.point_b < 0.0)
+                    abPointB_.reset();
+                else
+                    abPointB_ = *cmd.point_b;
+            }
+        }
+    }
+    return statusAfterChange();
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::SleepTimerSet& cmd) {
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (cmd.mode == "duration" && cmd.duration_sec > 0) {
+            sleepMode_ = "duration";
+            sleepDeadline_ =
+                std::chrono::steady_clock::now() + std::chrono::seconds(cmd.duration_sec);
+            sleepTrackId_ = 0;
+        } else if (cmd.mode == "end_of_track") {
+            sleepMode_ = "end_of_track";
+            sleepTrackId_ = engine_->currentTrack().id();
+        } else {
+            sleepMode_ = "off";
+            sleepTrackId_ = 0;
+        }
+    }
+    return statusAfterChange();
+}
+
+bool Service::Impl::tickPlaybackTimers() noexcept {
+    if (!engine_)
+        return false;
+    bool fastLoop = false;
+    std::optional<double> seekTarget;
+    bool shouldPauseForSleep = false;
+    bool abCleared = false;
+
+    const auto state = engine_->playbackState();
+    const int64_t curTrackId = engine_->currentTrack().id();
+    const double curPos = engine_->currentTrack().positionSeconds();
+
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (abPointA_.has_value() || abPointB_.has_value()) {
+            if (state == kanariv::types::PlaybackState::Stopped ||
+                (abTrackId_ != 0 && curTrackId != abTrackId_)) {
+                abPointA_.reset();
+                abPointB_.reset();
+                abTrackId_ = 0;
+                abCleared = true;
+            } else if (state == kanariv::types::PlaybackState::Playing && abPointA_.has_value() &&
+                       abPointB_.has_value() && *abPointB_ > *abPointA_) {
+                fastLoop = true;
+                if (curPos >= *abPointB_) {
+                    seekTarget = *abPointA_;
+                }
+            }
+        }
+
+        if (sleepMode_ == "duration") {
+            if (std::chrono::steady_clock::now() >= sleepDeadline_) {
+                sleepMode_ = "off";
+                sleepTrackId_ = 0;
+                shouldPauseForSleep = true;
+            }
+        } else if (sleepMode_ == "end_of_track") {
+            if (sleepTrackId_ == 0 && curTrackId != 0) {
+                sleepTrackId_ = curTrackId;
+            } else if (sleepTrackId_ != 0 && curTrackId != sleepTrackId_) {
+                sleepMode_ = "off";
+                sleepTrackId_ = 0;
+                shouldPauseForSleep = true;
+            }
+        }
+    }
+
+    if (seekTarget.has_value()) {
+        std::lock_guard<std::mutex> dlk(dispatchMtx_);
+        (void)engine_->seek(*seekTarget);
+        requestMediaSessionRefresh();
+    }
+    if (shouldPauseForSleep) {
+        {
+            std::lock_guard<std::mutex> dlk(dispatchMtx_);
+            if (engine_->playbackState() == kanariv::types::PlaybackState::Playing)
+                (void)engine_->pause();
+        }
+        requestMediaSessionRefresh();
+        noteStateChanged();
+    } else if (abCleared) {
+        noteStateChanged();
+    }
+    return fastLoop;
+}
+
+void Service::Impl::populateTimerStatus(kanariv::ipc::Status& status) noexcept {
+    std::lock_guard<std::mutex> lk(timerMtx_);
+    status.ab_point_a = abPointA_;
+    status.ab_point_b = abPointB_;
+    status.sleep_timer_mode = sleepMode_;
+    if (sleepMode_ == "duration") {
+        const auto now = std::chrono::steady_clock::now();
+        if (sleepDeadline_ > now) {
+            status.sleep_timer_remaining_sec =
+                std::chrono::duration_cast<std::chrono::seconds>(sleepDeadline_ - now).count();
+        } else {
+            status.sleep_timer_remaining_sec = 0;
+        }
+    } else {
+        status.sleep_timer_remaining_sec = 0;
+    }
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::StatusReq&) {
     // Pure read: never bumps the status sequence, so polling clients cannot
     // wake StatusWait waiters (S5).
