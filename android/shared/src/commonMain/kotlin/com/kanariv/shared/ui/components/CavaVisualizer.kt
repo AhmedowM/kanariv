@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.data.PlaybackTelemetry
+import com.kanariv.shared.data.VisualizerFeedKey
 import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
@@ -55,6 +56,7 @@ fun CavaVisualizer(
     showPeakCaps: Boolean = true,
     modifier: Modifier = Modifier,
     liveFromTelemetry: Boolean = false,
+    feedKey: VisualizerFeedKey? = null,
 ) {
     val tokens = LocalKanarivTokens.current
     val motionMode = LocalMotionMode.current
@@ -88,6 +90,27 @@ fun CavaVisualizer(
     val fluidMeshCache = remember(accent, warmColor, coolColor, violetColor) {
         FluidMeshBrushCache(accent, warmColor, coolColor, violetColor)
     }
+    // Zero-allocation ring buffer for 3D wireframe terrain waterfall (14 rows x 28 cols).
+    val terrainRows = 14
+    val terrainCols = 28
+    val terrainHistory = remember { Array(terrainRows) { FloatArray(terrainCols) { 0.04f } } }
+    val terrainMeta = remember { IntArray(1) } // [0] = head index
+    val terrainScrollAccum = remember { FloatArray(1) }
+    // Zero-allocation pooled particle buffer: [angle, dist, speed, life, colorSlot] per particle.
+    val particleCount = 96
+    val particlePool = remember {
+        FloatArray(particleCount * 5) { idx ->
+            val p = idx / 5
+            when (idx % 5) {
+                0 -> (p * 2.399963f) % (2f * PI.toFloat()) // golden-angle spread
+                1 -> (p % 17) / 17f * 0.9f
+                2 -> 0.25f + ((p * 37) % 100) / 160f
+                3 -> 0.1f + ((p * 53) % 100) / 120f
+                else -> (p % 4).toFloat()
+            }
+        }
+    }
+    val punchSmooth = remember { FloatArray(3) } // [0]=bassPunch, [1]=midPunch, [2]=highEnergy
 
     if (liveFromTelemetry && !reducedMotion) {
         LaunchedEffect(barCount, style) {
@@ -97,7 +120,8 @@ fun CavaVisualizer(
                 withFrameNanos { nanos ->
                     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = nanos
-                    val target = PlaybackTelemetry.spectrumBands.value
+                    val feed = PlaybackTelemetry.feedFor(feedKey)
+                    val target = feed?.bands ?: PlaybackTelemetry.spectrumBands.value
                     val playing = PlaybackTelemetry.isPlaying.value
                     var changed = false
 
@@ -127,7 +151,7 @@ fun CavaVisualizer(
                     // Prefer raw-PCM Butterworth biquad reactivity signals from VisualizerFrameReq
                     // when available (preserves kick/drop contrast & resists sustained-drone inflation);
                     // otherwise fall back cleanly to bar averages.
-                    val sig = PlaybackTelemetry.visualizerSignals.value
+                    val sig = feed?.signals ?: PlaybackTelemetry.visualizerSignals.value
                     val bTarget = if (!playing) {
                         0f
                     } else if (sig != null) {
@@ -159,6 +183,44 @@ fun CavaVisualizer(
                         val next = ambientSmooth[k] + (targetVal - ambientSmooth[k]) * (dt * rate).coerceIn(0f, 1f)
                         if (abs(next - ambientSmooth[k]) > 0.0005f) changed = true
                         ambientSmooth[k] = next
+                    }
+
+                    val bpTarget = if (playing && sig != null) sig.bassPunch.coerceIn(0f, 1f) else if (playing) (bassAcc / third).coerceIn(0f, 1f) else 0f
+                    val mpTarget = if (playing && sig != null) sig.midPunch.coerceIn(0f, 1f) else if (playing) (midAcc / third).coerceIn(0f, 1f) else 0f
+                    val hiTarget = if (playing && sig != null) sig.highEnergy.coerceIn(0f, 1f) else if (playing) (highAcc / (displayBands.size - third * 2).coerceAtLeast(1)).coerceIn(0f, 1f) else 0f
+                    punchSmooth[0] += (bpTarget - punchSmooth[0]) * (dt * if (bpTarget > punchSmooth[0]) 24f else 6.5f).coerceIn(0f, 1f)
+                    punchSmooth[1] += (mpTarget - punchSmooth[1]) * (dt * if (mpTarget > punchSmooth[1]) 20f else 7.5f).coerceIn(0f, 1f)
+                    punchSmooth[2] += (hiTarget - punchSmooth[2]) * (dt * if (hiTarget > punchSmooth[2]) 18f else 8.5f).coerceIn(0f, 1f)
+
+                    if (playing && style == CavaStyle.TERRAIN_3D) {
+                        terrainScrollAccum[0] += dt
+                        if (terrainScrollAccum[0] >= 0.045f) {
+                            terrainScrollAccum[0] = 0f
+                            val head = (terrainMeta[0] + terrainRows - 1) % terrainRows
+                            terrainMeta[0] = head
+                            val row = terrainHistory[head]
+                            for (c in 0 until terrainCols) {
+                                val srcIdx = (c * displayBands.size / terrainCols).coerceIn(0, displayBands.lastIndex)
+                                row[c] = displayBands[srcIdx]
+                            }
+                        }
+                    }
+
+                    if (playing && style == CavaStyle.PARTICLES) {
+                        val speedBoost = 0.55f + punchSmooth[0] * 2.1f + punchSmooth[1] * 0.7f
+                        for (p in 0 until particleCount) {
+                            val base = p * 5
+                            var dist = particlePool[base + 1] + particlePool[base + 2] * speedBoost * dt
+                            var life = particlePool[base + 3] - dt * (0.42f + (1f - punchSmooth[0]) * 0.25f)
+                            if (life <= 0f || dist > 1.25f) {
+                                particlePool[base] = (particlePool[base] + 0.618f + punchSmooth[1] * 0.9f) % (2f * PI.toFloat())
+                                dist = 0.06f + (p % 7) * 0.015f
+                                particlePool[base + 2] = 0.24f + ((p * 29) % 100) / 150f + punchSmooth[0] * 0.45f
+                                life = 0.65f + ((p * 41) % 35) / 100f
+                            }
+                            particlePool[base + 1] = dist
+                            particlePool[base + 3] = life
+                        }
                     }
 
                     if (playing) {
@@ -206,6 +268,44 @@ fun CavaVisualizer(
                 brushCache = fluidMeshCache,
                 intensity = clampedAlpha,
                 isDark = tokens.isDark,
+            )
+
+            CavaStyle.RADIAL_RING -> drawRadialPhonkRing(
+                bandCount = n,
+                ampAt = ::ampAt,
+                bassPunch = if (live) punchSmooth[0] else 0.45f,
+                midPunch = if (live) punchSmooth[1] else 0.30f,
+                highEnergy = if (live) punchSmooth[2] else 0.35f,
+                phase = phaseHolder[0],
+                primaryColor = accent,
+                secondaryColor = secondaryTint,
+                warmColor = warmColor,
+                alpha = clampedAlpha,
+                linePath = linePath,
+                fillPath = fillPath,
+            )
+
+            CavaStyle.TERRAIN_3D -> drawTerrain3D(
+                history = terrainHistory,
+                head = terrainMeta[0],
+                bassPunch = if (live) punchSmooth[0] else 0.35f,
+                primaryColor = accent,
+                secondaryColor = coolColor,
+                alpha = clampedAlpha,
+                rowPath = linePath,
+            )
+
+            CavaStyle.PARTICLES -> drawParticleBurst(
+                pool = particlePool,
+                count = particleCount,
+                bassPunch = if (live) punchSmooth[0] else 0.42f,
+                midPunch = if (live) punchSmooth[1] else 0.28f,
+                highEnergy = if (live) punchSmooth[2] else 0.36f,
+                primaryColor = accent,
+                warmColor = warmColor,
+                coolColor = coolColor,
+                violetColor = violetColor,
+                alpha = clampedAlpha,
             )
 
             else -> drawSpectrumForm(
@@ -627,7 +727,63 @@ internal fun DrawScope.drawSpectrumForm(
             }
         }
 
-        CavaStyle.EDGE_HALO, CavaStyle.FLUID_MESH -> Unit
+        CavaStyle.LED_BARS -> {
+            val gap = 3.dp.toPx()
+            val barW = ((w - gap * (bandCount - 1)) / bandCount).coerceAtLeast(2f)
+            val segCount = 12
+            val segGap = 2.dp.toPx()
+            val segH = ((upMaxH - segGap * (segCount - 1)) / segCount).coerceAtLeast(2f)
+            val segRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+            val startDn = axisY + 2.dp.toPx()
+            val dnSegCount = 5
+            val dnSegH = ((downMaxH - segGap * (dnSegCount - 1)) / dnSegCount).coerceAtLeast(1.5f)
+
+            for (i in 0 until bandCount) {
+                val amp = ampAt(i).coerceIn(0.05f, 1f)
+                val lit = (amp * segCount).toInt().coerceIn(1, segCount)
+                val x = i * (barW + gap)
+                for (s in 0 until lit) {
+                    val frac = s.toFloat() / (segCount - 1).coerceAtLeast(1)
+                    val col = when {
+                        frac > 0.78f -> warmColor
+                        frac > 0.48f -> lerp(primaryColor, warmColor, (frac - 0.48f) / 0.30f)
+                        else -> lerp(secondaryColor, primaryColor, frac / 0.48f)
+                    }
+                    val y = axisY - (s + 1) * segH - s * segGap
+                    drawRoundRect(
+                        color = col.copy(alpha = (alpha * (0.68f + 0.32f * frac)).coerceIn(0f, 1f)),
+                        topLeft = Offset(x, y),
+                        size = Size(barW, segH),
+                        cornerRadius = segRadius,
+                    )
+                }
+                if (showPeakCaps && !isSecondaryLayer) {
+                    val peakIdx = ((peakAt(i).coerceIn(0.05f, 1f)) * segCount).toInt().coerceIn(1, segCount) - 1
+                    val py = axisY - (peakIdx + 1) * segH - peakIdx * segGap
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = (alpha * 0.78f).coerceIn(0f, 0.9f)),
+                        topLeft = Offset(x, py),
+                        size = Size(barW, segH * 0.7f),
+                        cornerRadius = segRadius,
+                    )
+                }
+                if (mirrored && downMaxH > 4f) {
+                    val dnLit = (amp * dnSegCount).toInt().coerceIn(0, dnSegCount)
+                    for (s in 0 until dnLit) {
+                        val fade = 1f - s.toFloat() / dnSegCount
+                        val y = startDn + s * (dnSegH + segGap)
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = (alpha * 0.34f * fade).coerceIn(0f, 0.45f)),
+                            topLeft = Offset(x, y),
+                            size = Size(barW, dnSegH),
+                            cornerRadius = segRadius,
+                        )
+                    }
+                }
+            }
+        }
+
+        CavaStyle.EDGE_HALO, CavaStyle.FLUID_MESH, CavaStyle.RADIAL_RING, CavaStyle.TERRAIN_3D, CavaStyle.PARTICLES -> Unit
     }
 }
 
@@ -781,4 +937,205 @@ internal fun DrawScope.drawVibrantFluidMesh(
         brush = brushCache.violetBrush,
         peakAlpha = 0.06f + (dynM * 0.6f + dynB * 0.4f) * 0.66f,
     )
+}
+
+/**
+ * Trap Nation / Phonk style circular mirrored spectrum ring:
+ * - `bassPunch` expands the entire ring outward ("trying to escape")
+ * - `midPunch` flashes a crisp outer harmonic ring
+ * - `highEnergy` drives outer spike shimmer
+ */
+private fun DrawScope.drawRadialPhonkRing(
+    bandCount: Int,
+    ampAt: (Int) -> Float,
+    bassPunch: Float,
+    midPunch: Float,
+    highEnergy: Float,
+    phase: Float,
+    primaryColor: Color,
+    secondaryColor: Color,
+    warmColor: Color,
+    alpha: Float,
+    linePath: Path,
+    fillPath: Path,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 4f || h <= 4f || bandCount < 4) return
+
+    val cx = w * 0.5f
+    val cy = h * 0.46f
+    val minDim = min(w, h)
+    // Dramatic bassPunch scale expansion (up to +24% radius on hard kicks/drops).
+    val punchScale = 1f + bassPunch * bassPunch * 0.24f + bassPunch * 0.05f
+    val baseRadius = minDim * 0.22f * punchScale
+    val maxSpike = minDim * 0.19f * (0.85f + bassPunch * 0.45f)
+
+    // Soft glowing bloom backdrop ring.
+    drawCircle(
+        color = primaryColor.copy(alpha = (alpha * (0.14f + bassPunch * 0.34f)).coerceIn(0f, 0.55f)),
+        radius = baseRadius * (1.06f + bassPunch * 0.12f),
+        center = Offset(cx, cy),
+        style = Stroke(width = (10f + bassPunch * 18f).dp.toPx() * 0.35f),
+    )
+
+    // Mirrored radial spikes (64 points around 360 deg).
+    val pts = 64
+    linePath.reset()
+    fillPath.reset()
+    val rot = phase * 0.08f
+    for (i in 0 until pts) {
+        val half = pts / 2
+        val sym = if (i < half) i else (pts - 1 - i)
+        val bandIdx = (sym * (bandCount - 1) / half.coerceAtLeast(1)).coerceIn(0, bandCount - 1)
+        val amp = ampAt(bandIdx).coerceIn(0.04f, 1f)
+        val shimmer = 1f + highEnergy * 0.18f * sin(phase * 3.2f + i * 0.7f)
+        val angle = rot + (i.toFloat() / pts) * 2f * PI.toFloat() - (PI.toFloat() / 2f)
+        val rOut = baseRadius + amp * maxSpike * shimmer
+        val x = cx + cos(angle) * rOut
+        val y = cy + sin(angle) * rOut
+        if (i == 0) {
+            linePath.moveTo(x, y)
+            fillPath.moveTo(x, y)
+        } else {
+            linePath.lineTo(x, y)
+            fillPath.lineTo(x, y)
+        }
+    }
+    linePath.close()
+    fillPath.close()
+
+    drawPath(
+        path = fillPath,
+        color = lerp(primaryColor, warmColor, bassPunch * 0.55f).copy(alpha = (alpha * 0.18f).coerceIn(0f, 0.35f)),
+    )
+    drawPath(
+        path = linePath,
+        color = primaryColor.copy(alpha = (alpha * 0.38f).coerceIn(0f, 0.55f)),
+        style = Stroke(width = 7.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round),
+    )
+    drawPath(
+        path = linePath,
+        color = lerp(secondaryColor, Color.White, bassPunch * 0.45f).copy(alpha = (alpha * 0.92f).coerceIn(0f, 1f)),
+        style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round),
+    )
+
+    // Crisp inner ring & midPunch outer pulse ring.
+    drawCircle(
+        color = Color.White.copy(alpha = (alpha * (0.45f + bassPunch * 0.45f)).coerceIn(0f, 0.95f)),
+        radius = baseRadius,
+        center = Offset(cx, cy),
+        style = Stroke(width = 1.6.dp.toPx()),
+    )
+    if (midPunch > 0.08f) {
+        drawCircle(
+            color = warmColor.copy(alpha = (alpha * midPunch * 0.65f).coerceIn(0f, 0.72f)),
+            radius = baseRadius * (1.12f + midPunch * 0.25f),
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.5.dp.toPx()),
+        )
+    }
+}
+
+/**
+ * 3D perspective scrolling wireframe terrain / waterfall receding into the horizon.
+ * Reuses a single [Path] and ring buffer for zero per-frame allocations.
+ */
+private fun DrawScope.drawTerrain3D(
+    history: Array<FloatArray>,
+    head: Int,
+    bassPunch: Float,
+    primaryColor: Color,
+    secondaryColor: Color,
+    alpha: Float,
+    rowPath: Path,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 4f || h <= 4f) return
+    val rows = history.size
+    val cols = history[0].size
+    val horizonY = h * (0.28f - bassPunch * 0.04f)
+    val floorY = h * 0.92f
+    val cx = w * 0.5f
+
+    for (r in rows - 1 downTo 0) {
+        val depth = r.toFloat() / (rows - 1).coerceAtLeast(1) // 0=nearest, 1=horizon
+        val persp = 1f - depth * 0.72f
+        val yBase = floorY + (horizonY - floorY) * (depth * 0.85f + depth * depth * 0.15f)
+        val rowSpanW = w * (1.12f - depth * 0.66f)
+        val ampScale = h * 0.17f * persp * (0.85f + bassPunch * 0.40f)
+        val data = history[(head + r) % rows]
+
+        rowPath.reset()
+        for (c in 0 until cols) {
+            val t = c.toFloat() / (cols - 1).coerceAtLeast(1) - 0.5f
+            val x = cx + t * rowSpanW
+            val ridge = data[c].coerceIn(0f, 1f)
+            val y = yBase - ridge * ampScale
+            if (c == 0) rowPath.moveTo(x, y) else rowPath.lineTo(x, y)
+        }
+        val rowAlpha = ((1f - depth * 0.82f) * alpha * (0.65f + bassPunch * 0.35f)).coerceIn(0f, 0.95f)
+        val col = lerp(primaryColor, secondaryColor, depth)
+        drawPath(
+            path = rowPath,
+            color = col.copy(alpha = rowAlpha),
+            style = Stroke(width = (1.1f + (1f - depth) * 1.4f).dp.toPx(), join = StrokeJoin.Round),
+        )
+    }
+}
+
+/**
+ * Pooled radial particle burst field (zero per-frame allocations).
+ * `bassPunch` accelerates radial burst velocity & dot size; `highEnergy` brightens sparks.
+ */
+private fun DrawScope.drawParticleBurst(
+    pool: FloatArray,
+    count: Int,
+    bassPunch: Float,
+    midPunch: Float,
+    highEnergy: Float,
+    primaryColor: Color,
+    warmColor: Color,
+    coolColor: Color,
+    violetColor: Color,
+    alpha: Float,
+) {
+    val w = size.width
+    val h = size.height
+    if (w <= 4f || h <= 4f) return
+    val cx = w * 0.5f
+    val cy = h * 0.46f
+    val maxR = min(w, h) * 0.52f
+
+    // Subtle central pulse core.
+    drawCircle(
+        color = primaryColor.copy(alpha = (alpha * (0.10f + bassPunch * 0.25f)).coerceIn(0f, 0.4f)),
+        radius = min(w, h) * (0.10f + bassPunch * 0.11f),
+        center = Offset(cx, cy),
+    )
+
+    for (p in 0 until count) {
+        val base = p * 5
+        val angle = pool[base]
+        val dist = pool[base + 1]
+        val life = pool[base + 3].coerceIn(0f, 1f)
+        val slot = pool[base + 4].toInt()
+        val r = dist * maxR
+        val x = cx + cos(angle) * r
+        val y = cy + sin(angle) * r
+        val col = when (slot) {
+            0 -> primaryColor
+            1 -> warmColor
+            2 -> coolColor
+            else -> violetColor
+        }
+        val dotR = ((1.8f + life * 2.8f + bassPunch * 2.2f) * 0.55f).dp.toPx()
+        val dotA = (life * (0.55f + highEnergy * 0.35f + midPunch * 0.20f) * alpha).coerceIn(0f, 0.95f)
+        drawCircle(
+            color = col.copy(alpha = dotA),
+            radius = dotR,
+            center = Offset(x, y),
+        )
+    }
 }

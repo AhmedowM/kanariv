@@ -149,7 +149,87 @@ enum class CavaStyle(val label: String) {
 
     /** Lush swirling chromatic fluid mesh blobs driven by bass, mids & highs. */
     FLUID_MESH("Fluid Mesh"),
+
+    /** Segmented hardware-style LED equalizer pillars with optional reflection & peak hold. */
+    LED_BARS("LED Bars"),
+
+    /** Circular mirrored spectrum ring with bassPunch expansion & midPunch glow flash. */
+    RADIAL_RING("Radial Ring"),
+
+    /** 3D perspective scrolling wireframe terrain waterfall driven by spectrum history. */
+    TERRAIN_3D("3D Terrain"),
+
+    /** Pooled radial particle burst field accelerated by bassPunch & highEnergy shimmer. */
+    PARTICLES("Particles"),
 }
+
+/** Whether a [CavaStyle] renders in the cover-bottom horizon strip vs. full-frame hero overlay. */
+val CavaStyle.isHorizonStyle: Boolean
+    get() = this == CavaStyle.BARS ||
+        this == CavaStyle.LED_BARS ||
+        this == CavaStyle.LIQUID_WAVE ||
+        this == CavaStyle.SILK_WAVES
+
+/**
+ * Per-layer DSP analysis backend matching the TUI (`cava`, `fft`, `smart`).
+ */
+enum class VisualizerBackend(val label: String, val wireName: String) {
+    CAVA("Cava", "cava"),
+    RAW_FFT("Raw FFT", "fft"),
+    SMART_FFT("Smart FFT", "smart"),
+}
+
+/**
+ * Raw-PCM reactivity curve preset sent to `VisualizerFrameReq`.
+ */
+enum class VisualizerReactivity(val label: String, val wireName: String) {
+    CALM("Calm", "calm"),
+    BALANCED("Balanced", "balanced"),
+    PUNCHY("Punchy", "punchy"),
+}
+
+/** Hard cap on simultaneous visualizer layers for smooth 60 FPS mobile rendering. */
+const val MAX_VISUALIZER_LAYERS: Int = 4
+
+/**
+ * Independent configurable visualizer layer rendered in list order
+ * (first item = backmost layer, last item = frontmost layer).
+ */
+@Immutable
+data class VisualizerLayer(
+    val id: String,
+    val enabled: Boolean = true,
+    val style: CavaStyle = CavaStyle.BARS,
+    val backend: VisualizerBackend = VisualizerBackend.CAVA,
+    val reactivity: VisualizerReactivity = VisualizerReactivity.BALANCED,
+    val alpha: Float = 0.85f,
+    val mirrored: Boolean = true,
+    val showPeakCaps: Boolean = true,
+)
+
+/** Default 2-layer visualizer stack matching the previous Primary + Secondary look. */
+fun defaultVisualizerLayers(): List<VisualizerLayer> = listOf(
+    VisualizerLayer(
+        id = "layer_1",
+        enabled = true,
+        style = CavaStyle.FLUID_MESH,
+        backend = VisualizerBackend.SMART_FFT,
+        reactivity = VisualizerReactivity.BALANCED,
+        alpha = 0.75f,
+        mirrored = false,
+        showPeakCaps = false,
+    ),
+    VisualizerLayer(
+        id = "layer_2",
+        enabled = true,
+        style = CavaStyle.BARS,
+        backend = VisualizerBackend.CAVA,
+        reactivity = VisualizerReactivity.BALANCED,
+        alpha = 0.85f,
+        mirrored = true,
+        showPeakCaps = true,
+    ),
+)
 
 /**
  * Surface material theme applied consistently across buttons, pills, docks, menus,
@@ -259,6 +339,10 @@ data class AppearanceSettings(
     val primaryVisualizerMirror: Boolean = true,
     /** Optional floating peak-hold caps for primary Bars visualizer. */
     val primaryVisualizerPeaks: Boolean = true,
+    /** Raw-PCM reactivity preset sent to `VisualizerFrameReq`. */
+    val visualizerReactivity: VisualizerReactivity = VisualizerReactivity.BALANCED,
+    /** Ordered stack of independently tuned visualizer layers (max [MAX_VISUALIZER_LAYERS]). */
+    val visualizerLayers: List<VisualizerLayer> = defaultVisualizerLayers(),
     /** Primary visualizer opacity in `[0.2f, 1f]`. */
     val cavaAlpha: Float = 0.85f,
     /** Secondary Smart Audio DSP visualizer working alongside primary visualizer. */

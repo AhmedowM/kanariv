@@ -17,8 +17,25 @@ data class VisualizerSignalsSnapshot(
 )
 
 /**
+ * Key identifying a unique `(backend, reactivity)` IPC feed so multiple layers
+ * sharing the same backend & preset only issue one `VisualizerFrameReq` per tick.
+ */
+data class VisualizerFeedKey(
+    val backend: String,
+    val reactivity: String,
+)
+
+/**
+ * Combined spectrum bars + raw-PCM reactivity signals for a single [VisualizerFeedKey].
+ */
+class VisualizerFeedSnapshot(
+    val bands: FloatArray,
+    val signals: VisualizerSignalsSnapshot?,
+)
+
+/**
  * High-frequency playback telemetry isolated from [com.kanariv.shared.ui.state.KanarivUiState]
- * so position ticks, live audio analysis frames, and 60 FPS Cava visualizer frames only recompose
+ * so position ticks, live audio analysis frames, and 60 FPS visualizer frames only recompose
  * the specific seekbar/time, mini-player progress strip, synced lyrics, analyzer, and visualizer
  * composables — never the backdrop or navigation shell.
  */
@@ -37,6 +54,9 @@ object PlaybackTelemetry {
 
     private val _visualizerSignals = MutableStateFlow<VisualizerSignalsSnapshot?>(null)
     val visualizerSignals: StateFlow<VisualizerSignalsSnapshot?> = _visualizerSignals.asStateFlow()
+
+    private val _visualizerFeeds = MutableStateFlow<Map<VisualizerFeedKey, VisualizerFeedSnapshot>>(emptyMap())
+    val visualizerFeeds: StateFlow<Map<VisualizerFeedKey, VisualizerFeedSnapshot>> = _visualizerFeeds.asStateFlow()
 
     private val _audioFeatures = MutableStateFlow<AudioFeaturesSnapshot?>(null)
     val audioFeatures: StateFlow<AudioFeaturesSnapshot?> = _audioFeatures.asStateFlow()
@@ -71,6 +91,24 @@ object PlaybackTelemetry {
         _visualizerSignals.value = signals
     }
 
+    fun updateVisualizerFeed(
+        key: VisualizerFeedKey,
+        bands: FloatArray,
+        signals: VisualizerSignalsSnapshot?,
+        isPrimary: Boolean = false,
+    ) {
+        val next = _visualizerFeeds.value.toMutableMap()
+        next[key] = VisualizerFeedSnapshot(bands, signals)
+        _visualizerFeeds.value = next
+        if (isPrimary) {
+            _spectrumBands.value = bands
+            _visualizerSignals.value = signals
+        }
+    }
+
+    fun feedFor(key: VisualizerFeedKey?): VisualizerFeedSnapshot? =
+        if (key == null) null else _visualizerFeeds.value[key]
+
     fun updateAudioFeatures(snapshot: AudioFeaturesSnapshot?) {
         _audioFeatures.value = snapshot
     }
@@ -81,6 +119,7 @@ object PlaybackTelemetry {
         _isPlaying.value = false
         _spectrumBands.value = FloatArray(28) { 0.04f }
         _visualizerSignals.value = null
+        _visualizerFeeds.value = emptyMap()
         _audioFeatures.value = null
         _previewPositionSec.value = 0.0
         _previewDurationSec.value = 0.0

@@ -31,9 +31,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Palette
@@ -84,7 +91,12 @@ import com.kanariv.shared.ui.theme.MotionTokens
 import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
+import com.kanariv.shared.ui.theme.MAX_VISUALIZER_LAYERS
 import com.kanariv.shared.ui.theme.TrackTransitionStyle
+import com.kanariv.shared.ui.theme.VisualizerBackend
+import com.kanariv.shared.ui.theme.VisualizerLayer
+import com.kanariv.shared.ui.theme.VisualizerReactivity
+import com.kanariv.shared.ui.theme.isHorizonStyle
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -204,6 +216,11 @@ fun SettingsScreen(
                     actions = actions,
                 )
 
+                SettingsCategory.VISUALIZERS -> VisualizersSectionContent(
+                    state = state,
+                    actions = actions,
+                )
+
                 SettingsCategory.PLAYBACK -> PlaybackSectionContent(
                     state = state,
                     actions = actions,
@@ -291,13 +308,23 @@ private fun SettingsHubContent(
         SettingsCategoryTile(
             icon = Icons.Rounded.Palette,
             title = SettingsCategory.APPEARANCE.title,
-            subtitle = "${app.colorMode.label} · ${app.glassStyle.label} · ${app.backdropMode.label}" +
-                if (app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF) {
-                    " · DSP ${app.secondaryVisualizerStyle.label}"
-                } else {
-                    ""
-                },
+            subtitle = "${app.colorMode.label} · ${app.glassStyle.label} · ${app.backdropMode.label}",
             onClick = { onSelectCategory(SettingsCategory.APPEARANCE) },
+        )
+
+        val activeLayers = app.visualizerLayers.filter { it.enabled }
+        SettingsCategoryTile(
+            icon = Icons.Rounded.GraphicEq,
+            title = SettingsCategory.VISUALIZERS.title,
+            subtitle = if (!app.visualizerEnabled) {
+                "Disabled · ${app.visualizerLayers.size}/$MAX_VISUALIZER_LAYERS layers configured"
+            } else if (activeLayers.isEmpty()) {
+                "No active layers · Tap to add"
+            } else {
+                "${activeLayers.size}/$MAX_VISUALIZER_LAYERS active · " +
+                    activeLayers.joinToString(", ") { it.style.label }
+            },
+            onClick = { onSelectCategory(SettingsCategory.VISUALIZERS) },
         )
 
         SettingsCategoryTile(
@@ -753,130 +780,15 @@ internal fun AppearanceSectionContent(
         }
         }
 
-        item(key = "app_visualizers") {
-            SettingsSection("Visualizers & Cover Behavior") {
-            SwitchRow(
-                title = "Auto-Minimize Cover When Paused",
-                subtitle = "Collapse Full-Bleed hero cover back to Card when paused or stopped",
-                checked = app.autoMinimizeOnPause,
-                onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(autoMinimizeOnPause = v) } },
-            )
-            HorizontalDivider(color = tokens.pillBorder)
-            SwitchRow(
-                title = "Primary Audio Visualizer",
-                subtitle = "Full-width 60 FPS spectrum or wave in Full-Bleed mode",
-                checked = app.visualizerEnabled,
-                onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
-            )
-            AnimatedVisibility(
-                visible = app.visualizerEnabled,
-                enter = sectionEnter,
-                exit = sectionExit,
-            ) {
-                val isSpectrumPrimary = app.cavaStyle == CavaStyle.BARS ||
-                    app.cavaStyle == CavaStyle.LIQUID_WAVE ||
-                    app.cavaStyle == CavaStyle.SILK_WAVES
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CAVA_STYLE_ROWS.forEach { rowItems ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                rowItems.forEach { style ->
-                                    GlassOptionPill(
-                                        label = style.label,
-                                        selected = app.cavaStyle == style,
-                                        onClick = { actions.onUpdateAppearance { it.copy(cavaStyle = style) } },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                    if (isSpectrumPrimary) {
-                        SwitchRow(
-                            title = "Mirrored Reflection",
-                            subtitle = "Reflect bars & waves downward into the blended cover edge",
-                            checked = app.primaryVisualizerMirror,
-                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerMirror = v) } },
-                        )
-                    }
-                    if (app.cavaStyle == CavaStyle.BARS) {
-                        SwitchRow(
-                            title = "Floating Peak Caps",
-                            subtitle = "Subtle gravity peak-hold caps above each spectrum bar",
-                            checked = app.primaryVisualizerPeaks,
-                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(primaryVisualizerPeaks = v) } },
-                        )
-                    }
-                    SliderRow(
-                        label = "Primary visualizer opacity",
-                        valueText = "${(app.cavaAlpha * 100).roundToInt()}%",
-                        value = app.cavaAlpha,
-                        range = 0.2f..1f,
-                        step = 0.05f,
-                        defaultValue = 0.85f,
-                    ) { v ->
-                        actions.onUpdateAppearance { it.copy(cavaAlpha = v) }
-                    }
-                }
+        item(key = "app_cover_behavior") {
+            SettingsSection("Cover Behavior") {
+                SwitchRow(
+                    title = "Auto-Minimize Cover When Paused",
+                    subtitle = "Collapse Full-Bleed hero cover back to Card when paused or stopped",
+                    checked = app.autoMinimizeOnPause,
+                    onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(autoMinimizeOnPause = v) } },
+                )
             }
-
-            HorizontalDivider(color = tokens.pillBorder)
-            Text(
-                text = "Secondary Smart Audio DSP Layer",
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = tokens.textPrimary,
-            )
-            Text(
-                text = "Runs alongside Primary — choose ambient Edge Halo / Fluid Mesh or any HPSS-driven wave/bar form",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.textMuted,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SECONDARY_VIS_ROWS.forEach { rowItems ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        rowItems.forEach { style ->
-                            GlassOptionPill(
-                                label = style.label,
-                                selected = app.secondaryVisualizerStyle == style,
-                                onClick = { actions.onUpdateAppearance { it.copy(secondaryVisualizerStyle = style) } },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-            AnimatedVisibility(
-                visible = app.secondaryVisualizerStyle != SecondaryVisualizerStyle.OFF,
-                enter = sectionEnter,
-                exit = sectionExit,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val isSpectrumSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.BARS ||
-                        app.secondaryVisualizerStyle == SecondaryVisualizerStyle.LIQUID_WAVE ||
-                        app.secondaryVisualizerStyle == SecondaryVisualizerStyle.SILK_WAVES
-                    if (isSpectrumSecondary) {
-                        SwitchRow(
-                            title = "Mirror Secondary Layer",
-                            subtitle = "Apply mirrored glass reflection to the secondary DSP wave/bars",
-                            checked = app.secondaryVisualizerMirror,
-                            onCheckedChange = { v -> actions.onUpdateAppearance { it.copy(secondaryVisualizerMirror = v) } },
-                        )
-                    }
-                    SliderRow(
-                        label = "Secondary DSP intensity",
-                        valueText = "${(app.secondaryVisualizerIntensity * 100).roundToInt()}%",
-                        value = app.secondaryVisualizerIntensity,
-                        range = 0.2f..1f,
-                        step = 0.05f,
-                        defaultValue = 0.75f,
-                    ) { v ->
-                        actions.onUpdateAppearance { it.copy(secondaryVisualizerIntensity = v) }
-                    }
-                }
-            }
-        }
         }
 
         item(key = "app_animations") {
@@ -996,6 +908,281 @@ internal fun AppearanceSectionContent(
                 }
                 SliderRow("Texture intensity", "${(app.textureIntensity * 100).roundToInt()}%", app.textureIntensity, 0f..1f, step = 0.05f, defaultValue = 0.55f) { v ->
                     actions.onUpdateAppearance { it.copy(textureIntensity = v) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VisualizersSectionContent(
+    state: KanarivUiState,
+    actions: SettingsActions,
+    inFloatingDock: Boolean = false,
+) {
+    val tokens = LocalKanarivTokens.current
+    val motionMode = LocalMotionMode.current
+    val sectionEnter = if (motionMode == MotionMode.FULL) {
+        fadeIn(MotionTokens.enterTween()) + expandVertically()
+    } else {
+        MotionTokens.cheapFadeEnter(motionMode)
+    }
+    val sectionExit = if (motionMode == MotionMode.FULL) {
+        fadeOut(MotionTokens.exitTween()) + shrinkVertically()
+    } else {
+        MotionTokens.cheapFadeExit(motionMode)
+    }
+    val app = state.appearance
+    val layers = app.visualizerLayers
+    var expandedLayerId by remember { mutableStateOf<String?>(layers.firstOrNull()?.id) }
+
+    fun updateLayer(id: String, transform: (VisualizerLayer) -> VisualizerLayer) {
+        actions.onUpdateAppearance { cur ->
+            cur.copy(visualizerLayers = cur.visualizerLayers.map { if (it.id == id) transform(it) else it })
+        }
+    }
+
+    fun moveLayer(index: Int, delta: Int) {
+        actions.onUpdateAppearance { cur ->
+            val target = index + delta
+            if (target !in cur.visualizerLayers.indices) return@onUpdateAppearance cur
+            val mutable = cur.visualizerLayers.toMutableList()
+            val item = mutable.removeAt(index)
+            mutable.add(target, item)
+            cur.copy(visualizerLayers = mutable)
+        }
+    }
+
+    fun removeLayer(id: String) {
+        actions.onUpdateAppearance { cur ->
+            cur.copy(visualizerLayers = cur.visualizerLayers.filterNot { it.id == id })
+        }
+        if (expandedLayerId == id) expandedLayerId = null
+    }
+
+    fun addLayer() {
+        val nextStyle = CavaStyle.entries.firstOrNull { st -> layers.none { it.style == st } }
+            ?: CavaStyle.RADIAL_RING
+        val newId = "layer_${layers.size + 1}_${(layers.maxOfOrNull { it.id.hashCode() } ?: 0) + 1}"
+        val added = VisualizerLayer(
+            id = newId,
+            enabled = true,
+            style = nextStyle,
+            backend = if (nextStyle.isHorizonStyle) VisualizerBackend.CAVA else VisualizerBackend.SMART_FFT,
+            reactivity = VisualizerReactivity.BALANCED,
+            alpha = 0.85f,
+            mirrored = nextStyle.isHorizonStyle,
+            showPeakCaps = nextStyle == CavaStyle.BARS || nextStyle == CavaStyle.LED_BARS,
+        )
+        actions.onUpdateAppearance { cur ->
+            if (cur.visualizerLayers.size >= MAX_VISUALIZER_LAYERS) cur
+            else cur.copy(visualizerLayers = cur.visualizerLayers + added)
+        }
+        expandedLayerId = newId
+    }
+
+    LazyColumn(
+        modifier = if (inFloatingDock) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+        contentPadding = if (inFloatingDock) {
+            PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+        } else {
+            PaddingValues(start = 14.dp, end = 14.dp, top = 78.dp, bottom = 28.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "vis_master") {
+            SettingsSection("Visualizer Stack (${layers.size} / $MAX_VISUALIZER_LAYERS)") {
+                SwitchRow(
+                    title = "Enable Visualizers",
+                    subtitle = "Render active layers in Full-Bleed cover mode; shared (backend, reactivity) feeds are polled once",
+                    checked = app.visualizerEnabled,
+                    onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
+                )
+                Text(
+                    text = "Draw order: top layer renders behind, bottom layer renders in front.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
+                val canAdd = layers.size < MAX_VISUALIZER_LAYERS
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    onClick = if (canAdd) ::addLayer else null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = if (canAdd) tokens.accent else tokens.textMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (canAdd) {
+                                "Add Visualizer Layer"
+                            } else {
+                                "Layer Cap Reached ($MAX_VISUALIZER_LAYERS/$MAX_VISUALIZER_LAYERS)"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (canAdd) tokens.accent else tokens.textMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        layers.forEachIndexed { index, layer ->
+            item(key = "vis_layer_${layer.id}") {
+                val expanded = expandedLayerId == layer.id
+                SettingsSection("Layer ${index + 1} · ${layer.style.label}") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${layer.backend.label} · ${layer.reactivity.label} · ${(layer.alpha * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                            )
+                        }
+                        IconButton(
+                            onClick = { moveLayer(index, -1) },
+                            enabled = index > 0,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = "Move layer behind",
+                                tint = if (index > 0) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { moveLayer(index, 1) },
+                            enabled = index < layers.lastIndex,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowDownward,
+                                contentDescription = "Move layer forward",
+                                tint = if (index < layers.lastIndex) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.4f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { removeLayer(layer.id) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove layer",
+                                tint = tokens.textMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { expandedLayerId = if (expanded) null else layer.id },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = tokens.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    SwitchRow(
+                        title = "Layer Enabled",
+                        subtitle = if (layer.style.isHorizonStyle) "Horizon (cover bottom edge)" else "Full-frame hero overlay",
+                        checked = layer.enabled,
+                        onCheckedChange = { on -> updateLayer(layer.id) { it.copy(enabled = on) } },
+                    )
+
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = sectionEnter,
+                        exit = sectionExit,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Style", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CAVA_STYLE_ROWS.forEach { rowItems ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        rowItems.forEach { st ->
+                                            GlassOptionPill(
+                                                label = st.label,
+                                                selected = layer.style == st,
+                                                onClick = { updateLayer(layer.id) { it.copy(style = st) } },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+
+                            Text("Backend", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                VisualizerBackend.entries.forEach { be ->
+                                    GlassOptionPill(
+                                        label = be.label,
+                                        selected = layer.backend == be,
+                                        onClick = { updateLayer(layer.id) { it.copy(backend = be) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            Text("Reactivity", style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                VisualizerReactivity.entries.forEach { rx ->
+                                    GlassOptionPill(
+                                        label = rx.label,
+                                        selected = layer.reactivity == rx,
+                                        onClick = { updateLayer(layer.id) { it.copy(reactivity = rx) } },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            SliderRow(
+                                label = "Opacity / intensity",
+                                valueText = "${(layer.alpha * 100).roundToInt()}%",
+                                value = layer.alpha,
+                                range = 0.2f..1f,
+                                step = 0.05f,
+                                defaultValue = 0.85f,
+                            ) { v ->
+                                updateLayer(layer.id) { it.copy(alpha = v) }
+                            }
+
+                            if (layer.style.isHorizonStyle) {
+                                SwitchRow(
+                                    title = "Mirrored Reflection",
+                                    subtitle = "Reflect bars & waves downward into the blended cover edge",
+                                    checked = layer.mirrored,
+                                    onCheckedChange = { m -> updateLayer(layer.id) { it.copy(mirrored = m) } },
+                                )
+                            }
+                            if (layer.style == CavaStyle.BARS || layer.style == CavaStyle.LED_BARS) {
+                                SwitchRow(
+                                    title = "Floating Peak Caps",
+                                    subtitle = "Subtle gravity peak-hold caps above each bar",
+                                    checked = layer.showPeakCaps,
+                                    onCheckedChange = { p -> updateLayer(layer.id) { it.copy(showPeakCaps = p) } },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

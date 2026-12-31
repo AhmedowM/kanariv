@@ -412,17 +412,39 @@ class KanarivController(
         }
     }
 
-    /** Polls live Cava spectrum bars into [PlaybackTelemetry] when Full-Bleed & visualizer are active. */
+    /** Polls deduplicated `(backend, reactivity)` feeds for all enabled visualizer layers. */
     suspend fun pollSpectrumTick(): Boolean {
+        val enabledLayers = uiState.appearance.visualizerLayers.filter { it.enabled }
         val active = transport.isDaemonRunning() &&
             PlaybackTelemetry.isPlaying.value &&
             uiState.activeScreen == AppScreen.NOW_PLAYING &&
             uiState.appearance.coverLayoutMode == CoverLayoutMode.FULL_BLEED_CAVA &&
             uiState.appearance.visualizerEnabled &&
-            !uiState.appearance.reducedMotion
+            !uiState.appearance.reducedMotion &&
+            enabledLayers.isNotEmpty()
         if (active) {
-            repository.getVisualizerFrame(bars = 28)?.let { (bands, signals) ->
-                PlaybackTelemetry.updateVisualizerFrame(bands, signals)
+            val uniqueKeys = LinkedHashSet<com.kanariv.shared.data.VisualizerFeedKey>()
+            for (layer in enabledLayers) {
+                uniqueKeys.add(
+                    com.kanariv.shared.data.VisualizerFeedKey(
+                        backend = layer.backend.wireName,
+                        reactivity = layer.reactivity.wireName,
+                    ),
+                )
+            }
+            uniqueKeys.forEachIndexed { idx, key ->
+                repository.getVisualizerFrame(
+                    bars = 28,
+                    backend = key.backend,
+                    reactivity = key.reactivity,
+                )?.let { (bands, signals) ->
+                    PlaybackTelemetry.updateVisualizerFeed(
+                        key = key,
+                        bands = bands,
+                        signals = signals,
+                        isPrimary = idx == 0,
+                    )
+                }
             }
         }
         return active

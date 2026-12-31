@@ -116,7 +116,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.kanariv.shared.data.PlatformArtwork
+import androidx.compose.runtime.key
 import com.kanariv.shared.data.PlaybackTelemetry
+import com.kanariv.shared.data.VisualizerFeedKey
+import com.kanariv.shared.ui.theme.isHorizonStyle
 import com.kanariv.shared.ui.components.CavaVisualizer
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
@@ -473,17 +476,10 @@ fun NowPlayingScreen(
             )
         }
 
-        // Unclipped cover-bottom horizon visualizers (Bars / Liquid Wave / Silk Waves):
-        // Horizon (`axisY`) sits right at `fullHeroH` (the bottom of the maximized cover) so main
-        // bars/waves rise into the cover bottom and mirrored reflections extend cleanly BELOW the cover!
+        // Unclipped cover-bottom horizon visualizer layers rendered in list order (first = back).
         val useLiveTelemetry = !LocalInspectionMode.current
-        val isSpectrumPrimary = app.cavaStyle == CavaStyle.BARS ||
-            app.cavaStyle == CavaStyle.LIQUID_WAVE ||
-            app.cavaStyle == CavaStyle.SILK_WAVES
-        val isSpectrumSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.BARS ||
-            app.secondaryVisualizerStyle == SecondaryVisualizerStyle.LIQUID_WAVE ||
-            app.secondaryVisualizerStyle == SecondaryVisualizerStyle.SILK_WAVES
-        val horizonVizVisible = (showVisualizer && isSpectrumPrimary) || (showSecondaryVisualizer && isSpectrumSecondary)
+        val horizonLayers = app.visualizerLayers.filter { it.enabled && it.style.isHorizonStyle }
+        val horizonVizVisible = showVisualizer && horizonLayers.isNotEmpty()
         androidx.compose.animation.AnimatedVisibility(
             visible = horizonVizVisible,
             enter = MotionTokens.cheapFadeEnter(motionMode),
@@ -494,25 +490,19 @@ fun NowPlayingScreen(
                 .height(154.dp),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (showSecondaryVisualizer && isSpectrumSecondary) {
-                    SmartAudioVisualizer(
-                        style = app.secondaryVisualizerStyle,
-                        intensity = app.secondaryVisualizerIntensity,
-                        mirrored = app.secondaryVisualizerMirror,
-                        liveFromTelemetry = useLiveTelemetry,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                if (showVisualizer && isSpectrumPrimary) {
-                    CavaVisualizer(
-                        bands = state.spectrumBands,
-                        style = app.cavaStyle,
-                        alpha = app.cavaAlpha,
-                        mirrored = app.primaryVisualizerMirror,
-                        showPeakCaps = app.primaryVisualizerPeaks,
-                        liveFromTelemetry = useLiveTelemetry,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                horizonLayers.forEach { layer ->
+                    key(layer.id) {
+                        CavaVisualizer(
+                            bands = state.spectrumBands,
+                            style = layer.style,
+                            alpha = layer.alpha,
+                            mirrored = layer.mirrored,
+                            showPeakCaps = layer.showPeakCaps,
+                            liveFromTelemetry = useLiveTelemetry,
+                            feedKey = VisualizerFeedKey(layer.backend.wireName, layer.reactivity.wireName),
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -1398,28 +1388,22 @@ private fun MorphingCoverLayer(
         val vizRevealAlpha = ((clampedT - 0.15f) / 0.85f).coerceIn(0f, 1f)
         val useLiveTelemetry = !LocalInspectionMode.current
         if (vizRevealAlpha > 0.02f) {
-            val isAmbientSecondary = app.secondaryVisualizerStyle == SecondaryVisualizerStyle.EDGE_HALO ||
-                app.secondaryVisualizerStyle == SecondaryVisualizerStyle.FLUID_MESH
-            if (showSecondaryVisualizer && isAmbientSecondary) {
-                SmartAudioVisualizer(
-                    style = app.secondaryVisualizerStyle,
-                    intensity = app.secondaryVisualizerIntensity * vizRevealAlpha,
-                    mirrored = false,
-                    liveFromTelemetry = useLiveTelemetry,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            val isAmbientPrimary = app.cavaStyle == CavaStyle.EDGE_HALO || app.cavaStyle == CavaStyle.FLUID_MESH
-            if (showVisualizer && isAmbientPrimary) {
-                CavaVisualizer(
-                    bands = spectrumBands,
-                    style = app.cavaStyle,
-                    alpha = app.cavaAlpha * vizRevealAlpha,
-                    mirrored = false,
-                    showPeakCaps = false,
-                    liveFromTelemetry = useLiveTelemetry,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            val fullFrameLayers = app.visualizerLayers.filter { it.enabled && !it.style.isHorizonStyle }
+            if (showVisualizer && fullFrameLayers.isNotEmpty()) {
+                fullFrameLayers.forEach { layer ->
+                    key(layer.id) {
+                        CavaVisualizer(
+                            bands = spectrumBands,
+                            style = layer.style,
+                            alpha = layer.alpha * vizRevealAlpha,
+                            mirrored = false,
+                            showPeakCaps = false,
+                            liveFromTelemetry = useLiveTelemetry,
+                            feedKey = VisualizerFeedKey(layer.backend.wireName, layer.reactivity.wireName),
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
     }

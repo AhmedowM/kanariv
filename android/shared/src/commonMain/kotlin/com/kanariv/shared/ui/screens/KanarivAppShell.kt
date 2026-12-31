@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.TouchApp
@@ -609,7 +610,8 @@ fun KanarivAppShell(
 }
 
 private enum class FloatingDockSection(val title: String, val icon: ImageVector) {
-    APPEARANCE("Appearance & Visuals", Icons.Rounded.Palette),
+    APPEARANCE("Appearance", Icons.Rounded.Palette),
+    VISUALIZERS("Visualizers", Icons.Rounded.GraphicEq),
     PLAYBACK("Playback & Engine", Icons.Rounded.Tune),
     GESTURES("Cover Gestures", Icons.Rounded.TouchApp),
     BACKUP("Library & Backup", Icons.Rounded.Backup),
@@ -736,6 +738,10 @@ private fun FloatingSettingsDockContent(
 
                 FloatingDockSection.APPEARANCE -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
                     AppearanceSectionContent(state = state, actions = settingsActions, inFloatingDock = true)
+                }
+
+                FloatingDockSection.VISUALIZERS -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                    VisualizersSectionContent(state = state, actions = settingsActions, inFloatingDock = true)
                 }
 
                 FloatingDockSection.PLAYBACK -> Box(modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp)) {

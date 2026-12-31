@@ -16,6 +16,22 @@ import com.kanariv.shared.ui.theme.NavigationTransitionStyle
 import com.kanariv.shared.ui.theme.SecondaryVisualizerStyle
 import com.kanariv.shared.ui.theme.ShapeStyle
 import com.kanariv.shared.ui.theme.TrackTransitionStyle
+import com.kanariv.shared.ui.theme.VisualizerBackend
+import com.kanariv.shared.ui.theme.VisualizerLayer
+import com.kanariv.shared.ui.theme.VisualizerReactivity
+import com.kanariv.shared.ui.theme.isHorizonStyle
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Lightweight SharedPreferences persistence for [AppearanceSettings] with
@@ -58,6 +74,24 @@ class AppearanceStore(context: Context) {
             cavaStyle = cavaStyle,
             primaryVisualizerMirror = prefs.getBoolean(KEY_PRIMARY_VIS_MIRROR, true),
             primaryVisualizerPeaks = prefs.getBoolean(KEY_PRIMARY_VIS_PEAKS, true),
+            visualizerReactivity = enumOrDefault(
+                prefs.getString(KEY_VIS_REACTIVITY, null),
+                VisualizerReactivity.BALANCED,
+            ),
+            visualizerLayers = loadLayers(
+                rawJson = prefs.getString(KEY_VISUALIZER_LAYERS, null),
+                legacyPrimaryStyle = cavaStyle,
+                legacyPrimaryMirror = prefs.getBoolean(KEY_PRIMARY_VIS_MIRROR, true),
+                legacyPrimaryPeaks = prefs.getBoolean(KEY_PRIMARY_VIS_PEAKS, true),
+                legacyPrimaryAlpha = prefs.getFloat(KEY_CAVA_ALPHA, 0.85f).coerceIn(0.2f, 1f),
+                legacyReactivity = enumOrDefault(
+                    prefs.getString(KEY_VIS_REACTIVITY, null),
+                    VisualizerReactivity.BALANCED,
+                ),
+                legacySecondaryStyle = secondaryStyle,
+                legacySecondaryMirror = prefs.getBoolean(KEY_SECONDARY_VIS_MIRROR, false),
+                legacySecondaryIntensity = prefs.getFloat(KEY_SECONDARY_VIS_INTENSITY, 0.75f).coerceIn(0.2f, 1f),
+            ),
             cavaAlpha = prefs.getFloat(KEY_CAVA_ALPHA, 0.85f).coerceIn(0.2f, 1f),
             secondaryVisualizerStyle = secondaryStyle,
             secondaryVisualizerMirror = prefs.getBoolean(KEY_SECONDARY_VIS_MIRROR, false),
@@ -107,6 +141,8 @@ class AppearanceStore(context: Context) {
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
             .putBoolean(KEY_PRIMARY_VIS_MIRROR, settings.primaryVisualizerMirror)
             .putBoolean(KEY_PRIMARY_VIS_PEAKS, settings.primaryVisualizerPeaks)
+            .putString(KEY_VIS_REACTIVITY, settings.visualizerReactivity.name)
+            .putString(KEY_VISUALIZER_LAYERS, encodeLayers(settings.visualizerLayers))
             .putFloat(KEY_CAVA_ALPHA, settings.cavaAlpha)
             .putString(KEY_SECONDARY_VIS_STYLE, settings.secondaryVisualizerStyle.name)
             .putBoolean(KEY_SECONDARY_VIS_MIRROR, settings.secondaryVisualizerMirror)
@@ -133,6 +169,93 @@ class AppearanceStore(context: Context) {
             .apply()
     }
 
+    private fun encodeLayers(layers: List<VisualizerLayer>): String = buildJsonArray {
+        layers.forEach { layer ->
+            add(
+                buildJsonObject {
+                    put("id", JsonPrimitive(layer.id))
+                    put("enabled", JsonPrimitive(layer.enabled))
+                    put("style", JsonPrimitive(layer.style.name))
+                    put("backend", JsonPrimitive(layer.backend.name))
+                    put("reactivity", JsonPrimitive(layer.reactivity.name))
+                    put("alpha", JsonPrimitive(layer.alpha))
+                    put("mirrored", JsonPrimitive(layer.mirrored))
+                    put("peaks", JsonPrimitive(layer.showPeakCaps))
+                },
+            )
+        }
+    }.toString()
+
+    private fun loadLayers(
+        rawJson: String?,
+        legacyPrimaryStyle: CavaStyle,
+        legacyPrimaryMirror: Boolean,
+        legacyPrimaryPeaks: Boolean,
+        legacyPrimaryAlpha: Float,
+        legacyReactivity: VisualizerReactivity,
+        legacySecondaryStyle: SecondaryVisualizerStyle,
+        legacySecondaryMirror: Boolean,
+        legacySecondaryIntensity: Float,
+    ): List<VisualizerLayer> {
+        if (!rawJson.isNullOrBlank()) {
+            val parsed = runCatching {
+                val arr = Json.parseToJsonElement(rawJson).jsonArray
+                arr.mapIndexedNotNull { idx, elem ->
+                    val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
+                    val style = enumOrDefault(obj["style"]?.jsonPrimitive?.contentOrNull, CavaStyle.BARS)
+                    VisualizerLayer(
+                        id = obj["id"]?.jsonPrimitive?.contentOrNull ?: "layer_${idx + 1}",
+                        enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: true,
+                        style = style,
+                        backend = enumOrDefault(obj["backend"]?.jsonPrimitive?.contentOrNull, VisualizerBackend.CAVA),
+                        reactivity = enumOrDefault(obj["reactivity"]?.jsonPrimitive?.contentOrNull, VisualizerReactivity.BALANCED),
+                        alpha = (obj["alpha"]?.jsonPrimitive?.floatOrNull ?: 0.85f).coerceIn(0.2f, 1f),
+                        mirrored = obj["mirrored"]?.jsonPrimitive?.booleanOrNull ?: style.isHorizonStyle,
+                        showPeakCaps = obj["peaks"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    )
+                }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        // Auto-migrate legacy Primary + Secondary slots into ordered layers (back -> front).
+        val migrated = mutableListOf<VisualizerLayer>()
+        val mappedSecondary: CavaStyle? = when (legacySecondaryStyle) {
+            SecondaryVisualizerStyle.OFF -> null
+            SecondaryVisualizerStyle.EDGE_HALO -> CavaStyle.EDGE_HALO
+            SecondaryVisualizerStyle.FLUID_MESH -> CavaStyle.FLUID_MESH
+            SecondaryVisualizerStyle.BARS -> CavaStyle.BARS
+            SecondaryVisualizerStyle.LIQUID_WAVE -> CavaStyle.LIQUID_WAVE
+            SecondaryVisualizerStyle.SILK_WAVES -> CavaStyle.SILK_WAVES
+        }
+        if (mappedSecondary != null) {
+            migrated.add(
+                VisualizerLayer(
+                    id = "layer_1",
+                    enabled = true,
+                    style = mappedSecondary,
+                    backend = VisualizerBackend.SMART_FFT,
+                    reactivity = legacyReactivity,
+                    alpha = legacySecondaryIntensity,
+                    mirrored = legacySecondaryMirror,
+                    showPeakCaps = false,
+                ),
+            )
+        }
+        migrated.add(
+            VisualizerLayer(
+                id = "layer_2",
+                enabled = true,
+                style = legacyPrimaryStyle,
+                backend = VisualizerBackend.CAVA,
+                reactivity = legacyReactivity,
+                alpha = legacyPrimaryAlpha,
+                mirrored = legacyPrimaryMirror,
+                showPeakCaps = legacyPrimaryPeaks,
+            ),
+        )
+        return migrated
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, fallback: T): T =
         if (name == null) fallback else runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
 
@@ -148,6 +271,8 @@ class AppearanceStore(context: Context) {
         private const val KEY_CAVA_STYLE = "cava_style"
         private const val KEY_PRIMARY_VIS_MIRROR = "primary_vis_mirror"
         private const val KEY_PRIMARY_VIS_PEAKS = "primary_vis_peaks"
+        private const val KEY_VIS_REACTIVITY = "visualizer_reactivity"
+        private const val KEY_VISUALIZER_LAYERS = "visualizer_layers_json"
         private const val KEY_CAVA_ALPHA = "cava_alpha"
         private const val KEY_SECONDARY_VIS_STYLE = "secondary_vis_style"
         private const val KEY_SECONDARY_VIS_MIRROR = "secondary_vis_mirror"

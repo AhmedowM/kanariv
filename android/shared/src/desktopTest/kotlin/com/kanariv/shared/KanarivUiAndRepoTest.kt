@@ -413,7 +413,8 @@ class KanarivUiAndRepoTest {
         // 1b. Open Floating Settings & About Dock via ☰ menu button and drill into About inline
         onNodeWithContentDescription("Open menu").performClick()
         settle()
-        onNodeWithText("Appearance & Visuals").assertIsDisplayed()
+        onNodeWithText("Appearance").assertIsDisplayed()
+        onNodeWithText("Visualizers").assertIsDisplayed()
         onNodeWithText("About").assertIsDisplayed().performClick()
         settle()
         onNodeWithContentDescription("Back to settings menu").assertIsDisplayed().performClick()
@@ -520,13 +521,14 @@ class KanarivUiAndRepoTest {
         // 7. Grouped Settings Hub + Appearance & Visuals drill-down + Human-readable Build Info card
         controller.navigateTo(AppScreen.SETTINGS)
         settle()
-        onNodeWithText("Appearance & Visuals").assertIsDisplayed()
+        onNodeWithText("Appearance").assertIsDisplayed()
+        onNodeWithText("Visualizers").assertIsDisplayed()
         onNodeWithText("Playback & Engine").assertIsDisplayed()
         onNodeWithText("Cover Gestures").assertIsDisplayed()
         onNodeWithText("Library & Backup").assertIsDisplayed()
         snap("desktop_10a_settings_hub")
 
-        onNodeWithText("Appearance & Visuals").performClick()
+        onNodeWithText("Appearance").performClick()
         settle()
         onNodeWithText("Color Mode").assertIsDisplayed()
         onNodeWithText("Liquid Glass").assertIsDisplayed()
@@ -664,7 +666,7 @@ class KanarivUiAndRepoTest {
             // Verify Animations & Transitions section and Reduced / No Motion modes in Appearance Settings
             controller.navigateTo(AppScreen.SETTINGS)
             settle()
-            onNodeWithText("Appearance & Visuals").performClick()
+            onNodeWithText("Appearance").performClick()
             settle()
             repeat(6) {
                 if (onAllNodes(androidx.compose.ui.test.hasText("Animations & Transitions")).fetchSemanticsNodes().isNotEmpty()) {
