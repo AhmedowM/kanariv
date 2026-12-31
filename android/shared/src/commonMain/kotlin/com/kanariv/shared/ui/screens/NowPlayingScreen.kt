@@ -211,6 +211,20 @@ interface NowPlayingActions {
 }
 
 /**
+ * Lightweight mutable holder passed from [KanarivAppShell] so the shell's interactive
+ * scrubbable tab-swipe gesture can exclude the waveform seekbar and active cover-gesture zone
+ * without causing any Compose recompositions.
+ */
+class NowPlayingGestureZones {
+    var rootTopLeft: Offset = Offset.Zero
+    var waveformBounds: Rect? = null
+    var cardSlotBounds: Rect? = null
+    var isFullBleed: Boolean = false
+    var coverGesturesEnabled: Boolean = false
+    var showLyrics: Boolean = false
+}
+
+/**
  * Panini 2–inspired Now Playing screen with:
  * - Tap cover to maximize / minimize between Card Cover and Full-Bleed hero cover
  * - Toggleable live 60 FPS Cava visualizer (Settings)
@@ -224,6 +238,7 @@ interface NowPlayingActions {
 fun NowPlayingScreen(
     state: KanarivUiState,
     actions: NowPlayingActions,
+    gestureZones: NowPlayingGestureZones? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -423,69 +438,86 @@ fun NowPlayingScreen(
     val screenSwipeSlopPx = with(density) { 18.dp.toPx() }
     val screenSwipeThresholdPx = with(density) { 52.dp.toPx() }
 
+    SideEffect {
+        gestureZones?.let { z ->
+            z.rootTopLeft = rootTopLeft
+            z.waveformBounds = waveformBounds
+            z.cardSlotBounds = cardSlotBounds
+            z.isFullBleed = isFullBleed
+            z.coverGesturesEnabled = app.coverGesturesEnabled
+            z.showLyrics = state.showLyrics
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 val tl = coords.boundsInRoot().topLeft
                 if (tl != rootTopLeft) rootTopLeft = tl
+                gestureZones?.rootTopLeft = tl
             }
-            .pointerInput(app.coverGesturesEnabled, isFullBleed, state.showLyrics, screenSwipeSlopPx, screenSwipeThresholdPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val startPos = down.position
-                    val rootX = rootTopLeft.x + startPos.x
-                    val rootY = rootTopLeft.y + startPos.y
+            .then(
+                if (gestureZones == null) {
+                    Modifier.pointerInput(app.coverGesturesEnabled, isFullBleed, state.showLyrics, screenSwipeSlopPx, screenSwipeThresholdPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val startPos = down.position
+                            val rootX = rootTopLeft.x + startPos.x
+                            val rootY = rootTopLeft.y + startPos.y
 
-                    // Let the waveform seekbar and (when enabled) cover art handle their own horizontal gestures.
-                    val inWaveform = waveformBounds?.contains(Offset(rootX, rootY)) == true
-                    val inCoverZone = if (app.coverGesturesEnabled && !state.showLyrics) {
-                        if (isFullBleed) {
-                            startPos.y < size.height * 0.54f && startPos.y > 76.dp.toPx()
-                        } else {
-                            cardSlotBounds?.contains(Offset(rootX, rootY)) == true
-                        }
-                    } else {
-                        false
-                    }
-                    if (inWaveform || inCoverZone) return@awaitEachGesture
+                            val inWaveform = waveformBounds?.contains(Offset(rootX, rootY)) == true
+                            val inCoverZone = if (app.coverGesturesEnabled && !state.showLyrics) {
+                                if (isFullBleed) {
+                                    startPos.y < size.height * 0.54f && startPos.y > 76.dp.toPx()
+                                } else {
+                                    cardSlotBounds?.contains(Offset(rootX, rootY)) == true
+                                }
+                            } else {
+                                false
+                            }
+                            if (inWaveform || inCoverZone) return@awaitEachGesture
 
-                    var lockedHorizontal = false
-                    var lockedVertical = false
-                    var triggered = false
+                            var lockedHorizontal = false
+                            var lockedVertical = false
+                            var triggered = false
 
-                    while (!triggered) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (lockedHorizontal) change.consume()
-                            break
-                        }
-                        val dx = change.position.x - startPos.x
-                        val dy = change.position.y - startPos.y
-                        if (!lockedHorizontal && !lockedVertical) {
-                            if (abs(dy) > screenSwipeSlopPx && abs(dy) > abs(dx) * 1.25f) {
-                                lockedVertical = true
-                            } else if (abs(dx) > screenSwipeSlopPx && abs(dx) > abs(dy) * 1.45f) {
-                                lockedHorizontal = true
-                                change.consume()
+                            while (!triggered) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (lockedHorizontal) change.consume()
+                                    break
+                                }
+                                val dx = change.position.x - startPos.x
+                                val dy = change.position.y - startPos.y
+                                if (!lockedHorizontal && !lockedVertical) {
+                                    if (abs(dy) > screenSwipeSlopPx && abs(dy) > abs(dx) * 1.25f) {
+                                        lockedVertical = true
+                                    } else if (abs(dx) > screenSwipeSlopPx && abs(dx) > abs(dy) * 1.45f) {
+                                        lockedHorizontal = true
+                                        change.consume()
+                                    }
+                                }
+                                if (lockedHorizontal) {
+                                    change.consume()
+                                    if (dx >= screenSwipeThresholdPx) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestActions.onOpenQueue()
+                                        triggered = true
+                                    } else if (dx <= -screenSwipeThresholdPx) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        latestActions.onOpenLibrary()
+                                        triggered = true
+                                    }
+                                }
                             }
                         }
-                        if (lockedHorizontal) {
-                            change.consume()
-                            if (dx >= screenSwipeThresholdPx) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestActions.onOpenQueue()
-                                triggered = true
-                            } else if (dx <= -screenSwipeThresholdPx) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestActions.onOpenLibrary()
-                                triggered = true
-                            }
-                        }
                     }
-                }
-            },
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         val fullW = maxWidth
         val fullHeroH = minOf(470.dp, maxHeight * 0.54f)

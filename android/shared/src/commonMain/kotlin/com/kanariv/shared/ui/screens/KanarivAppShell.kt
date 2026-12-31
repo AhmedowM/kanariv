@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,20 +57,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
@@ -177,10 +188,30 @@ fun KanarivAppShell(
     // Lightweight GPU optical veil pulse during Liquid Blur navigation transitions (zero live blur cost).
     val navVeilPulse = remember { Animatable(0f) }
     var lastScreenForVeil by remember { mutableStateOf(state.activeScreen) }
+
+    // Interactive scrubbable tab-transition state (Queue <-> Now Playing <-> Library).
+    val coroutineScope = rememberCoroutineScope()
+    val nowPlayingGestureZones = remember { NowPlayingGestureZones() }
+    val interactiveProgress = remember { Animatable(0f) }
+    var interactiveFrom by remember { mutableStateOf<AppScreen?>(null) }
+    var interactiveTarget by remember { mutableStateOf<AppScreen?>(null) }
+    var interactiveSettling by remember { mutableStateOf(false) }
+    var skipNextNavTransition by remember { mutableStateOf(false) }
+    val isInteractiveTransition = interactiveFrom != null && interactiveTarget != null
+
     LaunchedEffect(state.activeScreen, motionMode, app.navOpticalVeilAlpha) {
+        if (interactiveTarget != null && state.activeScreen == interactiveTarget) {
+            interactiveFrom = null
+            interactiveTarget = null
+            interactiveSettling = false
+            interactiveProgress.snapTo(0f)
+        }
         if (state.activeScreen != lastScreenForVeil) {
             lastScreenForVeil = state.activeScreen
-            if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
+            if (skipNextNavTransition) {
+                skipNextNavTransition = false
+                navVeilPulse.snapTo(0f)
+            } else if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
                 navVeilPulse.snapTo(0f)
                 navVeilPulse.animateTo(1f, tween(135, easing = MotionTokens.StandardEasing))
                 navVeilPulse.animateTo(0f, tween(210, easing = MotionTokens.ExpressiveEasing))
@@ -241,9 +272,13 @@ fun KanarivAppShell(
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val topZonePx = with(density) { 120.dp.toPx() }
     val triggerDragPx = with(density) { 56.dp.toPx() }
-    val horizLockSlopPx = with(density) { 18.dp.toPx() }
-    val tabSwipePx = with(density) { 54.dp.toPx() }
+    val horizLockSlopPx = with(density) { 16.dp.toPx() }
     val bottomDockSafePx = with(density) { 110.dp.toPx() }
+    val fullBleedTopSafePx = with(density) { 76.dp.toPx() }
+    val minFullTravelPx = with(density) { 210.dp.toPx() }
+    val flingCommitVelPx = with(density) { 440.dp.toPx() }
+    val flingCancelVelPx = with(density) { 340.dp.toPx() }
+    val maxScrubBlurPx = with(density) { 10.dp.toPx() }
 
     val anyOverlayOpen = showTopMenu ||
         trackOptionsRequest != null ||
@@ -255,29 +290,113 @@ fun KanarivAppShell(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(state.activeScreen, state.activeCollection, anyOverlayOpen, topZonePx, triggerDragPx, horizLockSlopPx, tabSwipePx) {
+            .pointerInput(
+                state.activeScreen,
+                state.activeCollection,
+                anyOverlayOpen,
+                motionMode,
+                topZonePx,
+                triggerDragPx,
+                horizLockSlopPx,
+            ) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (anyOverlayOpen) return@awaitEachGesture
+                    if (anyOverlayOpen || interactiveSettling) return@awaitEachGesture
+                    val activeScreen = state.activeScreen
                     val startPos = down.position
                     val inTopZone = startPos.y <= topZonePx
                     val inBottomDockZone = startPos.y >= (size.height - bottomDockSafePx)
-                    val inMostPlayedPager = state.activeScreen == AppScreen.LIBRARY &&
+                    val inMostPlayedPager = activeScreen == AppScreen.LIBRARY &&
                         state.activeCollection == LibraryCollection.MOST_PLAYED
-                    val canTabSwipe = (state.activeScreen == AppScreen.QUEUE || state.activeScreen == AppScreen.LIBRARY) &&
-                        !inBottomDockZone && !inMostPlayedPager
+
+                    val excludedOnNowPlaying = if (activeScreen == AppScreen.NOW_PLAYING) {
+                        val rootPt = Offset(
+                            nowPlayingGestureZones.rootTopLeft.x + startPos.x,
+                            nowPlayingGestureZones.rootTopLeft.y + startPos.y,
+                        )
+                        val inWaveform = nowPlayingGestureZones.waveformBounds?.contains(rootPt) == true
+                        val inCover = if (nowPlayingGestureZones.coverGesturesEnabled && !nowPlayingGestureZones.showLyrics) {
+                            if (nowPlayingGestureZones.isFullBleed) {
+                                startPos.y > fullBleedTopSafePx && startPos.y < size.height * 0.54f
+                            } else {
+                                nowPlayingGestureZones.cardSlotBounds?.contains(rootPt) == true
+                            }
+                        } else {
+                            false
+                        }
+                        inWaveform || inCover
+                    } else {
+                        false
+                    }
+
+                    val canTabSwipe = when (activeScreen) {
+                        AppScreen.NOW_PLAYING -> !excludedOnNowPlaying
+                        AppScreen.QUEUE -> !inBottomDockZone
+                        AppScreen.LIBRARY -> !inBottomDockZone && !inMostPlayedPager
+                        else -> false
+                    }
+
                     var lockedHorizontal = false
                     var lockedVertical = false
-                    var triggered = false
+                    var lockOriginX = startPos.x
+                    var activeTarget: AppScreen? = null
+                    var lastSignedDx = 0f
+                    var lastProgress = 0f
+                    var lastEventTimeMs = down.uptimeMillis
+                    var smoothedVelPxPerSec = 0f
+                    val fullTravelPx = (size.width * 0.72f).coerceAtLeast(minFullTravelPx)
 
-                    while (!triggered) {
+                    while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            // If we locked horizontal, consume the up event too so buttons/rows never fire a tap.
-                            if (lockedHorizontal) change.consume()
+                            if (lockedHorizontal) {
+                                change.consume()
+                                val target = activeTarget
+                                if (target != null) {
+                                    val commit = (lastProgress >= 0.34f && smoothedVelPxPerSec > -flingCancelVelPx) ||
+                                        (lastProgress >= 0.12f && smoothedVelPxPerSec >= flingCommitVelPx)
+                                    interactiveSettling = true
+                                    coroutineScope.launch {
+                                        if (commit) {
+                                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            if (motionMode == MotionMode.OFF) {
+                                                interactiveProgress.snapTo(1f)
+                                            } else {
+                                                interactiveProgress.animateTo(
+                                                    1f,
+                                                    spring(dampingRatio = 0.92f, stiffness = 460f),
+                                                )
+                                            }
+                                            skipNextNavTransition = true
+                                            latestOnNavigate(target)
+                                            // Wait briefly for state.activeScreen to flip; clear defensively if no-op.
+                                            delay(64)
+                                            if (interactiveTarget == target) {
+                                                interactiveFrom = null
+                                                interactiveTarget = null
+                                                interactiveSettling = false
+                                                interactiveProgress.snapTo(0f)
+                                            }
+                                        } else {
+                                            if (motionMode == MotionMode.OFF) {
+                                                interactiveProgress.snapTo(0f)
+                                            } else {
+                                                interactiveProgress.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.88f, stiffness = 520f),
+                                                )
+                                            }
+                                            interactiveFrom = null
+                                            interactiveTarget = null
+                                            interactiveSettling = false
+                                        }
+                                    }
+                                }
+                            }
                             break
                         }
+
                         val dx = change.position.x - startPos.x
                         val dy = change.position.y - startPos.y
 
@@ -285,30 +404,66 @@ fun KanarivAppShell(
                         if (!lockedHorizontal && inTopZone && dy > triggerDragPx && dy > abs(dx) * 1.4f) {
                             showTopMenu = true
                             change.consume()
-                            triggered = true
                             break
                         }
 
-                        // 2. Early horizontal lock for Queue/Library -> Now Playing tab swipes.
-                        // Consuming as soon as horizontal intent exceeds 18dp prevents accidental
-                        // button presses and vertical LazyColumn scrolling while swiping one-handed.
+                        // 2. Interactive scrubbable tab swipes (Queue <-> Now Playing <-> Library)
                         if (canTabSwipe && !lockedVertical) {
-                            val matchingDir = (state.activeScreen == AppScreen.QUEUE && dx < 0f) ||
-                                (state.activeScreen == AppScreen.LIBRARY && dx > 0f)
                             if (!lockedHorizontal) {
+                                val candidateTarget = when {
+                                    activeScreen == AppScreen.NOW_PLAYING && dx > 0f -> AppScreen.QUEUE
+                                    activeScreen == AppScreen.NOW_PLAYING && dx < 0f -> AppScreen.LIBRARY
+                                    activeScreen == AppScreen.QUEUE && dx < 0f -> AppScreen.NOW_PLAYING
+                                    activeScreen == AppScreen.LIBRARY && dx > 0f -> AppScreen.NOW_PLAYING
+                                    else -> null
+                                }
                                 if (abs(dy) > horizLockSlopPx && abs(dy) > abs(dx) * 1.25f) {
                                     lockedVertical = true
-                                } else if (matchingDir && abs(dx) > horizLockSlopPx && abs(dx) > abs(dy) * 1.45f) {
+                                } else if (candidateTarget != null && abs(dx) > horizLockSlopPx && abs(dx) > abs(dy) * 1.35f) {
                                     lockedHorizontal = true
+                                    lockOriginX = change.position.x
+                                    activeTarget = candidateTarget
+                                    lastSignedDx = 0f
+                                    lastProgress = 0f
+                                    lastEventTimeMs = change.uptimeMillis
+                                    smoothedVelPxPerSec = 0f
+                                    interactiveFrom = activeScreen
+                                    interactiveTarget = candidateTarget
                                     change.consume()
                                 }
                             }
                             if (lockedHorizontal) {
                                 change.consume()
-                                if (matchingDir && abs(dx) >= tabSwipePx) {
-                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                    latestOnNavigate(AppScreen.NOW_PLAYING)
-                                    triggered = true
+                                val travelDx = change.position.x - lockOriginX
+                                // On Now Playing, seamlessly switch target if user drags past origin in opposite direction.
+                                if (activeScreen == AppScreen.NOW_PLAYING) {
+                                    val switched = when {
+                                        travelDx > 2f -> AppScreen.QUEUE
+                                        travelDx < -2f -> AppScreen.LIBRARY
+                                        else -> activeTarget
+                                    }
+                                    if (switched != null && switched != activeTarget) {
+                                        activeTarget = switched
+                                        interactiveTarget = switched
+                                        lastSignedDx = 0f
+                                        smoothedVelPxPerSec = 0f
+                                    }
+                                }
+                                val target = activeTarget ?: continue
+                                val signedDx = when {
+                                    activeScreen == AppScreen.NOW_PLAYING && target == AppScreen.QUEUE -> travelDx
+                                    activeScreen == AppScreen.NOW_PLAYING && target == AppScreen.LIBRARY -> -travelDx
+                                    activeScreen == AppScreen.QUEUE -> -travelDx
+                                    else -> travelDx
+                                }
+                                val dtMs = (change.uptimeMillis - lastEventTimeMs).coerceAtLeast(1L)
+                                val instVel = ((signedDx - lastSignedDx) / dtMs) * 1000f
+                                smoothedVelPxPerSec = smoothedVelPxPerSec * 0.6f + instVel * 0.4f
+                                lastSignedDx = signedDx
+                                lastEventTimeMs = change.uptimeMillis
+                                lastProgress = (signedDx / fullTravelPx).coerceIn(0f, 1f)
+                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    interactiveProgress.snapTo(lastProgress)
                                 }
                             }
                         }
@@ -325,16 +480,40 @@ fun KanarivAppShell(
         val islandOrigin = TransformOrigin(0.5f, 0.95f)
         val liftOrigin = TransformOrigin(0.5f, 0.85f)
         val navStyle = app.navTransitionStyle
-        AnimatedContent(
-            targetState = state.activeScreen,
-            transitionSpec = {
-                when (motionMode) {
-                    MotionMode.OFF -> EnterTransition.None togetherWith ExitTransition.None
-                    MotionMode.REDUCED ->
-                        fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
-                            fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
+        val scrubBlurStrength = when {
+            motionMode != MotionMode.FULL -> 0f
+            navStyle == NavigationTransitionStyle.LIQUID_BLUR_LIFT -> 1f
+            app.navOpticalVeilAlpha > 0.02f -> app.navOpticalVeilAlpha
+            else -> 0f
+        }
 
-                    MotionMode.FULL -> {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = state.activeScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .interactiveTabLayer(
+                        active = isInteractiveTransition,
+                        isIncoming = false,
+                        from = interactiveFrom,
+                        target = interactiveTarget,
+                        progressProvider = { interactiveProgress.value },
+                        navStyle = navStyle,
+                        motionMode = motionMode,
+                        maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
+                        dockOrigin = dockOrigin,
+                        islandOrigin = islandOrigin,
+                        liftOrigin = liftOrigin,
+                    ),
+                transitionSpec = {
+                    when {
+                        skipNextNavTransition || motionMode == MotionMode.OFF ->
+                            EnterTransition.None togetherWith ExitTransition.None
+                        motionMode == MotionMode.REDUCED ->
+                            fadeIn(tween(MotionTokens.REDUCED_ENTER_MS, easing = MotionTokens.StandardEasing)) togetherWith
+                                fadeOut(tween(MotionTokens.REDUCED_EXIT_MS, easing = MotionTokens.ExitEasing))
+
+                        else -> {
                         val leavingNP = initialState == AppScreen.NOW_PLAYING &&
                             (targetState == AppScreen.QUEUE || targetState == AppScreen.LIBRARY)
                         val returningNP = targetState == AppScreen.NOW_PLAYING &&
@@ -439,7 +618,7 @@ fun KanarivAppShell(
             when (screen) {
                 AppScreen.NOW_PLAYING -> {
                     SideEffect { screenBackHandler = null }
-                    NowPlayingScreen(state, wrappedNow)
+                    NowPlayingScreen(state, wrappedNow, gestureZones = nowPlayingGestureZones)
                 }
                 AppScreen.QUEUE -> QueueScreen(state, wrappedQueue, onRegisterBackHandler = { screenBackHandler = it })
                 AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib, onRegisterBackHandler = { screenBackHandler = it })
@@ -454,17 +633,56 @@ fun KanarivAppShell(
             }
         }
 
-        // Lightweight GPU optical refraction veil during Liquid Blur navigation transitions.
-        // Reads `navVeilPulse.value` strictly inside Canvas Draw phase (zero shell recompositions!).
-        if (motionMode == MotionMode.FULL && app.navOpticalVeilAlpha > 0.02f) {
+            // Live incoming preview layer rendered strictly while scrubbing/settling a tab swipe.
+            val incomingScreen = interactiveTarget
+            if (isInteractiveTransition && incomingScreen != null && incomingScreen != state.activeScreen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .interactiveTabLayer(
+                            active = true,
+                            isIncoming = true,
+                            from = interactiveFrom,
+                            target = incomingScreen,
+                            progressProvider = { interactiveProgress.value },
+                            navStyle = navStyle,
+                            motionMode = motionMode,
+                            maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
+                            dockOrigin = dockOrigin,
+                            islandOrigin = islandOrigin,
+                            liftOrigin = liftOrigin,
+                        ),
+                ) {
+                    when (incomingScreen) {
+                        AppScreen.NOW_PLAYING -> NowPlayingScreen(state, wrappedNow, gestureZones = null)
+                        AppScreen.QUEUE -> QueueScreen(state, wrappedQueue)
+                        AppScreen.LIBRARY -> LibraryScreen(state, wrappedLib)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+
+        // Lightweight GPU optical refraction veil during navigation transitions & interactive half-swipe holds.
+        // Reads `interactiveProgress.value` / `navVeilPulse.value` strictly inside Canvas Draw phase (zero recompositions!).
+        if (motionMode == MotionMode.FULL && (app.navOpticalVeilAlpha > 0.02f || navStyle == NavigationTransitionStyle.LIQUID_BLUR_LIFT)) {
             val veilAccent = tokens.accent
             val veilScrim = tokens.scrimBase
-            val veilStrength = app.navOpticalVeilAlpha
+            val veilStrength = if (navStyle == NavigationTransitionStyle.LIQUID_BLUR_LIFT) {
+                maxOf(app.navOpticalVeilAlpha, 0.55f)
+            } else {
+                app.navOpticalVeilAlpha
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val intensity = navVeilPulse.value * veilStrength * 0.34f
+                        val pulse = if (isInteractiveTransition) {
+                            sin(interactiveProgress.value * PI).toFloat().coerceIn(0f, 1f)
+                        } else {
+                            navVeilPulse.value
+                        }
+                        val intensity = pulse * veilStrength * 0.34f
                         if (intensity > 0.005f) {
                             drawRect(
                                 brush = Brush.radialGradient(
@@ -860,3 +1078,142 @@ private fun FloatingMenuRow(
         }
     }
 }
+
+private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float =
+    start + (stop - start) * fraction
+
+/**
+ * Pure GPU-layer continuous transform for interactive scrubbable tab swipes
+ * (`Queue <-> Now Playing <-> Library`). Reads [progressProvider] strictly inside
+ * `graphicsLayer` so scrubbing causes zero Compose recompositions and mirrors
+ * all 4 [NavigationTransitionStyle]s plus live optical blur on half-swipe holds.
+ */
+private fun Modifier.interactiveTabLayer(
+    active: Boolean,
+    isIncoming: Boolean,
+    from: AppScreen?,
+    target: AppScreen?,
+    progressProvider: () -> Float,
+    navStyle: NavigationTransitionStyle,
+    motionMode: MotionMode,
+    maxBlurPx: Float,
+    dockOrigin: TransformOrigin,
+    islandOrigin: TransformOrigin,
+    liftOrigin: TransformOrigin,
+): Modifier = graphicsLayer {
+    if (!active || from == null || target == null) {
+        alpha = 1f
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
+        renderEffect = null
+        return@graphicsLayer
+    }
+
+    val p = progressProvider().coerceIn(0f, 1f)
+    val w = size.width
+    val h = size.height
+
+    if (motionMode != MotionMode.FULL) {
+        alpha = if (isIncoming) p else (1f - p)
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
+        renderEffect = null
+        return@graphicsLayer
+    }
+
+    val leavingNP = from == AppScreen.NOW_PLAYING && (target == AppScreen.QUEUE || target == AppScreen.LIBRARY)
+    val returningNP = target == AppScreen.NOW_PLAYING && (from == AppScreen.QUEUE || from == AppScreen.LIBRARY)
+    val dir = if (target == AppScreen.QUEUE || from == AppScreen.LIBRARY) -1f else 1f
+
+    val blurPx = if (maxBlurPx > 0.5f) {
+        maxBlurPx * sin(p * PI).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    renderEffect = if (blurPx >= 0.75f) BlurEffect(blurPx, blurPx, TileMode.Clamp) else null
+
+    when {
+        leavingNP && !isIncoming -> {
+            // Outgoing Now Playing shrinking/squeezing toward the bottom dock/island
+            val (targetScale, yDiv, origin, fadeRate) = when (navStyle) {
+                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE -> Quad(0.24f, 4f, dockOrigin, 1.15f)
+                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH -> Quad(0.18f, 5f, islandOrigin, 1.25f)
+                NavigationTransitionStyle.LIQUID_BLUR_LIFT -> Quad(0.76f, 10f, liftOrigin, 1.10f)
+                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP -> Quad(0.28f, 4f, dockOrigin, 1.20f)
+            }
+            transformOrigin = origin
+            val s = lerpFloat(1f, targetScale, p)
+            scaleX = s
+            scaleY = s
+            translationX = 0f
+            translationY = lerpFloat(0f, h / yDiv, p)
+            alpha = (1f - p * fadeRate).coerceIn(0f, 1f)
+        }
+
+        leavingNP && isIncoming -> {
+            // Incoming Queue or Library gliding in from its side
+            val (xDiv, initScale) = when (navStyle) {
+                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE -> 3f to 0.95f
+                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH -> 6f to 0.96f
+                NavigationTransitionStyle.LIQUID_BLUR_LIFT -> 10f to 1.04f
+                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP -> 4f to 0.94f
+            }
+            transformOrigin = TransformOrigin.Center
+            val s = lerpFloat(initScale, 1f, p)
+            scaleX = s
+            scaleY = s
+            translationX = lerpFloat(dir * w / xDiv, 0f, p)
+            translationY = 0f
+            alpha = p.coerceIn(0f, 1f)
+        }
+
+        returningNP && !isIncoming -> {
+            // Outgoing Queue or Library sliding away to its side
+            val (xDiv, endScale) = when (navStyle) {
+                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE -> 3f to 0.95f
+                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH -> 6f to 0.96f
+                NavigationTransitionStyle.LIQUID_BLUR_LIFT -> 10f to 0.94f
+                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP -> 4f to 0.94f
+            }
+            transformOrigin = TransformOrigin.Center
+            val s = lerpFloat(1f, endScale, p)
+            scaleX = s
+            scaleY = s
+            translationX = lerpFloat(0f, -dir * w / xDiv, p)
+            translationY = 0f
+            alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+        }
+
+        returningNP && isIncoming -> {
+            // Incoming Now Playing blooming/lifting up from the dock/island
+            val (initScale, yDiv, origin) = when (navStyle) {
+                NavigationTransitionStyle.LIQUID_DOCK_SQUEEZE -> Triple(0.24f, 4f, dockOrigin)
+                NavigationTransitionStyle.DYNAMIC_ISLAND_MORPH -> Triple(0.18f, 5f, islandOrigin)
+                NavigationTransitionStyle.LIQUID_BLUR_LIFT -> Triple(0.76f, 10f, liftOrigin)
+                NavigationTransitionStyle.ELASTIC_CAPSULE_WARP -> Triple(0.28f, 4f, dockOrigin)
+            }
+            transformOrigin = origin
+            val s = lerpFloat(initScale, 1f, p)
+            scaleX = s
+            scaleY = s
+            translationX = 0f
+            translationY = lerpFloat(h / yDiv, 0f, p)
+            alpha = (p * 1.15f).coerceIn(0f, 1f)
+        }
+
+        else -> {
+            transformOrigin = TransformOrigin.Center
+            scaleX = 1f
+            scaleY = 1f
+            translationX = 0f
+            translationY = 0f
+            alpha = if (isIncoming) p else (1f - p)
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
