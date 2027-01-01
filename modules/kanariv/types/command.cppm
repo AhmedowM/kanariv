@@ -28,6 +28,7 @@ using ::kanariv::ipc::EqPresetDelete;
 using ::kanariv::ipc::EqPresetList;
 using ::kanariv::ipc::EqPresetLoad;
 using ::kanariv::ipc::EqPresetSave;
+using ::kanariv::ipc::EqImportAutoEq;
 using ::kanariv::ipc::HistoryClear;
 using ::kanariv::ipc::HistoryList;
 using ::kanariv::ipc::Info;

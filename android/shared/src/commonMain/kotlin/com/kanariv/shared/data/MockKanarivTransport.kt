@@ -380,6 +380,51 @@ class MockKanarivTransport(
                 put("peaks", buildJsonArray { PreviewFixtures.sampleState.waveformPeaks.forEach { add(JsonPrimitive((it * 255).toInt())) } })
             }.toString()
             "DspGet" -> dspJson().toString()
+            "EqImportAutoEq" -> {
+                val text = cmd["text"]?.jsonPrimitive?.contentOrNull ?: ""
+                val bands = mutableListOf<MockParametric>()
+                var parsedPreamp = preampDb
+                text.lines().forEach { raw ->
+                    val line = raw.trim()
+                    if (line.startsWith("Preamp:", ignoreCase = true)) {
+                        line.substringAfter(":").trim().split(Regex("\\s+")).firstOrNull()
+                            ?.toDoubleOrNull()?.let { parsedPreamp = it.coerceIn(-36.0, 24.0) }
+                    } else if (line.startsWith("Filter", ignoreCase = true) && line.contains(":")) {
+                        val parts = line.substringAfter(":").trim().split(Regex("\\s+"))
+                        if (parts.size >= 4) {
+                            val enabled = parts[0].equals("ON", ignoreCase = true)
+                            val type = when (parts[1].uppercase()) {
+                                "LSC", "LS", "LOWSHELF" -> "low_shelf"
+                                "HSC", "HS", "HIGHSHELF" -> "high_shelf"
+                                "LP", "LOWPASS" -> "low_pass"
+                                "HP", "HIGHPASS" -> "high_pass"
+                                "NO", "NOTCH" -> "notch"
+                                "BP", "BANDPASS" -> "band_pass"
+                                else -> "peaking"
+                            }
+                            var freq = 1000.0
+                            var gain = 0.0
+                            var q = 0.707
+                            for (i in 2 until parts.size - 1) {
+                                when (parts[i].uppercase()) {
+                                    "FC" -> parts[i + 1].toDoubleOrNull()?.let { freq = it }
+                                    "GAIN" -> parts[i + 1].toDoubleOrNull()?.let { gain = it }
+                                    "Q" -> parts[i + 1].toDoubleOrNull()?.let { q = it }
+                                }
+                            }
+                            bands.add(MockParametric(type, freq, q, gain, enabled))
+                        }
+                    }
+                }
+                if (bands.isEmpty()) {
+                    """{"type":"Error","code":1,"message":"no valid AutoEQ filter lines found"}"""
+                } else {
+                    preampDb = parsedPreamp
+                    parametricEnabled = true
+                    parametricBands = bands
+                    dspJson().toString()
+                }
+            }
             "DspSet" -> {
                 eqEnabled = cmd["eq_enabled"]?.jsonPrimitive?.booleanOrNull ?: eqEnabled
                 limiterEnabled = cmd["limiter_enabled"]?.jsonPrimitive?.booleanOrNull ?: limiterEnabled

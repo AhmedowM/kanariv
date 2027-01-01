@@ -566,6 +566,16 @@ pub enum Command {
         /// JSON array of 10 band gain values in dB.
         bands_json: String,
     },
+    /// Parse an AutoEQ / Equalizer APO ParametricEQ.txt profile, save as preset, and optionally apply it.
+    EqImportAutoEq {
+        /// Preset name.
+        name: String,
+        /// Raw ParametricEQ.txt contents.
+        text: String,
+        /// Apply immediately to live DSP.
+        #[serde(default = "default_true")]
+        apply_now: bool,
+    },
     /// Load a saved equalizer preset by name and apply it live.
     EqPresetLoad {
         /// Preset name.
@@ -584,4 +594,8 @@ const fn default_spectrum_bands() -> u16 {
 
 const fn default_speed() -> f64 {
     1.0
+}
+
+const fn default_true() -> bool {
+    true
 }

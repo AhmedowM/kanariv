@@ -156,6 +156,7 @@ constexpr std::array commandSchemas{
     commandSchema<EqPresetSave>("EqPresetSave"),
     commandSchema<EqPresetLoad>("EqPresetLoad"),
     commandSchema<EqPresetDelete>("EqPresetDelete"),
+    commandSchema<EqImportAutoEq>("EqImportAutoEq"),
     commandSchema<BuildInfoReq>("BuildInfoReq"),
     commandSchema<WaveformGet>("WaveformGet"),
     commandSchema<TagSetCover>("TagSetCover"),
@@ -558,6 +559,10 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, EqPresetSave>) {
                 j["name"] = v.name;
                 j["bands_json"] = v.bands_json;
+            } else if constexpr (std::is_same_v<T, EqImportAutoEq>) {
+                j["name"] = v.name;
+                j["text"] = v.text;
+                j["apply_now"] = v.apply_now;
             } else if constexpr (std::is_same_v<T, EqPresetLoad>) {
                 j["name"] = v.name;
             } else if constexpr (std::is_same_v<T, EqPresetDelete>) {
@@ -1202,6 +1207,15 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredString(j, "bands_json", v.bands_json); !r)
                 return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, EqImportAutoEq>) {
+            EqImportAutoEq v{};
+            if (auto r = detail::requiredString(j, "name", v.name); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredString(j, "text", v.text); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("apply_now") && j["apply_now"].isBoolean())
+                v.apply_now = j["apply_now"].getOrThrow<bool>();
             return v;
         } else if constexpr (std::is_same_v<T, EqPresetLoad>) {
             EqPresetLoad v{};

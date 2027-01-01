@@ -32,6 +32,7 @@
 #include <string_view>
 
 #include "service_impl.hpp"
+#include <kanariv/dsp/autoeq_parser.hpp>
 
 namespace kanariv::service {
 
@@ -936,6 +937,88 @@ Service::Impl::handle(const kanariv::ipc::EqPresetSave& req) {
     if (!saved)
         return std::unexpected{saved.error()};
     return handle(EqPresetList{});
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::EqImportAutoEq& req) {
+    auto parsed = kanariv::dsp::eq::parseAutoEqText(req.text, req.name);
+    if (!parsed)
+        return std::unexpected{parsed.error()};
+
+    auto typeName = [](kanariv::dsp::eq::BiquadType t) -> std::string {
+        switch (t) {
+        case kanariv::dsp::eq::BiquadType::LowPass:
+            return "low_pass";
+        case kanariv::dsp::eq::BiquadType::HighPass:
+            return "high_pass";
+        case kanariv::dsp::eq::BiquadType::BandPass:
+            return "band_pass";
+        case kanariv::dsp::eq::BiquadType::Notch:
+            return "notch";
+        case kanariv::dsp::eq::BiquadType::LowShelf:
+            return "low_shelf";
+        case kanariv::dsp::eq::BiquadType::HighShelf:
+            return "high_shelf";
+        case kanariv::dsp::eq::BiquadType::Peaking:
+        default:
+            return "peaking";
+        }
+    };
+
+    kanariv::utils::Json presetObj;
+    presetObj["preamp_db"] = parsed->preampDb;
+    presetObj["parametric_enabled"] = true;
+    presetObj["parametric_bands"] = kanariv::utils::Json::array();
+    std::vector<ParametricBandSpec> specs;
+    specs.reserve(parsed->bands.size());
+    for (const auto& b : parsed->bands) {
+        const std::string t = typeName(b.params.type);
+        specs.push_back(ParametricBandSpec{
+            .type = t,
+            .frequency_hz = b.params.frequencyHz,
+            .q = b.params.q,
+            .gain_db = b.params.gainDb,
+            .enabled = b.enabled,
+        });
+        kanariv::utils::Json jb;
+        jb["type"] = t;
+        jb["frequency_hz"] = b.params.frequencyHz;
+        jb["q"] = b.params.q;
+        jb["gain_db"] = b.params.gainDb;
+        jb["enabled"] = b.enabled;
+        presetObj["parametric_bands"].push_back(jb);
+    }
+
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+        (void)db->eqPresets().save(parsed->name, presetObj.dump());
+    }
+
+    if (req.apply_now) {
+        DspSet set{};
+        if (engine_) {
+            bool curEq = false;
+            std::uint8_t curCf = 0;
+            double curPreamp = 0.0;
+            engine_->dspSettings(curEq, set.limiter_enabled, curPreamp, set.gains_db, set.balance,
+                                 set.mono, curCf);
+            set.eq_enabled = curEq;
+            set.crossfeed_preset = static_cast<int>(curCf);
+            set.speed = engine_->playbackSpeed();
+            set.pitch_semitones = engine_->playbackPitchSemitones();
+        } else {
+            set.eq_enabled = config_.base.eqEnabled;
+            set.limiter_enabled = config_.base.limiterEnabled;
+            set.gains_db = config_.base.eqBands;
+            set.balance = config_.base.balance;
+            set.mono = config_.base.mono;
+            set.crossfeed_preset = config_.base.crossfeedPreset;
+        }
+        set.preamp_db = parsed->preampDb;
+        set.parametric_enabled = true;
+        set.parametric_bands = std::move(specs);
+        return handle(set);
+    }
+    return handle(DspGet{});
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>

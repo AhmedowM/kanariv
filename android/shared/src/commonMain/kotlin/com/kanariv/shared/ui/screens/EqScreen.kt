@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kanariv.shared.data.AutoEqCatalog
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivSlider
@@ -96,6 +97,7 @@ interface EqActions {
     fun onSelectPreset(name: String)
     fun onSavePreset(name: String)
     fun onDeletePreset(name: String)
+    fun onImportAutoEq(name: String, text: String) {}
     fun onResetGraphic()
     fun onSetPreamp(db: Float)
     fun onSetBand(index: Int, db: Float)
@@ -128,6 +130,7 @@ fun EqScreen(
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0=Graphic, 1=Parametric, 2=Output
     var presetMenuOpen by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
+    var showAutoEqDialog by remember { mutableStateOf(false) }
 
     if (showSavePresetDialog) {
         SingleFieldTextDialog(
@@ -136,6 +139,16 @@ fun EqScreen(
             confirmText = "Save",
             onDismiss = { showSavePresetDialog = false },
             onConfirm = actions::onSavePreset,
+        )
+    }
+
+    if (showAutoEqDialog) {
+        AutoEqImportDialog(
+            onDismiss = { showAutoEqDialog = false },
+            onImport = { name, text ->
+                actions.onImportAutoEq(name, text)
+                showAutoEqDialog = false
+            },
         )
     }
 
@@ -252,6 +265,18 @@ fun EqScreen(
                                 )
                             }
                             presetSelector(Modifier.weight(1f))
+                            GlassSurface(
+                                shape = tokens.pillShape,
+                                onClick = { showAutoEqDialog = true },
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Text(
+                                    text = "AutoEQ",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accent,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
                             GlassIconPill(modifier = Modifier.size(34.dp)) {
                                 IconButton(onClick = { showSavePresetDialog = true }) {
                                     Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(18.dp))
@@ -313,6 +338,18 @@ fun EqScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             presetSelector(Modifier.weight(1f))
+                            GlassSurface(
+                                shape = tokens.pillShape,
+                                onClick = { showAutoEqDialog = true },
+                                modifier = Modifier.height(40.dp),
+                            ) {
+                                Text(
+                                    text = "AutoEQ",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.accent,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
                             GlassIconPill(modifier = Modifier.size(40.dp)) {
                                 IconButton(onClick = { showSavePresetDialog = true }) {
                                     Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(19.dp))
@@ -940,6 +977,169 @@ private fun OutputDspTab(
                     )
                 }
                 KanarivSwitch(checked = dsp.limiterEnabled, onCheckedChange = { actions.onToggleLimiter() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoEqImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (name: String, text: String) -> Unit,
+) {
+    val tokens = LocalKanarivTokens.current
+    var tabIndex by remember { mutableIntStateOf(0) } // 0=Catalog, 1=Paste .txt
+    var query by remember { mutableStateOf("") }
+    var pasteName by remember { mutableStateOf("") }
+    var pasteText by remember { mutableStateOf("") }
+
+    val filtered = remember(query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) AutoEqCatalog.entries
+        else AutoEqCatalog.entries.filter {
+            it.name.lowercase().contains(q) ||
+                it.brand.lowercase().contains(q) ||
+                it.formFactor.lowercase().contains(q)
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        GlassSurface(
+            shape = tokens.cardShape,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "AutoEQ Profiles",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.textPrimary,
+                    )
+                    Text(
+                        text = "Close",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tokens.textMuted,
+                        modifier = Modifier
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("Catalog (${AutoEqCatalog.entries.size})" to 0, "Paste .txt" to 1).forEach { (label, idx) ->
+                        val selected = tabIndex == idx
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = if (selected) tokens.accent else null,
+                            onClick = { tabIndex = idx },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) tokens.accent else tokens.textPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (tabIndex == 0) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search headphones or IEMs…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(filtered) { _, entry ->
+                            GlassSurface(
+                                shape = tokens.cardShape,
+                                onClick = { onImport(entry.name, entry.parametricText) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.name,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = tokens.textPrimary,
+                                        )
+                                        Text(
+                                            text = "${entry.brand} · ${entry.formFactor}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tokens.textMuted,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Apply",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.accent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pasteName,
+                        onValueChange = { pasteName = it },
+                        label = { Text("Preset name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pasteText,
+                        onValueChange = { pasteText = it },
+                        label = { Text("ParametricEQ.txt") },
+                        placeholder = { Text("Preamp: -6.0 dB\nFilter 1: ON PK Fc 100 Hz Gain -3.0 dB Q 1.0") },
+                        minLines = 5,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = tokens.accent,
+                        onClick = {
+                            if (pasteText.isNotBlank()) {
+                                val name = pasteName.ifBlank { "AutoEQ" }
+                                onImport(name, pasteText)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Import & Apply",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = tokens.accent,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                    }
+                }
             }
         }
     }

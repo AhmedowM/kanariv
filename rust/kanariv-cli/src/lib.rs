@@ -654,6 +654,13 @@ fn dispatch_eq(app: &App, command: EqCommand) -> i32 {
             EqPresetCommand::Load { name, json } => render(app.eq_preset_load(&name), json),
             EqPresetCommand::Delete { name, json } => render(app.eq_preset_delete(&name), json),
         },
+        EqCommand::ImportAutoeq { name, file, json } => {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                eprintln!("error: failed to read AutoEQ file '{file}'");
+                return 1;
+            };
+            render(app.eq_import_autoeq(&name, &text), json)
+        }
     }
 }
 

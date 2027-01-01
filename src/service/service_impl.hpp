@@ -202,6 +202,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspSet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetList& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetSave& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqImportAutoEq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetLoad& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetDelete& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusReq&);

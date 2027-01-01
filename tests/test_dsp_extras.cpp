@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <kanariv/dsp/crossfeed.hpp>
+#include <kanariv/dsp/autoeq_parser.hpp>
 #include <kanariv/dsp/timestretch.hpp>
 #include <kanariv/dsp/waveform.hpp>
 #include <numbers>
@@ -172,4 +173,32 @@ TEST_CASE("TimeStretcher pitch shift +12 semitones doubles frequency at rate 1.0
     const auto zcIn = countZeroCrossings(mono, 4000, 20000);
     const auto zcOut = countZeroCrossings(pitched, 4000, 20000);
     CHECK(static_cast<double>(zcOut) == Catch::Approx(static_cast<double>(zcIn) * 2.0).margin(20.0));
+}
+
+TEST_CASE("parseAutoEqText parses PK/LSC/HSC, preamp, OFF filters, and rejects invalid input",
+          "[dsp][autoeq]") {
+    using namespace kanariv::dsp::eq;
+    const std::string valid = R"(
+# AutoEQ comment
+Preamp: -6.2 dB
+Filter 1: ON LSC Fc 105 Hz Gain 5.8 dB Q 0.70
+Filter 2: OFF PK Fc 220 Hz Gain -1.6 dB Q 1.20
+Filter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70
+)";
+    auto res = parseAutoEqText(valid, "HD 600");
+    REQUIRE(res.has_value());
+    CHECK(res->name == "HD 600");
+    CHECK(res->preampDb == Catch::Approx(-6.2));
+    REQUIRE(res->bands.size() == 3);
+    CHECK(res->bands[0].enabled);
+    CHECK(res->bands[0].params.type == BiquadType::LowShelf);
+    CHECK(res->bands[0].params.frequencyHz == Catch::Approx(105.0));
+    CHECK(res->bands[0].params.gainDb == Catch::Approx(5.8));
+    CHECK(res->bands[0].params.q == Catch::Approx(0.7));
+    CHECK_FALSE(res->bands[1].enabled);
+    CHECK(res->bands[1].params.type == BiquadType::Peaking);
+    CHECK(res->bands[2].params.type == BiquadType::HighShelf);
+
+    auto empty = parseAutoEqText("# only comments\n\n");
+    CHECK_FALSE(empty.has_value());
 }

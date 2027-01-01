@@ -19,6 +19,7 @@
  */
 
 #include <kanariv/dsp/analyzer.hpp>
+#include <kanariv/dsp/autoeq_parser.hpp>
 #include <kanariv/dsp/crossfeed.hpp>
 #include <kanariv/dsp/eq.hpp>
 #include <kanariv/dsp/fft.hpp>

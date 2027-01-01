@@ -31,7 +31,9 @@ using ::kanariv::dsp::analyzer::SpectrumAnalyzer;
 } // namespace kanariv::dsp::analyzer
 
 export namespace kanariv::dsp::eq {
+using ::kanariv::dsp::eq::AutoEqProfile;
 using ::kanariv::dsp::eq::BiquadCoeffs;
+using ::kanariv::dsp::eq::parseAutoEqText;
 using ::kanariv::dsp::eq::BiquadFilter;
 using ::kanariv::dsp::eq::BiquadParams;
 using ::kanariv::dsp::eq::BiquadType;

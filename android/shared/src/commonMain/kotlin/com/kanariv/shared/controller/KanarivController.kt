@@ -2059,6 +2059,23 @@ class KanarivController(
         override fun onSetSpeed(rate: Float) = updateDspAndPush(uiState.dsp.copy(speed = rate))
         override fun onSetPitchSemitones(semitones: Float) =
             updateDspAndPush(uiState.dsp.copy(pitchSemitones = semitones.coerceIn(-12f, 12f)))
+        override fun onImportAutoEq(name: String, text: String) {
+            scope.launch {
+                val updated = repository.importAutoEq(name, text, applyNow = true)
+                if (updated != null) {
+                    val presets = repository.listEqPresets()
+                    uiState = uiState.copy(
+                        dsp = updated.copy(
+                            presets = if (presets.isNullOrEmpty()) uiState.dsp.presets else presets,
+                            selectedPreset = name,
+                        ),
+                    )
+                    showMessage("Applied AutoEQ: $name")
+                } else {
+                    showMessage("Invalid AutoEQ profile")
+                }
+            }
+        }
         override fun onSetMono(mono: Boolean) = updateDspAndPush(uiState.dsp.copy(mono = mono))
         override fun onCycleCrossfeed() {
             val presets = CrossfeedPreset.entries

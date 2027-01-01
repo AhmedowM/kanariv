@@ -6,6 +6,7 @@ set(KANARIV_DSP_MODULE_SOURCES
 )
 set(KANARIV_DSP_SOURCES
   src/dsp/analyzer.cpp
+  src/dsp/autoeq_parser.cpp
   src/dsp/crossfeed.cpp
   src/dsp/eq.cpp
   src/dsp/fft.cpp

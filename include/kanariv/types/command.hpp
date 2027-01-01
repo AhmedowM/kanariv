@@ -1797,6 +1797,17 @@ struct EqPresetSave final {
 };
 
 /**
+ * @struct EqImportAutoEq
+ * @brief Parse an AutoEQ / Equalizer APO ParametricEQ.txt profile, save as a preset, and optionally apply it.
+ * @ingroup kanariv_ipc
+ */
+struct EqImportAutoEq final {
+    std::string name;
+    std::string text;
+    bool apply_now{true};
+};
+
+/**
  * @struct EqPresetLoad
  * @brief Load a saved preset by name, apply it live, and persist it.
  * @ingroup kanariv_ipc
@@ -1846,6 +1857,7 @@ using Command = std::variant<
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
     LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, VisualizerFrameReq, QueueJump,
     AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
+    EqImportAutoEq,
     BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
     SleepTimerSet>;
 

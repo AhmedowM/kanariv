@@ -623,6 +623,18 @@ class KanarivRepository(val transport: KanarivTransport) {
     suspend fun deleteEqPreset(name: String): Boolean =
         isOk(dispatch(buildJsonObject { put("type", "EqPresetDelete"); put("name", name) }))
 
+    suspend fun importAutoEq(name: String, text: String, applyNow: Boolean = true): DspState? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "EqImportAutoEq")
+                put("name", name)
+                put("text", text)
+                put("apply_now", applyNow)
+            },
+        ) ?: return null
+        return if (res.str("type") == "DspSettings") parseDspObject(res) else null
+    }
+
     private fun parseEqPresetNames(res: JsonObject): List<String> {
         val arr = res.arr("presets") ?: return emptyList()
         return buildList {

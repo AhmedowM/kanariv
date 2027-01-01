@@ -100,6 +100,20 @@ impl App {
         Ok(Outcome::confirm(payload, Some(format_dsp_line(s))))
     }
 
+    pub fn eq_import_autoeq(&self, name: &str, text: &str) -> Result<Outcome> {
+        let cmd = Command::EqImportAutoEq {
+            name: name.to_string(),
+            text: text.to_string(),
+            apply_now: true,
+        };
+        let payload = self.send(&cmd)?;
+        let line = match &payload.reply {
+            Reply::DspSettings(s) => format_dsp_line(s),
+            _ => format!("Imported AutoEQ '{name}'"),
+        };
+        Ok(Outcome::confirm(payload, Some(line)))
+    }
+
     pub fn waveform(&self, path: Option<String>, buckets: i32) -> Result<Outcome> {
         let payload = self.send(&Command::WaveformGet { path, buckets })?;
         let line = match &payload.reply {
