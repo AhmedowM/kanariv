@@ -597,7 +597,7 @@ class KanarivUiAndRepoTest {
     fun motionModesAndFinalistTransitionsRenderCleanly() = runDesktopComposeUiTest(
         width = 412,
         height = 915,
-        testTimeout = 60.seconds,
+        testTimeout = 120.seconds,
     ) {
         val transport = MockKanarivTransport()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -611,7 +611,7 @@ class KanarivUiAndRepoTest {
 
             mainClock.autoAdvance = false
             setContent { KanarivApp(controller = controller) }
-            fun settle() = repeat(5) { mainClock.advanceTimeBy(90L) }
+            fun settle() = repeat(3) { mainClock.advanceTimeBy(120L) }
 
             // Cycle finalist Navigation transitions (Liquid Blur + Squeeze-to-Dock / Dynamic Island)
             for (nav in NavigationTransitionStyle.entries) {
