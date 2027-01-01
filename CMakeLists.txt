@@ -352,8 +352,8 @@ if(KANARIV_USE_TRIMMED_FFMPEG AND DEFINED KANARIV_FFMPEG_TRIM_VERSION AND NOT KA
 elseif(DEFINED FFmpeg_VERSION AND NOT FFmpeg_VERSION STREQUAL "")
   list(APPEND _kanariv_libs "FFmpeg ${FFmpeg_VERSION}")
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3.h")
-  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3.h" _sqlite_line REGEX "^#define[ \t]+SQLITE_VERSION[ \t]+\"")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3/sqlite3.h")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3/sqlite3.h" _sqlite_line REGEX "^#define[ \t]+SQLITE_VERSION[ \t]+\"")
   if(_sqlite_line MATCHES "\"([^\"]+)\"")
     list(APPEND _kanariv_libs "SQLite ${CMAKE_MATCH_1}")
   endif()
@@ -369,8 +369,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio.h")
     list(APPEND _kanariv_libs "miniaudio ${_ma_maj_n}.${_ma_min_n}.${_ma_rev_n}")
   endif()
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3.h")
-  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3.h" _b3_line REGEX "^#define[ \t]+BLAKE3_VERSION_STRING[ \t]+\"")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3/blake3.h")
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3/blake3.h" _b3_line REGEX "^#define[ \t]+BLAKE3_VERSION_STRING[ \t]+\"")
   if(_b3_line MATCHES "\"([^\"]+)\"")
     list(APPEND _kanariv_libs "BLAKE3 ${CMAKE_MATCH_1}")
   endif()
@@ -422,9 +422,9 @@ if(KANARIV_ENABLE_DATABASE)
 # Third-party: sqlite3 (sqlite3 amalgamation, SQLITE_ENABLE_FTS5=1). Always STATIC:
 # in shared mode it is linked into the single `sdk` (`kanariv.dll`)
 # umbrella so the process has exactly one SQLite copy.
-add_library(sqlite3 STATIC third_party/sqlite3.c)
+add_library(sqlite3 STATIC third_party/sqlite3/sqlite3.c)
 add_library(kanariv::sqlite3 ALIAS sqlite3)
-target_include_directories(sqlite3 SYSTEM PRIVATE third_party)
+target_include_directories(sqlite3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/sqlite3>)
 # BUILD_INTERFACE only: third-party headers are NOT installed (nothing installed
 # references them), so no INSTALL_INTERFACE -- a dangling install path breaks
 # downstream configure with "non-existent path" errors.
@@ -458,8 +458,8 @@ endif() # KANARIV_ENABLE_DATABASE
 
 # Third-party: BLAKE3 C core (portable only - no AVX/SSE/NEON). Always STATIC:
 # linked into `sdk` (`kanariv.dll`) in C++ shared mode and into Rust.
-add_library(blake3 STATIC third_party/blake3.c third_party/blake3_dispatch.c third_party/blake3_portable.c)
-target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party>)
+add_library(blake3 STATIC third_party/blake3/blake3.c third_party/blake3/blake3_dispatch.c third_party/blake3/blake3_portable.c)
+target_include_directories(blake3 SYSTEM PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/blake3>)
 target_compile_definitions(blake3 PRIVATE BLAKE3_NO_AVX512 BLAKE3_NO_AVX2 BLAKE3_NO_SSE41 BLAKE3_NO_SSE2 BLAKE3_USE_NEON=0)
 target_compile_options(blake3 PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CONFIG:MinSizeRel>:$<IF:$<C_COMPILER_ID:MSVC>,/O2,-O2>>)
 

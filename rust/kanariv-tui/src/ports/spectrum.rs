@@ -207,39 +207,7 @@ impl SpectrumWorker {
                         query_persistent(&mut conn, &socket_path, &fallback).map(|p| (p, label))
                     });
                 if let Ok((payload, actual_label)) = res {
-                    match payload.reply {
-                        Reply::VisualizerFrame {
-                            active,
-                            bands,
-                            bass_energy,
-                            bass_punch,
-                            mid_punch,
-                            high_energy,
-                            overall_energy,
-                            backend,
-                            reactivity,
-                        } => {
-                            let _ = action_tx.send(Action::VisualizerFrameUpdated {
-                                active,
-                                bands,
-                                backend: static_backend_label(&backend),
-                                bass_energy,
-                                bass_punch,
-                                mid_punch,
-                                high_energy,
-                                overall_energy,
-                                reactivity: static_reactivity_label(&reactivity),
-                            });
-                        }
-                        Reply::Spectrum { active, bands } => {
-                            let _ = action_tx.send(Action::SpectrumUpdated {
-                                active,
-                                bands,
-                                backend: actual_label,
-                            });
-                        }
-                        _ => {}
-                    }
+                    dispatch_visualizer_reply(payload.reply, actual_label, &action_tx);
                 } else {
                     conn = None;
                     thread::sleep(Duration::from_millis(150));
@@ -289,5 +257,45 @@ impl Drop for SpectrumWorker {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
+    }
+}
+
+fn dispatch_visualizer_reply(
+    reply: Reply,
+    actual_label: &'static str,
+    action_tx: &mpsc::Sender<Action>,
+) {
+    match reply {
+        Reply::VisualizerFrame {
+            active,
+            bands,
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy,
+            backend,
+            reactivity,
+        } => {
+            let _ = action_tx.send(Action::VisualizerFrameUpdated {
+                active,
+                bands,
+                backend: static_backend_label(&backend),
+                bass_energy,
+                bass_punch,
+                mid_punch,
+                high_energy,
+                overall_energy,
+                reactivity: static_reactivity_label(&reactivity),
+            });
+        }
+        Reply::Spectrum { active, bands } => {
+            let _ = action_tx.send(Action::SpectrumUpdated {
+                active,
+                bands,
+                backend: actual_label,
+            });
+        }
+        _ => {}
     }
 }
