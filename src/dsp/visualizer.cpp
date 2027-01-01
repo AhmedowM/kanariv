@@ -1,8 +1,13 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
+#include <dsp/cava.hpp>
+#include <kanariv/dsp/analyzer.hpp>
+#include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/visualizer.hpp>
 #include <numbers>
+#include <vector>
 
 namespace kanariv::dsp::visualizer {
 
@@ -293,6 +298,198 @@ void VisualizerTracker::processHop() noexcept {
         .highEnergy = envHighEnergy_,
         .overallEnergy = envOverall_,
     };
+}
+
+VisualizerBackend parseVisualizerBackend(std::string_view text) noexcept {
+    if (equalsIgnoreCase(text, "smart"))
+        return VisualizerBackend::Smart;
+    if (equalsIgnoreCase(text, "fft"))
+        return VisualizerBackend::Fft;
+    return VisualizerBackend::Cava;
+}
+
+struct SpectrumVisualizer::Impl {
+    VisualizerBackend backend{VisualizerBackend::Cava};
+    std::uint16_t bands{32};
+    std::uint32_t sampleRate{48000};
+    bool stereo{true};
+
+    std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava;
+    std::unique_ptr<kanariv::dsp::analyzer::SpectrumAnalyzer> smart;
+    std::unique_ptr<kanariv::dsp::fft::FftPlan> fftPlan;
+    std::array<float, 2048> fftRing{};
+    std::size_t fftWrite{0};
+    bool fftPrimed{false};
+    std::vector<float> monoScratch;
+    std::vector<std::uint8_t> lastBands;
+
+    void rebuildBackend() {
+        cava.reset();
+        smart.reset();
+        fftRing.fill(0.0f);
+        fftWrite = 0;
+        fftPrimed = false;
+        lastBands.clear();
+
+        const std::uint16_t clampedBands =
+            static_cast<std::uint16_t>(std::clamp<std::uint16_t>(bands == 0 ? 32 : bands, 1, 128));
+        const std::uint32_t clampedRate =
+            std::clamp<std::uint32_t>(sampleRate == 0 ? 48000 : sampleRate, 8000, 384000);
+        bands = clampedBands;
+        sampleRate = clampedRate;
+
+        switch (backend) {
+        case VisualizerBackend::Cava:
+            cava = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(bands, sampleRate,
+                                                                      stereo && bands >= 2);
+            break;
+        case VisualizerBackend::Smart:
+            smart = std::make_unique<kanariv::dsp::analyzer::SpectrumAnalyzer>(bands, sampleRate);
+            break;
+        case VisualizerBackend::Fft:
+            if (!fftPlan) {
+                auto created = kanariv::dsp::fft::FftPlan::createR2C(fftRing.size());
+                if (created)
+                    fftPlan = std::move(*created);
+            }
+            break;
+        }
+    }
+
+    std::vector<std::uint8_t> runFft(std::span<const float> mono) {
+        for (const float s : mono) {
+            fftRing[fftWrite] = s;
+            fftWrite = (fftWrite + 1) % fftRing.size();
+            fftPrimed = true;
+        }
+        std::array<float, 2048> ordered{};
+        if (fftPrimed) {
+            const std::size_t tail = fftRing.size() - fftWrite;
+            std::copy_n(fftRing.begin() + static_cast<std::ptrdiff_t>(fftWrite), tail,
+                        ordered.begin());
+            std::copy_n(fftRing.begin(), fftWrite,
+                        ordered.begin() + static_cast<std::ptrdiff_t>(tail));
+        }
+        if (!fftPlan) {
+            auto created = kanariv::dsp::fft::FftPlan::createR2C(ordered.size());
+            if (!created)
+                return std::vector<std::uint8_t>(bands, 0);
+            fftPlan = std::move(*created);
+        }
+        auto res = kanariv::dsp::fft::computeSpectrumBands(ordered, sampleRate, bands, *fftPlan);
+        if (!res)
+            return std::vector<std::uint8_t>(bands, 0);
+        lastBands = std::move(*res);
+        return lastBands;
+    }
+
+    void downmixStereo(std::span<const float> interleavedStereo) {
+        const std::size_t frames = interleavedStereo.size() / 2;
+        monoScratch.resize(frames);
+        for (std::size_t i = 0; i < frames; ++i) {
+            monoScratch[i] = 0.5f * (interleavedStereo[i * 2] + interleavedStereo[i * 2 + 1]);
+        }
+    }
+};
+
+SpectrumVisualizer::SpectrumVisualizer(VisualizerBackend backend,
+                                       std::uint16_t bands,
+                                       std::uint32_t sampleRate,
+                                       bool stereo)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->backend = backend;
+    impl_->bands = bands;
+    impl_->sampleRate = sampleRate;
+    impl_->stereo = stereo;
+    impl_->rebuildBackend();
+}
+
+SpectrumVisualizer::~SpectrumVisualizer() = default;
+SpectrumVisualizer::SpectrumVisualizer(SpectrumVisualizer&&) noexcept = default;
+SpectrumVisualizer& SpectrumVisualizer::operator=(SpectrumVisualizer&&) noexcept = default;
+
+void SpectrumVisualizer::configure(VisualizerBackend backend,
+                                   std::uint16_t bands,
+                                   std::uint32_t sampleRate,
+                                   bool stereo) {
+    const std::uint16_t clampedBands =
+        static_cast<std::uint16_t>(std::clamp<std::uint16_t>(bands == 0 ? 32 : bands, 1, 128));
+    const std::uint32_t clampedRate =
+        std::clamp<std::uint32_t>(sampleRate == 0 ? 48000 : sampleRate, 8000, 384000);
+    const bool effStereo =
+        (backend == VisualizerBackend::Cava) ? (stereo && clampedBands >= 2) : stereo;
+    if (impl_->backend == backend && impl_->bands == clampedBands &&
+        impl_->sampleRate == clampedRate && impl_->stereo == effStereo) {
+        return;
+    }
+    impl_->backend = backend;
+    impl_->bands = clampedBands;
+    impl_->sampleRate = clampedRate;
+    impl_->stereo = effStereo;
+    impl_->rebuildBackend();
+}
+
+VisualizerBackend SpectrumVisualizer::backend() const noexcept {
+    return impl_->backend;
+}
+
+std::uint16_t SpectrumVisualizer::bands() const noexcept {
+    return impl_->bands;
+}
+
+std::uint32_t SpectrumVisualizer::sampleRate() const noexcept {
+    return impl_->sampleRate;
+}
+
+bool SpectrumVisualizer::isStereo() const noexcept {
+    return impl_->stereo;
+}
+
+std::vector<std::uint8_t> SpectrumVisualizer::execute(std::span<const float> mono) {
+    switch (impl_->backend) {
+    case VisualizerBackend::Cava:
+        if (!impl_->cava)
+            impl_->rebuildBackend();
+        if (!mono.empty() || impl_->lastBands.empty())
+            impl_->lastBands = impl_->cava->execute(mono);
+        return impl_->lastBands;
+    case VisualizerBackend::Smart:
+        if (!impl_->smart)
+            impl_->rebuildBackend();
+        if (!mono.empty() || impl_->lastBands.empty())
+            impl_->lastBands = impl_->smart->execute(mono);
+        return impl_->lastBands;
+    case VisualizerBackend::Fft:
+        return impl_->runFft(mono);
+    }
+    return std::vector<std::uint8_t>(impl_->bands, 0);
+}
+
+std::vector<std::uint8_t>
+SpectrumVisualizer::executeStereo(std::span<const float> interleavedStereo) {
+    switch (impl_->backend) {
+    case VisualizerBackend::Cava:
+        if (!impl_->cava)
+            impl_->rebuildBackend();
+        if (!interleavedStereo.empty() || impl_->lastBands.empty())
+            impl_->lastBands = impl_->cava->executeStereo(interleavedStereo);
+        return impl_->lastBands;
+    case VisualizerBackend::Smart:
+        impl_->downmixStereo(interleavedStereo);
+        return execute(impl_->monoScratch);
+    case VisualizerBackend::Fft:
+        impl_->downmixStereo(interleavedStereo);
+        return execute(impl_->monoScratch);
+    }
+    return std::vector<std::uint8_t>(impl_->bands, 0);
+}
+
+const std::vector<std::uint8_t>& SpectrumVisualizer::lastBands() const noexcept {
+    return impl_->lastBands;
+}
+
+void SpectrumVisualizer::reset() {
+    impl_->rebuildBackend();
 }
 
 } // namespace kanariv::dsp::visualizer

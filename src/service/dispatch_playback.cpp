@@ -7,7 +7,6 @@
 #include <expected>
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
-#include <dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/dsp/visualizer.hpp>
 #include <kanariv/dsp/waveform.hpp>
@@ -477,6 +476,9 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
     }
+    using kanariv::dsp::visualizer::SpectrumVisualizer;
+    using kanariv::dsp::visualizer::VisualizerBackend;
+
     const bool useSmart = req.backend && *req.backend == "smart";
     if (useSmart) {
         std::array<float, 4096> pcm{};
@@ -484,22 +486,21 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         std::size_t newSamples = 0;
         std::scoped_lock lock(smartMtx_);
         if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, smartCursor_, newSamples)) {
-            lastSmartBands_.clear();
+            if (smartVis_)
+                smartVis_->reset();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
-        if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
-            smart_->sampleRate() != sampleRate) {
-            smart_ = std::make_unique<kanariv::dsp::analyzer::SpectrumAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate);
-            lastSmartBands_.clear();
-        }
-        if (newSamples > 0 || lastSmartBands_.empty()) {
-            lastSmartBands_ = smart_->execute(std::span<const float>(pcm.data(), newSamples));
+        if (!smartVis_) {
+            smartVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            smartVis_->configure(VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount),
+                                 sampleRate, false);
         }
         sp.active = true;
-        sp.bands = lastSmartBands_;
+        sp.bands = smartVis_->execute(std::span<const float>(pcm.data(), newSamples));
         return Result{std::move(sp)};
     }
     const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
@@ -511,24 +512,23 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         std::size_t newFrames = 0;
         std::scoped_lock lock(cavaMtx_);
         if (!engine_->currentTrack().copyStereoPcmSince(pcm, sampleRate, cavaCursor_, newFrames)) {
-            lastCavaBands_.clear();
+            if (cavaVis_)
+                cavaVis_->reset();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
         const bool wantStereo = bandCount >= 2;
-        if (!cava_ || cava_->bands() != static_cast<std::uint16_t>(bandCount) ||
-            cava_->sampleRate() != sampleRate || cava_->isStereo() != wantStereo) {
-            cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
-            lastCavaBands_.clear();
-        }
-        if (newFrames > 0 || lastCavaBands_.empty()) {
-            lastCavaBands_ =
-                cava_->executeStereo(std::span<const float>(pcm.data(), newFrames * 2));
+        if (!cavaVis_) {
+            cavaVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount), sampleRate,
+                wantStereo);
+        } else {
+            cavaVis_->configure(VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount),
+                                sampleRate, wantStereo);
         }
         sp.active = true;
-        sp.bands = lastCavaBands_;
+        sp.bands = cavaVis_->executeStereo(std::span<const float>(pcm.data(), newFrames * 2));
         return Result{std::move(sp)};
     }
     std::array<float, 2048> pcm{};
@@ -562,21 +562,21 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
                                                      "DSP support is disabled in this build")};
 #else
     using kanariv::dsp::visualizer::parseReactivityPreset;
+    using kanariv::dsp::visualizer::parseVisualizerBackend;
+    using kanariv::dsp::visualizer::SpectrumVisualizer;
     using kanariv::dsp::visualizer::toString;
+    using kanariv::dsp::visualizer::VisualizerBackend;
     using kanariv::dsp::visualizer::VisualizerSignals;
     using kanariv::dsp::visualizer::VisualizerTracker;
 
     const std::size_t bandCount = std::clamp<std::size_t>(req.bands == 0 ? 32 : req.bands, 1, 128);
-    const std::string rawBackend =
-        (req.backend && !req.backend->empty()) ? *req.backend : std::string{"cava"};
-    const bool useSmart = rawBackend == "smart";
-    const bool useFft = rawBackend == "fft";
-    const std::string backendName = useSmart ? "smart" : (useFft ? "fft" : "cava");
+    const auto backend = parseVisualizerBackend(
+        (req.backend && !req.backend->empty()) ? std::string_view{*req.backend} : "cava");
     const auto preset =
         parseReactivityPreset(req.reactivity ? std::string_view{*req.reactivity} : "balanced");
 
     VisualizerFrame out{};
-    out.backend = backendName;
+    out.backend = std::string{toString(backend)};
     out.reactivity = std::string{toString(preset)};
 
     if (!engine_) {
@@ -595,35 +595,34 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
     };
 
     // Single-pass PCM capture: read the track buffer once per frame and feed both
-    // the chosen bar analyzer (cava/smart/fft) and raw-PCM VisualizerTracker.
-    if (useSmart) {
+    // the unified SpectrumVisualizer (cava/smart/fft) and raw-PCM VisualizerTracker.
+    if (backend == VisualizerBackend::Smart) {
         std::array<float, 4096> pcm{};
         std::uint32_t sampleRate = 48000;
         std::size_t newSamples = 0;
         std::scoped_lock lock(smartMtx_, visMtx_);
         if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, smartCursor_, newSamples)) {
-            lastSmartBands_.clear();
+            if (smartVis_)
+                smartVis_->reset();
             if (visTracker_)
                 visTracker_->reset();
             out.active = false;
             out.bands.assign(bandCount, 0);
             return Result{std::move(out)};
         }
-        if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
-            smart_->sampleRate() != sampleRate) {
-            smart_ = std::make_unique<kanariv::dsp::analyzer::SpectrumAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate);
-            lastSmartBands_.clear();
+        if (!smartVis_) {
+            smartVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            smartVis_->configure(VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount),
+                                 sampleRate, false);
         }
         const std::span<const float> monoSpan(pcm.data(), newSamples);
-        if (newSamples > 0 || lastSmartBands_.empty()) {
-            lastSmartBands_ = smart_->execute(monoSpan);
-        }
+        out.bands = smartVis_->execute(monoSpan);
         const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
             return (newSamples > 0) ? t.push(monoSpan) : t.latest();
         });
         out.active = true;
-        out.bands = lastSmartBands_;
         out.bass_energy = signals.bassEnergy;
         out.bass_punch = signals.bassPunch;
         out.mid_punch = signals.midPunch;
@@ -632,50 +631,33 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
         return Result{std::move(out)};
     }
 
-    if (useFft) {
+    if (backend == VisualizerBackend::Fft) {
         std::array<float, 4096> pcm{};
         std::uint32_t sampleRate = 48000;
         std::size_t newSamples = 0;
         std::scoped_lock lock(visMtx_);
         if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, visCursor_, newSamples)) {
+            if (fftVis_)
+                fftVis_->reset();
             if (visTracker_)
                 visTracker_->reset();
-            visFftRing_.fill(0.0f);
-            visFftWrite_ = 0;
-            visFftPrimed_ = false;
             out.active = false;
             out.bands.assign(bandCount, 0);
             return Result{std::move(out)};
         }
+        if (!fftVis_) {
+            fftVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Fft, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            fftVis_->configure(VisualizerBackend::Fft, static_cast<std::uint16_t>(bandCount),
+                               sampleRate, false);
+        }
         const std::span<const float> monoSpan(pcm.data(), newSamples);
-        for (const float s : monoSpan) {
-            visFftRing_[visFftWrite_] = s;
-            visFftWrite_ = (visFftWrite_ + 1) % visFftRing_.size();
-            visFftPrimed_ = true;
-        }
-        std::array<float, 2048> ordered{};
-        if (visFftPrimed_) {
-            const std::size_t tail = visFftRing_.size() - visFftWrite_;
-            std::copy_n(visFftRing_.begin() + static_cast<std::ptrdiff_t>(visFftWrite_), tail,
-                        ordered.begin());
-            std::copy_n(visFftRing_.begin(), visFftWrite_,
-                        ordered.begin() + static_cast<std::ptrdiff_t>(tail));
-        }
-        thread_local std::unique_ptr<kanariv::dsp::fft::FftPlan> plan;
-        if (!plan) {
-            auto created = kanariv::dsp::fft::FftPlan::createR2C(ordered.size());
-            if (!created)
-                return std::unexpected{created.error()};
-            plan = std::move(*created);
-        }
-        auto bands = kanariv::dsp::fft::computeSpectrumBands(ordered, sampleRate, bandCount, *plan);
-        if (!bands)
-            return std::unexpected{bands.error()};
+        out.bands = fftVis_->execute(monoSpan);
         const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
             return (newSamples > 0) ? t.push(monoSpan) : t.latest();
         });
         out.active = true;
-        out.bands = std::move(*bands);
         out.bass_energy = signals.bassEnergy;
         out.bass_punch = signals.bassPunch;
         out.mid_punch = signals.midPunch;
@@ -691,7 +673,8 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
     std::scoped_lock lock(cavaMtx_, visMtx_);
     if (!engine_->currentTrack().copyStereoPcmSince(stereoPcm, sampleRate, cavaCursor_,
                                                     newFrames)) {
-        lastCavaBands_.clear();
+        if (cavaVis_)
+            cavaVis_->reset();
         if (visTracker_)
             visTracker_->reset();
         out.active = false;
@@ -699,21 +682,19 @@ Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
         return Result{std::move(out)};
     }
     const bool wantStereo = bandCount >= 2;
-    if (!cava_ || cava_->bands() != static_cast<std::uint16_t>(bandCount) ||
-        cava_->sampleRate() != sampleRate || cava_->isStereo() != wantStereo) {
-        cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
-            static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
-        lastCavaBands_.clear();
+    if (!cavaVis_) {
+        cavaVis_ = std::make_unique<SpectrumVisualizer>(
+            VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
+    } else {
+        cavaVis_->configure(VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount),
+                            sampleRate, wantStereo);
     }
     const std::span<const float> stereoSpan(stereoPcm.data(), newFrames * 2);
-    if (newFrames > 0 || lastCavaBands_.empty()) {
-        lastCavaBands_ = cava_->executeStereo(stereoSpan);
-    }
+    out.bands = cavaVis_->executeStereo(stereoSpan);
     const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
         return (newFrames > 0) ? t.pushInterleavedStereo(stereoSpan) : t.latest();
     });
     out.active = true;
-    out.bands = lastCavaBands_;
     out.bass_energy = signals.bassEnergy;
     out.bass_punch = signals.bassPunch;
     out.mid_punch = signals.midPunch;

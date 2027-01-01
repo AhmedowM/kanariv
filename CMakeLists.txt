@@ -537,49 +537,21 @@ if(KANARIV_ENABLE_TAG_WRITER)
   unset(_d)
 endif()
 
-# Native cavacore DSP engine (karlstav/cava, MIT) compiled from source via
-# FetchContent, backed by kanariv's KissFFT-based fftw3 shim (no external binary).
-FetchContent_Declare(
-  cava
-  GIT_REPOSITORY https://github.com/karlstav/cava.git
-  GIT_TAG        73496b1f5fc67dbfced5da278e685fc7991226d9
-  SOURCE_SUBDIR  _kanariv_no_cmake
-)
-FetchContent_MakeAvailable(cava)
+# Vendored cavacore DSP engine (karlstav/cava, MIT), backed by kanariv's
+# KissFFT-based fftw3 shim (no external binary or network fetch).
 add_library(cavacore STATIC
-  "${cava_SOURCE_DIR}/cavacore.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cavacore/cavacore.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/cava_fftw_shim.cpp"
 )
 target_include_directories(cavacore
-  PUBLIC  $<BUILD_INTERFACE:${cava_SOURCE_DIR}>
+  PUBLIC  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/cavacore>
           $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/dsp/cava_fftw_shim>
 )
 target_link_libraries(cavacore PRIVATE kissfft)
 target_compile_options(cavacore PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>)
 set_target_properties(cavacore PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
-message(STATUS "cavacore fetched (73496b1): native Cava DSP enabled")
-
-# Header-only signalsmith-stretch (MIT) + signalsmith-linear (MIT) for
-# phase-vocoder, transient-preserving time-stretching in kanariv::dsp.
-FetchContent_Declare(
-  signalsmith_linear
-  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
-  GIT_TAG        7bb1c8f36794d6980080ce817c91f8da8fe56a66
-  SOURCE_SUBDIR  _kanariv_no_cmake
-)
-FetchContent_Declare(
-  signalsmith_stretch
-  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
-  GIT_TAG        88061fd4eda56a2353c5d65c74aa3f4ccf76f9da
-  SOURCE_SUBDIR  _kanariv_no_cmake
-)
-FetchContent_MakeAvailable(signalsmith_linear signalsmith_stretch)
-add_library(signalsmith_stretch INTERFACE)
-target_include_directories(signalsmith_stretch SYSTEM INTERFACE
-  $<BUILD_INTERFACE:${signalsmith_stretch_SOURCE_DIR}>
-  $<BUILD_INTERFACE:${signalsmith_linear_SOURCE_DIR}/include>
-)
-message(STATUS "signalsmith-stretch fetched (88061fd): MIT phase-vocoder stretcher enabled")
+message(STATUS "cavacore vendored (73496b1): native Cava DSP enabled")
+message(STATUS "signalsmith-stretch vendored (88061fd): MIT phase-vocoder stretcher enabled")
 endif() # KANARIV_ENABLE_DSP
 include(cmake/KanarivHelpers.cmake)
 # Component includes in dependency order. Each component's .cmake registers

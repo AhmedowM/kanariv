@@ -22,8 +22,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <kanariv/fwd.hpp>
+#include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace kanariv::dsp::visualizer {
 
@@ -52,6 +54,85 @@ enum class ReactivityPreset : std::uint8_t {
     }
     return "balanced";
 }
+
+/**
+ * @brief Bar-spectrum analyzer backend selectable at runtime.
+ * @ingroup kanariv_dsp
+ */
+enum class VisualizerBackend : std::uint8_t {
+    Cava = 0,  ///< Native cavacore (integral, gravity, auto-sensitivity, stereo center-mirror).
+    Smart = 1, ///< Adaptive perceptual spectrum analyzer (peak-tracking + smooth decay).
+    Fft = 2,   ///< Direct windowed FFT magnitude spectrum bands.
+};
+
+/// Parses `"cava"`, `"auto"`, `"smart"`, or `"fft"` (case-insensitive); defaults to `Cava`.
+[[nodiscard]] KANARIV_API VisualizerBackend parseVisualizerBackend(std::string_view text) noexcept;
+
+/// Returns the canonical wire label (`"cava"`, `"smart"`, or `"fft"`).
+[[nodiscard]] constexpr std::string_view toString(VisualizerBackend backend) noexcept {
+    switch (backend) {
+    case VisualizerBackend::Cava:
+        return "cava";
+    case VisualizerBackend::Smart:
+        return "smart";
+    case VisualizerBackend::Fft:
+        return "fft";
+    }
+    return "cava";
+}
+
+/**
+ * @brief Unified stateful bar-spectrum visualizer supporting runtime backend switching.
+ * @ingroup kanariv_dsp
+ *
+ * Wraps the `Cava`, `Smart`, and raw `Fft` bar-spectrum backends behind a single
+ * public interface so callers never depend on private backend headers.
+ *
+ * @par Thread safety
+ * Carries stateful filter/smoothing buffers and is not thread-safe.
+ */
+class KANARIV_API SpectrumVisualizer {
+  public:
+    explicit SpectrumVisualizer(VisualizerBackend backend = VisualizerBackend::Cava,
+                                std::uint16_t bands = 32,
+                                std::uint32_t sampleRate = 48000,
+                                bool stereo = true);
+    ~SpectrumVisualizer();
+
+    SpectrumVisualizer(const SpectrumVisualizer&) = delete;
+    SpectrumVisualizer& operator=(const SpectrumVisualizer&) = delete;
+    SpectrumVisualizer(SpectrumVisualizer&&) noexcept;
+    SpectrumVisualizer& operator=(SpectrumVisualizer&&) noexcept;
+
+    /// Reconfigures backend, band count, sample rate, or stereo mode (no-op if unchanged).
+    void configure(VisualizerBackend backend,
+                   std::uint16_t bands,
+                   std::uint32_t sampleRate,
+                   bool stereo = true);
+
+    [[nodiscard]] VisualizerBackend backend() const noexcept;
+    [[nodiscard]] std::uint16_t bands() const noexcept;
+    [[nodiscard]] std::uint32_t sampleRate() const noexcept;
+    [[nodiscard]] bool isStereo() const noexcept;
+
+    /// Feeds mono PCM float samples (`-1.0..=1.0`) and returns `0..=255` band levels.
+    std::vector<std::uint8_t> execute(std::span<const float> mono);
+
+    /// Feeds interleaved stereo (L, R) float samples and returns `0..=255` band levels.
+    /// For `Cava` with `stereo == true`, produces center-mirrored stereo output;
+    /// for `Smart` and `Fft`, downmixes to mono internally.
+    std::vector<std::uint8_t> executeStereo(std::span<const float> interleavedStereo);
+
+    /// Returns the most recently computed band levels (empty after `reset()`).
+    [[nodiscard]] const std::vector<std::uint8_t>& lastBands() const noexcept;
+
+    /// Resets internal analyzer state and clears cached bands.
+    void reset();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 /**
  * @brief Normalized `[0, 1]` reactivity signals shared across any visualizer shape.

@@ -19,7 +19,6 @@
 #include <kanariv/contracts/storage.hpp>
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
-#include <dsp/cava.hpp>
 #include <kanariv/dsp/visualizer.hpp>
 #endif
 #include <kanariv/engine/engine.hpp>
@@ -291,25 +290,21 @@ struct Service::Impl {
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;
-    std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> cavaVis_;
     std::uint64_t cavaCursor_{0};
-    std::vector<std::uint8_t> lastCavaBands_;
 
     std::mutex analyzerMtx_;
     std::unique_ptr<kanariv::dsp::analyzer::AudioAnalyzer> analyzer_;
     std::uint64_t analyzerCursor_{0};
 
     std::mutex smartMtx_;
-    std::unique_ptr<kanariv::dsp::analyzer::SpectrumAnalyzer> smart_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> smartVis_;
     std::uint64_t smartCursor_{0};
-    std::vector<std::uint8_t> lastSmartBands_;
 
     std::mutex visMtx_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> fftVis_;
     std::unique_ptr<kanariv::dsp::visualizer::VisualizerTracker> visTracker_;
     std::uint64_t visCursor_{0};
-    std::array<float, 2048> visFftRing_{};
-    std::size_t visFftWrite_{0};
-    bool visFftPrimed_{false};
 
     std::mutex waveformMtx_;
     std::vector<std::pair<std::pair<std::string, int>, kanariv::ipc::WaveformData>> waveformCache_;

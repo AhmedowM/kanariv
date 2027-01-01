@@ -1,4 +1,4 @@
-﻿use kanariv_ipc::model::{PlaybackState, Playlist, RepeatMode, Track};
+use kanariv_ipc::model::{PlaybackState, Playlist, RepeatMode, Track};
 
 use crate::config::{CoverMode, VisualizerBackend};
 
@@ -1276,12 +1276,7 @@ fn restore_playlist_selection(
     prev_idx.min(playlists.len() - 1)
 }
 
-fn apply_spectrum_update(
-    state: &mut AppState,
-    active: bool,
-    bands: &[u8],
-    backend: &'static str,
-) {
+fn apply_spectrum_update(state: &mut AppState, active: bool, bands: &[u8], backend: &'static str) {
     let is_playing = state.status.state == PlaybackState::Playing;
     state.spectrum_active = active && is_playing;
     state.active_vis_backend = backend;
