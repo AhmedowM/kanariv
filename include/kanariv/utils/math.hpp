@@ -31,11 +31,22 @@ namespace kanariv::utils {
  */
 [[nodiscard]] inline std::int64_t
 fileTimeToUnixSeconds(std::filesystem::file_time_type ft) noexcept {
-    const auto sysNow = std::chrono::system_clock::now();
-    const auto fileNow = std::filesystem::file_time_type::clock::now();
-    return std::chrono::duration_cast<std::chrono::seconds>(
-               (sysNow + (ft - fileNow)).time_since_epoch())
-        .count();
+    // Prefer C++20 file_clock::to_sys (exact epoch offset, zero clock-sampling
+    // jitter across second boundaries) when provided by the standard library.
+    return [](auto t) noexcept -> std::int64_t {
+        using Clock = typename decltype(t)::clock;
+        if constexpr (requires { Clock::to_sys(t); }) {
+            return std::chrono::duration_cast<std::chrono::seconds>(
+                       Clock::to_sys(t).time_since_epoch())
+                .count();
+        } else {
+            const auto sysNow = std::chrono::system_clock::now();
+            const auto fileNow = Clock::now();
+            return std::chrono::duration_cast<std::chrono::seconds>(
+                       (sysNow + (t - fileNow)).time_since_epoch())
+                .count();
+        }
+    }(ft);
 }
 
 [[nodiscard]] inline float clampVolume(float v) noexcept {

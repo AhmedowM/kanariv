@@ -475,6 +475,7 @@ TEST_CASE("cli daemon lifecycle", "[cli]") {
         f << "full-hash dummy";
     }
     auto scanFull = run({"library", "scan", "--path", music.generic_string(), "--full-hash"});
+    INFO("scanFull stdout: " << scanFull.out << "\nscanFull stderr: " << scanFull.err);
     REQUIRE(scanFull.exitCode == 0);
     REQUIRE(contains(scanFull.out, "1 track added"));
     auto stats = run({"library", "stats"});
