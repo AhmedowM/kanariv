@@ -139,6 +139,20 @@ struct Status final {
     int32_t sleep_timer_remaining_tracks{0};
     /// True when timed sleep timer finishes the active track after time expires.
     bool sleep_timer_finish_track{false};
+    /// Read-only peek of the previous track in active playback order (0 if none).
+    int64_t prev_track_id{0};
+    std::string prev_title{};
+    std::string prev_artist{};
+    std::string prev_album{};
+    std::string prev_path{};
+    double prev_dur{0.0};
+    /// Read-only peek of the next track in active playback order (0 if none).
+    int64_t next_track_id{0};
+    std::string next_title{};
+    std::string next_artist{};
+    std::string next_album{};
+    std::string next_path{};
+    double next_dur{0.0};
 };
 
 // ---------------------------------------------------------------------------

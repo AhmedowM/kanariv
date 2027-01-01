@@ -298,9 +298,13 @@ fun NowPlayingScreen(
     val vinylPeekProgress = remember { Animatable(0f) }
     val blurThroughProgress = remember { Animatable(0f) }
     var lastAnimatedTrackId by remember { mutableStateOf(track?.id) }
+    var skipNextTrackCoverAnim by remember { mutableStateOf(false) }
+    var coverSwipeSettling by remember { mutableStateOf(false) }
     LaunchedEffect(track?.id, motionMode, app.trackTransitionStyle) {
         val id = track?.id
-        if (id != null && lastAnimatedTrackId != null && id != lastAnimatedTrackId && motionMode == MotionMode.FULL) {
+        if (id != null && lastAnimatedTrackId != null && id != lastAnimatedTrackId &&
+            motionMode == MotionMode.FULL && !skipNextTrackCoverAnim && !coverSwipeSettling
+        ) {
             when (app.trackTransitionStyle) {
                 TrackTransitionStyle.SLEEVE_SLIDE -> {
                     vinylPeekProgress.snapTo(0f)
@@ -320,16 +324,17 @@ fun NowPlayingScreen(
         lastAnimatedTrackId = id
     }
 
-    // Resolve previous & next queue tracks so horizontal cover swipes peek the real neighbor cover!
-    val prevTrack = remember(state.queueTracks, currentQueueIndex, state.repeat) {
-        when {
+    // Resolve previous & next queue tracks using engine-authoritative peekPrev()/peekNext()
+    // (100% shuffle/repeat-aware), falling back to queueTracks when absent (e.g. previews/mocks).
+    val prevTrack = remember(state.prevTrackPeek, state.queueTracks, currentQueueIndex, state.repeat) {
+        state.prevTrackPeek ?: when {
             currentQueueIndex > 0 -> state.queueTracks.getOrNull(currentQueueIndex - 1)
             state.repeat == RepeatMode.ALL && state.queueTracks.size > 1 -> state.queueTracks.lastOrNull()
             else -> null
         }
     }
-    val nextTrack = remember(state.queueTracks, currentQueueIndex, state.repeat) {
-        when {
+    val nextTrack = remember(state.nextTrackPeek, state.queueTracks, currentQueueIndex, state.repeat) {
+        state.nextTrackPeek ?: when {
             currentQueueIndex >= 0 && currentQueueIndex + 1 < state.queueTracks.size ->
                 state.queueTracks.getOrNull(currentQueueIndex + 1)
             state.repeat == RepeatMode.ALL && state.queueTracks.size > 1 -> state.queueTracks.firstOrNull()
@@ -338,16 +343,34 @@ fun NowPlayingScreen(
     }
     var prevCoverArt by remember { mutableStateOf<ImageBitmap?>(null) }
     var nextCoverArt by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(prevTrack?.path) {
-        val p = prevTrack?.path.orEmpty()
-        prevCoverArt = if (p.isBlank()) null else {
-            PlatformArtwork.peekThumbnail(p) ?: PlatformArtwork.loadThumbnail(p)
+    // Pre-warm full-res neighbor covers (and blurred backdrops in COVER_BLUR mode) so both the
+    // swipe peek AND frame 1 of the next track render instantly with zero placeholder or decode hitch.
+    LaunchedEffect(prevTrack?.path, app.backdropMode, app.blurDp) {
+        val t = prevTrack
+        val p = t?.path.orEmpty()
+        val art = if (p.isBlank()) null else {
+            PlatformArtwork.peekFullCover(p)
+                ?: PlatformArtwork.loadFullCover(p)
+                ?: PlatformArtwork.peekThumbnail(p)
+        }
+        prevCoverArt = art
+        if (art != null && app.backdropMode == com.kanariv.shared.ui.theme.BackdropMode.COVER_BLUR) {
+            val seed = t?.album ?: "kanariv"
+            PlatformArtwork.getBlurredBackdrop("$seed:${System.identityHashCode(art)}", art, app.blurDp)
         }
     }
-    LaunchedEffect(nextTrack?.path) {
-        val p = nextTrack?.path.orEmpty()
-        nextCoverArt = if (p.isBlank()) null else {
-            PlatformArtwork.peekThumbnail(p) ?: PlatformArtwork.loadThumbnail(p)
+    LaunchedEffect(nextTrack?.path, app.backdropMode, app.blurDp) {
+        val t = nextTrack
+        val p = t?.path.orEmpty()
+        val art = if (p.isBlank()) null else {
+            PlatformArtwork.peekFullCover(p)
+                ?: PlatformArtwork.loadFullCover(p)
+                ?: PlatformArtwork.peekThumbnail(p)
+        }
+        nextCoverArt = art
+        if (art != null && app.backdropMode == com.kanariv.shared.ui.theme.BackdropMode.COVER_BLUR) {
+            val seed = t?.album ?: "kanariv"
+            PlatformArtwork.getBlurredBackdrop("$seed:${System.identityHashCode(art)}", art, app.blurDp)
         }
     }
 
@@ -356,14 +379,29 @@ fun NowPlayingScreen(
     // - Horizontal swipes scrub the user's chosen TrackTransitionStyle against the real neighbor cover.
     val coverGestureScope = rememberCoroutineScope()
     val coverSwipeFraction = remember { Animatable(0f) }
-    var coverSwipeSettling by remember { mutableStateOf(false) }
-    var skipNextTrackCoverAnim by remember { mutableStateOf(false) }
+    var committedPeekTrack by remember { mutableStateOf<TrackItem?>(null) }
+    var committedPeekArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    val latestPrevTrack by rememberUpdatedState(prevTrack)
+    val latestNextTrack by rememberUpdatedState(nextTrack)
+    val latestPrevCoverArt by rememberUpdatedState(prevCoverArt)
+    val latestNextCoverArt by rememberUpdatedState(nextCoverArt)
     val dragGuard = remember { BooleanArray(1) }
 
-    LaunchedEffect(track?.id) {
-        // When the new track arrives after an interactive cover swipe, reset cleanly with zero double-anim.
-        if (skipNextTrackCoverAnim || coverSwipeSettling) {
+    // Synchronous handoff flag: on the exact composition frame the engine delivers the track
+    // we just swiped to, snap the base AnimatedContent layer to 0f (alpha=1) while keeping
+    // the pixel-identical peekOverlay mounted for 1 frame until AnimatedContent has drawn B.
+    val swipeTargetArrived = committedPeekTrack != null &&
+        track != null &&
+        (track.id == committedPeekTrack?.id || (track.path.isNotBlank() && track.path == committedPeekTrack?.path))
+
+    LaunchedEffect(track?.id, swipeTargetArrived) {
+        // Wait 1 frame so AnimatedContent has composed & drawn the new track underneath the
+        // pixel-identical committed peek overlay, then unmount the overlay with zero-frame gap.
+        if (swipeTargetArrived || (skipNextTrackCoverAnim && !coverSwipeSettling)) {
+            androidx.compose.runtime.withFrameNanos { }
             coverSwipeFraction.snapTo(0f)
+            committedPeekTrack = null
+            committedPeekArt = null
             coverSwipeSettling = false
             delay(40)
             skipNextTrackCoverAnim = false
@@ -443,6 +481,10 @@ fun NowPlayingScreen(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (isTrackAction) {
                                         val endSign = if (totalDx < 0f) -1f else 1f
+                                        val frozenTrack = if (action == CoverGestureAction.NEXT_TRACK) latestNextTrack else latestPrevTrack
+                                        val frozenArt = if (action == CoverGestureAction.NEXT_TRACK) latestNextCoverArt else latestPrevCoverArt
+                                        committedPeekTrack = frozenTrack
+                                        committedPeekArt = frozenArt
                                         coverSwipeSettling = true
                                         coverGestureScope.launch {
                                             if (motionMode == MotionMode.OFF) {
@@ -450,15 +492,17 @@ fun NowPlayingScreen(
                                             } else {
                                                 coverSwipeFraction.animateTo(
                                                     endSign,
-                                                    spring(dampingRatio = 0.90f, stiffness = 460f),
+                                                    tween(170, easing = MotionTokens.ExpressiveEasing),
                                                 )
                                             }
                                             skipNextTrackCoverAnim = true
                                             latestActions.onCoverGesture(action)
-                                            // Safety reset in case queue has only 1 track and track.id doesn't change.
-                                            delay(220)
+                                            // Fallback reset only if queue has 1 track and track.id never changes.
+                                            delay(900)
                                             if (coverSwipeSettling) {
                                                 coverSwipeFraction.snapTo(0f)
+                                                committedPeekTrack = null
+                                                committedPeekArt = null
                                                 coverSwipeSettling = false
                                                 skipNextTrackCoverAnim = false
                                             }
@@ -661,16 +705,19 @@ fun NowPlayingScreen(
                 prevCoverArt = prevCoverArt,
                 nextTrack = nextTrack,
                 nextCoverArt = nextCoverArt,
+                committedPeekTrack = committedPeekTrack,
+                committedPeekArt = committedPeekArt,
                 spectrumBands = state.spectrumBands,
                 isPlaying = state.isPlaying,
                 effectiveFullBleed = isFullBleed,
                 showVisualizer = showVisualizer,
                 trackNavDir = trackNavDir,
-                skipNextTrackCoverAnim = skipNextTrackCoverAnim,
+                skipNextTrackCoverAnim = skipNextTrackCoverAnim || swipeTargetArrived,
                 preBlurredCover = preBlurredCover,
                 vinylPeekProgress = { vinylPeekProgress.value },
                 blurThroughProgress = { blurThroughProgress.value },
-                coverSwipeFraction = { coverSwipeFraction.value },
+                baseSwipeFraction = { if (swipeTargetArrived) 0f else coverSwipeFraction.value },
+                peekSwipeFraction = { coverSwipeFraction.value },
                 cardX = cardX,
                 cardY = cardY,
                 cardSizeDp = cardSizeDp,
@@ -1361,6 +1408,8 @@ private fun MorphingCoverLayer(
     prevCoverArt: ImageBitmap?,
     nextTrack: TrackItem?,
     nextCoverArt: ImageBitmap?,
+    committedPeekTrack: TrackItem?,
+    committedPeekArt: ImageBitmap?,
     spectrumBands: List<Float>,
     isPlaying: Boolean,
     effectiveFullBleed: Boolean,
@@ -1370,7 +1419,8 @@ private fun MorphingCoverLayer(
     preBlurredCover: ImageBitmap?,
     vinylPeekProgress: () -> Float,
     blurThroughProgress: () -> Float,
-    coverSwipeFraction: () -> Float,
+    baseSwipeFraction: () -> Float,
+    peekSwipeFraction: () -> Float,
     cardX: androidx.compose.ui.unit.Dp,
     cardY: androidx.compose.ui.unit.Dp,
     cardSizeDp: androidx.compose.ui.unit.Dp,
@@ -1468,7 +1518,7 @@ private fun MorphingCoverLayer(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val swipe = coverSwipeFraction()
+                            val swipe = baseSwipeFraction()
                             val vProg = if (abs(swipe) > 0.005f) abs(swipe).coerceIn(0f, 1f) else vinylPeekProgress()
                             val dir = if (abs(swipe) > 0.005f) (if (swipe < 0f) 1 else -1) else trackNavDir
                             val peekFactor = if (vProg > 0.005f && vProg < 0.995f) sin(vProg * PI).toFloat() else 0f
@@ -1477,7 +1527,7 @@ private fun MorphingCoverLayer(
                             rotationZ = dir * vProg * 210f
                         },
                 ) {
-                    val swipe = coverSwipeFraction()
+                    val swipe = baseSwipeFraction()
                     if (abs(swipe) > 0.005f || vinylPeekProgress() > 0.005f) {
                         val r = minOf(size.width, size.height) * 0.42f
                         val c = center
@@ -1504,7 +1554,7 @@ private fun MorphingCoverLayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val swipe = coverSwipeFraction()
+                        val swipe = baseSwipeFraction()
                         val p = abs(swipe).coerceIn(0f, 1f)
                         if (p <= 0.002f) {
                             alpha = 1f
@@ -1606,25 +1656,29 @@ private fun MorphingCoverLayer(
 
             // Live neighbor cover peek rendered strictly during horizontal cover swipes,
             // matching the user's selected TrackTransitionStyle pixel-for-pixel!
-            val swipeNow = coverSwipeFraction()
+            val swipeNow = peekSwipeFraction()
             if (abs(swipeNow) > 0.002f) {
                 val action = if (swipeNow < 0f) app.gestureSwipeLeft else app.gestureSwipeRight
-                val peekTrack = when (action) {
+                val peekTrack = committedPeekTrack ?: when (action) {
                     CoverGestureAction.NEXT_TRACK -> nextTrack
                     CoverGestureAction.PREV_TRACK -> prevTrack
                     else -> null
                 }
-                val peekArt = when (action) {
-                    CoverGestureAction.NEXT_TRACK -> nextCoverArt
-                    CoverGestureAction.PREV_TRACK -> prevCoverArt
-                    else -> null
+                val peekArt = if (committedPeekTrack != null) {
+                    committedPeekArt
+                } else {
+                    when (action) {
+                        CoverGestureAction.NEXT_TRACK -> nextCoverArt
+                        CoverGestureAction.PREV_TRACK -> prevCoverArt
+                        else -> null
+                    }
                 }
                 if (peekTrack != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val swipe = coverSwipeFraction()
+                                val swipe = peekSwipeFraction()
                                 val p = abs(swipe).coerceIn(0f, 1f)
                                 val dir = if (swipe < 0f) 1f else -1f
                                 if (motionMode != MotionMode.FULL) {

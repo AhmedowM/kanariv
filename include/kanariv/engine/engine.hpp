@@ -406,6 +406,18 @@ class KANARIV_API Engine final {
     ExpectedVoid prev();
 
     /**
+     * @brief Read-only peek of the next track in active playback order (shuffle/repeat aware).
+     * @ingroup kanariv_engine
+     */
+    [[nodiscard]] std::optional<kanariv::types::TrackRow> peekNext() const;
+
+    /**
+     * @brief Read-only peek of the previous track in active playback order (shuffle/repeat aware).
+     * @ingroup kanariv_engine
+     */
+    [[nodiscard]] std::optional<kanariv::types::TrackRow> peekPrev() const;
+
+    /**
      * @brief Registers a host-supplied reader resolver for opening tracks.
      * @ingroup kanariv_engine
      * @param resolver Callback invoked before falling back to `FileReader::open`.

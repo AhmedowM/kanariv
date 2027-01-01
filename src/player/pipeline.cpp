@@ -280,6 +280,19 @@ Pipeline::ExpectedVoid Pipeline::play() {
     return {};
 }
 
+Pipeline::ExpectedVoid Pipeline::preparePaused() {
+    std::lock_guard<std::mutex> ctl(controlMutex_);
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!opened_)
+        return std::unexpected(stateError("not opened"));
+    if (state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Error)
+        return std::unexpected(stateError("error state; reopen to play"));
+    startMs_ = 0;
+    state_.store(kanariv::types::PlaybackState::Paused, std::memory_order_release);
+    cv_.notify_all();
+    return {};
+}
+
 Pipeline::ExpectedVoid Pipeline::pause() {
     std::lock_guard<std::mutex> ctl(controlMutex_);
     std::lock_guard<std::mutex> lk(mtx_);

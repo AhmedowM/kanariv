@@ -71,6 +71,32 @@ Json toJson(const Result& r) {
                     if (v.sleep_timer_finish_track)
                         j["sleep_finish_track"] = true;
                 }
+                if (v.prev_track_id != 0) {
+                    j["prev_track_id"] = v.prev_track_id;
+                    if (!v.prev_title.empty())
+                        j["prev_title"] = v.prev_title;
+                    if (!v.prev_artist.empty())
+                        j["prev_artist"] = v.prev_artist;
+                    if (!v.prev_album.empty())
+                        j["prev_album"] = v.prev_album;
+                    if (!v.prev_path.empty())
+                        j["prev_path"] = v.prev_path;
+                    if (v.prev_dur > 0.0)
+                        j["prev_dur"] = v.prev_dur;
+                }
+                if (v.next_track_id != 0) {
+                    j["next_track_id"] = v.next_track_id;
+                    if (!v.next_title.empty())
+                        j["next_title"] = v.next_title;
+                    if (!v.next_artist.empty())
+                        j["next_artist"] = v.next_artist;
+                    if (!v.next_album.empty())
+                        j["next_album"] = v.next_album;
+                    if (!v.next_path.empty())
+                        j["next_path"] = v.next_path;
+                    if (v.next_dur > 0.0)
+                        j["next_dur"] = v.next_dur;
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, QueueTracks>) {
                 Json j;
@@ -601,6 +627,30 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.sleep_timer_remaining_tracks = j["sleep_rem_tracks"].getOrThrow<int32_t>();
             if (j.contains("sleep_finish_track") && j["sleep_finish_track"].isBoolean())
                 s.sleep_timer_finish_track = j["sleep_finish_track"].getOrThrow<bool>();
+            if (j.contains("prev_track_id") && j["prev_track_id"].isNumber())
+                s.prev_track_id = j["prev_track_id"].getOrThrow<int64_t>();
+            if (j.contains("prev_title") && j["prev_title"].isString())
+                s.prev_title = j["prev_title"].getOrThrow<std::string>();
+            if (j.contains("prev_artist") && j["prev_artist"].isString())
+                s.prev_artist = j["prev_artist"].getOrThrow<std::string>();
+            if (j.contains("prev_album") && j["prev_album"].isString())
+                s.prev_album = j["prev_album"].getOrThrow<std::string>();
+            if (j.contains("prev_path") && j["prev_path"].isString())
+                s.prev_path = j["prev_path"].getOrThrow<std::string>();
+            if (j.contains("prev_dur") && j["prev_dur"].isNumber())
+                s.prev_dur = j["prev_dur"].getOrThrow<double>();
+            if (j.contains("next_track_id") && j["next_track_id"].isNumber())
+                s.next_track_id = j["next_track_id"].getOrThrow<int64_t>();
+            if (j.contains("next_title") && j["next_title"].isString())
+                s.next_title = j["next_title"].getOrThrow<std::string>();
+            if (j.contains("next_artist") && j["next_artist"].isString())
+                s.next_artist = j["next_artist"].getOrThrow<std::string>();
+            if (j.contains("next_album") && j["next_album"].isString())
+                s.next_album = j["next_album"].getOrThrow<std::string>();
+            if (j.contains("next_path") && j["next_path"].isString())
+                s.next_path = j["next_path"].getOrThrow<std::string>();
+            if (j.contains("next_dur") && j["next_dur"].isNumber())
+                s.next_dur = j["next_dur"].getOrThrow<double>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {

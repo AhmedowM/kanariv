@@ -62,6 +62,18 @@ data class StatusReply(
     val sleepTimerRemainingSec: Long = 0L,
     val sleepTimerRemainingTracks: Int = 0,
     val sleepTimerFinishTrack: Boolean = false,
+    val prevTrackId: Long = 0L,
+    val prevTitle: String = "",
+    val prevArtist: String = "",
+    val prevAlbum: String = "",
+    val prevPath: String = "",
+    val prevDurSec: Double = 0.0,
+    val nextTrackId: Long = 0L,
+    val nextTitle: String = "",
+    val nextArtist: String = "",
+    val nextAlbum: String = "",
+    val nextPath: String = "",
+    val nextDurSec: Double = 0.0,
 )
 
 data class LyricsPayload(
@@ -190,11 +202,35 @@ class KanarivRepository(val transport: KanarivTransport) {
             sleepTimerRemainingSec = res.long("sleep_rem_sec", 0L).coerceAtLeast(0L),
             sleepTimerRemainingTracks = res.int("sleep_rem_tracks", 0).coerceAtLeast(0),
             sleepTimerFinishTrack = res.bool("sleep_finish_track", false),
+            prevTrackId = res.long("prev_track_id", 0L),
+            prevTitle = res.str("prev_title", ""),
+            prevArtist = res.str("prev_artist", ""),
+            prevAlbum = res.str("prev_album", ""),
+            prevPath = res.str("prev_path", ""),
+            prevDurSec = res.dbl("prev_dur", 0.0).coerceAtLeast(0.0),
+            nextTrackId = res.long("next_track_id", 0L),
+            nextTitle = res.str("next_title", ""),
+            nextArtist = res.str("next_artist", ""),
+            nextAlbum = res.str("next_album", ""),
+            nextPath = res.str("next_path", ""),
+            nextDurSec = res.dbl("next_dur", 0.0).coerceAtLeast(0.0),
         )
     }
 
     suspend fun getStatus(): StatusReply? {
         val res = dispatch(buildJsonObject { put("type", "StatusReq") }) ?: return null
+        return parseStatusReply(res)
+    }
+
+    /** Advances to the next track via IPC and returns the authoritative post-change [StatusReply]. */
+    suspend fun nextTrack(): StatusReply? {
+        val res = dispatch(buildJsonObject { put("type", "Next") }) ?: return null
+        return parseStatusReply(res)
+    }
+
+    /** Steps to the previous track via IPC and returns the authoritative post-change [StatusReply]. */
+    suspend fun prevTrack(): StatusReply? {
+        val res = dispatch(buildJsonObject { put("type", "Prev") }) ?: return null
         return parseStatusReply(res)
     }
 

@@ -20,19 +20,24 @@ actual fun currentEpochMillis(): Long = System.currentTimeMillis()
 
 actual object PlatformArtwork {
     private const val MAX_CACHE_KB = 16 * 1024
+    private const val MAX_FULL_CACHE_KB = 10 * 1024
     private const val MAX_MISSING_PATHS = 512
     private val thumbCache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             (value.asAndroidBitmap().allocationByteCount / 1024).coerceAtLeast(1)
     }
+    private val fullCoverCache = object : LruCache<String, ImageBitmap>(MAX_FULL_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.asAndroidBitmap().allocationByteCount / 1024).coerceAtLeast(1)
+    }
     private val missingPaths: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+    private val inFlightFullCovers = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     @Volatile
     private var appContext: Context? = null
 
-    @Volatile
-    private var lastBlur: BlurCacheEntry? = null
+    private val blurCache = object : LruCache<String, ImageBitmap>(6) {}
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -41,6 +46,11 @@ actual object PlatformArtwork {
     actual fun peekThumbnail(path: String): ImageBitmap? {
         if (path.isBlank()) return null
         return thumbCache.get(path)
+    }
+
+    actual fun peekFullCover(path: String): ImageBitmap? {
+        if (path.isBlank()) return null
+        return fullCoverCache.get(path)
     }
 
     actual fun putCachedThumbnail(path: String, bitmap: ImageBitmap) {
@@ -53,9 +63,10 @@ actual object PlatformArtwork {
     actual fun evictCachedCover(path: String) {
         if (path.isNotBlank()) {
             thumbCache.remove(path)
+            fullCoverCache.remove(path)
             missingPaths.remove(path)
         }
-        lastBlur = null
+        blurCache.evictAll()
     }
 
     actual fun clearMissingCache() {
@@ -90,9 +101,29 @@ actual object PlatformArtwork {
     }
 
     actual suspend fun loadFullCover(path: String): ImageBitmap? {
-        if (path.isBlank()) return null
-        return withContext(Dispatchers.IO) {
-            decodeScaledEmbeddedArt(path, targetPx = 720)?.asImageBitmap()
+        if (path.isBlank() || path in missingPaths) return null
+        fullCoverCache.get(path)?.let { return it }
+        inFlightFullCovers[path]?.let { return it.await() }
+        val deferred = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlightFullCovers.putIfAbsent(path, deferred)
+        if (existing != null) return existing.await()
+        return try {
+            val bmp = withContext(Dispatchers.IO) {
+                decodeScaledEmbeddedArt(path, targetPx = 720)?.asImageBitmap()
+            }
+            if (bmp != null) {
+                fullCoverCache.put(path, bmp)
+            } else {
+                if (missingPaths.size >= MAX_MISSING_PATHS) missingPaths.clear()
+                missingPaths.add(path)
+            }
+            deferred.complete(bmp)
+            bmp
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
+            inFlightFullCovers.remove(path, deferred)
         }
     }
 
@@ -100,7 +131,7 @@ actual object PlatformArtwork {
         if (source == null || radiusDp <= 0.5f) return source
         val radius = computeBlurRadius(radiusDp)
         val cacheKey = "$key:$radius"
-        lastBlur?.let { if (it.key == cacheKey) return it.bitmap }
+        blurCache.get(cacheKey)?.let { return it }
         return withContext(Dispatchers.Default) {
             val androidSrc = source.asAndroidBitmap()
             val srcMax = maxOf(androidSrc.width, androidSrc.height).coerceAtLeast(1)
@@ -120,7 +151,7 @@ actual object PlatformArtwork {
             argb.setPixels(pix, 0, w, 0, 0, w, h)
             if (small !== androidSrc && small !== argb) small.recycle()
             val result = argb.asImageBitmap()
-            lastBlur = BlurCacheEntry(cacheKey, result)
+            blurCache.put(cacheKey, result)
             result
         }
     }

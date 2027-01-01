@@ -262,6 +262,8 @@ struct Engine::Impl {
      */
     ExpectedVoid autoNextIfEpoch(uint64_t epoch);
     ExpectedVoid prev();
+    std::optional<kanariv::types::TrackRow> peekNext() const;
+    std::optional<kanariv::types::TrackRow> peekPrev() const;
     ExpectedVoid advanceLocked(bool stopAtEnd, int lockWaitMs = 0,
                                std::optional<uint64_t> expectedEpoch = std::nullopt);
 
@@ -358,7 +360,8 @@ struct Engine::Impl {
      * never fire under the queue lock (E8).
      */
     kanariv::utils::Expected<kanariv::engine::EngineEvent> doPlayTrack(kanariv::types::TrackRow& t,
-                                                                       double startSec = 0.0);
+                                                                       double startSec = 0.0,
+                                                                       bool startPaused = false);
 
     // callbacks / events
     ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);

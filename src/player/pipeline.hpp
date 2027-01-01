@@ -256,6 +256,9 @@ class KANARIV_API Pipeline {
      */
     ExpectedVoid play();
 
+    /** @brief Ready/Stopped -> Paused without starting the audio device. */
+    ExpectedVoid preparePaused();
+
     /** @brief Playing -> Paused; folds elapsed time into the clock. */
     ExpectedVoid pause();
 

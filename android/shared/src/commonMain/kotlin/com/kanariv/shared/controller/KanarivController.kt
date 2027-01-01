@@ -114,6 +114,10 @@ class KanarivController(
     private var lastLoadedTrackKey: String = ""
     private var syncedOnce: Boolean = false
     private var initialStatusFetched: Boolean = false
+    private var pendingSwitchFromKey: String? = null
+    private var pendingSwitchTargetKey: String? = null
+    private var pendingSwitchExpiresAtMs: Long = 0L
+    private var trackSwitchSeq: Long = 0L
 
     fun showMessage(message: String) {
         hooks.onShowToast(message)
@@ -153,6 +157,10 @@ class KanarivController(
         lastLoadedTrackKey = ""
         syncedOnce = false
         initialStatusFetched = false
+        pendingSwitchFromKey = null
+        pendingSwitchTargetKey = null
+        pendingSwitchExpiresAtMs = 0L
+        trackSwitchSeq = 0L
         PlaybackTelemetry.reset()
         uiState = uiState.copy(
             daemonRunning = false,
@@ -287,11 +295,26 @@ class KanarivController(
         } else {
             repository.getStatus()
         } ?: return
+        applyStatusReply(status, needsInitialSync = needsInitialSync)
+    }
+
+    private fun applyStatusReply(status: StatusReply, needsInitialSync: Boolean = false) {
         initialStatusFetched = true
         // PlaybackState wire ordinals (`wire.hpp`): Stopped=0, Ready=1, Playing=2, Paused=3, Error=4
         val playing = status.stateValue == 2
         val trackKey = "${status.trackId}:${status.path}"
         val hasTrackPayload = status.trackId != 0L || status.path.isNotBlank() || status.title.isNotBlank()
+
+        // Guard against stale StatusReq/StatusWait polls arriving while an optimistic Next/Prev
+        // command is still executing on the C++ engine, preventing a B -> A -> B visual bounce.
+        if (pendingSwitchTargetKey != null) {
+            if (trackKey == pendingSwitchFromKey && currentEpochMillis() < pendingSwitchExpiresAtMs) {
+                return
+            }
+            pendingSwitchFromKey = null
+            pendingSwitchTargetKey = null
+        }
+
         val trackChanged = trackKey != lastLoadedTrackKey && hasTrackPayload
         val trackCleared = !hasTrackPayload && uiState.currentTrack != null
 
@@ -365,10 +388,14 @@ class KanarivController(
         val curTrack = uiState.currentTrack
         val titleOrArtistChanged = hasTrackPayload && curTrack != null &&
             (curTrack.title != displayTitle || curTrack.artist != displayArtist)
+        val prevPeekChanged = (status.prevTrackId != (uiState.prevTrackPeek?.id ?: 0L)) ||
+            (status.prevTrackId != 0L && status.prevPath != (uiState.prevTrackPeek?.path ?: ""))
+        val nextPeekChanged = (status.nextTrackId != (uiState.nextTrackPeek?.id ?: 0L)) ||
+            (status.nextTrackId != 0L && status.nextPath != (uiState.nextTrackPeek?.path ?: ""))
         val needsStateWrite = trackChanged || trackCleared || titleOrArtistChanged || playing != uiState.isPlaying ||
             status.shuffle != uiState.shuffle ||
             status.repeatValue != uiState.repeat.nativeOrdinal ||
-            durChanged || volChanged || previewSwitched || !uiState.daemonRunning
+            durChanged || volChanged || previewSwitched || prevPeekChanged || nextPeekChanged || !uiState.daemonRunning
 
         var syncedAlbum = if (hasTrackPayload) curTrack?.album.orEmpty() else ""
         if (needsStateWrite) {
@@ -394,7 +421,12 @@ class KanarivController(
                         durationSec = status.durSec,
                         isFavorite = isFav,
                         path = status.path,
-                        artwork = if (status.path.isNotBlank()) PlatformArtwork.peekThumbnail(status.path) else null,
+                        artwork = if (status.path.isNotBlank()) {
+                            PlatformArtwork.peekFullCover(status.path)
+                                ?: PlatformArtwork.peekThumbnail(status.path)
+                        } else {
+                            null
+                        },
                     )
                 }
             } else {
@@ -405,9 +437,36 @@ class KanarivController(
                 lastLoadedTrackKey = ""
             }
 
+            val prevPeek = if (hasTrackPayload && status.prevTrackId != 0L) {
+                TrackItem(
+                    id = status.prevTrackId,
+                    title = status.prevTitle.ifBlank { extractTitleFromPath(status.prevPath) },
+                    artist = status.prevArtist.ifBlank { if (status.prevPath.isNotBlank()) "Unknown Artist" else "" },
+                    album = status.prevAlbum,
+                    durationSec = status.prevDurSec,
+                    path = status.prevPath,
+                )
+            } else {
+                null
+            }
+            val nextPeek = if (hasTrackPayload && status.nextTrackId != 0L) {
+                TrackItem(
+                    id = status.nextTrackId,
+                    title = status.nextTitle.ifBlank { extractTitleFromPath(status.nextPath) },
+                    artist = status.nextArtist.ifBlank { if (status.nextPath.isNotBlank()) "Unknown Artist" else "" },
+                    album = status.nextAlbum,
+                    durationSec = status.nextDurSec,
+                    path = status.nextPath,
+                )
+            } else {
+                null
+            }
+
             uiState = uiState.copy(
                 daemonRunning = true,
                 currentTrack = track,
+                prevTrackPeek = prevPeek,
+                nextTrackPeek = nextPeek,
                 isPlaying = playing,
                 durationSec = if (track == null) 0.0 else if (status.durSec > 0.0) status.durSec else uiState.durationSec,
                 volumePct = nextVol,
@@ -909,22 +968,32 @@ class KanarivController(
             waveformPeaks = emptyList(),
         )
 
-        // 1. Fast path (~15 ms): immediately show cached thumbnail if available, then load full cover.
+        // 1. Fast path: if the full-res cover was already pre-warmed (e.g. from neighbor peek),
+        // avoid any redundant decode or second uiState artwork swap!
         if (path.isNotBlank()) {
-            val cachedThumb = PlatformArtwork.peekThumbnail(path)
-            if (cachedThumb != null && uiState.currentTrack?.artwork == null && uiState.currentTrack?.path == path) {
-                uiState.currentTrack?.let { cur ->
-                    uiState = uiState.copy(currentTrack = cur.copy(artwork = cachedThumb))
-                }
-            }
-            trackCoverJob = scope.launch {
-                val bmp = PlatformArtwork.loadFullCover(path)
-                    ?: repository.getTrackCoverBytes(trackId, path)?.let { bytes ->
-                        withContext(Dispatchers.Default) { PlatformArtwork.decodeEncodedBytes(bytes) }
-                    }
-                if (bmp != null && uiState.currentTrack?.path == path) {
+            val cachedFull = PlatformArtwork.peekFullCover(path)
+            if (cachedFull != null) {
+                if (uiState.currentTrack?.path == path && uiState.currentTrack?.artwork !== cachedFull) {
                     uiState.currentTrack?.let { cur ->
-                        uiState = uiState.copy(currentTrack = cur.copy(artwork = bmp))
+                        uiState = uiState.copy(currentTrack = cur.copy(artwork = cachedFull))
+                    }
+                }
+            } else {
+                val cachedThumb = PlatformArtwork.peekThumbnail(path)
+                if (cachedThumb != null && uiState.currentTrack?.artwork == null && uiState.currentTrack?.path == path) {
+                    uiState.currentTrack?.let { cur ->
+                        uiState = uiState.copy(currentTrack = cur.copy(artwork = cachedThumb))
+                    }
+                }
+                trackCoverJob = scope.launch {
+                    val bmp = PlatformArtwork.loadFullCover(path)
+                        ?: repository.getTrackCoverBytes(trackId, path)?.let { bytes ->
+                            withContext(Dispatchers.Default) { PlatformArtwork.decodeEncodedBytes(bytes) }
+                        }
+                    if (bmp != null && uiState.currentTrack?.path == path) {
+                        uiState.currentTrack?.let { cur ->
+                            uiState = uiState.copy(currentTrack = cur.copy(artwork = bmp))
+                        }
                     }
                 }
             }
@@ -951,6 +1020,43 @@ class KanarivController(
                 }
             }
         }
+    }
+
+    private fun optimisticSwitchToPeek(peek: TrackItem?) {
+        val cur = uiState.currentTrack
+        val fromKey = if (cur != null) "${cur.id}:${cur.path}" else ""
+        if (peek == null || peek.id == 0L) {
+            pendingSwitchFromKey = null
+            pendingSwitchTargetKey = null
+            return
+        }
+        val targetKey = "${peek.id}:${peek.path}"
+        if (targetKey == fromKey) {
+            pendingSwitchFromKey = null
+            pendingSwitchTargetKey = null
+            return
+        }
+        val art = if (peek.path.isNotBlank()) {
+            PlatformArtwork.peekFullCover(peek.path) ?: PlatformArtwork.peekThumbnail(peek.path)
+        } else {
+            null
+        }
+        val promoted = peek.copy(
+            isFavorite = peek.id in uiState.favoriteTrackIds,
+            artwork = art,
+        )
+        val dur = if (promoted.durationSec > 0.0) promoted.durationSec else uiState.durationSec
+        pendingSwitchFromKey = fromKey
+        pendingSwitchTargetKey = targetKey
+        pendingSwitchExpiresAtMs = currentEpochMillis() + 1500L
+        lastLoadedTrackKey = targetKey
+        PlaybackTelemetry.updatePlayback(0.0, dur, uiState.isPlaying)
+        uiState = uiState.copy(
+            currentTrack = promoted,
+            durationSec = dur,
+            abRepeat = uiState.abRepeat.copy(pointASec = null, pointBSec = null),
+        )
+        refreshTrackExtras(promoted.id, promoted.path)
     }
 
     private fun updateDspAndPush(next: DspState) {
@@ -1106,8 +1212,40 @@ class KanarivController(
                 pollStatusTick(useWaitWhenIdle = false)
             }
         }
-        override fun onNext() { if (uiState.daemonRunning) transport.next() }
-        override fun onPrev() { if (uiState.daemonRunning) transport.prev() }
+        override fun onNext() {
+            if (!uiState.daemonRunning) return
+            val seq = ++trackSwitchSeq
+            optimisticSwitchToPeek(uiState.nextTrackPeek)
+            scope.launch {
+                val reply = repository.nextTrack()
+                if (seq == trackSwitchSeq) {
+                    pendingSwitchFromKey = null
+                    pendingSwitchTargetKey = null
+                    if (reply != null) {
+                        applyStatusReply(reply)
+                    } else {
+                        pollStatusTick(useWaitWhenIdle = false)
+                    }
+                }
+            }
+        }
+        override fun onPrev() {
+            if (!uiState.daemonRunning) return
+            val seq = ++trackSwitchSeq
+            optimisticSwitchToPeek(uiState.prevTrackPeek)
+            scope.launch {
+                val reply = repository.prevTrack()
+                if (seq == trackSwitchSeq) {
+                    pendingSwitchFromKey = null
+                    pendingSwitchTargetKey = null
+                    if (reply != null) {
+                        applyStatusReply(reply)
+                    } else {
+                        pollStatusTick(useWaitWhenIdle = false)
+                    }
+                }
+            }
+        }
         override fun onSeekFraction(fraction: Float) {
             val dur = PlaybackTelemetry.durationSec.value.takeIf { it > 0.0 } ?: uiState.durationSec
             val pos = (fraction * dur).coerceIn(0.0, dur)

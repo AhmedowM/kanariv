@@ -165,6 +165,14 @@ class MockKanarivTransport(
             "StatusWait" -> {
                 statusJson().toString()
             }
+            "Next" -> {
+                next()
+                statusJson().toString()
+            }
+            "Prev" -> {
+                prev()
+                statusJson().toString()
+            }
             "AudioFeaturesReq" -> buildJsonObject {
                 val active = stateValue == 2
                 put("type", "AudioFeatures")

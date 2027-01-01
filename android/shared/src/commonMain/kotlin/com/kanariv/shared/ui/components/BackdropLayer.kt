@@ -1,6 +1,7 @@
 package com.kanariv.shared.ui.components
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -110,45 +112,86 @@ fun KanarivBackdrop(
                 }
 
                 BackdropMode.COVER_BLUR -> {
-                    // Keep the previously blurred bitmap displayed while the next track's blur
-                    // computes off-thread so the backdrop never flashes back to a fallback gradient.
-                    var displayedBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
+                    // Constant-opacity alpha-over blend: keep the previous blurred backdrop at
+                    // full alpha=1 underneath and fade ONLY the incoming blurred bitmap 0->1 on top.
+                    // This eliminates the mid-fade luminance dip/flash of standard Crossfade!
+                    var previousBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
+                    var currentBlurred by remember { mutableStateOf<ImageBitmap?>(null) }
                     var lastComputedKey by remember { mutableStateOf<String?>(null) }
+                    val blendAlpha = remember { Animatable(1f) }
                     val blurBucket = (settings.blurDp / 4f).toInt()
                     val bmpIdentity = coverBitmap?.let { System.identityHashCode(it) } ?: 0
                     val cacheKey = "$seedKey:$blurBucket:$bmpIdentity"
 
-                    LaunchedEffect(cacheKey, coverBitmap) {
-                        if (coverBitmap == null) {
-                            displayedBlurred = null
-                            lastComputedKey = cacheKey
-                        } else if (lastComputedKey != cacheKey || displayedBlurred == null) {
-                            val blurred = PlatformArtwork.getBlurredBackdrop(seedKey, coverBitmap, settings.blurDp)
-                            displayedBlurred = blurred
-                            lastComputedKey = cacheKey
+                    LaunchedEffect(cacheKey, coverBitmap, motionMode) {
+                        val nextBmp = if (coverBitmap == null) {
+                            null
+                        } else if (lastComputedKey != cacheKey || currentBlurred == null) {
+                            PlatformArtwork.getBlurredBackdrop("$seedKey:$bmpIdentity", coverBitmap, settings.blurDp)
+                        } else {
+                            currentBlurred
+                        }
+                        lastComputedKey = cacheKey
+                        if (nextBmp !== currentBlurred) {
+                            previousBlurred = currentBlurred
+                            currentBlurred = nextBmp
+                            if (motionMode == MotionMode.OFF || previousBlurred == null) {
+                                blendAlpha.snapTo(1f)
+                                previousBlurred = null
+                            } else {
+                                blendAlpha.snapTo(0f)
+                                blendAlpha.animateTo(
+                                    1f,
+                                    tween(
+                                        durationMillis = if (motionMode == MotionMode.REDUCED) 200 else 420,
+                                        easing = MotionTokens.ExpressiveEasing,
+                                    ),
+                                )
+                                previousBlurred = null
+                            }
                         }
                     }
 
-                    Crossfade(
-                        targetState = displayedBlurred,
-                        animationSpec = MotionTokens.enterSpec(durationMs = 420, motionMode = motionMode),
-                        label = "coverBlurCrossfade",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { blurredBmp ->
-                        if (blurredBmp != null) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val prev = previousBlurred
+                        val cur = currentBlurred
+                        if (prev != null) {
                             Image(
-                                bitmap = blurredBmp,
+                                bitmap = prev,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                        } else {
+                        } else if (cur == null) {
                             SeededAmbientGradient(
                                 seedKey = seedKey,
                                 isDark = tokens.isDark,
                                 subtle = false,
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                        if (cur != null) {
+                            Image(
+                                bitmap = cur,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = blendAlpha.value },
+                            )
+                        } else if (prev != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = blendAlpha.value },
+                            ) {
+                                SeededAmbientGradient(
+                                    seedKey = seedKey,
+                                    isDark = tokens.isDark,
+                                    subtle = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                     if (settings.textureIntensity > 0f) {

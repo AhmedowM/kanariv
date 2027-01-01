@@ -17,6 +17,8 @@ data class KanarivUiState(
     val daemonRunning: Boolean = false,
     val activeScreen: AppScreen = AppScreen.NOW_PLAYING,
     val currentTrack: TrackItem? = null,
+    val prevTrackPeek: TrackItem? = null,
+    val nextTrackPeek: TrackItem? = null,
     val isPlaying: Boolean = false,
     val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,

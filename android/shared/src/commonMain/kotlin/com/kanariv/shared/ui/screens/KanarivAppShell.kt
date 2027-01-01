@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -81,6 +82,7 @@ import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.KanarivBackdrop
 import com.kanariv.shared.ui.components.KanarivBrandLockup
+import com.kanariv.shared.ui.components.LocalDragReorderActive
 import com.kanariv.shared.ui.components.SheetDragHandle
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedFloatingOverlay
@@ -317,7 +319,9 @@ fun KanarivAppShell(
         effectiveLiveAnalysis ||
         showBookmarkDialog ||
         showLyricsEditor
+    val dragReorderActive = remember { mutableStateOf(false) }
 
+    CompositionLocalProvider(LocalDragReorderActive provides dragReorderActive) {
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -332,7 +336,7 @@ fun KanarivAppShell(
             ) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (anyOverlayOpen || interactiveSettling || topMenuSettling) return@awaitEachGesture
+                    if (anyOverlayOpen || interactiveSettling || topMenuSettling || dragReorderActive.value) return@awaitEachGesture
                     val activeScreen = state.activeScreen
                     val startPos = down.position
                     val inTopZone = startPos.y <= topZonePx
@@ -385,6 +389,7 @@ fun KanarivAppShell(
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (dragReorderActive.value) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             when (gestureMode) {
@@ -606,10 +611,19 @@ fun KanarivAppShell(
         }
 
         // Single unified keyed Box: each visible AppScreen keeps its exact Compose node & scroll/layout
-        // state across interactive scrub -> settle -> active, guaranteeing ZERO 1-frame remount flicker!
-        val visibleScreens = remember(isInteractiveTransition, interactiveFrom, interactiveTarget, state.activeScreen) {
-            if (isInteractiveTransition && interactiveFrom != null && interactiveTarget != null) {
-                listOf(interactiveFrom!!, interactiveTarget!!)
+        // state across interactive scrub -> settle -> active AND across non-interactive Back/tap
+        // transitions (pendingNavTransition holds settledScreen mounted at progress=0f on Frame 1
+        // before LaunchedEffect starts the animation, preventing a 1-frame flash of the target screen!).
+        val pendingNavTransition = !isInteractiveTransition &&
+            state.activeScreen != settledScreen &&
+            motionMode != MotionMode.OFF
+        val effectiveFrom = if (isInteractiveTransition) interactiveFrom else if (pendingNavTransition) settledScreen else null
+        val effectiveTarget = if (isInteractiveTransition) interactiveTarget else if (pendingNavTransition) state.activeScreen else null
+        val effectiveTransitionActive = effectiveFrom != null && effectiveTarget != null && effectiveFrom != effectiveTarget
+
+        val visibleScreens = remember(effectiveTransitionActive, effectiveFrom, effectiveTarget, state.activeScreen) {
+            if (effectiveFrom != null && effectiveTarget != null && effectiveFrom != effectiveTarget) {
+                listOf(effectiveFrom, effectiveTarget)
             } else {
                 listOf(state.activeScreen)
             }
@@ -618,18 +632,18 @@ fun KanarivAppShell(
         Box(modifier = Modifier.fillMaxSize()) {
             visibleScreens.forEach { screen ->
                 androidx.compose.runtime.key(screen) {
-                    val isIncoming = isInteractiveTransition && screen == interactiveTarget
-                    val layerActive = isInteractiveTransition &&
-                        (screen == interactiveFrom || screen == interactiveTarget)
+                    val isIncoming = effectiveTransitionActive && screen == effectiveTarget
+                    val layerActive = effectiveTransitionActive &&
+                        (screen == effectiveFrom || screen == effectiveTarget)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .interactiveTabLayer(
                                 active = layerActive,
                                 isIncoming = isIncoming,
-                                from = interactiveFrom,
-                                target = interactiveTarget,
-                                progressProvider = { interactiveProgress.value },
+                                from = effectiveFrom,
+                                target = effectiveTarget,
+                                progressProvider = { if (pendingNavTransition) 0f else interactiveProgress.value },
                                 navStyle = navStyle,
                                 motionMode = motionMode,
                                 maxBlurPx = maxScrubBlurPx * scrubBlurStrength,
@@ -640,7 +654,7 @@ fun KanarivAppShell(
                     ) {
                         when (screen) {
                             AppScreen.NOW_PLAYING -> {
-                                if (!isInteractiveTransition || isIncoming) {
+                                if (!effectiveTransitionActive || isIncoming) {
                                     SideEffect { screenBackHandler = null }
                                 }
                                 NowPlayingScreen(state, wrappedNow, gestureZones = nowPlayingGestureZones)
@@ -648,7 +662,7 @@ fun KanarivAppShell(
                             AppScreen.QUEUE -> QueueScreen(
                                 state = state,
                                 actions = wrappedQueue,
-                                onRegisterBackHandler = if (!isInteractiveTransition || isIncoming) {
+                                onRegisterBackHandler = if (!effectiveTransitionActive || isIncoming) {
                                     { screenBackHandler = it }
                                 } else {
                                     null
@@ -657,20 +671,20 @@ fun KanarivAppShell(
                             AppScreen.LIBRARY -> LibraryScreen(
                                 state = state,
                                 actions = wrappedLib,
-                                onRegisterBackHandler = if (!isInteractiveTransition || isIncoming) {
+                                onRegisterBackHandler = if (!effectiveTransitionActive || isIncoming) {
                                     { screenBackHandler = it }
                                 } else {
                                     null
                                 },
                             )
                             AppScreen.EQ -> {
-                                if (!isInteractiveTransition || isIncoming) {
+                                if (!effectiveTransitionActive || isIncoming) {
                                     SideEffect { screenBackHandler = null }
                                 }
                                 EqScreen(state.dsp, state.engineConfig, wrappedEq)
                             }
                             AppScreen.SETTINGS -> {
-                                if (!isInteractiveTransition || isIncoming) {
+                                if (!effectiveTransitionActive || isIncoming) {
                                     SideEffect { screenBackHandler = null }
                                 }
                                 SettingsScreen(state, wrappedSettings)
@@ -874,6 +888,7 @@ fun KanarivAppShell(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
     }
 }
 

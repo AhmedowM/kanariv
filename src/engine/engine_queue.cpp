@@ -998,10 +998,13 @@ Engine::ExpectedVoid Engine::Impl::advanceLocked(bool stopAtEnd, int lockWaitMs,
         return {};
     }
 
+    const bool keepPaused =
+        !stopAtEnd &&
+        playbackState_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing;
     const QueueFingerprint current = queueFingerprintLocked();
     kanariv::types::TrackRow t = std::move(peeked->track);
     (void)commitNextLocked(current, std::move(*peeked));
-    auto pr = doPlayTrack(t);
+    auto pr = doPlayTrack(t, 0.0, keepPaused);
     qlk.release();
     if (!pr)
         return std::unexpected(pr.error());
@@ -1016,16 +1019,58 @@ Engine::ExpectedVoid Engine::Impl::prev() {
     auto qlk = tryLockQueueFor(queueLockWait);
     if (!qlk)
         return queueBusy("prev", "busy");
+    const bool keepPaused =
+        playbackState_.load(std::memory_order_acquire) != kanariv::types::PlaybackState::Playing;
     kanariv::types::TrackRow t;
     auto r = queuePrevLocked(t);
     if (!r)
         return std::unexpected(r.error());
-    auto pr = doPlayTrack(t);
+    auto pr = doPlayTrack(t, 0.0, keepPaused);
     qlk.release();
     if (!pr)
         return std::unexpected(pr.error());
     pushEvent(*pr);
     return {};
+}
+
+std::optional<kanariv::types::TrackRow> Engine::Impl::peekNext() const {
+    if (!hasDb())
+        return std::nullopt;
+    auto qlk = const_cast<Engine::Impl*>(this)->tryLockQueueFor(std::chrono::milliseconds(20));
+    if (!qlk)
+        return std::nullopt;
+    const int64_t qid = activeQueueId();
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds || origIds->empty())
+        return std::nullopt;
+    auto plan = detail::planNextEntry(*origIds, queue_.playback, /*stopAtEnd=*/false,
+                                      queue_.playingEntryDetached,
+                                      [](std::span<int64_t>) {});
+    if (!plan || plan->atEnd || plan->entryId <= 0)
+        return std::nullopt;
+    auto tr = storage_.queues->getTrackForEntry(qid, plan->entryId);
+    if (!tr)
+        return std::nullopt;
+    return *tr;
+}
+
+std::optional<kanariv::types::TrackRow> Engine::Impl::peekPrev() const {
+    if (!hasDb())
+        return std::nullopt;
+    auto qlk = const_cast<Engine::Impl*>(this)->tryLockQueueFor(std::chrono::milliseconds(20));
+    if (!qlk)
+        return std::nullopt;
+    const int64_t qid = activeQueueId();
+    auto origIds = loadOriginalEntryIds(*storage_.queues, qid);
+    if (!origIds || origIds->empty())
+        return std::nullopt;
+    auto plan = detail::planPrevEntry(*origIds, queue_.playback);
+    if (!plan || plan->entryId <= 0)
+        return std::nullopt;
+    auto tr = storage_.queues->getTrackForEntry(qid, plan->entryId);
+    if (!tr)
+        return std::nullopt;
+    return *tr;
 }
 
 Engine::Impl::QueueGuard Engine::Impl::tryLockQueue() noexcept {

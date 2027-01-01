@@ -23,6 +23,7 @@ actual fun currentEpochMillis(): Long = System.currentTimeMillis()
 
 actual object PlatformArtwork {
     private const val MAX_THUMBS = 180
+    private const val MAX_FULL_COVERS = 6
     private const val MAX_MISSING_PATHS = 512
     private val thumbCache = Collections.synchronizedMap(
         object : LinkedHashMap<String, ImageBitmap>(MAX_THUMBS, 0.75f, true) {
@@ -30,19 +31,35 @@ actual object PlatformArtwork {
                 size > MAX_THUMBS
         },
     )
+    private val fullCoverCache = Collections.synchronizedMap(
+        object : LinkedHashMap<String, ImageBitmap>(MAX_FULL_COVERS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
+                size > MAX_FULL_COVERS
+        },
+    )
     private val missingPaths: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val inFlightThumbs = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
+    private val inFlightFullCovers = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     /** Optional hook populated by Desktop controller so `TagGet(cover=true)` can supply embedded art. */
     @Volatile
     var remoteCoverProvider: (suspend (path: String) -> ByteArray?)? = null
 
-    @Volatile
-    private var lastBlur: BlurCacheEntry? = null
+    private val blurCache = Collections.synchronizedMap(
+        object : LinkedHashMap<String, ImageBitmap>(6, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
+                size > 6
+        },
+    )
 
     actual fun peekThumbnail(path: String): ImageBitmap? {
         if (path.isBlank()) return null
         return thumbCache[path]
+    }
+
+    actual fun peekFullCover(path: String): ImageBitmap? {
+        if (path.isBlank()) return null
+        return fullCoverCache[path]
     }
 
     actual fun putCachedThumbnail(path: String, bitmap: ImageBitmap) {
@@ -55,9 +72,10 @@ actual object PlatformArtwork {
     actual fun evictCachedCover(path: String) {
         if (path.isNotBlank()) {
             thumbCache.remove(path)
+            fullCoverCache.remove(path)
             missingPaths.remove(path)
         }
-        lastBlur = null
+        blurCache.clear()
     }
 
     actual fun clearMissingCache() {
@@ -93,10 +111,30 @@ actual object PlatformArtwork {
     }
 
     actual suspend fun loadFullCover(path: String): ImageBitmap? {
-        if (path.isBlank()) return null
-        return withContext(Dispatchers.IO) {
-            val bytes = remoteCoverProvider?.invoke(path)
-            bytes?.let { decodeEncodedBytes(it) }
+        if (path.isBlank() || path in missingPaths) return null
+        fullCoverCache[path]?.let { return it }
+        inFlightFullCovers[path]?.let { return it.await() }
+        val deferred = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlightFullCovers.putIfAbsent(path, deferred)
+        if (existing != null) return existing.await()
+        return try {
+            val bmp = withContext(Dispatchers.IO) {
+                val bytes = remoteCoverProvider?.invoke(path)
+                bytes?.let { decodeEncodedBytes(it) }
+            }
+            if (bmp != null) {
+                fullCoverCache[path] = bmp
+            } else {
+                if (missingPaths.size >= MAX_MISSING_PATHS) missingPaths.clear()
+                missingPaths.add(path)
+            }
+            deferred.complete(bmp)
+            bmp
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
+            inFlightFullCovers.remove(path, deferred)
         }
     }
 
@@ -104,7 +142,7 @@ actual object PlatformArtwork {
         if (source == null || radiusDp <= 0.5f) return source
         val radius = computeBlurRadius(radiusDp)
         val cacheKey = "$key:$radius"
-        lastBlur?.let { if (it.key == cacheKey) return it.bitmap }
+        blurCache[cacheKey]?.let { return it }
         return withContext(Dispatchers.Default) {
             val srcW = source.width.coerceAtLeast(1)
             val srcH = source.height.coerceAtLeast(1)
@@ -138,7 +176,7 @@ actual object PlatformArtwork {
             }
             val info = ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.PREMUL)
             val img = Image.makeRaster(info, bytes, w * 4).toComposeImageBitmap()
-            lastBlur = BlurCacheEntry(cacheKey, img)
+            blurCache[cacheKey] = img
             img
         }
     }

@@ -103,6 +103,14 @@ Engine::ExpectedVoid Engine::prev() {
     return impl_->prev();
 }
 
+std::optional<kanariv::types::TrackRow> Engine::peekNext() const {
+    return impl_->peekNext();
+}
+
+std::optional<kanariv::types::TrackRow> Engine::peekPrev() const {
+    return impl_->peekPrev();
+}
+
 void Engine::setSourceResolver(SourceResolver resolver) {
     impl_->setSourceResolver(std::move(resolver));
 }

@@ -2,6 +2,8 @@ package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.togetherWith
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -11,7 +13,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,12 +75,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,21 +87,22 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
 import com.kanariv.shared.data.PlatformArtwork
 import com.kanariv.shared.ui.components.FloatingMiniPlayerDock
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.MiniPlayingVisualizerOverlay
+import com.kanariv.shared.ui.components.ReorderEntry
 import com.kanariv.shared.ui.components.SeededAmbientGradient
+import com.kanariv.shared.ui.components.dragReorderContainer
+import com.kanariv.shared.ui.components.rememberDragReorderState
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
@@ -205,12 +205,6 @@ fun LibraryScreen(
     var batchPlaylistMenuOpen by remember { mutableStateOf(false) }
     var drillSortKey by remember { mutableStateOf("default") }
     var sortMenuOpen by remember { mutableStateOf(false) }
-
-    val density = LocalDensity.current
-    val plRowHeightPx = with(density) { 64.dp.toPx() }
-    var plDragFrom by remember { mutableIntStateOf(-1) }
-    var plDragCurrent by remember { mutableIntStateOf(-1) }
-    var plDragOffsetY by remember { mutableFloatStateOf(0f) }
 
     val selectionActive = selectedTrackIds.isNotEmpty()
 
@@ -360,14 +354,36 @@ fun LibraryScreen(
                 bottomPadding = bottomContentPad,
             )
         } else {
-            val colOccurrenceKeys = remember(sortedCollectionTracks) {
+            val colBaseEntries = remember(sortedCollectionTracks) {
                 val seen = HashMap<String, Int>()
                 sortedCollectionTracks.map { t ->
                     val base = "${t.id}_${t.path}"
                     val occ = seen[base] ?: 0
                     seen[base] = occ + 1
-                    "col_${base}_$occ"
+                    ReorderEntry(
+                        key = "col_${base}_$occ",
+                        value = t,
+                    )
                 }
+            }
+            val libraryListState = rememberLazyListState()
+            val activeManualPlForReorder = state.activePlaylist?.takeIf { !it.isSmart }
+            val plReorderState = rememberDragReorderState<TrackItem>(
+                listState = libraryListState,
+                headerItemCount = 1,
+                onSwapTick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                onCommitMove = { from, to ->
+                    activeManualPlForReorder?.let { pl ->
+                        actions.onReorderPlaylistTrack(pl.id, from, to)
+                    }
+                },
+            )
+            val plPlacementSpring = remember {
+                spring(
+                    dampingRatio = 0.85f,
+                    stiffness = 500f,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                )
             }
             val userPlaylists = remember(state.playlists) {
                 state.playlists.filterNot { it.name.equals("Favorites", ignoreCase = true) }
@@ -376,10 +392,23 @@ fun LibraryScreen(
                 val watchedSet = state.watchedFolders.toHashSet()
                 state.folders.filterNot { it in watchedSet }
             }
+            val canReorderManualPlaylist = currentDrill != null &&
+                activeManualPlForReorder != null &&
+                drillSortKey == "default" &&
+                !selectionActive
             LazyColumn(
+                state = libraryListState,
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = topContentPad, bottom = bottomContentPad),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .dragReorderContainer(
+                        state = plReorderState,
+                        enabled = canReorderManualPlaylist,
+                        entries = colBaseEntries,
+                        handleHitWidth = 54.dp,
+                        onDragStartHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    ),
             ) {
                 if (hasActiveSearch && currentDrill == null && cat == LibraryCategory.PLAYLISTS) {
                     item {
@@ -505,17 +534,10 @@ fun LibraryScreen(
                     } else {
                         val activeManualPl = state.activePlaylist?.takeIf { !it.isSmart }
                         val canReorderPl = activeManualPl != null && drillSortKey == "default" && !selectionActive
-                        itemsIndexed(sortedCollectionTracks, key = { idx, _ -> colOccurrenceKeys[idx] }) { index, track ->
-                            val isDragging = canReorderPl && plDragFrom == index
-                            val neighborShiftPx = if (canReorderPl && plDragFrom >= 0 && !isDragging) {
-                                when {
-                                    plDragFrom < plDragCurrent && index in (plDragFrom + 1)..plDragCurrent -> -plRowHeightPx
-                                    plDragFrom > plDragCurrent && index in plDragCurrent until plDragFrom -> plRowHeightPx
-                                    else -> 0f
-                                }
-                            } else {
-                                0f
-                            }
+                        val activeColEntries = plReorderState.workingItems ?: colBaseEntries
+                        itemsIndexed(activeColEntries, key = { _, entry -> entry.key }) { _, entry ->
+                            val track = entry.value
+                            val isDragging = canReorderPl && plReorderState.draggingKey == entry.key
                             LibraryTrackRow(
                                 track = track,
                                 isCurrent = state.currentTrack?.id == track.id && track.id != 0L,
@@ -531,40 +553,16 @@ fun LibraryScreen(
                                 },
                                 canDragReorder = canReorderPl,
                                 isDragging = isDragging,
-                                onDragStart = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    plDragFrom = index
-                                    plDragCurrent = index
-                                    plDragOffsetY = 0f
-                                },
-                                onDragDelta = { dy ->
-                                    if (plDragFrom == index) {
-                                        plDragOffsetY += dy
-                                        val deltaSlots = (plDragOffsetY / plRowHeightPx).roundToInt()
-                                        val nextSlot = (plDragFrom + deltaSlots)
-                                            .coerceIn(0, (sortedCollectionTracks.size - 1).coerceAtLeast(0))
-                                        if (nextSlot != plDragCurrent) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            plDragCurrent = nextSlot
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    val from = plDragFrom
-                                    val to = plDragCurrent
-                                    plDragFrom = -1
-                                    plDragCurrent = -1
-                                    plDragOffsetY = 0f
-                                    if (activeManualPl != null && from >= 0 && to >= 0 && from != to) {
-                                        actions.onReorderPlaylistTrack(activeManualPl.id, from, to)
-                                    }
-                                },
                                 modifier = Modifier
                                     .zIndex(if (isDragging) 10f else 0f)
                                     .graphicsLayer {
-                                        translationY = if (isDragging) plDragOffsetY else neighborShiftPx
+                                        translationY = if (isDragging) plReorderState.currentTranslationY(entry.key) else 0f
                                     }
-                                    .then(if (plDragFrom < 0) Modifier.animateItem() else Modifier),
+                                    .animateItem(
+                                        fadeInSpec = null,
+                                        fadeOutSpec = null,
+                                        placementSpec = if (isDragging || reducedMotion) null else plPlacementSpring,
+                                    ),
                             )
                         }
                     }
@@ -1399,15 +1397,9 @@ private fun LibraryTrackRow(
     playCountBadge: String? = null,
     canDragReorder: Boolean = false,
     isDragging: Boolean = false,
-    onDragStart: () -> Unit = {},
-    onDragDelta: (Float) -> Unit = {},
-    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var thumb by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
     LaunchedEffect(track.path) {
         if (thumb == null && track.path.isNotBlank()) {
@@ -1438,19 +1430,7 @@ private fun LibraryTrackRow(
                     imageVector = Icons.Rounded.DragHandle,
                     contentDescription = "Reorder track",
                     tint = if (isDragging) tokens.accent else tokens.textMuted,
-                    modifier = Modifier
-                        .size(22.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { latestOnDragStart() },
-                                onDragEnd = { latestOnDragEnd() },
-                                onDragCancel = { latestOnDragEnd() },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    latestOnDragDelta(dragAmount.y)
-                                },
-                            )
-                        },
+                    modifier = Modifier.size(22.dp),
                 )
             }
             if (selectionMode) {

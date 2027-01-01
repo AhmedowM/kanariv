@@ -10,6 +10,7 @@ expect fun currentEpochMillis(): Long
  */
 expect object PlatformArtwork {
     fun peekThumbnail(path: String): ImageBitmap?
+    fun peekFullCover(path: String): ImageBitmap?
     suspend fun loadThumbnail(path: String): ImageBitmap?
     suspend fun loadFullCover(path: String): ImageBitmap?
     suspend fun getBlurredBackdrop(key: String, source: ImageBitmap?, radiusDp: Float): ImageBitmap?

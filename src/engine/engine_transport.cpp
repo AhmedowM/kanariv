@@ -669,7 +669,7 @@ std::vector<kanariv::engine::EngineEvent> Engine::Impl::drainAll() {
 }
 
 kanariv::utils::Expected<kanariv::engine::EngineEvent>
-Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
+Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec, bool startPaused) {
     // try to open decoder path
     std::string path = t.path;
     if (!std::isfinite(startSec) || startSec < 0.0)
@@ -794,7 +794,21 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     pipeline_->setPlaybackRate(playbackSpeed_.load(std::memory_order_acquire));
     pipeline_->requestPreroll();
 
-    if (auto pr = pipeline_->play(); !pr) {
+    if (startPaused) {
+        if (auto pr = pipeline_->preparePaused(); !pr) {
+            pipeline_->close();
+            {
+                std::lock_guard<std::mutex> lk(decodeMtx_);
+                decoder_.reset();
+                reader_.reset();
+            }
+            const std::string msg = pr.error().message;
+            if (cfg_.logger)
+                cfg_.logger->warn("audio pause-prepare failed file={} err={}", path, msg);
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+        }
+    } else if (auto pr = pipeline_->play(); !pr) {
         pipeline_->close();
         {
             std::lock_guard<std::mutex> lk(decodeMtx_);
@@ -828,7 +842,11 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     state_.currentPath = t.path;
     // A reopened decoder ends any tag-write suspension (resumeAfterTagWrite).
     suspended_.store(false, std::memory_order_release);
-    transition(kanariv::types::PlaybackState::Playing, "track started");
+    if (startPaused) {
+        transition(kanariv::types::PlaybackState::Paused, "track loaded paused");
+    } else {
+        transition(kanariv::types::PlaybackState::Playing, "track started");
+    }
     // This track owns the transition now; auto-advance decisions taken for the
     // previous track carry the old epoch and must not move the queue again.
     transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);

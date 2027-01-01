@@ -150,15 +150,9 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Next&) {
-    const bool wasNotPlaying =
-        engine_->playbackState() != kanariv::types::PlaybackState::Playing;
     auto r = engine_->next();
     if (!r)
         return std::unexpected{r.error()};
-    if (wasNotPlaying &&
-        engine_->playbackState() == kanariv::types::PlaybackState::Playing) {
-        (void)engine_->pause();
-    }
     requestMediaSessionRefresh();
     // Mutations are real state changes: bump the status sequence so
     // StatusWait waiters observe them (S5).
@@ -166,15 +160,9 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Prev&) {
-    const bool wasNotPlaying =
-        engine_->playbackState() != kanariv::types::PlaybackState::Playing;
     auto r = engine_->prev();
     if (!r)
         return std::unexpected{r.error()};
-    if (wasNotPlaying &&
-        engine_->playbackState() == kanariv::types::PlaybackState::Playing) {
-        (void)engine_->pause();
-    }
     requestMediaSessionRefresh();
     // Mutations are real state changes: bump the status sequence so
     // StatusWait waiters observe them (S5).

@@ -1,7 +1,9 @@
 package com.kanariv.shared.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -9,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,11 +59,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,11 +70,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.kanariv.shared.data.PlatformArtwork
@@ -83,10 +81,13 @@ import com.kanariv.shared.ui.components.FloatingMiniPlayerDock
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
 import com.kanariv.shared.ui.components.MiniPlayingVisualizerOverlay
+import com.kanariv.shared.ui.components.ReorderEntry
 import com.kanariv.shared.ui.components.SeededAmbientGradient
 import com.kanariv.shared.ui.components.ThemedDialog
 import com.kanariv.shared.ui.components.ThemedDropdownItem
 import com.kanariv.shared.ui.components.ThemedDropdownMenu
+import com.kanariv.shared.ui.components.dragReorderContainer
+import com.kanariv.shared.ui.components.rememberDragReorderState
 import com.kanariv.shared.ui.state.KanarivUiState
 import com.kanariv.shared.ui.state.TrackItem
 import com.kanariv.shared.ui.state.formatDuration
@@ -94,7 +95,6 @@ import com.kanariv.shared.ui.theme.LocalKanarivTokens
 import com.kanariv.shared.ui.theme.LocalMotionMode
 import com.kanariv.shared.ui.theme.MotionMode
 import com.kanariv.shared.ui.theme.MotionTokens
-import kotlin.math.roundToInt
 
 /**
  * Callbacks emitted by [QueueScreen].
@@ -142,7 +142,6 @@ fun QueueScreen(
     val tokens = LocalKanarivTokens.current
     val motionMode = LocalMotionMode.current
     val reducedMotion = motionMode != MotionMode.FULL
-    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
 
     var queueDropdownOpen by remember { mutableStateOf(false) }
@@ -153,9 +152,13 @@ fun QueueScreen(
     var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var batchPlaylistMenuOpen by remember { mutableStateOf(false) }
 
-    var draggingFromIndex by remember { mutableIntStateOf(-1) }
-    var draggingCurrentIndex by remember { mutableIntStateOf(-1) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val listState = rememberLazyListState()
+    val reorderState = rememberDragReorderState<Pair<Int, TrackItem>>(
+        listState = listState,
+        headerItemCount = 0,
+        onSwapTick = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+        onCommitMove = { from, to -> actions.onMoveTrack(from, to) },
+    )
 
     val displayedTracks = state.displayedQueueTracks
     val isInspectingOther = state.isInspectingOtherQueue
@@ -165,6 +168,7 @@ fun QueueScreen(
     LaunchedEffect(state.displayedQueueId) {
         selectionMode = false
         selectedIndices = emptySet()
+        reorderState.cancelDrag()
     }
 
     androidx.compose.runtime.SideEffect {
@@ -259,24 +263,44 @@ fun QueueScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        val rowHeightPx = with(density) { 64.dp.toPx() }
         val topPad = if (isInspectingOther) 156.dp else 118.dp
         val bottomPad = if (selectionMode && selectedIndices.isNotEmpty()) 206.dp else 154.dp
-        val occurrenceKeys = remember(state.displayedQueueId, filtered) {
+        val baseEntries = remember(state.displayedQueueId, filtered) {
             val seen = HashMap<Long, Int>()
-            filtered.map { (_, item) ->
+            filtered.map { pair ->
+                val (_, item) = pair
                 val occ = seen[item.id] ?: 0
                 seen[item.id] = occ + 1
-                "${state.displayedQueueId}_${item.id}_$occ"
+                ReorderEntry(
+                    key = "${state.displayedQueueId}_${item.id}_$occ",
+                    value = pair,
+                )
             }
+        }
+        val activeEntries = reorderState.workingItems ?: baseEntries
+        val placementSpring = remember {
+            spring(
+                dampingRatio = 0.85f,
+                stiffness = 500f,
+                visibilityThreshold = IntOffset.VisibilityThreshold,
+            )
         }
 
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topPad, bottom = bottomPad),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .dragReorderContainer(
+                    state = reorderState,
+                    enabled = canDragReorder,
+                    entries = baseEntries,
+                    handleHitWidth = 56.dp,
+                    onDragStartHaptic = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                ),
         ) {
-            if (filtered.isEmpty()) {
+            if (activeEntries.isEmpty()) {
                 item {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -288,20 +312,11 @@ fun QueueScreen(
                     }
                 }
             } else {
-                itemsIndexed(filtered, key = { idx, _ -> occurrenceKeys[idx] }) { _, (actualIndex, track) ->
-                    val isDragging = draggingFromIndex == actualIndex
+                itemsIndexed(activeEntries, key = { _, entry -> entry.key }) { _, entry ->
+                    val (actualIndex, track) = entry.value
+                    val isDragging = reorderState.draggingKey == entry.key
                     val isCurrentTrack = !isInspectingOther && track.id != 0L && track.id == state.currentTrack?.id
                     val isSelected = actualIndex in selectedIndices
-
-                    val neighborShiftPx = if (draggingFromIndex >= 0 && !isDragging) {
-                        when {
-                            draggingFromIndex < draggingCurrentIndex && actualIndex in (draggingFromIndex + 1)..draggingCurrentIndex -> -rowHeightPx
-                            draggingFromIndex > draggingCurrentIndex && actualIndex in draggingCurrentIndex until draggingFromIndex -> rowHeightPx
-                            else -> 0f
-                        }
-                    } else {
-                        0f
-                    }
 
                     val dragScale by animateFloatAsState(
                         targetValue = if (isDragging && !reducedMotion) 1.03f else 1f,
@@ -338,42 +353,18 @@ fun QueueScreen(
                         onOpenOptions = {
                             actions.onOpenTrackOptions(track, actualIndex)
                         },
-                        onDragStart = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            draggingFromIndex = actualIndex
-                            draggingCurrentIndex = actualIndex
-                            dragOffsetY = 0f
-                        },
-                        onDragDelta = { dy ->
-                            if (draggingFromIndex == actualIndex) {
-                                dragOffsetY += dy
-                                val deltaSlots = (dragOffsetY / rowHeightPx).roundToInt()
-                                val nextSlot = (draggingFromIndex + deltaSlots)
-                                    .coerceIn(0, (displayedTracks.size - 1).coerceAtLeast(0))
-                                if (nextSlot != draggingCurrentIndex) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    draggingCurrentIndex = nextSlot
-                                }
-                            }
-                        },
-                        onDragEnd = {
-                            val from = draggingFromIndex
-                            val to = draggingCurrentIndex
-                            draggingFromIndex = -1
-                            draggingCurrentIndex = -1
-                            dragOffsetY = 0f
-                            if (from >= 0 && to >= 0 && from != to) {
-                                actions.onMoveTrack(from, to)
-                            }
-                        },
                         modifier = Modifier
                             .zIndex(if (isDragging) 10f else 0f)
                             .graphicsLayer {
-                                translationY = if (isDragging) dragOffsetY else neighborShiftPx
+                                translationY = if (isDragging) reorderState.currentTranslationY(entry.key) else 0f
                                 scaleX = dragScale
                                 scaleY = dragScale
                             }
-                            .then(if (draggingFromIndex < 0) Modifier.animateItem() else Modifier),
+                            .animateItem(
+                                fadeInSpec = null,
+                                fadeOutSpec = null,
+                                placementSpec = if (isDragging || reducedMotion) null else placementSpring,
+                            ),
                     )
                 }
             }
@@ -823,15 +814,9 @@ private fun QueueTrackRow(
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onOpenOptions: () -> Unit,
-    onDragStart: () -> Unit,
-    onDragDelta: (Float) -> Unit,
-    onDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalKanarivTokens.current
-    val latestOnDragStart by rememberUpdatedState(onDragStart)
-    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
-    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var thumb by remember(track.path) { mutableStateOf<ImageBitmap?>(track.artwork ?: PlatformArtwork.peekThumbnail(track.path)) }
     LaunchedEffect(track.path) {
         if (thumb == null && track.path.isNotBlank()) {
@@ -876,19 +861,7 @@ private fun QueueTrackRow(
             } else if (!isMutedPreview && canDrag) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { latestOnDragStart() },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    latestOnDragDelta(dragAmount.y)
-                                },
-                                onDragEnd = { latestOnDragEnd() },
-                                onDragCancel = { latestOnDragEnd() },
-                            )
-                        },
+                    modifier = Modifier.size(28.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DragHandle,
