@@ -128,6 +128,8 @@ struct Config {
     int interTrackGapMs{0};
     /** @brief Gapless transition lookahead window in ms (0..2000). Default: 300. */
     int gaplessMs{300};
+    /** @brief Sleep timer volume fade-out duration in seconds (0..120, 0 = off). Default: 15. */
+    int sleepFadeOutSec{15};
     /** @brief Minimum track completion percentage (1..100) to record play history. Default: 60. */
     int historyThresholdPct{60};
     /** @brief Minimum elapsed seconds (1..3600) to record play history. Default: 90. */

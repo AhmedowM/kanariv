@@ -111,6 +111,7 @@ struct Player::Impl {
     Player::ExpectedVoid stop();
     Player::ExpectedVoid seek(double seconds);
     Player::ExpectedVoid setVolume(float volume);
+    void setSleepFadeGain(float gain) noexcept;
     [[nodiscard]] State state() const noexcept;
     [[nodiscard]] std::chrono::duration<double> position() const noexcept;
     [[nodiscard]] std::string lastError() const;
@@ -159,6 +160,11 @@ Player::ExpectedVoid Player::seek(double seconds) {
 
 Player::ExpectedVoid Player::setVolume(float volume) {
     return impl_->setVolume(volume);
+}
+
+void Player::setSleepFadeGain(float gain) noexcept {
+    if (impl_->pipeline_)
+        impl_->pipeline_->setSleepFadeGain(gain);
 }
 
 State Player::playbackState() const noexcept {

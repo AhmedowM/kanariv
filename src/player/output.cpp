@@ -236,6 +236,7 @@ struct AudioOutput::Impl {
     ma_device_id selectedDeviceId{};
     bool hasSelectedDevice{false};
     std::atomic<float> volume{1.0f};
+    std::atomic<float> sleepFadeGain{1.0f};
     /// Per-track factor (ReplayGain linear); 1.0 when neutral.
     std::atomic<float> gain{1.0f};
     std::atomic<bool> running{false};
@@ -418,6 +419,15 @@ void AudioOutput::setVolume(float vol) {
 
 float AudioOutput::volume() const noexcept {
     return impl_->volume.load(std::memory_order_relaxed);
+}
+
+void AudioOutput::setSleepFadeGain(float gain) noexcept {
+    const float clamped = std::isfinite(gain) ? std::clamp(gain, 0.0f, 1.0f) : 1.0f;
+    impl_->sleepFadeGain.store(clamped, std::memory_order_relaxed);
+}
+
+float AudioOutput::sleepFadeGain() const noexcept {
+    return impl_->sleepFadeGain.load(std::memory_order_relaxed);
 }
 
 void AudioOutput::setGain(float g) {
@@ -653,7 +663,8 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     float* output = static_cast<float*>(pOutput);
     ma_uint32 channels = pDevice->playback.channels;
     ma_uint32 totalSamples = frameCount * channels;
-    float vol = self->volume.load(std::memory_order_relaxed);
+    float vol = self->volume.load(std::memory_order_relaxed) *
+                self->sleepFadeGain.load(std::memory_order_relaxed);
     float gain = self->gain.load(std::memory_order_relaxed);
     // lock-free, no allocation: tap pre-volume PCM so muted/low-volume playback still feeds
     // visualizers

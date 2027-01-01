@@ -576,6 +576,7 @@ struct Engine::Impl {
     // retry cheap instead of reopening the next decoder every tick.
     bool crossfadeRefused_{false}; ///< decodeMtx_ only.
     std::atomic<double> playbackSpeed_{1.0};
+    std::atomic<double> playbackPitchSemitones_{0.0};
 #ifdef KANARIV_ENABLE_DSP
     std::optional<kanariv::dsp::timestretch::TimeStretcher> stretcher_; ///< decodeMtx_ only.
     std::vector<float> stretchOverflow_; ///< decodeMtx_ only: leftover stretched samples.

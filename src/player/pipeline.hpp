@@ -289,6 +289,7 @@ class KANARIV_API Pipeline {
 
     /** @brief Set the user volume (clamped to [0, 1]) on the current sink. */
     void setVolume(float volume);
+    void setSleepFadeGain(float gain) noexcept;
 
     /** @brief Set the per-track gain on the current sink (NaN/negative -> 1). */
     void setGain(float gain);
@@ -373,6 +374,7 @@ class KANARIV_API Pipeline {
     int64_t startMs_{0};
     double playbackRate_{1.0};
     float volume_{1.0f};
+    std::atomic<float> sleepFadeGain_{1.0f};
     float gain_{1.0f};
     OutputDspSettings dspSettings_{};
     std::atomic<std::uint64_t> gen_{0};

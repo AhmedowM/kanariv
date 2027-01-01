@@ -70,6 +70,8 @@ Json toJson(const Result& r) {
                         j["sleep_rem_tracks"] = v.sleep_timer_remaining_tracks;
                     if (v.sleep_timer_finish_track)
                         j["sleep_finish_track"] = true;
+                    if (v.sleep_timer_fade_out_sec > 0)
+                        j["sleep_fade_sec"] = v.sleep_timer_fade_out_sec;
                 }
                 if (v.prev_track_id != 0) {
                     j["prev_track_id"] = v.prev_track_id;
@@ -439,6 +441,7 @@ Json toJson(const Result& r) {
                 j["mono"] = v.mono;
                 j["crossfeed_preset"] = v.crossfeed_preset;
                 j["speed"] = v.speed;
+                j["pitch_semitones"] = v.pitch_semitones;
                 j["parametric_enabled"] = v.parametric_enabled;
                 j["parametric_bands"] = Json::array();
                 for (const auto& b : v.parametric_bands) {
@@ -627,6 +630,8 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.sleep_timer_remaining_tracks = j["sleep_rem_tracks"].getOrThrow<int32_t>();
             if (j.contains("sleep_finish_track") && j["sleep_finish_track"].isBoolean())
                 s.sleep_timer_finish_track = j["sleep_finish_track"].getOrThrow<bool>();
+            if (j.contains("sleep_fade_sec") && j["sleep_fade_sec"].isNumber())
+                s.sleep_timer_fade_out_sec = j["sleep_fade_sec"].getOrThrow<int32_t>();
             if (j.contains("prev_track_id") && j["prev_track_id"].isNumber())
                 s.prev_track_id = j["prev_track_id"].getOrThrow<int64_t>();
             if (j.contains("prev_title") && j["prev_title"].isString())
@@ -1234,6 +1239,8 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 ds.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
             if (j.contains("speed") && j["speed"].isNumber())
                 ds.speed = j["speed"].getOrThrow<double>();
+            if (j.contains("pitch_semitones") && j["pitch_semitones"].isNumber())
+                ds.pitch_semitones = j["pitch_semitones"].getOrThrow<double>();
             if (j.contains("parametric_enabled") && j["parametric_enabled"].isBoolean())
                 ds.parametric_enabled = j["parametric_enabled"].getOrThrow<bool>();
             if (j.contains("parametric_bands") && j["parametric_bands"].isArray()) {

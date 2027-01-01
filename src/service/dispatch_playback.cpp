@@ -245,21 +245,33 @@ Service::Impl::handle(const kanariv::ipc::SleepTimerSet& cmd) {
             sleepTrackId_ = 0;
             sleepRemainingTracks_ = 0;
             sleepFinishTrack_ = cmd.finish_track;
+            sleepFadeOutSec_ = (cmd.fade_out_sec >= 0)
+                                   ? std::clamp(cmd.fade_out_sec, 0, 120)
+                                   : std::clamp(config_.base.sleepFadeOutSec, 0, 120);
         } else if (cmd.mode == "tracks" && cmd.tracks_count > 0) {
             sleepMode_ = "tracks";
             sleepTrackId_ = engine_->currentTrack().id();
             sleepRemainingTracks_ = cmd.tracks_count;
             sleepFinishTrack_ = false;
+            sleepFadeOutSec_ = (cmd.fade_out_sec >= 0)
+                                   ? std::clamp(cmd.fade_out_sec, 0, 120)
+                                   : std::clamp(config_.base.sleepFadeOutSec, 0, 120);
         } else if (cmd.mode == "end_of_track") {
             sleepMode_ = "end_of_track";
             sleepTrackId_ = engine_->currentTrack().id();
             sleepRemainingTracks_ = 1;
             sleepFinishTrack_ = false;
+            sleepFadeOutSec_ = (cmd.fade_out_sec >= 0)
+                                   ? std::clamp(cmd.fade_out_sec, 0, 120)
+                                   : std::clamp(config_.base.sleepFadeOutSec, 0, 120);
         } else {
             sleepMode_ = "off";
             sleepTrackId_ = 0;
             sleepRemainingTracks_ = 0;
             sleepFinishTrack_ = false;
+            sleepFadeOutSec_ = 0;
+            if (engine_)
+                engine_->setSleepFadeGain(1.0f);
         }
     }
     return statusAfterChange();
@@ -272,10 +284,12 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
     std::optional<double> seekTarget;
     bool shouldPauseForSleep = false;
     bool timerStateChanged = false;
+    float targetFadeGain = 1.0f;
 
     const auto state = engine_->playbackState();
     const int64_t curTrackId = engine_->currentTrack().id();
     const double curPos = engine_->currentTrack().positionSeconds();
+    const double curDur = engine_->currentTrack().durationSeconds();
 
     {
         std::lock_guard<std::mutex> lk(timerMtx_);
@@ -296,7 +310,8 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
         }
 
         if (sleepMode_ == "duration") {
-            if (std::chrono::steady_clock::now() >= sleepDeadline_) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= sleepDeadline_) {
                 if (sleepFinishTrack_ && state == kanariv::types::PlaybackState::Playing &&
                     curTrackId != 0) {
                     sleepMode_ = "end_of_track";
@@ -308,7 +323,20 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
                     sleepTrackId_ = 0;
                     sleepRemainingTracks_ = 0;
                     sleepFinishTrack_ = false;
+                    sleepFadeOutSec_ = 0;
                     shouldPauseForSleep = true;
+                }
+            } else if (!sleepFinishTrack_ && sleepFadeOutSec_ > 0 &&
+                       state == kanariv::types::PlaybackState::Playing) {
+                const auto remMs =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(sleepDeadline_ - now)
+                        .count();
+                const int64_t fadeMs = static_cast<int64_t>(sleepFadeOutSec_) * 1000LL;
+                if (remMs <= fadeMs) {
+                    const double ratio =
+                        std::clamp(static_cast<double>(remMs) / static_cast<double>(fadeMs), 0.0, 1.0);
+                    targetFadeGain = static_cast<float>(std::sin(ratio * 1.5707963267948966));
+                    fastLoop = true;
                 }
             }
         } else if (sleepMode_ == "tracks" || sleepMode_ == "end_of_track") {
@@ -322,13 +350,26 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
                     sleepTrackId_ = 0;
                     sleepRemainingTracks_ = 0;
                     sleepFinishTrack_ = false;
+                    sleepFadeOutSec_ = 0;
                     shouldPauseForSleep = true;
                 } else {
                     timerStateChanged = true;
                 }
             }
+            if (!shouldPauseForSleep && sleepRemainingTracks_ <= 1 && sleepFadeOutSec_ > 0 &&
+                state == kanariv::types::PlaybackState::Playing && curDur > 0.0 && curPos >= 0.0) {
+                const double remSec = curDur - curPos;
+                const double fadeSec = static_cast<double>(sleepFadeOutSec_);
+                if (remSec >= 0.0 && remSec <= fadeSec) {
+                    const double ratio = std::clamp(remSec / fadeSec, 0.0, 1.0);
+                    targetFadeGain = static_cast<float>(std::sin(ratio * 1.5707963267948966));
+                    fastLoop = true;
+                }
+            }
         }
     }
+
+    engine_->setSleepFadeGain(shouldPauseForSleep ? 0.0f : targetFadeGain);
 
     if (seekTarget.has_value()) {
         std::lock_guard<std::mutex> dlk(dispatchMtx_);
@@ -341,6 +382,7 @@ bool Service::Impl::tickPlaybackTimers() noexcept {
             if (engine_->playbackState() == kanariv::types::PlaybackState::Playing)
                 (void)engine_->pause();
         }
+        engine_->setSleepFadeGain(1.0f);
         requestMediaSessionRefresh();
         noteStateChanged();
     } else if (timerStateChanged) {
@@ -356,6 +398,7 @@ void Service::Impl::populateTimerStatus(kanariv::ipc::Status& status) noexcept {
     status.sleep_timer_mode = sleepMode_;
     status.sleep_timer_remaining_tracks = sleepRemainingTracks_;
     status.sleep_timer_finish_track = sleepFinishTrack_;
+    status.sleep_timer_fade_out_sec = (sleepMode_ == "off") ? 0 : sleepFadeOutSec_;
     if (sleepMode_ == "duration") {
         const auto now = std::chrono::steady_clock::now();
         if (sleepDeadline_ > now) {
@@ -780,6 +823,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
                              ds.balance, ds.mono, cf);
         ds.crossfeed_preset = static_cast<int>(cf);
         ds.speed = engine_->playbackSpeed();
+        ds.pitch_semitones = engine_->playbackPitchSemitones();
         std::vector<kanariv::engine::Engine::ParametricBand> pb;
         engine_->parametricEq(ds.parametric_enabled, pb);
         ds.parametric_bands.reserve(pb.size());
@@ -816,6 +860,7 @@ Service::Impl::handle(const kanariv::ipc::DspSet& req) {
     ds.mono = req.mono;
     ds.crossfeed_preset = std::clamp(req.crossfeed_preset, 0, 3);
     ds.speed = std::clamp(req.speed, 0.5, 2.0);
+    ds.pitch_semitones = std::clamp(req.pitch_semitones, -12.0, 12.0);
     ds.parametric_enabled = req.parametric_enabled;
     ds.parametric_bands.reserve(req.parametric_bands.size());
     std::vector<kanariv::engine::Engine::ParametricBand> engineBands;
@@ -852,6 +897,7 @@ Service::Impl::handle(const kanariv::ipc::DspSet& req) {
                                 ds.balance, ds.mono,
                                 static_cast<std::uint8_t>(ds.crossfeed_preset));
         engine_->setPlaybackSpeed(ds.speed);
+        engine_->setPlaybackPitchSemitones(ds.pitch_semitones);
         engine_->setParametricEq(ds.parametric_enabled, engineBands);
     }
     if (!config_.base.configPath.empty())

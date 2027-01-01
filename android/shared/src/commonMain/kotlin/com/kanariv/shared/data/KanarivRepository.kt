@@ -471,6 +471,7 @@ class KanarivRepository(val transport: KanarivTransport) {
         durationSec: Long = 0L,
         tracksCount: Int = 0,
         finishTrack: Boolean = false,
+        fadeOutSec: Int = -1,
     ): Boolean = isOk(
         dispatch(
             buildJsonObject {
@@ -479,6 +480,7 @@ class KanarivRepository(val transport: KanarivTransport) {
                 if (durationSec > 0L) put("duration_sec", durationSec)
                 if (tracksCount > 0) put("tracks_count", tracksCount)
                 if (finishTrack) put("finish_track", true)
+                if (fadeOutSec >= 0) put("fade_out_sec", fadeOutSec)
             },
         ),
         "Status",
@@ -519,6 +521,7 @@ class KanarivRepository(val transport: KanarivTransport) {
             put("mono", dsp.mono)
             put("crossfeed_preset", dsp.crossfeed.ordinal)
             put("speed", dsp.speed.toDouble())
+            put("pitch_semitones", dsp.pitchSemitones.toDouble())
             put("parametric_enabled", dsp.parametricEnabled)
             put(
                 "parametric_bands",
@@ -575,6 +578,7 @@ class KanarivRepository(val transport: KanarivTransport) {
             mono = res.bool("mono", false),
             crossfeed = crossfeedFromOrdinal(res.int("crossfeed_preset", 0)),
             speed = res.dbl("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+            pitchSemitones = res.dbl("pitch_semitones", 0.0).toFloat().coerceIn(-12.0f, 12.0f),
             parametricEnabled = res.bool("parametric_enabled", false),
             parametricBands = pBands,
         )

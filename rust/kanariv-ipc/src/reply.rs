@@ -503,6 +503,8 @@ pub struct DspSettingsData {
     pub crossfeed_preset: i32,
     /// WSOLA pitch-preserving playback speed (`0.5..=2.0`).
     pub speed: f64,
+    /// Independent pitch shift in semitones (`-12.0..=12.0`).
+    pub pitch_semitones: f64,
     /// Enable series parametric EQ stage.
     pub parametric_enabled: bool,
     /// Series parametric EQ bands.
@@ -520,6 +522,7 @@ impl Default for DspSettingsData {
             mono: false,
             crossfeed_preset: 0,
             speed: 1.0,
+            pitch_semitones: 0.0,
             parametric_enabled: false,
             parametric_bands: Vec::new(),
         }

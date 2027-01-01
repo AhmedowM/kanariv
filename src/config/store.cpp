@@ -182,7 +182,7 @@ constexpr std::string_view knownConfigKeys[] = {
     "autoResumeOnPlay",      "clearStopsPlayback", "repeatDefault",
     "autostart",             "replayGain",         "fadeInMs",
     "fadeOutMs",             "interTrackGapMs",    "crossfadeMs",
-    "gaplessMs",             "historyThresholdPct", "historyThresholdSecs",
+    "gaplessMs",             "sleepFadeOutSec",    "historyThresholdPct", "historyThresholdSecs",
     "queueActivationPolicy", "playingEntryPolicy", "shuffleMode",
     "shuffleCyclePolicy",    "eqEnabled",          "limiterEnabled",
     "eqPreampDb",            "eqBands",            "balance",
@@ -321,6 +321,9 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
         }
         if (j.contains("gaplessMs") && j["gaplessMs"].isInteger()) {
             cfg.gaplessMs = std::clamp(j["gaplessMs"].getOrThrow<int>(), 0, 2000);
+        }
+        if (j.contains("sleepFadeOutSec") && j["sleepFadeOutSec"].isInteger()) {
+            cfg.sleepFadeOutSec = std::clamp(j["sleepFadeOutSec"].getOrThrow<int>(), 0, 120);
         }
         if (j.contains("historyThresholdPct") && j["historyThresholdPct"].isInteger()) {
             cfg.historyThresholdPct =
@@ -495,6 +498,7 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["interTrackGapMs"] = cfg.interTrackGapMs;
         j["crossfadeMs"] = cfg.crossfadeMs;
         j["gaplessMs"] = cfg.gaplessMs;
+        j["sleepFadeOutSec"] = cfg.sleepFadeOutSec;
         j["historyThresholdPct"] = cfg.historyThresholdPct;
         j["historyThresholdSecs"] = cfg.historyThresholdSecs;
         j["queueActivationPolicy"] = queueActivationPolicyName(cfg.queueActivationPolicy);

@@ -207,6 +207,7 @@ interface NowPlayingActions {
     fun onStartSleepTracks(tracksCount: Int) {}
     fun onSetSleepFinishTrack(finishTrack: Boolean) {}
     fun onCancelSleepTimer() {}
+    fun onSelectSleepFadeOutSec(sec: Int) {}
     fun onToggleAbCard()
     fun onSetAbPointA()
     fun onSetAbPointB()
@@ -1411,6 +1412,7 @@ fun NowPlayingScreen(
                     actions.onStartSleepTracks(tracksCount)
                 },
                 onToggleFinishTrack = actions::onSetSleepFinishTrack,
+                onSelectFadeOutSec = actions::onSelectSleepFadeOutSec,
                 onCancel = actions::onCancelSleepTimer,
             )
         }
@@ -2312,6 +2314,7 @@ private fun SleepTimerSheetContent(
     onStartDuration: (Int, Boolean) -> Unit,
     onStartTracks: (Int) -> Unit,
     onToggleFinishTrack: (Boolean) -> Unit,
+    onSelectFadeOutSec: (Int) -> Unit = {},
     onCancel: () -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current
@@ -2347,6 +2350,37 @@ private fun SleepTimerSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SheetDragHandle(modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Fade-out",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textMuted,
+            )
+            Spacer(Modifier.weight(1f))
+            listOf(0 to "Off", 10 to "10s", 15 to "15s", 30 to "30s").forEach { (sec, label) ->
+                val selected = sleepState.fadeOutSec == sec
+                GlassSurface(
+                    shape = tokens.pillShape,
+                    prominentTint = if (selected) tokens.accent else null,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectFadeOutSec(sec)
+                    },
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) tokens.accent else tokens.textPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

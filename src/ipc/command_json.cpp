@@ -227,6 +227,8 @@ Json toJson(const Command& cmd) {
                     j["tracks_count"] = v.tracks_count;
                 if (v.finish_track)
                     j["finish_track"] = true;
+                if (v.fade_out_sec >= 0)
+                    j["fade_out_sec"] = v.fade_out_sec;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -536,6 +538,7 @@ Json toJson(const Command& cmd) {
                 j["mono"] = v.mono;
                 j["crossfeed_preset"] = v.crossfeed_preset;
                 j["speed"] = v.speed;
+                j["pitch_semitones"] = v.pitch_semitones;
                 j["parametric_enabled"] = v.parametric_enabled;
                 j["parametric_bands"] = Json::array();
                 for (const auto& b : v.parametric_bands) {
@@ -631,6 +634,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.tracks_count = j["tracks_count"].getOrThrow<int32_t>();
             if (j.contains("finish_track") && j["finish_track"].isBoolean())
                 v.finish_track = j["finish_track"].getOrThrow<bool>();
+            if (j.contains("fade_out_sec") && j["fade_out_sec"].isNumber())
+                v.fade_out_sec = j["fade_out_sec"].getOrThrow<int32_t>();
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};
@@ -1156,6 +1161,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int>();
             if (j.contains("speed") && j["speed"].isNumber())
                 v.speed = j["speed"].getOrThrow<double>();
+            if (j.contains("pitch_semitones") && j["pitch_semitones"].isNumber())
+                v.pitch_semitones = j["pitch_semitones"].getOrThrow<double>();
             if (j.contains("parametric_enabled") && j["parametric_enabled"].isBoolean())
                 v.parametric_enabled = j["parametric_enabled"].getOrThrow<bool>();
             if (j.contains("parametric_bands") && j["parametric_bands"].isArray()) {

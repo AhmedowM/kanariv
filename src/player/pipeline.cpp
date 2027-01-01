@@ -124,6 +124,7 @@ Pipeline::ExpectedVoid Pipeline::open(std::uint32_t sampleRate, std::uint32_t ch
         std::lock_guard<std::mutex> lk(mtx_);
         if (output) {
             output->setVolume(volume_);
+            output->setSleepFadeGain(sleepFadeGain_.load(std::memory_order_relaxed));
             output->setGain(gain_);
             output->setDspSettings(dspSettings_);
         }
@@ -442,6 +443,14 @@ void Pipeline::setVolume(float volume) {
     volume_ = kanariv::utils::clampVolume(volume);
     if (output_)
         output_->setVolume(volume_);
+}
+
+void Pipeline::setSleepFadeGain(float gain) noexcept {
+    const float clamped = std::isfinite(gain) ? std::clamp(gain, 0.0f, 1.0f) : 1.0f;
+    sleepFadeGain_.store(clamped, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (output_)
+        output_->setSleepFadeGain(clamped);
 }
 
 void Pipeline::setGain(float gain) {

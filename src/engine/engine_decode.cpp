@@ -685,10 +685,11 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
 #ifdef KANARIV_ENABLE_DSP
     if (playback && ch > 0 && sampleRate >= 8000 && sampleRate <= 384000) {
         const double speed = e.playbackSpeed_.load(std::memory_order_acquire);
+        const double pitch = e.playbackPitchSemitones_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lk(e.decodeMtx_);
         if (!token.current())
             return {};
-        if (std::abs(speed - 1.0) > 1e-4) {
+        if (std::abs(speed - 1.0) > 1e-4 || std::abs(pitch) > 1e-4) {
             if (!e.stretcher_.has_value() || e.stretcher_->channels() != ch ||
                 std::abs(e.stretcher_->sampleRate() - static_cast<double>(sampleRate)) > 0.5) {
                 if (auto st = kanariv::dsp::timestretch::TimeStretcher::create(
@@ -699,6 +700,7 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             }
             if (e.stretcher_.has_value()) {
                 e.stretcher_->setRate(speed);
+                e.stretcher_->setPitchSemitones(pitch);
                 auto stretched = e.stretcher_->processStreaming(out.first(frames * ch));
                 if (!stretched.empty()) {
                     e.stretchOverflow_.insert(e.stretchOverflow_.end(), stretched.begin(),

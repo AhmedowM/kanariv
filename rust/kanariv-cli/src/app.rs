@@ -92,6 +92,7 @@ impl App {
             mono: s.mono,
             crossfeed_preset: s.crossfeed_preset,
             speed: s.speed,
+            pitch_semitones: s.pitch_semitones,
             parametric_enabled: s.parametric_enabled,
             parametric_bands: s.parametric_bands.clone(),
         };
@@ -184,8 +185,13 @@ pub fn format_dsp_line(s: &kanariv_ipc::DspSettingsData) -> String {
         .map(|g| format!("{g:+.1}"))
         .collect::<Vec<_>>()
         .join(" ");
+    let pitch_str = if s.pitch_semitones.abs() > 1e-4 {
+        format!(" pitch={:+.1}st", s.pitch_semitones)
+    } else {
+        String::new()
+    };
     format!(
-        "eq={} limiter={} preamp={:+.1}dB balance={:+.2} mono={} crossfeed={} speed={:.2}x param={}({}) bands=[{}]",
+        "eq={} limiter={} preamp={:+.1}dB balance={:+.2} mono={} crossfeed={} speed={:.2}x{} param={}({}) bands=[{}]",
         if s.eq_enabled { "on" } else { "off" },
         if s.limiter_enabled { "on" } else { "off" },
         s.preamp_db,
@@ -193,6 +199,7 @@ pub fn format_dsp_line(s: &kanariv_ipc::DspSettingsData) -> String {
         if s.mono { "on" } else { "off" },
         cf,
         s.speed,
+        pitch_str,
         if s.parametric_enabled { "on" } else { "off" },
         s.parametric_bands.len(),
         bands

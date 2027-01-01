@@ -307,6 +307,11 @@ class KANARIV_API Player {
     ExpectedVoid setVolume(float volume);
 
     /**
+     * @brief Set sleep timer fade-out gain multiplier in `[0.0f, 1.0f]`.
+     */
+    void setSleepFadeGain(float gain) noexcept;
+
+    /**
      * @brief Get current playback state
      * @return Current PlaybackState value
      *

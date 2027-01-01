@@ -90,6 +90,7 @@ class MockKanarivTransport(
     private var mono = false
     private var crossfeed = 1
     private var speed = 1.0
+    private var pitchSemitones = 0.0
     private var parametricEnabled = false
     private var parametricBands = mutableListOf(
         MockParametric("low_shelf", 85.0, 0.7, 2.5, true),
@@ -390,6 +391,7 @@ class MockKanarivTransport(
                 mono = cmd["mono"]?.jsonPrimitive?.booleanOrNull ?: mono
                 crossfeed = cmd["crossfeed_preset"]?.jsonPrimitive?.intOrNull ?: crossfeed
                 speed = cmd["speed"]?.jsonPrimitive?.doubleOrNull ?: speed
+                pitchSemitones = cmd["pitch_semitones"]?.jsonPrimitive?.doubleOrNull ?: pitchSemitones
                 parametricEnabled = cmd["parametric_enabled"]?.jsonPrimitive?.booleanOrNull ?: parametricEnabled
                 (cmd["parametric_bands"] as? JsonArray)?.let { arr ->
                     parametricBands = arr.mapNotNull { el ->
@@ -1046,6 +1048,7 @@ class MockKanarivTransport(
         put("mono", mono)
         put("crossfeed_preset", crossfeed)
         put("speed", speed)
+        put("pitch_semitones", pitchSemitones)
         put("parametric_enabled", parametricEnabled)
         put(
             "parametric_bands",

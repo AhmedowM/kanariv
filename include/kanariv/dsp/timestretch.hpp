@@ -28,6 +28,8 @@ class KANARIV_API TimeStretcher {
   public:
     static constexpr double kMinRate = 0.5;
     static constexpr double kMaxRate = 2.0;
+    static constexpr double kMinPitchSemitones = -12.0;
+    static constexpr double kMaxPitchSemitones = 12.0;
 
     /**
      * @brief Create a stretcher for `sampleRate` (8000..384000 Hz) and `channels` (1..8).
@@ -44,6 +46,9 @@ class KANARIV_API TimeStretcher {
     /// Set playback speed ratio (clamped to `[0.5, 2.0]`; `1.0` = neutral passthrough).
     void setRate(double rate) noexcept;
     [[nodiscard]] double rate() const noexcept { return rate_; }
+    /// Set independent pitch shift in semitones (clamped to `[-12.0, 12.0]`; `0.0` = neutral).
+    void setPitchSemitones(double semitones) noexcept;
+    [[nodiscard]] double pitchSemitones() const noexcept { return pitchSemitones_; }
     [[nodiscard]] double sampleRate() const noexcept { return sampleRate_; }
     [[nodiscard]] std::size_t channels() const noexcept { return channels_; }
 
@@ -75,6 +80,7 @@ class KANARIV_API TimeStretcher {
     double sampleRate_{48000.0};
     std::size_t channels_{2};
     double rate_{1.0};
+    double pitchSemitones_{0.0};
     std::unique_ptr<Impl> impl_;
 };
 

@@ -102,6 +102,16 @@ void TimeStretcher::setRate(double rate) noexcept {
     rate_ = std::clamp(rate, kMinRate, kMaxRate);
 }
 
+void TimeStretcher::setPitchSemitones(double semitones) noexcept {
+    if (!std::isfinite(semitones)) {
+        pitchSemitones_ = 0.0;
+    } else {
+        pitchSemitones_ = std::clamp(semitones, kMinPitchSemitones, kMaxPitchSemitones);
+    }
+    if (impl_)
+        impl_->stretch.setTransposeSemitones(static_cast<float>(pitchSemitones_));
+}
+
 void TimeStretcher::reset() noexcept {
     if (impl_)
         impl_->reset();
@@ -110,7 +120,7 @@ void TimeStretcher::reset() noexcept {
 std::vector<float> TimeStretcher::processStreaming(std::span<const float> input) {
     if (!impl_)
         return {};
-    if (std::fabs(rate_ - 1.0) < 1.0e-4 && !impl_->active)
+    if (std::fabs(rate_ - 1.0) < 1.0e-4 && std::fabs(pitchSemitones_) < 1.0e-4 && !impl_->active)
         return std::vector<float>(input.begin(), input.end());
 
     const std::size_t inFrames = input.size() / channels_;
@@ -185,7 +195,8 @@ std::vector<float> TimeStretcher::flush() {
 }
 
 std::vector<float> TimeStretcher::process(std::span<const float> input) {
-    if (!impl_ || input.empty() || std::fabs(rate_ - 1.0) < 1.0e-4)
+    if (!impl_ || input.empty() ||
+        (std::fabs(rate_ - 1.0) < 1.0e-4 && std::fabs(pitchSemitones_) < 1.0e-4))
         return std::vector<float>(input.begin(), input.end());
 
     const std::size_t inFrames = input.size() / channels_;
@@ -197,6 +208,7 @@ std::vector<float> TimeStretcher::process(std::span<const float> input) {
 
     // Use a dedicated local stretcher state so standalone calls never disturb streaming state.
     Impl local(sampleRate_, channels_);
+    local.stretch.setTransposeSemitones(static_cast<float>(pitchSemitones_));
     local.deinterleave(input, inFrames);
     local.outPlanar.resize(outFrames * channels_);
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -104,6 +105,7 @@ interface EqActions {
     fun onRemoveParametricBand(index: Int)
     fun onSetBalance(value: Float)
     fun onSetSpeed(rate: Float)
+    fun onSetPitchSemitones(semitones: Float) {}
     fun onSetMono(mono: Boolean)
     fun onCycleCrossfeed()
     fun onToggleLimiter()
@@ -841,6 +843,26 @@ private fun OutputDspTab(
                 )
                 Text(
                     text = "Changes tempo without shifting musical pitch.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted,
+                )
+                Spacer(Modifier.height(8.dp))
+                val pitchText = when {
+                    kotlin.math.abs(dsp.pitchSemitones) < 0.05f -> "0 st"
+                    dsp.pitchSemitones > 0f -> "+${formatDecimal(dsp.pitchSemitones, 1)} st"
+                    else -> "${formatDecimal(dsp.pitchSemitones, 1)} st"
+                }
+                KanarivSliderRow(
+                    label = "Pitch Shift",
+                    valueText = pitchText,
+                    value = dsp.pitchSemitones,
+                    range = -12f..12f,
+                    step = 0.5f,
+                    defaultValue = 0f,
+                    onValueChange = actions::onSetPitchSemitones,
+                )
+                Text(
+                    text = "Shifts musical pitch independently of speed (hold to reset).",
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted,
                 )

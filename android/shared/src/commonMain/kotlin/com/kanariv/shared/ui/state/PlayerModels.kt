@@ -46,6 +46,7 @@ data class SleepTimerState(
     val targetTracks: Int = 3,
     val remainingTracks: Int = 0,
     val finishTrack: Boolean = false,
+    val fadeOutSec: Int = 15,
 ) {
     val isActive: Boolean get() = mode != "off"
 }
@@ -253,6 +254,7 @@ data class DspState(
         ParametricBand(1, "peaking", 3400f, -1.5f, 1.8f, true),
     ),
     val speed: Float = 1.0f,
+    val pitchSemitones: Float = 0.0f,
     val balance: Float = 0f,
     val mono: Boolean = false,
     val crossfeed: CrossfeedPreset = CrossfeedPreset.DEFAULT,

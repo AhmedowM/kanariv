@@ -139,6 +139,8 @@ struct Status final {
     int32_t sleep_timer_remaining_tracks{0};
     /// True when timed sleep timer finishes the active track after time expires.
     bool sleep_timer_finish_track{false};
+    /// Configured sleep timer fade-out duration in seconds (0 = off).
+    int32_t sleep_timer_fade_out_sec{0};
     /// Read-only peek of the previous track in active playback order (0 if none).
     int64_t prev_track_id{0};
     std::string prev_title{};
@@ -1043,6 +1045,7 @@ struct DspSettings final {
     bool mono{false};
     int crossfeed_preset{0};
     double speed{1.0};
+    double pitch_semitones{0.0};
     bool parametric_enabled{false};
     std::vector<ParametricBandResult> parametric_bands{};
 };

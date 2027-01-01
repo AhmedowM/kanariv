@@ -344,6 +344,15 @@ class KANARIV_API Engine final {
     /** @brief Read current pitch-preserving playback speed (`1.0` = neutral passthrough). */
     [[nodiscard]] double playbackSpeed() const noexcept;
 
+    /** @brief Set independent pitch shift in semitones `[-12.0, 12.0]` (`0.0` = neutral). */
+    void setPlaybackPitchSemitones(double semitones) noexcept;
+
+    /** @brief Read current independent pitch shift in semitones (`0.0` = neutral). */
+    [[nodiscard]] double playbackPitchSemitones() const noexcept;
+
+    /** @brief Set sleep timer fade-out gain multiplier in `[0.0f, 1.0f]`. */
+    void setSleepFadeGain(float gain) noexcept;
+
     /** @brief Replace the series parametric EQ stage settings. */
     using ParametricBand = kanariv::types::ParametricBand;
     void setParametricEq(bool enabled, std::span<const ParametricBand> bands);

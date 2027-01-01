@@ -1393,7 +1393,34 @@ class KanarivController(
             if (cur.mode == "duration") {
                 val remSec = PlaybackTelemetry.sleepRemainingSec.value.coerceAtLeast(1L)
                 scope.launch {
-                    repository.setSleepTimer(mode = "duration", durationSec = remSec, finishTrack = finishTrack)
+                    repository.setSleepTimer(
+                        mode = "duration",
+                        durationSec = remSec,
+                        finishTrack = finishTrack,
+                        fadeOutSec = cur.fadeOutSec,
+                    )
+                }
+            }
+        }
+        override fun onSelectSleepFadeOutSec(sec: Int) {
+            val clamped = sec.coerceIn(0, 120)
+            val cur = uiState.sleepTimerState
+            uiState = uiState.copy(sleepTimerState = cur.copy(fadeOutSec = clamped))
+            if (cur.isActive) {
+                scope.launch {
+                    when (cur.mode) {
+                        "duration" -> repository.setSleepTimer(
+                            mode = "duration",
+                            durationSec = PlaybackTelemetry.sleepRemainingSec.value.coerceAtLeast(1L),
+                            finishTrack = cur.finishTrack,
+                            fadeOutSec = clamped,
+                        )
+                        "tracks", "end_of_track" -> repository.setSleepTimer(
+                            mode = cur.mode,
+                            tracksCount = cur.remainingTracks.coerceAtLeast(1),
+                            fadeOutSec = clamped,
+                        )
+                    }
                 }
             }
         }
@@ -2030,6 +2057,8 @@ class KanarivController(
         }
         override fun onSetBalance(value: Float) = updateDspAndPush(uiState.dsp.copy(balance = value))
         override fun onSetSpeed(rate: Float) = updateDspAndPush(uiState.dsp.copy(speed = rate))
+        override fun onSetPitchSemitones(semitones: Float) =
+            updateDspAndPush(uiState.dsp.copy(pitchSemitones = semitones.coerceIn(-12f, 12f)))
         override fun onSetMono(mono: Boolean) = updateDspAndPush(uiState.dsp.copy(mono = mono))
         override fun onCycleCrossfeed() {
             val presets = CrossfeedPreset.entries

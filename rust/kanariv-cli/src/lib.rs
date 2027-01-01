@@ -640,6 +640,13 @@ fn dispatch_eq(app: &App, command: EqCommand) -> i32 {
             s.speed = rate.clamp(0.5, 2.0);
             render(app.dsp_set(&s), json)
         }
+        EqCommand::Pitch { semitones, json } => {
+            let Ok((_, mut s)) = app.dsp_get_raw() else {
+                return 1;
+            };
+            s.pitch_semitones = semitones.clamp(-12.0, 12.0);
+            render(app.dsp_set(&s), json)
+        }
         EqCommand::Param { command } => dispatch_param_eq(app, command),
         EqCommand::Preset { command } => match command {
             EqPresetCommand::List { json } => render(app.eq_preset_list(), json),

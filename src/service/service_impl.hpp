@@ -287,6 +287,7 @@ struct Service::Impl {
     int64_t sleepTrackId_{0};
     int32_t sleepRemainingTracks_{0};
     bool sleepFinishTrack_{false};
+    int32_t sleepFadeOutSec_{0};
 
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;

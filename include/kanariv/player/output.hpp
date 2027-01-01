@@ -104,6 +104,7 @@ struct OutputDspSettings {
     bool mono{false};                 ///< Downmix stereo/multi-channel output to mono.
     std::uint8_t crossfeedPreset{0};  ///< 0=Off, 1=Default(bs2b), 2=Cmoy, 3=Jmeier.
     double speed{1.0};                ///< WSOLA pitch-preserving playback speed [0.5, 2.0].
+    double pitchSemitones{0.0};       ///< Independent pitch shift in semitones [-12.0, +12.0].
     bool parametricEnabled{false};    ///< Enable series parametric EQ stage.
     std::vector<OutputParametricBand> parametricBands{};
 };
@@ -247,6 +248,11 @@ class KANARIV_API AudioOutput {
      * Thread-safe; loads the volume atomically.
      */
     float volume() const noexcept;
+
+    /// Set sleep timer fade-out gain multiplier (clamped to `[0.0f, 1.0f]`).
+    void setSleepFadeGain(float gain) noexcept;
+    /// Get current sleep timer fade-out gain multiplier (`[0.0f, 1.0f]`).
+    [[nodiscard]] float sleepFadeGain() const noexcept;
 
     /**
      * @brief Set the per-track gain factor

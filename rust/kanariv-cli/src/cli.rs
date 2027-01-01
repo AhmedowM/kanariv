@@ -295,6 +295,12 @@ pub enum EqCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Set independent pitch shift in semitones (-12.0..=12.0)
+    Pitch {
+        semitones: f64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage series parametric EQ bands
     Param {
         #[command(subcommand)]

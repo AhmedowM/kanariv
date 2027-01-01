@@ -1099,6 +1099,7 @@ fn execute_effect(
                 mono: settings.mono,
                 crossfeed_preset: settings.crossfeed_preset,
                 speed: settings.speed,
+                pitch_semitones: settings.pitch_semitones,
                 parametric_enabled: settings.parametric_enabled,
                 parametric_bands: settings.parametric_bands,
             };

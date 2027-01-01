@@ -185,6 +185,7 @@ struct SleepTimerSet final {
     int64_t duration_sec{0};  ///< Duration in seconds when mode == "duration".
     int32_t tracks_count{0};  ///< Number of tracks to finish when mode == "tracks".
     bool finish_track{false}; ///< When true with mode == "duration", finishes the active track after time expires.
+    int32_t fade_out_sec{-1}; ///< -1 = use config default, 0 = off, >0 = fade-out seconds.
 };
 
 /**
@@ -1763,6 +1764,7 @@ struct DspSet final {
     bool mono{false};
     int crossfeed_preset{0};
     double speed{1.0};
+    double pitch_semitones{0.0};
     bool parametric_enabled{false};
     std::vector<ParametricBandSpec> parametric_bands{};
 };

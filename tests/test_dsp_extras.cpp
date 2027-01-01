@@ -131,3 +131,45 @@ TEST_CASE("TimeStretcher processStreaming stretches 1024-frame stereo chunks acc
           Catch::Approx(static_cast<double>(totalFrames) / 1.5).margin(2500.0));
     CHECK(runChunked(0.5) == Catch::Approx(static_cast<double>(totalFrames * 2)).margin(4000.0));
 }
+
+TEST_CASE("TimeStretcher pitch shift +12 semitones doubles frequency at rate 1.0",
+          "[dsp][timestretch]") {
+    using namespace kanariv::dsp::timestretch;
+    auto stRes = TimeStretcher::create(48000.0, 1);
+    REQUIRE(stRes.has_value());
+    auto st = std::move(*stRes);
+
+    constexpr std::size_t totalFrames = 24000; // 0.5 s mono
+    std::vector<float> mono(totalFrames);
+    for (std::size_t i = 0; i < totalFrames; ++i) {
+        mono[i] = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 220.0f *
+                                  static_cast<float>(i) / 48000.0f);
+    }
+
+    // Neutral rate=1.0, pitch=0.0 is exact passthrough.
+    st.setRate(1.0);
+    st.setPitchSemitones(0.0);
+    auto pass = st.process(mono);
+    REQUIRE(pass.size() == mono.size());
+    for (std::size_t i = 0; i < mono.size(); ++i)
+        CHECK(pass[i] == Catch::Approx(mono[i]).margin(1e-6f));
+
+    // +12 semitones at rate=1.0 preserves frame count and doubles zero-crossing rate.
+    st.reset();
+    st.setPitchSemitones(12.0);
+    CHECK(st.pitchSemitones() == Catch::Approx(12.0));
+    auto pitched = st.process(mono);
+    REQUIRE(pitched.size() == mono.size());
+
+    auto countZeroCrossings = [](std::span<const float> s, std::size_t start, std::size_t end) {
+        std::size_t zc = 0;
+        for (std::size_t i = start + 1; i < end; ++i) {
+            if ((s[i - 1] < 0.0f && s[i] >= 0.0f) || (s[i - 1] >= 0.0f && s[i] < 0.0f))
+                ++zc;
+        }
+        return zc;
+    };
+    const auto zcIn = countZeroCrossings(mono, 4000, 20000);
+    const auto zcOut = countZeroCrossings(pitched, 4000, 20000);
+    CHECK(static_cast<double>(zcOut) == Catch::Approx(static_cast<double>(zcIn) * 2.0).margin(20.0));
+}

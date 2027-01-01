@@ -588,6 +588,26 @@ double Engine::playbackSpeed() const noexcept {
     return impl_->playbackSpeed_.load(std::memory_order_acquire);
 }
 
+void Engine::setPlaybackPitchSemitones(double semitones) noexcept {
+    if (!impl_)
+        return;
+    const double clamped =
+        std::isfinite(semitones) ? std::clamp(semitones, -12.0, 12.0) : 0.0;
+    impl_->playbackPitchSemitones_.store(clamped, std::memory_order_release);
+}
+
+double Engine::playbackPitchSemitones() const noexcept {
+    if (!impl_)
+        return 0.0;
+    return impl_->playbackPitchSemitones_.load(std::memory_order_acquire);
+}
+
+void Engine::setSleepFadeGain(float gain) noexcept {
+    if (!impl_ || !impl_->pipeline_)
+        return;
+    impl_->pipeline_->setSleepFadeGain(gain);
+}
+
 void Engine::setParametricEq(bool enabled, std::span<const ParametricBand> bands) {
     if (!impl_ || !impl_->pipeline_)
         return;

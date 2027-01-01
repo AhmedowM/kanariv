@@ -539,6 +539,9 @@ pub enum Command {
         /// WSOLA pitch-preserving playback speed (`0.5..=2.0`).
         #[serde(default = "default_speed")]
         speed: f64,
+        /// Independent pitch shift in semitones (`-12.0..=12.0`).
+        #[serde(default)]
+        pitch_semitones: f64,
         /// Enable series parametric EQ stage.
         #[serde(default)]
         parametric_enabled: bool,
