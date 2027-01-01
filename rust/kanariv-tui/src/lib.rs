@@ -176,6 +176,7 @@ fn run_loop(
     let spectrum = SpectrumWorker::spawn(
         target.socket_path.clone(),
         tui_config.visualizer_backend,
+        tui_config.visualizer_reactivity,
         tui_config.visualizer_fps,
         tui_config.visualizer_enabled,
         action_tx.clone(),
@@ -258,6 +259,7 @@ fn run_loop(
         let is_playing = state.status.state == PlaybackState::Playing;
         spectrum.set_active(state.tui_config.visualizer_enabled, is_playing);
         spectrum.set_backend(state.tui_config.visualizer_backend);
+        spectrum.set_reactivity(state.tui_config.visualizer_reactivity);
     }
 
     // Restore terminal immediately before dropping background workers.

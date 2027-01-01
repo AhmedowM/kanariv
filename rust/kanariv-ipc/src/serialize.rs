@@ -241,6 +241,30 @@ pub fn result(reply: &Reply) -> Option<Value> {
             body.insert("bands".to_string(), json!(bands));
             Some(Value::Object(body))
         }
+        Reply::VisualizerFrame {
+            active,
+            bands,
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy,
+            backend,
+            reactivity,
+        } => {
+            let mut body = object();
+            body.insert("type".to_string(), json!("VisualizerFrame"));
+            body.insert("active".to_string(), json!(active));
+            body.insert("bands".to_string(), json!(bands));
+            body.insert("bass_energy".to_string(), json!(bass_energy));
+            body.insert("bass_punch".to_string(), json!(bass_punch));
+            body.insert("mid_punch".to_string(), json!(mid_punch));
+            body.insert("high_energy".to_string(), json!(high_energy));
+            body.insert("overall_energy".to_string(), json!(overall_energy));
+            body.insert("backend".to_string(), json!(backend));
+            body.insert("reactivity".to_string(), json!(reactivity));
+            Some(Value::Object(body))
+        }
         Reply::AudioFeatures(features) => {
             let mut value = serde_json::to_value(features).unwrap_or_else(|_| json!({}));
             if let Value::Object(ref mut map) = value {
@@ -292,6 +316,14 @@ pub fn status_json(status: &Status) -> Value {
     body.insert("version".to_string(), json!(&status.version));
     if !status.transition.is_empty() {
         body.insert("transition".to_string(), json!(&status.transition));
+    }
+    if status.preview_active {
+        body.insert("preview_active".to_string(), json!(true));
+        body.insert("preview_pos".to_string(), json!(status.preview_pos));
+        body.insert("preview_dur".to_string(), json!(status.preview_dur));
+        if !status.preview_file.is_empty() {
+            body.insert("preview_file".to_string(), json!(&status.preview_file));
+        }
     }
     Value::Object(body)
 }

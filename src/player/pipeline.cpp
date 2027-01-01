@@ -280,6 +280,19 @@ Pipeline::ExpectedVoid Pipeline::play() {
     return {};
 }
 
+Pipeline::ExpectedVoid Pipeline::preparePaused() {
+    std::lock_guard<std::mutex> ctl(controlMutex_);
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!opened_)
+        return std::unexpected(stateError("not opened"));
+    if (state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Error)
+        return std::unexpected(stateError("error state; reopen to play"));
+    startMs_ = 0;
+    state_.store(kanariv::types::PlaybackState::Paused, std::memory_order_release);
+    cv_.notify_all();
+    return {};
+}
+
 Pipeline::ExpectedVoid Pipeline::pause() {
     std::lock_guard<std::mutex> ctl(controlMutex_);
     std::lock_guard<std::mutex> lk(mtx_);
@@ -296,10 +309,10 @@ Pipeline::ExpectedVoid Pipeline::pause() {
         }
     }
 
-    // Fold elapsed playback into the base position.
+    // Fold elapsed playback into the base position (scaled by playback rate).
     const int64_t now = nowMs();
     if (startMs_ > 0 && now > startMs_)
-        baseSec_ += static_cast<double>(now - startMs_) / 1000.0;
+        baseSec_ += (static_cast<double>(now - startMs_) / 1000.0) * playbackRate_;
     startMs_ = 0;
     state_.store(kanariv::types::PlaybackState::Paused, std::memory_order_release);
     cv_.notify_all();
@@ -438,6 +451,24 @@ void Pipeline::setGain(float gain) {
         output_->setGain(gain_);
 }
 
+void Pipeline::setPlaybackRate(double rate) noexcept {
+    const double clamped = std::isfinite(rate) ? std::clamp(rate, 0.5, 2.0) : 1.0;
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (state_.load(std::memory_order_acquire) == kanariv::types::PlaybackState::Playing &&
+        startMs_ > 0) {
+        const int64_t now = nowMs();
+        if (now > startMs_)
+            baseSec_ += (static_cast<double>(now - startMs_) / 1000.0) * playbackRate_;
+        startMs_ = now;
+    }
+    playbackRate_ = clamped;
+}
+
+double Pipeline::playbackRate() const noexcept {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return playbackRate_;
+}
+
 kanariv::types::PlaybackState Pipeline::state() const noexcept {
     return state_.load(std::memory_order_acquire);
 }
@@ -461,7 +492,7 @@ std::chrono::duration<double> Pipeline::position() const noexcept {
     if (s == kanariv::types::PlaybackState::Playing && startMs_ > 0) {
         const int64_t now = nowMs();
         if (now > startMs_)
-            pos += static_cast<double>(now - startMs_) / 1000.0;
+            pos += (static_cast<double>(now - startMs_) / 1000.0) * playbackRate_;
     }
     return std::chrono::duration<double>(pos);
 }

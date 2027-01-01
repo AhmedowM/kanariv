@@ -12,6 +12,7 @@
 #include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/lrc.hpp>
 #include <string>
 #include <utility>
 
@@ -48,12 +49,18 @@ Service::Impl::handle(const kanariv::ipc::HistoryClear&) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::BookmarkList& cmd) {
-    int64_t tid = cmd.track_id.value_or(engine_->currentTrack().id());
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!cmd.track_id.has_value()) {
+        auto list = db->bookmarks().listAll();
+        if (!list)
+            return std::unexpected{list.error()};
+        return Result{kanariv::ipc::Bookmarks{std::move(*list)}};
+    }
+    int64_t tid = *cmd.track_id;
     if (tid == 0)
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound, "no current track")};
-    auto list =
-        static_cast<kanariv::storage::Storage*>(storage_.database.get())->bookmarks().list(tid);
+    auto list = db->bookmarks().list(tid);
     if (!list)
         return std::unexpected{list.error()};
     return Result{kanariv::ipc::Bookmarks{std::move(*list)}};
@@ -114,8 +121,9 @@ Service::Impl::handle(const kanariv::ipc::LyricsGet& cmd) {
     auto l = static_cast<kanariv::storage::Storage*>(storage_.database.get())->lyrics().get(tid);
     if (!l)
         return std::unexpected{l.error()};
+    auto parsedLines = kanariv::utils::parseLrcLines(l->lrc_text);
     return Result{kanariv::ipc::Lyrics{l->id, l->track_id, std::move(l->lrc_text), l->is_synced,
-                                       std::move(l->source), l->fetched_at}};
+                                       std::move(l->source), l->fetched_at, std::move(parsedLines)}};
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>

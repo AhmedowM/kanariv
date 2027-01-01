@@ -48,6 +48,14 @@ pub struct Status {
     /// `"resumed"|"started"|"already_playing"`, empty when the daemon did not
     /// transition anything; the wire omits the key entirely when empty.
     pub transition: String,
+    /// True while a non-blocking Preview audition clip is actively playing.
+    pub preview_active: bool,
+    /// Current playback position of the active Preview clip in seconds.
+    pub preview_pos: f64,
+    /// Total duration of the active Preview clip in seconds.
+    pub preview_dur: f64,
+    /// File path of the active Preview clip.
+    pub preview_file: String,
 }
 
 impl Default for Status {
@@ -68,6 +76,10 @@ impl Default for Status {
             q_idx: 0,
             version: String::new(),
             transition: String::new(),
+            preview_active: false,
+            preview_pos: 0.0,
+            preview_dur: 0.0,
+            preview_file: String::new(),
         }
     }
 }
@@ -134,6 +146,16 @@ impl Status {
         status.path = string_field(j, "path").unwrap_or_default();
         status.version = string_field(j, "version").unwrap_or_default();
         status.transition = string_field(j, "transition").unwrap_or_default();
+        if let Some(value) = j.get("preview_active").and_then(Value::as_bool) {
+            status.preview_active = value;
+        }
+        if let Some(value) = j.get("preview_pos").and_then(Value::as_f64) {
+            status.preview_pos = value;
+        }
+        if let Some(value) = j.get("preview_dur").and_then(Value::as_f64) {
+            status.preview_dur = value;
+        }
+        status.preview_file = string_field(j, "preview_file").unwrap_or_default();
         Ok(status)
     }
 }
@@ -320,6 +342,27 @@ pub enum Reply {
         active: bool,
         /// Normalized `0..=255` band levels.
         bands: Vec<u8>,
+    },
+    /// Synchronized spectrum bars + raw-PCM reactivity signals.
+    VisualizerFrame {
+        /// Whether playback is actively producing audio.
+        active: bool,
+        /// Normalized `0..=255` band levels from the chosen backend.
+        bands: Vec<u8>,
+        /// Sustained sub-bass energy (`30..120 Hz`) in `0.0..=1.0`.
+        bass_energy: f32,
+        /// Transient sub-bass kick/drop punch in `0.0..=1.0`.
+        bass_punch: f32,
+        /// Transient snare/mid punch (`150..500 Hz`) in `0.0..=1.0`.
+        mid_punch: f32,
+        /// Treble/hi-hat shimmer (`>= 4 kHz`) in `0.0..=1.0`.
+        high_energy: f32,
+        /// Slow-tracked loudness baseline in `0.0..=1.0`.
+        overall_energy: f32,
+        /// Active bar backend label (`"cava"`, `"smart"`, or `"fft"`).
+        backend: String,
+        /// Active reactivity preset label (`"calm"`, `"balanced"`, or `"punchy"`).
+        reactivity: String,
     },
     /// Real-time multi-feature audio analysis snapshot (bands, HPSS, onsets, descriptors, beat).
     AudioFeatures(AudioFeaturesData),
@@ -635,6 +678,32 @@ impl Reply {
                 active: bool_field(j, "active").unwrap_or(false),
                 bands: array(j, "bands")?,
             }),
+            "VisualizerFrame" => {
+                let f32_field = |key: &str| {
+                    j.get(key)
+                        .and_then(Value::as_f64)
+                        .map_or(0.0_f32, |v| v as f32)
+                };
+                Ok(Self::VisualizerFrame {
+                    active: bool_field(j, "active").unwrap_or(false),
+                    bands: array(j, "bands")?,
+                    bass_energy: f32_field("bass_energy"),
+                    bass_punch: f32_field("bass_punch"),
+                    mid_punch: f32_field("mid_punch"),
+                    high_energy: f32_field("high_energy"),
+                    overall_energy: f32_field("overall_energy"),
+                    backend: j
+                        .get("backend")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cava")
+                        .to_string(),
+                    reactivity: j
+                        .get("reactivity")
+                        .and_then(Value::as_str)
+                        .unwrap_or("balanced")
+                        .to_string(),
+                })
+            }
             "AudioFeatures" => Ok(Self::AudioFeatures(
                 serde_json::from_value(j.clone())
                     .map_err(|err| WireError::corrupt(format!("malformed AudioFeatures: {err}")))?,
@@ -883,6 +952,55 @@ pub fn parse_frame_with_cover(frame: crate::frame::Frame) -> Result<(Payload, Op
                     let payload = Payload::from_json(&meta_val)?;
                     let cover = bytes[meta_end..].to_vec();
                     Ok((payload, Some(cover)))
+                }
+                3 => {
+                    if bytes.len() < 28 {
+                        return Err(WireError::corrupt("binary visualizer frame too short"));
+                    }
+                    let active = bytes[5] != 0;
+                    let backend = match bytes[6] {
+                        1 => "fft",
+                        2 => "smart",
+                        _ => "cava",
+                    }
+                    .to_string();
+                    let reactivity = match bytes[7] {
+                        0 => "calm",
+                        2 => "punchy",
+                        _ => "balanced",
+                    }
+                    .to_string();
+                    let read_f32 = |off: usize| -> f32 {
+                        f32::from_le_bytes([
+                            bytes[off],
+                            bytes[off + 1],
+                            bytes[off + 2],
+                            bytes[off + 3],
+                        ])
+                    };
+                    let bass_energy = read_f32(8);
+                    let bass_punch = read_f32(12);
+                    let mid_punch = read_f32(16);
+                    let high_energy = read_f32(20);
+                    let overall_energy = read_f32(24);
+                    let bands = bytes[28..].to_vec();
+                    Ok((
+                        Payload {
+                            json: Value::Null,
+                            reply: Reply::VisualizerFrame {
+                                active,
+                                bands,
+                                bass_energy,
+                                bass_punch,
+                                mid_punch,
+                                high_energy,
+                                overall_energy,
+                                backend,
+                                reactivity,
+                            },
+                        },
+                        None,
+                    ))
                 }
                 other => Err(WireError::corrupt(format!(
                     "unknown binary frame kind: {other}"

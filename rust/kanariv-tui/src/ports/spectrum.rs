@@ -1,4 +1,4 @@
-//! Native dual-backend audio spectrum source: daemon FFT + compiled-in `cavacore`.
+//! Native audio spectrum & reactivity frame source backed by the daemon IPC.
 
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
@@ -12,7 +12,7 @@ use kanariv_ipc::reply::{parse_frame_with_cover, Payload, Reply};
 use kanariv_ipc::transport::Connection;
 
 use crate::app::Action;
-use crate::config::VisualizerBackend;
+use crate::config::{VisualizerBackend, VisualizerReactivity};
 
 const DEFAULT_BANDS: u16 = 32;
 
@@ -20,6 +20,10 @@ const BACKEND_AUTO: u8 = 0;
 const BACKEND_FFT: u8 = 1;
 const BACKEND_CAVA: u8 = 2;
 const BACKEND_SMART: u8 = 3;
+
+const REACT_CALM: u8 = 0;
+const REACT_BALANCED: u8 = 1;
+const REACT_PUNCHY: u8 = 2;
 
 const fn encode_backend(b: VisualizerBackend) -> u8 {
     match b {
@@ -32,10 +36,57 @@ const fn encode_backend(b: VisualizerBackend) -> u8 {
 
 const fn decode_backend(raw: u8) -> (Option<&'static str>, &'static str) {
     match raw {
-        BACKEND_FFT => (None, "fft"),
+        BACKEND_FFT => (Some("fft"), "fft"),
         BACKEND_SMART => (Some("smart"), "smart"),
         _ => (Some("cava"), "cava"),
     }
+}
+
+const fn encode_reactivity(r: VisualizerReactivity) -> u8 {
+    match r {
+        VisualizerReactivity::Calm => REACT_CALM,
+        VisualizerReactivity::Balanced => REACT_BALANCED,
+        VisualizerReactivity::Punchy => REACT_PUNCHY,
+    }
+}
+
+const fn decode_reactivity(raw: u8) -> &'static str {
+    match raw {
+        REACT_CALM => "calm",
+        REACT_PUNCHY => "punchy",
+        _ => "balanced",
+    }
+}
+
+fn static_backend_label(name: &str) -> &'static str {
+    match name {
+        "fft" => "fft",
+        "smart" => "smart",
+        _ => "cava",
+    }
+}
+
+fn static_reactivity_label(name: &str) -> &'static str {
+    match name {
+        "calm" => "calm",
+        "punchy" => "punchy",
+        _ => "balanced",
+    }
+}
+
+fn encode_visualizer_req(
+    bands: u16,
+    backend: Option<&str>,
+    reactivity: &str,
+) -> Result<Vec<u8>, String> {
+    let cmd = Command::VisualizerFrameReq {
+        bands,
+        backend: backend.map(str::to_string),
+        reactivity: Some(reactivity.to_string()),
+    };
+    let req = encode_request_binary(1, &cmd).map_err(|err| err.message)?;
+    let bytes = serde_json::to_vec(&req).map_err(|err| err.to_string())?;
+    encode(&bytes).map_err(|err| err.message)
 }
 
 fn encode_spectrum_req(bands: u16, backend: Option<&str>) -> Result<Vec<u8>, String> {
@@ -73,22 +124,24 @@ fn query_persistent(
     Ok(payload)
 }
 
-/// Shared control flags for the background spectrum worker.
+/// Shared control flags for the background spectrum/reactivity worker.
 pub struct SpectrumWorker {
     stop: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     playing: Arc<AtomicBool>,
     backend: Arc<AtomicU8>,
+    reactivity: Arc<AtomicU8>,
     bars: Arc<AtomicU16>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl SpectrumWorker {
-    /// Spawns the spectrum polling thread.
+    /// Spawns the visualizer polling thread.
     #[must_use]
     pub fn spawn(
         socket_path: String,
         initial_backend: VisualizerBackend,
+        initial_reactivity: VisualizerReactivity,
         fps: u8,
         initial_enabled: bool,
         action_tx: mpsc::Sender<Action>,
@@ -97,18 +150,21 @@ impl SpectrumWorker {
         let enabled = Arc::new(AtomicBool::new(initial_enabled));
         let playing = Arc::new(AtomicBool::new(false));
         let backend = Arc::new(AtomicU8::new(encode_backend(initial_backend)));
+        let reactivity = Arc::new(AtomicU8::new(encode_reactivity(initial_reactivity)));
         let bars = Arc::new(AtomicU16::new(DEFAULT_BANDS));
 
         let w_stop = Arc::clone(&stop);
         let w_enabled = Arc::clone(&enabled);
         let w_playing = Arc::clone(&playing);
         let w_backend = Arc::clone(&backend);
+        let w_reactivity = Arc::clone(&reactivity);
         let w_bars = Arc::clone(&bars);
 
         let handle = thread::spawn(move || {
             let interval = Duration::from_millis(1000 / u64::from(fps.clamp(5, 60)));
             let mut conn: Option<Connection> = None;
-            let mut cached_primary: Option<(u16, Option<&'static str>, Vec<u8>)> = None;
+            let mut cached_primary: Option<(u16, Option<&'static str>, &'static str, Vec<u8>)> =
+                None;
 
             while !w_stop.load(Ordering::Acquire) {
                 if !w_enabled.load(Ordering::Acquire) || !w_playing.load(Ordering::Acquire) {
@@ -118,43 +174,40 @@ impl SpectrumWorker {
                 }
 
                 let (req_backend, label) = decode_backend(w_backend.load(Ordering::Acquire));
+                let react_label = decode_reactivity(w_reactivity.load(Ordering::Acquire));
                 let band_count = w_bars.load(Ordering::Acquire).clamp(1, 128);
 
                 let needs_reencode = !matches!(
                     cached_primary,
-                    Some((b, be, _)) if b == band_count && be == req_backend
+                    Some((b, be, re, _)) if b == band_count && be == req_backend && re == react_label
                 );
                 if needs_reencode {
-                    if let Ok(bytes) = encode_spectrum_req(band_count, req_backend) {
-                        cached_primary = Some((band_count, req_backend, bytes));
+                    if let Ok(bytes) = encode_visualizer_req(band_count, req_backend, react_label) {
+                        cached_primary = Some((band_count, req_backend, react_label, bytes));
                     } else {
                         thread::sleep(Duration::from_millis(150));
                         continue;
                     }
                 }
 
-                let Some((_, _, ref primary_bytes)) = cached_primary else {
+                let Some((_, _, _, ref primary_bytes)) = cached_primary else {
                     continue;
                 };
 
                 let res = query_persistent(&mut conn, &socket_path, primary_bytes)
                     .map(|p| (p, label))
                     .or_else(|_| {
-                        if req_backend.is_some() {
-                            let fallback = encode_spectrum_req(band_count, None)?;
-                            query_persistent(&mut conn, &socket_path, &fallback).map(|p| (p, "fft"))
+                        // Graceful fallback for older daemons without VisualizerFrameReq.
+                        let fallback_backend = if req_backend == Some("fft") {
+                            None
                         } else {
-                            Err("spectrum request failed".to_string())
-                        }
+                            req_backend
+                        };
+                        let fallback = encode_spectrum_req(band_count, fallback_backend)?;
+                        query_persistent(&mut conn, &socket_path, &fallback).map(|p| (p, label))
                     });
                 if let Ok((payload, actual_label)) = res {
-                    if let Reply::Spectrum { active, bands } = payload.reply {
-                        let _ = action_tx.send(Action::SpectrumUpdated {
-                            active,
-                            bands,
-                            backend: actual_label,
-                        });
-                    }
+                    dispatch_visualizer_reply(payload.reply, actual_label, &action_tx);
                 } else {
                     conn = None;
                     thread::sleep(Duration::from_millis(150));
@@ -168,6 +221,7 @@ impl SpectrumWorker {
             enabled,
             playing,
             backend,
+            reactivity,
             bars,
             handle: Some(handle),
         }
@@ -179,10 +233,16 @@ impl SpectrumWorker {
         self.playing.store(is_playing, Ordering::Release);
     }
 
-    /// Live-swaps the spectrum DSP backend without restarting the TUI.
+    /// Live-swaps the bar spectrum DSP backend without restarting the TUI.
     pub fn set_backend(&self, backend: VisualizerBackend) {
         self.backend
             .store(encode_backend(backend), Ordering::Release);
+    }
+
+    /// Live-swaps the reactivity preset (`calm`, `balanced`, `punchy`).
+    pub fn set_reactivity(&self, reactivity: VisualizerReactivity) {
+        self.reactivity
+            .store(encode_reactivity(reactivity), Ordering::Release);
     }
 
     /// Updates the requested bar count to match the visualizer panel width.
@@ -197,5 +257,45 @@ impl Drop for SpectrumWorker {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
+    }
+}
+
+fn dispatch_visualizer_reply(
+    reply: Reply,
+    actual_label: &'static str,
+    action_tx: &mpsc::Sender<Action>,
+) {
+    match reply {
+        Reply::VisualizerFrame {
+            active,
+            bands,
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy,
+            backend,
+            reactivity,
+        } => {
+            let _ = action_tx.send(Action::VisualizerFrameUpdated {
+                active,
+                bands,
+                backend: static_backend_label(&backend),
+                bass_energy,
+                bass_punch,
+                mid_punch,
+                high_energy,
+                overall_energy,
+                reactivity: static_reactivity_label(&reactivity),
+            });
+        }
+        Reply::Spectrum { active, bands } => {
+            let _ = action_tx.send(Action::SpectrumUpdated {
+                active,
+                bands,
+                backend: actual_label,
+            });
+        }
+        _ => {}
     }
 }

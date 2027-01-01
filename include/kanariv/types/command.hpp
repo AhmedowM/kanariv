@@ -9,13 +9,13 @@
  * kanariv service daemon and the `Command` variant.
  */
 
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <kanariv/fwd.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>
-#include <chrono>
-#include <cstddef>
-#include <array>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -158,6 +158,33 @@ struct Seek final {
  */
 struct SeekBy final {
     double delta{0.0}; ///< Offset from the current position, in seconds.
+};
+
+/**
+ * @struct AbRepeatSet
+ * @brief Configure or clear daemon-side A-B repeat loop points on the current track.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "AbRepeatSet", "point_a": 12.5, "point_b": 42.0}
+ */
+struct AbRepeatSet final {
+    std::optional<double> point_a{}; ///< Loop start in seconds (omit to keep existing).
+    std::optional<double> point_b{}; ///< Loop end in seconds (omit to keep existing).
+    bool clear{false};               ///< When true, clears both A and B points.
+};
+
+/**
+ * @struct SleepTimerSet
+ * @brief Configure or cancel the daemon-side sleep timer.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "SleepTimerSet", "mode": "duration", "duration_sec": 900}
+ */
+struct SleepTimerSet final {
+    std::string mode{"off"};  ///< "off", "duration", "tracks", or "end_of_track".
+    int64_t duration_sec{0};  ///< Duration in seconds when mode == "duration".
+    int32_t tracks_count{0};  ///< Number of tracks to finish when mode == "tracks".
+    bool finish_track{false}; ///< When true with mode == "duration", finishes the active track after time expires.
 };
 
 /**
@@ -386,6 +413,14 @@ struct QueueAdd final {
      * @brief If true, treat query as a search term; otherwise as a path or ID.
      */
     bool search{false};
+    /**
+     * @brief Optional target queue ID; defaults to the active queue when omitted.
+     */
+    std::optional<int64_t> qid{};
+    /**
+     * @brief If true, insert immediately after the currently playing entry instead of appending.
+     */
+    bool play_next{false};
 };
 
 /**
@@ -432,6 +467,14 @@ struct QueueAddBatch final {
      * @brief If true, every query is a search term.
      */
     bool search{false};
+    /**
+     * @brief Optional target queue ID; defaults to the active queue when omitted.
+     */
+    std::optional<int64_t> qid{};
+    /**
+     * @brief If true, insert immediately after the currently playing entry instead of appending.
+     */
+    bool play_next{false};
 };
 
 /**
@@ -905,6 +948,12 @@ struct LibraryStats final {
      * @details Multi-artist tracks are split so each individual artist is counted separately.
      */
     std::optional<int> top_artists{};
+    /**
+     * @brief Optional Unix epoch milliseconds lower bound (`history.started_at >= since_ms`).
+     * @details When set, top tracks/albums/genres/artists and total_play_time_ms are computed
+     * over playback history within `[since_ms, now]` instead of all-time `tracks.play_count`.
+     */
+    std::optional<int64_t> since_ms{};
 };
 
 /**
@@ -1415,7 +1464,8 @@ struct LyricsGet final {
  * @brief Set (upsert) lyrics for a track (default: current track).
  * @ingroup kanariv_ipc
  *
- * @json_example {"type": "LyricsSet", "track_id": 123, "lrc_text": "[00:12.34]Hello world", "is_synced": true, "source": "import"}
+ * @json_example {"type": "LyricsSet", "track_id": 123, "lrc_text": "[00:12.34]Hello world",
+ * "is_synced": true, "source": "import"}
  *
  * @param lrc_text Lyrics text (LRC format when synced).
  * @param is_synced True when lrc_text contains time-coded lines.
@@ -1558,12 +1608,14 @@ struct Shutdown final {};
 
 /**
  * @struct Preview
- * @brief Preview an audio file (play without adding to queue).
+ * @brief Preview an audio file non-blockingly without adding it to a queue, or stop an active
+ * preview.
  * @ingroup kanariv_ipc
  *
  * @json_example {"type": "Preview", "file": "/music/song.mp3"}
  *
- * @param file Path to audio file.
+ * @param file Path to audio file (required unless @p stop is true).
+ * @param stop If true, stop any active preview playback without starting a new one.
  * @return Empty (success with no data).
  */
 struct Preview final {
@@ -1571,6 +1623,52 @@ struct Preview final {
      * @brief Path to audio file.
      */
     std::string file{};
+    /**
+     * @brief Stop active preview playback when true.
+     */
+    bool stop{false};
+    /**
+     * @brief Optional seek target in seconds for an active preview clip.
+     */
+    std::optional<double> seek_sec{};
+};
+
+/**
+ * @struct TagSetCover
+ * @brief Embed or clear front-cover artwork inside an audio file's metadata tags.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "TagSetCover", "id": 12, "image_path": "/tmp/cover.jpg"}
+ */
+struct TagSetCover final {
+    /// Track ID (optional if @p path is provided).
+    std::optional<int64_t> id{};
+    /// Audio file path (optional if @p id is provided).
+    std::optional<std::string> path{};
+    /// Path to JPEG/PNG/WebP image file, or empty to remove embedded front cover.
+    std::string image_path{};
+};
+
+/**
+ * @struct LibraryExport
+ * @brief Export the full library catalog (libraries, tracks, playlists) to a JSON file.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "LibraryExport", "path": "/backup/library.json"}
+ */
+struct LibraryExport final {
+    std::string path{};
+};
+
+/**
+ * @struct LibraryImport
+ * @brief Import library catalog entries from a JSON export file.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "LibraryImport", "path": "/backup/library.json"}
+ */
+struct LibraryImport final {
+    std::string path{};
 };
 
 /**
@@ -1585,9 +1683,30 @@ struct Preview final {
 struct SpectrumReq final {
     /// Requested number of frequency bands.
     std::uint16_t bands{32};
-    /// Optional DSP backend override (e.g. `cava` or `fft`).
+    /// Optional DSP backend override (e.g. `cava`, `smart`, or `fft`).
     std::optional<std::string> backend{};
     /// When true, return compact binary band levels instead of JSON array.
+    bool binary{false};
+};
+
+/**
+ * @struct VisualizerFrameReq
+ * @brief Request a synchronized spectrum + raw-PCM reactivity frame.
+ * @ingroup kanariv_ipc
+ *
+ * @json_example {"type": "VisualizerFrameReq", "bands": 32, "backend": "cava", "reactivity": "balanced"}
+ *
+ * @return VisualizerFrame containing `bands` from the chosen backend plus
+ * raw-PCM transient punch and slow-gain energy signals.
+ */
+struct VisualizerFrameReq final {
+    /// Requested number of frequency bands.
+    std::uint16_t bands{32};
+    /// Optional bar backend override (`cava` default, `smart`, or `fft`).
+    std::optional<std::string> backend{};
+    /// Optional reactivity preset (`calm`, `balanced` default, or `punchy`).
+    std::optional<std::string> reactivity{};
+    /// When true, return compact binary VisualizerFrame instead of JSON.
     bool binary{false};
 };
 
@@ -1723,9 +1842,10 @@ using Command = std::variant<
     TagGet, ConfigGet, ConfigSet, ConfigList, ConfigExport, ConfigImport, ConfigReset, HistoryList,
     HistoryClear, BookmarkList, BookmarkAdd, BookmarkRemove, BookmarkGoto, LyricsGet, LyricsSet,
     LyricsRemove, Shutdown, Preview, DeviceList, DeviceSet, DeviceTest, Info, TrackRate,
-    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, QueueJump, AudioFeaturesReq,
-    DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete, BuildInfoReq,
-    WaveformGet>;
+    LibraryMaintenance, StatusWait, TagBatchEdit, SpectrumReq, VisualizerFrameReq, QueueJump,
+    AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
+    BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
+    SleepTimerSet>;
 
 // helper concepts
 namespace detail {

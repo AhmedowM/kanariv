@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include <kanariv/dsp/cava.hpp>
+#include "../src/dsp/cava.hpp"
 #include <kanariv/dsp/fft.hpp>
 #include <kanariv/utils/error.hpp>
 #include <common.hpp>

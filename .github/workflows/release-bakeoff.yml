@@ -32,7 +32,7 @@ name: Release bake-off (manual)
         default: true
       run_android:
         required: false
-        description: 'Run Android packaging legs (arm64-v8a, armeabi-v7a, x86_64)'
+        description: 'Run Android packaging legs (arm64-v8a, armeabi-v7a, x86_64, x86) + 4-ABI universal APK'
         type: boolean
         default: true
       run_wasm:
@@ -504,7 +504,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, armeabi-v7a, x86_64]
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
     env:
       ANDROID_API: "24"
       FFMPEG_VERSION: "8.1.4"
@@ -585,6 +585,131 @@ jobs:
           printf '%s\n' "$PKG_LIST" | grep -q "include/kanariv/version_config.hpp$" || (echo "archive missing version_config.hpp" && exit 1)
           ls -lh "$PKG"
 
+      - name: Build JNI bridge & stage jniLibs
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          ABI="${{ matrix.abi }}"
+          cmake -S android -B "android/build/cmake-$ABI" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="$ABI" \
+            -DANDROID_PLATFORM="android-$ANDROID_API" \
+            -DANDROID_STL=c++_shared \
+            -DKANARIV_BUILD_DIR="$PWD/$BUILD_DIR"
+          cmake --build "android/build/cmake-$ABI" -j "$(nproc)"
+
+          STAGE_DIR="build/jniLibs-stage/$ABI"
+          rm -rf build/jniLibs-stage
+          mkdir -p "$STAGE_DIR"
+          cp "$BUILD_DIR/libkanariv.so" "$STAGE_DIR/"
+          cp "android/build/cmake-$ABI/libkanariv_android.so" "$STAGE_DIR/"
+          cp "${{ steps.trimdl.outputs.trim-root }}"/lib/lib*.so "$STAGE_DIR/"
+
+          case "$ABI" in
+            arm64-v8a)   TRIPLE="aarch64-linux-android" ;;
+            armeabi-v7a) TRIPLE="arm-linux-androideabi" ;;
+            x86_64)      TRIPLE="x86_64-linux-android" ;;
+            x86)         TRIPLE="i686-linux-android" ;;
+            *) echo "ERROR: unsupported ABI $ABI" && exit 1 ;;
+          esac
+          STL_LIB="$(find "$ANDROID_NDK_HOME" -path "*/$TRIPLE/libc++_shared.so" | head -n 1 || true)"
+          test -n "$STL_LIB" || (echo "ERROR: libc++_shared.so not found for $ABI ($TRIPLE)" && exit 1)
+          cp "$STL_LIB" "$STAGE_DIR/"
+
+          STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -name llvm-strip \( -type f -o -type l \) 2>/dev/null | head -n 1 || true)"
+          if [ -z "$STRIP" ]; then
+            STRIP="$(command -v llvm-strip || true)"
+          fi
+          test -n "$STRIP" || (echo "ERROR: llvm-strip not found under $ANDROID_NDK_HOME" && exit 1)
+          for so in "$STAGE_DIR"/*.so; do
+            [ -f "$so" ] || continue
+            "$STRIP" --strip-unneeded "$so"
+          done
+          echo "=== staged jniLibs/$ABI ==="
+          ls -lh "$STAGE_DIR"
+
+      - name: Upload staged jniLibs (intermediate)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bakeoff-android-jnilibs-${{ matrix.abi }}
+          path: build/jniLibs-stage
+          retention-days: 1
+          if-no-files-found: error
+
+  bake-android-apk:
+    name: android (universal-apk)
+    needs: [bake-android]
+    if: inputs.run_android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: ${{ inputs.strict == false }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Download staged jniLibs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bakeoff-android-jnilibs-*
+          path: android/app/src/main/jniLibs
+          merge-multiple: true
+
+      - name: Verify 4-ABI jniLibs
+        run: |
+          set -euo pipefail
+          for ABI in arm64-v8a armeabi-v7a x86_64 x86; do
+            DIR="android/app/src/main/jniLibs/$ABI"
+            test -s "$DIR/libkanariv.so" || (echo "ERROR: missing $DIR/libkanariv.so" && exit 1)
+            test -s "$DIR/libkanariv_android.so" || (echo "ERROR: missing $DIR/libkanariv_android.so" && exit 1)
+            test -s "$DIR/libc++_shared.so" || (echo "ERROR: missing $DIR/libc++_shared.so" && exit 1)
+            ls -lh "$DIR"
+          done
+
+      - name: Assemble and verify 4-ABI universal Release APK
+        run: |
+          set -euo pipefail
+          chmod +x android/gradlew
+          (
+            cd android
+            ./gradlew :app:assembleRelease \
+              -Pkanariv.abis=arm64-v8a,armeabi-v7a,x86_64,x86 \
+              --no-daemon -Dorg.gradle.jvmargs=-Xmx2048m
+          )
+          VER="$(tr -d ' \n\r' < VERSION)"
+          VER="${VER#v}"
+          mkdir -p build/android-apk
+          APK="build/android-apk/kanariv-${VER}-android-universal.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          echo "apk_bytes=$(stat -c%s "$APK")"
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              names = set(zf.namelist())
+          for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+              for lib in ("libkanariv.so", "libkanariv_android.so", "libc++_shared.so"):
+                  entry = f"lib/{abi}/{lib}"
+                  assert entry in names, f"APK missing {entry}"
+          print("4-ABI universal APK verification passed.")
+          PY
+          ls -lh "$APK"
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bakeoff-android-apk
+          path: build/android-apk/kanariv-*-android-universal.apk
+          if-no-files-found: error
+
   bake-wasm:
     name: wasm
     if: inputs.run_wasm
@@ -659,7 +784,7 @@ jobs:
 
   report:
     name: bake-off report
-    needs: [bake-macos, bake-linux, bake-windows, bake-android, bake-wasm]
+    needs: [bake-macos, bake-linux, bake-windows, bake-android, bake-android-apk, bake-wasm]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -675,6 +800,7 @@ jobs:
             echo "| linux | ${{ needs.bake-linux.result }} |"
             echo "| windows | ${{ needs.bake-windows.result }} |"
             echo "| android | ${{ needs.bake-android.result }} |"
+            echo "| android-apk | ${{ needs.bake-android-apk.result }} |"
             echo "| wasm | ${{ needs.bake-wasm.result }} |"
             echo ""
             echo "Per-leg artifacts (bakeoff-<os>-<compiler>-<family>) hold"

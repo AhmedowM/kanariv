@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <expected>
 #include <kanariv/fwd.hpp>
+#include <kanariv/types/parametric_band.hpp>
 #include <string>
 #include <vector>
 #include <kanariv/types/record.hpp>
@@ -83,17 +84,11 @@ KANARIV_API kanariv::types::DeviceList enumerateDevices();
 KANARIV_API std::optional<std::uint32_t> legacyDeviceIndex(std::string_view id);
 
 /**
- * @struct OutputParametricBand
- * @brief Single biquad band descriptor applied in series after `GraphicEq10`.
+ * @typedef OutputParametricBand
+ * @brief Alias of shared `kanariv::types::ParametricBand` applied in series after `GraphicEq10`.
  * @ingroup kanariv_player
  */
-struct OutputParametricBand {
-    std::string type{"peaking"}; ///< peaking|lowshelf|highshelf|lowpass|highpass|bandpass|notch
-    double frequencyHz{1000.0};
-    double q{0.7071067811865476};
-    double gainDb{0.0};
-    bool enabled{true};
-};
+using OutputParametricBand = kanariv::types::ParametricBand;
 
 /**
  * @struct OutputDspSettings

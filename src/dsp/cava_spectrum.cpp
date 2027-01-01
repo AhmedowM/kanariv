@@ -3,7 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <deque>
-#include <kanariv/dsp/cava.hpp>
+#include <dsp/cava.hpp>
 #include <vector>
 
 namespace kanariv::dsp::cava {

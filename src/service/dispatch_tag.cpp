@@ -8,9 +8,17 @@
 #include <attachedpictureframe.h>
 #include <fileref.h>
 #include <flacfile.h>
+#include <flacpicture.h>
 #include <id3v2tag.h>
+#include <mp4coverart.h>
+#include <mp4file.h>
+#include <mp4item.h>
+#include <mp4tag.h>
 #include <mpegfile.h>
+#include <opusfile.h>
 #include <tstring.h>
+#include <vorbisfile.h>
+#include <xiphcomment.h>
 #endif
 
 #include <array>
@@ -115,6 +123,42 @@ extractEmbeddedCoverArt(const std::filesystem::path& path, kanariv::utils::Logge
                 return std::make_pair(copyBytes(pic->data()), mimeStr);
             }
         }
+    }
+
+    if (auto* mp4 = dynamic_cast<TagLib::MP4::File*>(file.file())) {
+        if (auto* m4 = mp4->tag(); m4 && m4->contains("covr")) {
+            auto covers = m4->item("covr").toCoverArtList();
+            if (!covers.isEmpty()) {
+                const auto& c = covers.front();
+                const std::string mimeStr = (c.format() == TagLib::MP4::CoverArt::PNG)
+                                                ? "image/png"
+                                                : "image/jpeg";
+                return std::make_pair(copyBytes(c.data()), mimeStr);
+            }
+        }
+    }
+
+    auto tryXiphPictures = [&](TagLib::Ogg::XiphComment* xc)
+        -> std::optional<std::pair<std::vector<std::byte>, std::string>> {
+        if (!xc)
+            return std::nullopt;
+        auto pics = xc->pictureList();
+        for (const auto* pic : pics) {
+            if (pic->type() == TagLib::FLAC::Picture::FrontCover || pics.size() == 1) {
+                std::string mimeStr(pic->mimeType().to8Bit(true));
+                if (mimeStr.empty())
+                    mimeStr = "image/jpeg";
+                return std::make_pair(copyBytes(pic->data()), mimeStr);
+            }
+        }
+        return std::nullopt;
+    };
+    if (auto* vf = dynamic_cast<TagLib::Ogg::Vorbis::File*>(file.file())) {
+        if (auto got = tryXiphPictures(vf->tag()))
+            return got;
+    } else if (auto* of = dynamic_cast<TagLib::Ogg::Opus::File*>(file.file())) {
+        if (auto got = tryXiphPictures(of->tag()))
+            return got;
     }
 
     if (logger)
@@ -500,5 +544,117 @@ Service::Impl::handle(const kanariv::ipc::TagGet& cmd) {
                 std::format("tag get: no cover art for track {}", trackId))};
     }
     return Result{std::move(st)};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::TagSetCover& cmd) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    std::optional<kanariv::types::TrackRow> trOpt;
+    if (cmd.id.has_value() && *cmd.id > 0) {
+        auto r = db->tracks().getTrack(*cmd.id);
+        if (!r)
+            return std::unexpected{r.error()};
+        trOpt = std::move(*r);
+    } else if (cmd.path.has_value() && !cmd.path->empty()) {
+        auto r = db->tracks().findByPath(*cmd.path);
+        if (!r)
+            return std::unexpected{r.error()};
+        trOpt = std::move(*r);
+    } else if (engine_ && engine_->currentTrack().id() != 0) {
+        auto r = db->tracks().getTrack(engine_->currentTrack().id());
+        if (!r)
+            return std::unexpected{r.error()};
+        trOpt = std::move(*r);
+    } else {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg, "tag set cover: specify id or path")};
+    }
+
+    kanariv::types::TrackRow t = std::move(*trOpt);
+    if (!detail::canWriteFileTags(t.path)) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg,
+            std::format("cover write not supported for this format: {}",
+                        kanariv::utils::detail::pathToUtf8(
+                            kanariv::utils::detail::pathFromUtf8(t.path).extension())))};
+    }
+
+    std::vector<std::byte> imgBytes;
+    std::string mime = "image/jpeg";
+    if (!cmd.image_path.empty()) {
+        const auto imgPath = kanariv::utils::detail::pathFromUtf8(cmd.image_path);
+        std::ifstream ifs(imgPath, std::ios::binary | std::ios::ate);
+        if (!ifs) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::NotFound,
+                std::format("cover image not found: {}", cmd.image_path))};
+        }
+        const auto sz = ifs.tellg();
+        if (sz <= 0 || sz > 24 * 1024 * 1024) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg,
+                "cover image must be between 1 byte and 24 MiB")};
+        }
+        ifs.seekg(0, std::ios::beg);
+        imgBytes.resize(static_cast<std::size_t>(sz));
+        if (!ifs.read(reinterpret_cast<char*>(imgBytes.data()), sz)) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::Io, "failed reading cover image file")};
+        }
+        // Detect MIME from file header magic bytes, falling back to extension.
+        if (imgBytes.size() >= 8 &&
+            static_cast<unsigned char>(imgBytes[0]) == 0x89 &&
+            static_cast<unsigned char>(imgBytes[1]) == 0x50 &&
+            static_cast<unsigned char>(imgBytes[2]) == 0x4E &&
+            static_cast<unsigned char>(imgBytes[3]) == 0x47) {
+            mime = "image/png";
+        } else if (imgBytes.size() >= 3 &&
+                   static_cast<unsigned char>(imgBytes[0]) == 0xFF &&
+                   static_cast<unsigned char>(imgBytes[1]) == 0xD8 &&
+                   static_cast<unsigned char>(imgBytes[2]) == 0xFF) {
+            mime = "image/jpeg";
+        } else {
+            mime = kanariv::utils::Base64::mimeTypeFromPath(cmd.image_path);
+        }
+    }
+
+    auto& eng = *engine_;
+    const bool loaded = (eng.playbackState() == kanariv::types::PlaybackState::Playing ||
+                         eng.playbackState() == kanariv::types::PlaybackState::Paused) &&
+                        eng.currentTrack().id() == t.id;
+    double resumePos = 0.0;
+    bool wasPaused = false;
+    if (loaded) {
+        resumePos = eng.currentTrack().positionSeconds();
+        wasPaused = (eng.playbackState() == kanariv::types::PlaybackState::Paused);
+        if (auto s = EngineAccess::suspendCurrentTrack(eng); !s)
+            return std::unexpected{s.error()};
+    }
+
+    auto wr = detail::writeEmbeddedCoverArt(kanariv::utils::detail::pathFromUtf8(t.path),
+                                            imgBytes, mime);
+    if (!wr) {
+        if (loaded)
+            (void)EngineAccess::resumeAfterTagWrite(eng, t, resumePos, wasPaused);
+        return std::unexpected{wr.error()};
+    }
+
+    // Clear external cover_art_path override so embedded artwork takes precedence.
+    t.cover_art_path.clear();
+    auto reg = detail::reregisterTrackRow(db->tracks(), t);
+    if (!reg) {
+        if (loaded)
+            (void)EngineAccess::resumeAfterTagWrite(eng, t, resumePos, wasPaused);
+        return std::unexpected{reg.error()};
+    }
+    if (loaded) {
+        if (auto r = EngineAccess::resumeAfterTagWrite(eng, *reg, resumePos, wasPaused); !r)
+            return std::unexpected{r.error()};
+    }
+    noteStateChanged();
+    requestMediaSessionRefresh();
+    if (logger_)
+        logger_->info("tag set cover id={} bytes={} mime={}", t.id, imgBytes.size(), mime);
+    return Result{Empty{}};
 }
 } // namespace kanariv::service

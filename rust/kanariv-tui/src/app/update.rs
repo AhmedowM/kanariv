@@ -1,4 +1,4 @@
-﻿use kanariv_ipc::model::{PlaybackState, Playlist, RepeatMode, Track};
+use kanariv_ipc::model::{PlaybackState, Playlist, RepeatMode, Track};
 
 use crate::config::{CoverMode, VisualizerBackend};
 
@@ -668,36 +668,33 @@ pub fn update(state: &mut AppState, action: Action) -> Vec<Effect> {
             bands,
             backend,
         } => {
-            let is_playing = state.status.state == PlaybackState::Playing;
-            state.spectrum_active = active && is_playing;
-            state.active_vis_backend = backend;
-            if !state.spectrum_active || bands.is_empty() {
-                return effects;
-            }
-            if state.spectrum_bands.len() != bands.len() {
-                state.spectrum_bands.resize(bands.len(), 0.0);
-                state.spectrum_peaks.resize(bands.len(), 0.0);
-            }
-            let direct = state.tui_config.reduced_motion || backend == "cava" || backend == "smart";
-            let attack = if direct { 1.0 } else { 0.35 };
-            let decay = if direct { 0.0 } else { 0.90 };
-            for (idx, &raw) in bands.iter().enumerate() {
-                let target = if direct {
-                    f32::from(raw) / 255.0
-                } else {
-                    let prev_b = f32::from(bands[idx.saturating_sub(1)]) / 255.0;
-                    let cur_b = f32::from(raw) / 255.0;
-                    let next_b = f32::from(bands[(idx + 1).min(bands.len() - 1)]) / 255.0;
-                    0.12 * prev_b + 0.76 * cur_b + 0.12 * next_b
-                };
-                let cur = state.spectrum_bands[idx];
-                let next = if target >= cur {
-                    cur + (target - cur) * attack
-                } else {
-                    (cur * decay).max(target)
-                };
-                state.spectrum_bands[idx] = next;
-                state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
+            apply_spectrum_update(state, active, &bands, backend);
+        }
+        Action::VisualizerFrameUpdated {
+            active,
+            bands,
+            backend,
+            bass_energy,
+            bass_punch,
+            mid_punch,
+            high_energy,
+            overall_energy,
+            reactivity,
+        } => {
+            apply_spectrum_update(state, active, &bands, backend);
+            state.active_vis_reactivity = reactivity;
+            if state.spectrum_active {
+                state.vis_bass_energy = bass_energy.clamp(0.0, 1.0);
+                state.vis_bass_punch = bass_punch.clamp(0.0, 1.0);
+                state.vis_mid_punch = mid_punch.clamp(0.0, 1.0);
+                state.vis_high_energy = high_energy.clamp(0.0, 1.0);
+                state.vis_overall_energy = overall_energy.clamp(0.0, 1.0);
+            } else {
+                state.vis_bass_energy *= 0.85;
+                state.vis_bass_punch *= 0.80;
+                state.vis_mid_punch *= 0.80;
+                state.vis_high_energy *= 0.85;
+                state.vis_overall_energy *= 0.88;
             }
         }
         Action::DspLoaded(settings) => {
@@ -1159,15 +1156,19 @@ fn activate_setting(state: &mut AppState, delta: isize, effects: &mut Vec<Effect
                     };
                 }
                 4 => {
+                    state.tui_config.visualizer_reactivity =
+                        state.tui_config.visualizer_reactivity.next();
+                }
+                5 => {
                     let step = if delta < 0 { -5_i16 } else { 5_i16 };
                     let next = (i16::from(state.tui_config.visualizer_fps) + step).clamp(5, 60);
                     state.tui_config.visualizer_fps = u8::try_from(next).unwrap_or(30);
                 }
-                5 => {
+                6 => {
                     state.tui_config.mouse_enabled = !state.tui_config.mouse_enabled;
                     effects.push(Effect::SetMouseCapture(state.tui_config.mouse_enabled));
                 }
-                6 => state.tui_config.reduced_motion = !state.tui_config.reduced_motion,
+                7 => state.tui_config.reduced_motion = !state.tui_config.reduced_motion,
                 _ => return,
             }
             effects.push(Effect::SaveTuiConfig(state.tui_config));
@@ -1273,6 +1274,40 @@ fn restore_playlist_selection(
         }
     }
     prev_idx.min(playlists.len() - 1)
+}
+
+fn apply_spectrum_update(state: &mut AppState, active: bool, bands: &[u8], backend: &'static str) {
+    let is_playing = state.status.state == PlaybackState::Playing;
+    state.spectrum_active = active && is_playing;
+    state.active_vis_backend = backend;
+    if !state.spectrum_active || bands.is_empty() {
+        return;
+    }
+    if state.spectrum_bands.len() != bands.len() {
+        state.spectrum_bands.resize(bands.len(), 0.0);
+        state.spectrum_peaks.resize(bands.len(), 0.0);
+    }
+    let direct = state.tui_config.reduced_motion || backend == "cava" || backend == "smart";
+    let attack = if direct { 1.0 } else { 0.35 };
+    let decay = if direct { 0.0 } else { 0.90 };
+    for (idx, &raw) in bands.iter().enumerate() {
+        let target = if direct {
+            f32::from(raw) / 255.0
+        } else {
+            let prev_b = f32::from(bands[idx.saturating_sub(1)]) / 255.0;
+            let cur_b = f32::from(raw) / 255.0;
+            let next_b = f32::from(bands[(idx + 1).min(bands.len() - 1)]) / 255.0;
+            0.12 * prev_b + 0.76 * cur_b + 0.12 * next_b
+        };
+        let cur = state.spectrum_bands[idx];
+        let next = if target >= cur {
+            cur + (target - cur) * attack
+        } else {
+            (cur * decay).max(target)
+        };
+        state.spectrum_bands[idx] = next;
+        state.spectrum_peaks[idx] = (state.spectrum_peaks[idx] * 0.94).max(next);
+    }
 }
 
 #[cfg(test)]

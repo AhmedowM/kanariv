@@ -63,13 +63,13 @@ TEST_CASE("Waveform computeOverview computes min/max/rms and normalized peaks",
     CHECK(peaks[24] > 230);
 }
 
-TEST_CASE("WsolaStretcher preserves passthrough at 1.0 and stretches duration at 0.5/2.0",
+TEST_CASE("TimeStretcher preserves passthrough at 1.0 and stretches duration at 0.5/2.0",
           "[dsp][timestretch]") {
     using namespace kanariv::dsp::timestretch;
-    CHECK_FALSE(WsolaStretcher::create(100.0, 2).has_value());
-    CHECK_FALSE(WsolaStretcher::create(48000.0, 0).has_value());
+    CHECK_FALSE(TimeStretcher::create(100.0, 2).has_value());
+    CHECK_FALSE(TimeStretcher::create(48000.0, 0).has_value());
 
-    auto stRes = WsolaStretcher::create(48000.0, 1);
+    auto stRes = TimeStretcher::create(48000.0, 1);
     REQUIRE(stRes.has_value());
     auto st = std::move(*stRes);
 
@@ -91,4 +91,43 @@ TEST_CASE("WsolaStretcher preserves passthrough at 1.0 and stretches duration at
     st.setRate(0.5);
     auto slow = st.process(tone);
     CHECK(slow.size() == Catch::Approx(static_cast<double>(n * 2)).margin(200.0));
+}
+
+TEST_CASE("TimeStretcher processStreaming stretches 1024-frame stereo chunks accurately",
+          "[dsp][timestretch]") {
+    using namespace kanariv::dsp::timestretch;
+    auto stRes = TimeStretcher::create(48000.0, 2);
+    REQUIRE(stRes.has_value());
+    auto st = std::move(*stRes);
+
+    constexpr std::size_t totalFrames = 48000; // 1.0 s stereo
+    std::vector<float> stereo(totalFrames * 2);
+    for (std::size_t i = 0; i < totalFrames; ++i) {
+        const float s = 0.5f * std::sin(2.0f * std::numbers::pi_v<float> * 440.0f *
+                                        static_cast<float>(i) / 48000.0f);
+        stereo[i * 2] = s;
+        stereo[i * 2 + 1] = s;
+    }
+
+    auto runChunked = [&](double rate) {
+        st.reset();
+        st.setRate(rate);
+        std::vector<float> out;
+        constexpr std::size_t chunkFrames = 1024;
+        for (std::size_t off = 0; off < totalFrames; off += chunkFrames) {
+            const std::size_t n = (std::min)(chunkFrames, totalFrames - off);
+            auto part =
+                st.processStreaming(std::span<const float>(stereo.data() + off * 2, n * 2));
+            out.insert(out.end(), part.begin(), part.end());
+        }
+        auto tail = st.flush();
+        out.insert(out.end(), tail.begin(), tail.end());
+        return out.size() / 2; // output frames
+    };
+
+    CHECK(runChunked(1.0) == totalFrames);
+    CHECK(runChunked(2.0) == Catch::Approx(static_cast<double>(totalFrames / 2)).margin(2500.0));
+    CHECK(runChunked(1.5) ==
+          Catch::Approx(static_cast<double>(totalFrames) / 1.5).margin(2500.0));
+    CHECK(runChunked(0.5) == Catch::Approx(static_cast<double>(totalFrames * 2)).margin(4000.0));
 }

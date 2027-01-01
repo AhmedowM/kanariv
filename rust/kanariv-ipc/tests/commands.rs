@@ -262,6 +262,7 @@ fn library_commands_match_cpp_schema() {
             top_albums: Some(5),
             top_genres: Some(5),
             top_artists: Some(5),
+            since_ms: None,
         },
         json!({
             "type": "LibraryStats",
@@ -273,10 +274,25 @@ fn library_commands_match_cpp_schema() {
     );
     check(
         Command::LibraryStats {
+            top_tracks: Some(10),
+            top_albums: None,
+            top_genres: None,
+            top_artists: None,
+            since_ms: Some(1_700_000_000_000),
+        },
+        json!({
+            "type": "LibraryStats",
+            "top_tracks": 10,
+            "since_ms": 1_700_000_000_000_i64
+        }),
+    );
+    check(
+        Command::LibraryStats {
             top_tracks: None,
             top_albums: None,
             top_genres: None,
             top_artists: None,
+            since_ms: None,
         },
         json!({"type": "LibraryStats"}),
     );
@@ -501,8 +517,46 @@ fn device_and_preview_commands_match_cpp_schema() {
     check(
         Command::Preview {
             file: "/a.wav".to_string(),
+            stop: false,
+            seek_sec: None,
         },
         json!({"type": "Preview", "file": "/a.wav"}),
+    );
+    check(
+        Command::Preview {
+            file: String::new(),
+            stop: true,
+            seek_sec: None,
+        },
+        json!({"type": "Preview", "file": "", "stop": true}),
+    );
+    check(
+        Command::Preview {
+            file: String::new(),
+            stop: false,
+            seek_sec: Some(15.5),
+        },
+        json!({"type": "Preview", "file": "", "seek_sec": 15.5}),
+    );
+    check(
+        Command::TagSetCover {
+            id: Some(7),
+            path: None,
+            image_path: "/tmp/cover.jpg".to_string(),
+        },
+        json!({"type": "TagSetCover", "id": 7, "image_path": "/tmp/cover.jpg"}),
+    );
+    check(
+        Command::LibraryExport {
+            path: "/tmp/lib.json".to_string(),
+        },
+        json!({"type": "LibraryExport", "path": "/tmp/lib.json"}),
+    );
+    check(
+        Command::LibraryImport {
+            path: "/tmp/lib.json".to_string(),
+        },
+        json!({"type": "LibraryImport", "path": "/tmp/lib.json"}),
     );
     check(Command::DeviceList, json!({"type": "DeviceList"}));
     check(

@@ -175,10 +175,17 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<LyricsCommand>,
     },
-    /// Preview file (ephemeral)
+    /// Preview file (non-blocking ephemeral audition) or stop active preview
     Preview {
-        /// Audio file path
-        file: String,
+        /// Audio file path (required unless --stop is passed)
+        #[arg(required_unless_present = "stop")]
+        file: Option<String>,
+        /// Stop any currently playing preview
+        #[arg(long)]
+        stop: bool,
+        /// Seek active preview playback to target seconds
+        #[arg(long)]
+        seek: Option<f64>,
         /// Do not pause a playing daemon while previewing
         #[arg(long)]
         keep_playing: bool,
@@ -751,6 +758,9 @@ pub enum LibraryCommand {
         /// Top-N artists by total plays (0 = not requested)
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         top_artists: i32,
+        /// Restrict top charts and play time to the last N days
+        #[arg(long, value_name = "DAYS")]
+        since_days: Option<u32>,
         /// Queue overview: all or id (repeatable)
         #[arg(long = "queue", value_name = "QUEUE")]
         queues: Vec<String>,
@@ -844,6 +854,20 @@ pub enum LibraryCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Export the library catalog to a JSON file
+    Export {
+        /// Destination JSON file path
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a library catalog JSON file
+    Import {
+        /// Source JSON file path
+        path: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -859,6 +883,18 @@ pub enum TagCommand {
         field: String,
         /// New value
         value: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Embed or remove front-cover artwork on a track
+    Cover {
+        /// Track id or file path
+        id: String,
+        /// Image file path (omit or pass --clear to remove embedded cover)
+        image: Option<String>,
+        /// Remove embedded front cover
+        #[arg(long)]
+        clear: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1095,9 +1131,22 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Command::Preview {
-                ref file,
+                file: Some(ref file),
+                stop: false,
+                seek: None,
                 keep_playing: true
             }) if file == "clip.wav"
+        ));
+
+        let stop_cli = Cli::try_parse_from(["kanariv", "preview", "--stop"]).expect("parse");
+        assert!(matches!(
+            stop_cli.command,
+            Some(Command::Preview {
+                file: None,
+                stop: true,
+                seek: None,
+                keep_playing: false
+            })
         ));
     }
 
@@ -1207,6 +1256,8 @@ mod tests {
             "stats",
             "--top-tracks",
             "5",
+            "--since-days",
+            "7",
             "--queue",
             "all",
             "--queue",
@@ -1219,6 +1270,7 @@ mod tests {
             command:
                 Some(LibraryCommand::Stats {
                     top_tracks,
+                    since_days,
                     queues,
                     playlists,
                     ..
@@ -1228,6 +1280,7 @@ mod tests {
             panic!("expected library stats");
         };
         assert_eq!(top_tracks, 5);
+        assert_eq!(since_days, Some(7));
         assert_eq!(queues, ["all", "3"]);
         assert_eq!(playlists, [2]);
     }

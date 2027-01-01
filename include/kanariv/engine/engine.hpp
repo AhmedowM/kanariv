@@ -50,14 +50,15 @@
  * cheap; the public API is unchanged.
  */
 
-#include <cstddef>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <kanariv/contracts/storage.hpp>
 #include <kanariv/engine/config.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/types/parametric_band.hpp>
 #include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
@@ -337,24 +338,45 @@ class KANARIV_API Engine final {
                      std::array<double, 10>& gainsDb, float& balance, bool& mono,
                      std::uint8_t& crossfeedPreset) const noexcept;
 
-    /** @brief Set WSOLA pitch-preserving playback speed in `[0.5, 2.0]`. */
+    /** @brief Set pitch-preserving playback speed in `[0.5, 2.0]` (signalsmith-stretch). */
     void setPlaybackSpeed(double speed) noexcept;
 
-    /** @brief Read current WSOLA playback speed (`1.0` = neutral passthrough). */
+    /** @brief Read current pitch-preserving playback speed (`1.0` = neutral passthrough). */
     [[nodiscard]] double playbackSpeed() const noexcept;
 
     /** @brief Replace the series parametric EQ stage settings. */
-    struct ParametricBand {
-        std::string type{"peaking"};
-        double frequencyHz{1000.0};
-        double q{0.7071067811865476};
-        double gainDb{0.0};
-        bool enabled{true};
-    };
+    using ParametricBand = kanariv::types::ParametricBand;
     void setParametricEq(bool enabled, std::span<const ParametricBand> bands);
 
     /** @brief Read the series parametric EQ enabled flag and bands. */
     void parametricEq(bool& enabled, std::vector<ParametricBand>& bands) const;
+
+    /**
+     * @brief Live-updatable playback transition & normalization policy.
+     * @ingroup kanariv_engine
+     */
+    struct PlaybackPolicy {
+        kanariv::types::ReplayGainMode replayGain{kanariv::types::ReplayGainMode::Off};
+        int fadeInMs{0};
+        int fadeOutMs{0};
+        int crossfadeMs{0};
+        int interTrackGapMs{0};
+        int gaplessMs{300};
+        int historyThresholdPct{60};
+        int historyThresholdSecs{90};
+    };
+
+    /**
+     * @brief Update ReplayGain, fade, crossfade, and inter-track gap settings live.
+     * @ingroup kanariv_engine
+     * @details Thread-safe; takes effect immediately for the active track's
+     * ReplayGain multiplier and fade-out window, and on subsequent transitions
+     * for crossfade / gap / fade-in.
+     */
+    void setPlaybackPolicy(const PlaybackPolicy& policy) noexcept;
+
+    /** @brief Read the currently active playback transition & normalization policy. */
+    [[nodiscard]] PlaybackPolicy playbackPolicy() const noexcept;
 
     /**
      * @brief Advances to the next track per RepeatMode/shuffle.
@@ -382,6 +404,18 @@ class KANARIV_API Engine final {
      * @see queuePrevLocked
      */
     ExpectedVoid prev();
+
+    /**
+     * @brief Read-only peek of the next track in active playback order (shuffle/repeat aware).
+     * @ingroup kanariv_engine
+     */
+    [[nodiscard]] std::optional<kanariv::types::TrackRow> peekNext() const;
+
+    /**
+     * @brief Read-only peek of the previous track in active playback order (shuffle/repeat aware).
+     * @ingroup kanariv_engine
+     */
+    [[nodiscard]] std::optional<kanariv::types::TrackRow> peekPrev() const;
 
     /**
      * @brief Registers a host-supplied reader resolver for opening tracks.

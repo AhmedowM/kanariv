@@ -9,8 +9,8 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/format.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/math.hpp>
@@ -51,7 +51,41 @@ Engine::ExpectedVoid Engine::Impl::play() {
                                                                  "track suspended for tag write"));
             if (auto r = pipeline_->resume(); !r) {
                 if (cfg_.logger)
-                    cfg_.logger->warn("audio start failed: {}", r.error());
+                    cfg_.logger->warn("audio start failed ({}); attempting track reopen",
+                                      r.error());
+                const double curPos = position();
+                const double resumePos =
+                    curPos > 0.0 ? curPos
+                                 : static_cast<double>(queue_.playback.position_ms) / 1000.0;
+                const int64_t qid = activeQueueId();
+                kanariv::types::TrackRow reopenTrack{};
+                if (hasDb() && queue_.playback.current_entry_id > 0) {
+                    if (auto tr = storage_.queues->getTrackForEntry(
+                            qid, queue_.playback.current_entry_id);
+                        tr) {
+                        reopenTrack = std::move(*tr);
+                    }
+                }
+                if (reopenTrack.path.empty() && !state_.currentPath.empty()) {
+                    reopenTrack.id = state_.currentTrackId.load(std::memory_order_acquire);
+                    reopenTrack.path = state_.currentPath;
+                }
+                if (!reopenTrack.path.empty()) {
+                    const bool marked = markedPlayed_.load(std::memory_order_acquire);
+                    const uint64_t accumulated =
+                        accumulatedPlaybackMs_.load(std::memory_order_acquire);
+                    auto pr = doPlayTrack(reopenTrack, resumePos);
+                    markedPlayed_.store(marked, std::memory_order_release);
+                    accumulatedPlaybackMs_.store(accumulated, std::memory_order_release);
+                    if (pr) {
+                        qlk.release();
+                        pushEvent(*pr);
+                        return {};
+                    }
+                }
+                queue_.playback.position_ms = static_cast<int64_t>(resumePos * 1000.0);
+                queue_.preparedPosition = kanariv::types::TrackPosition::SavedPosition;
+                transition(kanariv::types::PlaybackState::Stopped, "play resume failed");
                 return std::unexpected(r.error());
             }
             lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
@@ -227,7 +261,37 @@ Engine::ExpectedVoid Engine::Impl::resume() {
                                                          "track suspended for tag write"));
     if (auto r = pipeline_->resume(); !r) {
         if (cfg_.logger)
-            cfg_.logger->warn("audio start failed: {}", r.error());
+            cfg_.logger->warn("audio start failed ({}); attempting track reopen", r.error());
+        const double curPos = position();
+        const double resumePos =
+            curPos > 0.0 ? curPos : static_cast<double>(queue_.playback.position_ms) / 1000.0;
+        const int64_t qid = activeQueueId();
+        kanariv::types::TrackRow reopenTrack{};
+        if (hasDb() && queue_.playback.current_entry_id > 0) {
+            if (auto tr = storage_.queues->getTrackForEntry(qid, queue_.playback.current_entry_id);
+                tr) {
+                reopenTrack = std::move(*tr);
+            }
+        }
+        if (reopenTrack.path.empty() && !state_.currentPath.empty()) {
+            reopenTrack.id = state_.currentTrackId.load(std::memory_order_acquire);
+            reopenTrack.path = state_.currentPath;
+        }
+        if (!reopenTrack.path.empty()) {
+            const bool marked = markedPlayed_.load(std::memory_order_acquire);
+            const uint64_t accumulated = accumulatedPlaybackMs_.load(std::memory_order_acquire);
+            auto pr = doPlayTrack(reopenTrack, resumePos);
+            markedPlayed_.store(marked, std::memory_order_release);
+            accumulatedPlaybackMs_.store(accumulated, std::memory_order_release);
+            if (pr) {
+                qlk.release();
+                pushEvent(*pr);
+                return {};
+            }
+        }
+        queue_.playback.position_ms = static_cast<int64_t>(resumePos * 1000.0);
+        queue_.preparedPosition = kanariv::types::TrackPosition::SavedPosition;
+        transition(kanariv::types::PlaybackState::Stopped, "resume failed");
         return std::unexpected(r.error());
     }
     lastPlaybackSampleMs_.store(detail::nowMs(), std::memory_order_release);
@@ -251,6 +315,11 @@ void Engine::Impl::stopPlaybackResourcesLocked(bool clearSavedPosition) {
         decoder_.reset();
         reader_.reset();
         resetCrossfadeLocked();
+#ifdef KANARIV_ENABLE_DSP
+        if (stretcher_.has_value())
+            stretcher_->reset();
+        stretchOverflow_.clear();
+#endif
         interTrackGapArmed_.store(false, std::memory_order_release);
         suspendPos_ = 0;
     }
@@ -507,8 +576,10 @@ void Engine::dspSettings(bool& eqEnabled, bool& limiterEnabled, double& preampDb
 void Engine::setPlaybackSpeed(double speed) noexcept {
     if (!impl_)
         return;
-    const double clamped = std::clamp(speed, 0.5, 2.0);
+    const double clamped = std::isfinite(speed) ? std::clamp(speed, 0.5, 2.0) : 1.0;
     impl_->playbackSpeed_.store(clamped, std::memory_order_release);
+    if (impl_->pipeline_)
+        impl_->pipeline_->setPlaybackRate(clamped);
 }
 
 double Engine::playbackSpeed() const noexcept {
@@ -522,17 +593,7 @@ void Engine::setParametricEq(bool enabled, std::span<const ParametricBand> bands
         return;
     auto s = impl_->pipeline_->dspSettings();
     s.parametricEnabled = enabled;
-    s.parametricBands.clear();
-    s.parametricBands.reserve(bands.size());
-    for (const auto& b : bands) {
-        s.parametricBands.push_back(kanariv::player::OutputParametricBand{
-            .type = b.type,
-            .frequencyHz = b.frequencyHz,
-            .q = b.q,
-            .gainDb = b.gainDb,
-            .enabled = b.enabled,
-        });
-    }
+    s.parametricBands.assign(bands.begin(), bands.end());
     impl_->pipeline_->setDspSettings(s);
 }
 
@@ -543,16 +604,7 @@ void Engine::parametricEq(bool& enabled, std::vector<ParametricBand>& bands) con
         return;
     const auto s = impl_->pipeline_->dspSettings();
     enabled = s.parametricEnabled;
-    bands.reserve(s.parametricBands.size());
-    for (const auto& b : s.parametricBands) {
-        bands.push_back(ParametricBand{
-            .type = b.type,
-            .frequencyHz = b.frequencyHz,
-            .q = b.q,
-            .gainDb = b.gainDb,
-            .enabled = b.enabled,
-        });
-    }
+    bands = s.parametricBands;
 }
 
 int64_t Engine::Impl::currentTrackId() const noexcept {
@@ -617,7 +669,7 @@ std::vector<kanariv::engine::EngineEvent> Engine::Impl::drainAll() {
 }
 
 kanariv::utils::Expected<kanariv::engine::EngineEvent>
-Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
+Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec, bool startPaused) {
     // try to open decoder path
     std::string path = t.path;
     if (!std::isfinite(startSec) || startSec < 0.0)
@@ -641,6 +693,11 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
         // stale preloaded decoder would keep mixing into the new track and
         // later be published over it.
         resetCrossfadeLocked();
+#ifdef KANARIV_ENABLE_DSP
+        if (stretcher_.has_value())
+            stretcher_->reset();
+        stretchOverflow_.clear();
+#endif
     }
 
     // Open outside the decode lock: reading a large or unreadable file must not
@@ -687,17 +744,20 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
                 std::lock_guard<std::mutex> lk(decodeMtx_);
                 decoder_ = std::move(decoder);
                 reader_ = std::move(reader);
+                currentTrackGainMeta_ = t;
                 duration_ = decodedDuration;
                 fadeSample_.store(static_cast<uint64_t>(startSec * static_cast<double>(sr)),
                                   std::memory_order_release);
                 fadeInSamples_ = 0;
                 fadeOutSamples_ = 0;
                 fadeOutStart_ = 0;
-                if (cfg_.fadeInMs > 0)
-                    fadeInSamples_ = static_cast<uint64_t>(cfg_.fadeInMs) * sr / 1000;
-                if (cfg_.fadeOutMs > 0 && duration_ > 0) {
-                    fadeOutSamples_ = static_cast<uint64_t>(cfg_.fadeOutMs) * sr / 1000;
-                    fadeOutStart_ = duration_ - static_cast<double>(cfg_.fadeOutMs) / 1000.0;
+                const int liveFadeInMs = fadeInMs_.load(std::memory_order_acquire);
+                const int liveFadeOutMs = fadeOutMs_.load(std::memory_order_acquire);
+                if (liveFadeInMs > 0)
+                    fadeInSamples_ = static_cast<uint64_t>(liveFadeInMs) * sr / 1000;
+                if (liveFadeOutMs > 0 && duration_ > 0) {
+                    fadeOutSamples_ = static_cast<uint64_t>(liveFadeOutMs) * sr / 1000;
+                    fadeOutStart_ = duration_ - static_cast<double>(liveFadeOutMs) / 1000.0;
                     if (fadeOutStart_ < 0.0)
                         fadeOutStart_ = 0.0;
                 }
@@ -729,10 +789,26 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
             cfg_.logger->warn("audio device unavailable file={} err={}", path, msg);
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
     }
-    pipeline_->setGain(detail::replayGainLinear(cfg_.replayGain, t));
+    pipeline_->setGain(
+        detail::replayGainLinear(replayGainMode_.load(std::memory_order_acquire), t));
+    pipeline_->setPlaybackRate(playbackSpeed_.load(std::memory_order_acquire));
     pipeline_->requestPreroll();
 
-    if (auto pr = pipeline_->play(); !pr) {
+    if (startPaused) {
+        if (auto pr = pipeline_->preparePaused(); !pr) {
+            pipeline_->close();
+            {
+                std::lock_guard<std::mutex> lk(decodeMtx_);
+                decoder_.reset();
+                reader_.reset();
+            }
+            const std::string msg = pr.error().message;
+            if (cfg_.logger)
+                cfg_.logger->warn("audio pause-prepare failed file={} err={}", path, msg);
+            return std::unexpected{
+                kanariv::utils::makeError(kanariv::utils::StatusCode::Device, msg)};
+        }
+    } else if (auto pr = pipeline_->play(); !pr) {
         pipeline_->close();
         {
             std::lock_guard<std::mutex> lk(decodeMtx_);
@@ -766,7 +842,11 @@ Engine::Impl::doPlayTrack(kanariv::types::TrackRow& t, double startSec) {
     state_.currentPath = t.path;
     // A reopened decoder ends any tag-write suspension (resumeAfterTagWrite).
     suspended_.store(false, std::memory_order_release);
-    transition(kanariv::types::PlaybackState::Playing, "track started");
+    if (startPaused) {
+        transition(kanariv::types::PlaybackState::Paused, "track loaded paused");
+    } else {
+        transition(kanariv::types::PlaybackState::Playing, "track started");
+    }
     // This track owns the transition now; auto-advance decisions taken for the
     // previous track carry the old epoch and must not move the queue again.
     transitionEpoch_.fetch_add(1, std::memory_order_acq_rel);

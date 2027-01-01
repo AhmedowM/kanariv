@@ -6,11 +6,11 @@
 #include <format>
 #include <ipc/protocol_internal.hpp>
 #include <kanariv/fwd.hpp>
-#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/types/result.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/format.hpp>
 #include <kanariv/types/record.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/json.hpp>
@@ -147,6 +147,7 @@ constexpr std::array commandSchemas{
     commandSchema<StatusWait>("StatusWait"),
     commandSchema<TagBatchEdit>("TagBatchEdit", TransportPolicy::Batch),
     commandSchema<SpectrumReq>("SpectrumReq"),
+    commandSchema<VisualizerFrameReq>("VisualizerFrameReq"),
     commandSchema<QueueJump>("QueueJump"),
     commandSchema<AudioFeaturesReq>("AudioFeaturesReq"),
     commandSchema<DspGet>("DspGet"),
@@ -157,6 +158,11 @@ constexpr std::array commandSchemas{
     commandSchema<EqPresetDelete>("EqPresetDelete"),
     commandSchema<BuildInfoReq>("BuildInfoReq"),
     commandSchema<WaveformGet>("WaveformGet"),
+    commandSchema<TagSetCover>("TagSetCover"),
+    commandSchema<LibraryExport>("LibraryExport", TransportPolicy::Batch),
+    commandSchema<LibraryImport>("LibraryImport", TransportPolicy::Batch),
+    commandSchema<AbRepeatSet>("AbRepeatSet"),
+    commandSchema<SleepTimerSet>("SleepTimerSet"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -206,6 +212,21 @@ Json toJson(const Command& cmd) {
                 j["seconds"] = v.seconds;
             } else if constexpr (std::is_same_v<T, SeekBy>) {
                 j["delta"] = v.delta;
+            } else if constexpr (std::is_same_v<T, AbRepeatSet>) {
+                if (v.clear)
+                    j["clear"] = true;
+                if (v.point_a.has_value())
+                    j["point_a"] = *v.point_a;
+                if (v.point_b.has_value())
+                    j["point_b"] = *v.point_b;
+            } else if constexpr (std::is_same_v<T, SleepTimerSet>) {
+                j["mode"] = v.mode;
+                if (v.duration_sec > 0)
+                    j["duration_sec"] = v.duration_sec;
+                if (v.tracks_count > 0)
+                    j["tracks_count"] = v.tracks_count;
+                if (v.finish_track)
+                    j["finish_track"] = true;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -248,6 +269,10 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, QueueAdd>) {
                 j["query"] = v.query;
                 j["search"] = v.search;
+                if (v.qid.has_value())
+                    j["qid"] = *v.qid;
+                if (v.play_next)
+                    j["play_next"] = true;
             } else if constexpr (std::is_same_v<T, QueueAddBatch>) {
                 j["queries"] = Json::array();
                 for (const auto& q : v.queries) {
@@ -256,6 +281,10 @@ Json toJson(const Command& cmd) {
                     j["queries"].push_back(e);
                 }
                 j["search"] = v.search;
+                if (v.qid.has_value())
+                    j["qid"] = *v.qid;
+                if (v.play_next)
+                    j["play_next"] = true;
             } else if constexpr (std::is_same_v<T, QueueRemove>) {
                 j["idOrIndex"] = v.idOrIndex;
             } else if constexpr (std::is_same_v<T, QueueRemoveBatch>) {
@@ -344,6 +373,8 @@ Json toJson(const Command& cmd) {
                     j["top_genres"] = *v.top_genres;
                 if (v.top_artists)
                     j["top_artists"] = *v.top_artists;
+                if (v.since_ms)
+                    j["since_ms"] = *v.since_ms;
             } else if constexpr (std::is_same_v<T, LibraryAdd>) {
                 j["path"] = v.path;
                 j["recursive"] = v.recursive;
@@ -461,6 +492,20 @@ Json toJson(const Command& cmd) {
             } else if constexpr (std::is_same_v<T, Shutdown>) {
             } else if constexpr (std::is_same_v<T, Preview>) {
                 j["file"] = v.file;
+                if (v.stop)
+                    j["stop"] = true;
+                if (v.seek_sec.has_value())
+                    j["seek_sec"] = *v.seek_sec;
+            } else if constexpr (std::is_same_v<T, TagSetCover>) {
+                if (v.id.has_value())
+                    j["id"] = *v.id;
+                if (v.path.has_value())
+                    j["path"] = *v.path;
+                j["image_path"] = v.image_path;
+            } else if constexpr (std::is_same_v<T, LibraryExport>) {
+                j["path"] = v.path;
+            } else if constexpr (std::is_same_v<T, LibraryImport>) {
+                j["path"] = v.path;
             } else if constexpr (std::is_same_v<T, DeviceList>) {
             } else if constexpr (std::is_same_v<T, DeviceSet>) {
                 j["id"] = v.id;
@@ -520,6 +565,14 @@ Json toJson(const Command& cmd) {
                     j["backend"] = *v.backend;
                 if (v.binary)
                     j["binary"] = true;
+            } else if constexpr (std::is_same_v<T, VisualizerFrameReq>) {
+                j["bands"] = v.bands;
+                if (v.backend)
+                    j["backend"] = *v.backend;
+                if (v.reactivity)
+                    j["reactivity"] = *v.reactivity;
+                if (v.binary)
+                    j["binary"] = true;
             } else {
                 static_assert(alwaysFalse<T>, "Command alternative has no JSON body");
             }
@@ -558,6 +611,26 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             SeekBy v{};
             if (auto r = detail::requiredNumber(j, "delta", v.delta); !r)
                 return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, AbRepeatSet>) {
+            AbRepeatSet v{};
+            if (j.contains("clear") && j["clear"].isBoolean())
+                v.clear = j["clear"].getOrThrow<bool>();
+            if (j.contains("point_a") && j["point_a"].isNumber())
+                v.point_a = j["point_a"].getOrThrow<double>();
+            if (j.contains("point_b") && j["point_b"].isNumber())
+                v.point_b = j["point_b"].getOrThrow<double>();
+            return v;
+        } else if constexpr (std::is_same_v<T, SleepTimerSet>) {
+            SleepTimerSet v{};
+            if (j.contains("mode") && j["mode"].isString())
+                v.mode = j["mode"].getOrThrow<std::string>();
+            if (j.contains("duration_sec") && j["duration_sec"].isNumber())
+                v.duration_sec = j["duration_sec"].getOrThrow<int64_t>();
+            if (j.contains("tracks_count") && j["tracks_count"].isNumber())
+                v.tracks_count = j["tracks_count"].getOrThrow<int32_t>();
+            if (j.contains("finish_track") && j["finish_track"].isBoolean())
+                v.finish_track = j["finish_track"].getOrThrow<bool>();
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};
@@ -622,6 +695,12 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredBool(j, "search", v.search); !r)
                 return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "qid", v.qid); !r)
+                return std::unexpected{std::move(r.error())};
+            std::optional<bool> playNext{};
+            if (auto r = detail::optionalBool(j, "play_next", playNext); !r)
+                return std::unexpected{std::move(r.error())};
+            v.play_next = playNext.value_or(false);
             return v;
         } else if constexpr (std::is_same_v<T, QueueAddBatch>) {
             QueueAddBatch v{};
@@ -629,6 +708,12 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::requiredBool(j, "search", v.search); !r)
                 return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "qid", v.qid); !r)
+                return std::unexpected{std::move(r.error())};
+            std::optional<bool> playNext{};
+            if (auto r = detail::optionalBool(j, "play_next", playNext); !r)
+                return std::unexpected{std::move(r.error())};
+            v.play_next = playNext.value_or(false);
             return v;
         } else if constexpr (std::is_same_v<T, QueueRemove>) {
             QueueRemove v{};
@@ -790,6 +875,8 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (auto r = detail::optionalNumber(j, "top_genres", v.top_genres); !r)
                 return std::unexpected{std::move(r.error())};
             if (auto r = detail::optionalNumber(j, "top_artists", v.top_artists); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalNumber(j, "since_ms", v.since_ms); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, LibraryAdd>) {
@@ -983,7 +1070,37 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             return Shutdown{};
         else if constexpr (std::is_same_v<T, Preview>) {
             Preview v{};
-            if (auto r = detail::requiredString(j, "file", v.file); !r)
+            std::optional<bool> stopOpt;
+            if (auto r = detail::optionalBool(j, "stop", stopOpt); !r)
+                return std::unexpected{std::move(r.error())};
+            v.stop = stopOpt.value_or(false);
+            if (auto r = detail::optionalNumber(j, "seek_sec", v.seek_sec); !r)
+                return std::unexpected{std::move(r.error())};
+            if (v.stop || v.seek_sec.has_value()) {
+                if (auto r = detail::optionalString(j, "file", v.file); !r)
+                    return std::unexpected{std::move(r.error())};
+            } else {
+                if (auto r = detail::requiredString(j, "file", v.file); !r)
+                    return std::unexpected{std::move(r.error())};
+            }
+            return v;
+        } else if constexpr (std::is_same_v<T, TagSetCover>) {
+            TagSetCover v{};
+            if (auto r = detail::optionalNumber(j, "id", v.id); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::requiredString(j, "image_path", v.image_path); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryExport>) {
+            LibraryExport v{};
+            if (auto r = detail::requiredString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryImport>) {
+            LibraryImport v{};
+            if (auto r = detail::requiredString(j, "path", v.path); !r)
                 return std::unexpected{std::move(r.error())};
             return v;
         } else if constexpr (std::is_same_v<T, DeviceList>)
@@ -1098,6 +1215,21 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.bands = b;
             }
             if (auto r = detail::optionalString(j, "backend", v.backend); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("binary") && j["binary"].isBoolean())
+                v.binary = j["binary"].getOrThrow<bool>();
+            return v;
+        } else if constexpr (std::is_same_v<T, VisualizerFrameReq>) {
+            VisualizerFrameReq v{};
+            if (j.contains("bands") && !j["bands"].isNull()) {
+                std::uint16_t b = 32;
+                if (auto r = detail::requiredNumber(j, "bands", b); !r)
+                    return std::unexpected{std::move(r.error())};
+                v.bands = b;
+            }
+            if (auto r = detail::optionalString(j, "backend", v.backend); !r)
+                return std::unexpected{std::move(r.error())};
+            if (auto r = detail::optionalString(j, "reactivity", v.reactivity); !r)
                 return std::unexpected{std::move(r.error())};
             if (j.contains("binary") && j["binary"].isBoolean())
                 v.binary = j["binary"].getOrThrow<bool>();

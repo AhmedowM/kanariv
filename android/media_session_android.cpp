@@ -1,13 +1,15 @@
 #include <media_session_android.hpp>
 
-#include <service/media_session.hpp>
 #include <jni.h>
 #include <jni_helpers.hpp>
+#include <kanariv/utils/base64.hpp>
+#include <service/media_session.hpp>
 
-#include <cstdio>
 #include <cstdarg>
-#include <string>
+#include <cstdio>
 #include <memory>
+#include <span>
+#include <string>
 
 namespace kanariv::media_session {
 

@@ -52,6 +52,51 @@ Json toJson(const Result& r) {
                 j["version"] = v.version;
                 if (!v.transition.empty())
                     j["transition"] = v.transition;
+                if (v.preview_active) {
+                    j["preview_active"] = true;
+                    j["preview_pos"] = v.preview_pos;
+                    j["preview_dur"] = v.preview_dur;
+                    if (!v.preview_file.empty())
+                        j["preview_file"] = v.preview_file;
+                }
+                if (v.ab_point_a.has_value())
+                    j["ab_a"] = *v.ab_point_a;
+                if (v.ab_point_b.has_value())
+                    j["ab_b"] = *v.ab_point_b;
+                if (!v.sleep_timer_mode.empty() && v.sleep_timer_mode != "off") {
+                    j["sleep_mode"] = v.sleep_timer_mode;
+                    j["sleep_rem_sec"] = v.sleep_timer_remaining_sec;
+                    if (v.sleep_timer_remaining_tracks > 0)
+                        j["sleep_rem_tracks"] = v.sleep_timer_remaining_tracks;
+                    if (v.sleep_timer_finish_track)
+                        j["sleep_finish_track"] = true;
+                }
+                if (v.prev_track_id != 0) {
+                    j["prev_track_id"] = v.prev_track_id;
+                    if (!v.prev_title.empty())
+                        j["prev_title"] = v.prev_title;
+                    if (!v.prev_artist.empty())
+                        j["prev_artist"] = v.prev_artist;
+                    if (!v.prev_album.empty())
+                        j["prev_album"] = v.prev_album;
+                    if (!v.prev_path.empty())
+                        j["prev_path"] = v.prev_path;
+                    if (v.prev_dur > 0.0)
+                        j["prev_dur"] = v.prev_dur;
+                }
+                if (v.next_track_id != 0) {
+                    j["next_track_id"] = v.next_track_id;
+                    if (!v.next_title.empty())
+                        j["next_title"] = v.next_title;
+                    if (!v.next_artist.empty())
+                        j["next_artist"] = v.next_artist;
+                    if (!v.next_album.empty())
+                        j["next_album"] = v.next_album;
+                    if (!v.next_path.empty())
+                        j["next_path"] = v.next_path;
+                    if (v.next_dur > 0.0)
+                        j["next_dur"] = v.next_dur;
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, QueueTracks>) {
                 Json j;
@@ -328,6 +373,16 @@ Json toJson(const Result& r) {
                 j["is_synced"] = v.is_synced;
                 j["source"] = v.source;
                 j["fetched_at"] = v.fetched_at;
+                if (!v.lines.empty()) {
+                    j["lines"] = Json::array();
+                    for (const auto& line : v.lines) {
+                        Json lo = Json::object();
+                        if (line.time_ms.has_value())
+                            lo["time_ms"] = *line.time_ms;
+                        lo["text"] = line.text;
+                        j["lines"].push_back(std::move(lo));
+                    }
+                }
                 return j;
             } else if constexpr (std::is_same_v<T, TagBatchEditResult>) {
                 Json j;
@@ -470,6 +525,24 @@ Json toJson(const Result& r) {
                     j["bands"].push_back(jb);
                 }
                 return j;
+            } else if constexpr (std::is_same_v<T, VisualizerFrame>) {
+                Json j;
+                j["type"] = "VisualizerFrame";
+                j["active"] = v.active;
+                j["bands"] = Json::array();
+                for (const std::uint8_t b : v.bands) {
+                    Json jb;
+                    jb = static_cast<int>(b);
+                    j["bands"].push_back(jb);
+                }
+                j["bass_energy"] = static_cast<double>(v.bass_energy);
+                j["bass_punch"] = static_cast<double>(v.bass_punch);
+                j["mid_punch"] = static_cast<double>(v.mid_punch);
+                j["high_energy"] = static_cast<double>(v.high_energy);
+                j["overall_energy"] = static_cast<double>(v.overall_energy);
+                j["backend"] = v.backend;
+                j["reactivity"] = v.reactivity;
+                return j;
             } else {
                 Json j;
                 j["type"] = "Unknown";
@@ -534,6 +607,50 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 s.version = j["version"].getOrThrow<std::string>();
             if (j.contains("transition") && j["transition"].isString())
                 s.transition = j["transition"].getOrThrow<std::string>();
+            if (j.contains("preview_active") && j["preview_active"].isBoolean())
+                s.preview_active = j["preview_active"].getOrThrow<bool>();
+            if (j.contains("preview_pos") && j["preview_pos"].isNumber())
+                s.preview_pos = j["preview_pos"].getOrThrow<double>();
+            if (j.contains("preview_dur") && j["preview_dur"].isNumber())
+                s.preview_dur = j["preview_dur"].getOrThrow<double>();
+            if (j.contains("preview_file") && j["preview_file"].isString())
+                s.preview_file = j["preview_file"].getOrThrow<std::string>();
+            if (j.contains("ab_a") && j["ab_a"].isNumber())
+                s.ab_point_a = j["ab_a"].getOrThrow<double>();
+            if (j.contains("ab_b") && j["ab_b"].isNumber())
+                s.ab_point_b = j["ab_b"].getOrThrow<double>();
+            if (j.contains("sleep_mode") && j["sleep_mode"].isString())
+                s.sleep_timer_mode = j["sleep_mode"].getOrThrow<std::string>();
+            if (j.contains("sleep_rem_sec") && j["sleep_rem_sec"].isNumber())
+                s.sleep_timer_remaining_sec = j["sleep_rem_sec"].getOrThrow<int64_t>();
+            if (j.contains("sleep_rem_tracks") && j["sleep_rem_tracks"].isNumber())
+                s.sleep_timer_remaining_tracks = j["sleep_rem_tracks"].getOrThrow<int32_t>();
+            if (j.contains("sleep_finish_track") && j["sleep_finish_track"].isBoolean())
+                s.sleep_timer_finish_track = j["sleep_finish_track"].getOrThrow<bool>();
+            if (j.contains("prev_track_id") && j["prev_track_id"].isNumber())
+                s.prev_track_id = j["prev_track_id"].getOrThrow<int64_t>();
+            if (j.contains("prev_title") && j["prev_title"].isString())
+                s.prev_title = j["prev_title"].getOrThrow<std::string>();
+            if (j.contains("prev_artist") && j["prev_artist"].isString())
+                s.prev_artist = j["prev_artist"].getOrThrow<std::string>();
+            if (j.contains("prev_album") && j["prev_album"].isString())
+                s.prev_album = j["prev_album"].getOrThrow<std::string>();
+            if (j.contains("prev_path") && j["prev_path"].isString())
+                s.prev_path = j["prev_path"].getOrThrow<std::string>();
+            if (j.contains("prev_dur") && j["prev_dur"].isNumber())
+                s.prev_dur = j["prev_dur"].getOrThrow<double>();
+            if (j.contains("next_track_id") && j["next_track_id"].isNumber())
+                s.next_track_id = j["next_track_id"].getOrThrow<int64_t>();
+            if (j.contains("next_title") && j["next_title"].isString())
+                s.next_title = j["next_title"].getOrThrow<std::string>();
+            if (j.contains("next_artist") && j["next_artist"].isString())
+                s.next_artist = j["next_artist"].getOrThrow<std::string>();
+            if (j.contains("next_album") && j["next_album"].isString())
+                s.next_album = j["next_album"].getOrThrow<std::string>();
+            if (j.contains("next_path") && j["next_path"].isString())
+                s.next_path = j["next_path"].getOrThrow<std::string>();
+            if (j.contains("next_dur") && j["next_dur"].isNumber())
+                s.next_dur = j["next_dur"].getOrThrow<double>();
             return Result{std::move(s)};
         }
         if (t == "QueueTracks") {
@@ -1019,6 +1136,19 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 l.source = j["source"].getOrThrow<std::string>();
             if (j.contains("fetched_at") && j["fetched_at"].isNumber())
                 l.fetched_at = j["fetched_at"].getOrThrow<int64_t>();
+            if (j.contains("lines") && j["lines"].isArray()) {
+                for (std::size_t i = 0; i < j["lines"].size(); ++i) {
+                    const auto& item = j["lines"][i];
+                    if (!item.isObject())
+                        continue;
+                    LyricLine ln{};
+                    if (item.contains("time_ms") && item["time_ms"].isNumber())
+                        ln.time_ms = item["time_ms"].getOrThrow<int64_t>();
+                    if (item.contains("text") && item["text"].isString())
+                        ln.text = item["text"].getOrThrow<std::string>();
+                    l.lines.push_back(std::move(ln));
+                }
+            }
             return Result{std::move(l)};
         }
         if (t == "TagBatchEditResult") {
@@ -1235,6 +1365,38 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             return Result{std::move(sp)};
+        }
+        if (t == "VisualizerFrame") {
+            VisualizerFrame vf{};
+            if (j.contains("active") && j["active"].isBoolean())
+                vf.active = j["active"].getOrThrow<bool>();
+            if (j.contains("bands") && j["bands"].isArray()) {
+                const Json bands = j["bands"];
+                vf.bands.reserve(bands.size());
+                for (std::size_t bi = 0, bn = bands.size(); bi < bn; ++bi) {
+                    auto jbExp = bands.at(bi);
+                    if (!jbExp)
+                        return std::unexpected{jbExp.error()};
+                    if (jbExp->isNumber()) {
+                        const int val = jbExp->getOrThrow<int>();
+                        vf.bands.push_back(static_cast<std::uint8_t>(std::clamp(val, 0, 255)));
+                    }
+                }
+            }
+            auto readF = [&](const char* key, float& dst) {
+                if (j.contains(key) && j[key].isNumber())
+                    dst = static_cast<float>(j[key].getOrThrow<double>());
+            };
+            readF("bass_energy", vf.bass_energy);
+            readF("bass_punch", vf.bass_punch);
+            readF("mid_punch", vf.mid_punch);
+            readF("high_energy", vf.high_energy);
+            readF("overall_energy", vf.overall_energy);
+            if (j.contains("backend") && j["backend"].isString())
+                vf.backend = j["backend"].getOrThrow<std::string>();
+            if (j.contains("reactivity") && j["reactivity"].isString())
+                vf.reactivity = j["reactivity"].getOrThrow<std::string>();
+            return Result{std::move(vf)};
         }
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "unknown Result type: " + t)};

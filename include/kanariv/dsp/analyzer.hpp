@@ -246,15 +246,15 @@ class KANARIV_API AudioAnalyzer {
  * adaptive peak normalization into a single compact `0..255` bar array suitable
  * for direct `SpectrumReq` streaming with zero extra IPC round-trips.
  */
-class KANARIV_API SmartSpectrumAnalyzer {
+class KANARIV_API SpectrumAnalyzer {
   public:
-    SmartSpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate);
-    ~SmartSpectrumAnalyzer();
+    SpectrumAnalyzer(std::uint16_t bands, std::uint32_t sampleRate);
+    ~SpectrumAnalyzer();
 
-    SmartSpectrumAnalyzer(const SmartSpectrumAnalyzer&) = delete;
-    SmartSpectrumAnalyzer& operator=(const SmartSpectrumAnalyzer&) = delete;
-    SmartSpectrumAnalyzer(SmartSpectrumAnalyzer&&) noexcept;
-    SmartSpectrumAnalyzer& operator=(SmartSpectrumAnalyzer&&) noexcept;
+    SpectrumAnalyzer(const SpectrumAnalyzer&) = delete;
+    SpectrumAnalyzer& operator=(const SpectrumAnalyzer&) = delete;
+    SpectrumAnalyzer(SpectrumAnalyzer&&) noexcept;
+    SpectrumAnalyzer& operator=(SpectrumAnalyzer&&) noexcept;
 
     [[nodiscard]] std::uint16_t bands() const noexcept { return bands_; }
     [[nodiscard]] std::uint32_t sampleRate() const noexcept { return sampleRate_; }

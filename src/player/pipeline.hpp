@@ -256,6 +256,9 @@ class KANARIV_API Pipeline {
      */
     ExpectedVoid play();
 
+    /** @brief Ready/Stopped -> Paused without starting the audio device. */
+    ExpectedVoid preparePaused();
+
     /** @brief Playing -> Paused; folds elapsed time into the clock. */
     ExpectedVoid pause();
 
@@ -289,6 +292,12 @@ class KANARIV_API Pipeline {
 
     /** @brief Set the per-track gain on the current sink (NaN/negative -> 1). */
     void setGain(float gain);
+
+    /** @brief Set playback rate multiplier `[0.5, 2.0]` for the position clock. */
+    void setPlaybackRate(double rate) noexcept;
+
+    /** @brief Current playback rate multiplier `[0.5, 2.0]`. */
+    [[nodiscard]] double playbackRate() const noexcept;
 
     /// @brief Current transport state (atomic read).
     [[nodiscard]] kanariv::types::PlaybackState state() const noexcept;
@@ -362,6 +371,7 @@ class KANARIV_API Pipeline {
     std::uint32_t channels_{2};
     double baseSec_{0.0};
     int64_t startMs_{0};
+    double playbackRate_{1.0};
     float volume_{1.0f};
     float gain_{1.0f};
     OutputDspSettings dspSettings_{};

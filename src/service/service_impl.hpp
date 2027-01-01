@@ -19,10 +19,11 @@
 #include <kanariv/contracts/storage.hpp>
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
-#include <kanariv/dsp/cava.hpp>
+#include <kanariv/dsp/visualizer.hpp>
 #endif
 #include <kanariv/engine/engine.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/record.hpp>
@@ -82,6 +83,16 @@ struct Service::Impl {
     void noteStateChanged();
     /** Blocks until the sequence changes or the timeout elapses. */
     void waitForStatusChange(std::chrono::milliseconds timeout);
+    /** Stops and releases any active non-blocking Preview player; optionally resumes ducked queue. */
+    void stopPreview(bool resumeDuckedQueue = false) noexcept;
+    /** Checks if preview ended naturally and populates preview status fields. */
+    void populatePreviewStatus(kanariv::ipc::Status& status) noexcept;
+    /** Evaluates daemon-side A-B repeat loop & sleep timer; returns true if high-rate loop active. */
+    bool tickPlaybackTimers() noexcept;
+    /** Populates daemon-side A-B repeat & sleep timer fields on Status replies. */
+    void populateTimerStatus(kanariv::ipc::Status& status) noexcept;
+    /** Pushes config_.base ReplayGain/fade/crossfade/gap settings live into engine_. */
+    void syncEnginePlaybackPolicy() noexcept;
     kanariv::utils::Expected<kanariv::ipc::Result> dispatch(const kanariv::ipc::Command& cmd);
 
     /**
@@ -132,6 +143,8 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Info&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryAdd& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryAnalyze& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryExport& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryImport& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryList& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result>
     handle(const kanariv::ipc::LibraryMaintenance& cmd);
@@ -175,8 +188,12 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Resume&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Seek& s);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SeekBy& s);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::AbRepeatSet& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SleepTimerSet& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Shutdown&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::SpectrumReq& req);
+    kanariv::utils::Expected<kanariv::ipc::Result>
+    handle(const kanariv::ipc::VisualizerFrameReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result>
     handle(const kanariv::ipc::AudioFeaturesReq& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DspGet& req);
@@ -192,6 +209,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::Stop&);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagEdit& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagGet& cmd);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagSetCover& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagBatchEdit& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TrackRate& cmd);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::VolumeSet& v);
@@ -250,20 +268,43 @@ struct Service::Impl {
     std::mutex status_mtx_;
     std::condition_variable status_cv_;
 
+    // Active non-blocking Preview player (cancelled on next preview, playback, or shutdown).
+    std::mutex previewMtx_;
+    std::unique_ptr<kanariv::player::Player> previewPlayer_;
+    std::string previewFile_;
+    double previewDuration_{0.0};
+    bool previewPausedQueue_{false};
+    // Serializes heavy LibraryScan / LibraryAnalyze outside dispatchMtx_.
+    std::mutex scanAnalyzeMtx_;
+
+    // Daemon-side A-B repeat & sleep timer state (runs in Service::Impl::run() loop).
+    std::mutex timerMtx_;
+    std::optional<double> abPointA_{};
+    std::optional<double> abPointB_{};
+    int64_t abTrackId_{0};
+    std::string sleepMode_{"off"}; // "off", "duration", "tracks", "end_of_track"
+    std::chrono::steady_clock::time_point sleepDeadline_{};
+    int64_t sleepTrackId_{0};
+    int32_t sleepRemainingTracks_{0};
+    bool sleepFinishTrack_{false};
+
 #ifdef KANARIV_ENABLE_DSP
     std::mutex cavaMtx_;
-    std::unique_ptr<kanariv::dsp::cava::CavaAnalyzer> cava_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> cavaVis_;
     std::uint64_t cavaCursor_{0};
-    std::vector<std::uint8_t> lastCavaBands_;
 
     std::mutex analyzerMtx_;
     std::unique_ptr<kanariv::dsp::analyzer::AudioAnalyzer> analyzer_;
     std::uint64_t analyzerCursor_{0};
 
     std::mutex smartMtx_;
-    std::unique_ptr<kanariv::dsp::analyzer::SmartSpectrumAnalyzer> smart_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> smartVis_;
     std::uint64_t smartCursor_{0};
-    std::vector<std::uint8_t> lastSmartBands_;
+
+    std::mutex visMtx_;
+    std::unique_ptr<kanariv::dsp::visualizer::SpectrumVisualizer> fftVis_;
+    std::unique_ptr<kanariv::dsp::visualizer::VisualizerTracker> visTracker_;
+    std::uint64_t visCursor_{0};
 
     std::mutex waveformMtx_;
     std::vector<std::pair<std::pair<std::string, int>, kanariv::ipc::WaveformData>> waveformCache_;

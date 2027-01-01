@@ -1,10 +1,15 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 android {
     namespace 'com.kanariv.app'
-    compileSdk 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     buildToolsVersion "36.0.0"
 
     defaultConfig {
@@ -12,7 +17,7 @@ android {
         minSdk 24
         targetSdk 36
         versionCode 1
-        versionName "1.0"
+        versionName "3.0.0"
 
         externalNativeBuild {
             cmake {
@@ -23,36 +28,129 @@ android {
         }
 
         ndk {
-            // Only the arm64-v8a prebuilt component libraries exist under
-            // build/android-arm64, so package that ABI alone for now.
-            abiFilters 'arm64-v8a'
+            // Default to arm64-v8a locally; override with -Pkanariv.abis=arm64-v8a,armeabi-v7a,x86_64
+            // when staging multi-ABI native libraries for release APKs/AABs.
+            def configuredAbis = (project.findProperty('kanariv.abis') ?: 'arm64-v8a')
+                    .toString()
+                    .split(',')
+                    .collect { it.trim() }
+                    .findAll { !it.isEmpty() }
+            abiFilters(*configuredAbis)
         }
         ndkVersion "30.0.16248370"
     }
 
+    buildFeatures {
+        compose true
+    }
+
+    signingConfigs {
+        def ksPath = System.getenv('KANARIV_KEYSTORE_PATH')
+        if (ksPath) {
+            release {
+                storeFile file(ksPath)
+                storePassword System.getenv('KANARIV_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('KANARIV_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('KANARIV_KEY_PASSWORD') ?: ''
+            }
+        }
+    }
+
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     packagingOptions {
         jniLibs {
-            // The combined library duplicates the service/media-session
-            // classes already present in the component libraries. Nothing
-            // loads it, and packaging it risks shadowed symbols.
-            excludes += ['lib/arm64-v8a/libkanariv.so']
+            // Package the unified libkanariv.so SDK alongside libkanariv_android.so
+            // and trimmed FFmpeg shared libraries.
+            useLegacyPackaging = false
         }
     }
 }
 
+// Automatically strip DWARF debug symbols from staged jniLibs/*.so before release
+// packaging when an NDK llvm-strip binary is available (prevents shipping 130+ MB
+// unstripped .so files if AGP's stripReleaseDebugSymbols cannot locate ndkVersion).
+tasks.register('stripStagedReleaseJniLibs') {
+    doLast {
+        def jniDir = file('src/main/jniLibs')
+        if (!jniDir.exists()) return
+        def candidates = []
+        ['ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'NDK_HOME'].each { envKey ->
+            def v = System.getenv(envKey)
+            if (v) candidates << file(v)
+        }
+        def localProps = rootProject.file('local.properties')
+        if (localProps.exists()) {
+            def props = new Properties()
+            localProps.withInputStream { props.load(it) }
+            def ndkDir = props.getProperty('ndk.dir')
+            if (ndkDir) candidates << file(ndkDir)
+        }
+        def stripBin = null
+        for (File root : candidates) {
+            if (!root.exists()) continue
+            def found = fileTree(root) {
+                include '**/llvm-strip', '**/llvm-strip.exe'
+            }.files.find { it.isFile() }
+            if (found != null) {
+                stripBin = found
+                break
+            }
+        }
+        if (stripBin == null) {
+            logger.lifecycle('stripStagedReleaseJniLibs: llvm-strip not found; skipping')
+            return
+        }
+        fileTree(jniDir) { include '**/*.so' }.files.each { soFile ->
+            def pb = new ProcessBuilder(stripBin.absolutePath, '--strip-unneeded', soFile.absolutePath)
+            pb.redirectErrorStream(true)
+            def proc = pb.start()
+            proc.waitFor()
+        }
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name == 'mergeReleaseJniLibFolders') {
+        t.dependsOn('stripStagedReleaseJniLibs')
+    }
+}
+
 dependencies {
-    // No external dependencies -- using Android framework classes only
-    // to avoid downloading artifacts not present in the local SDK cache.
+    // Aligned with Compose Multiplatform 1.13.0 (ui 1.13.0 + material3 1.5.0).
+    def composeBom = platform('androidx.compose:compose-bom:2026.11.01')
+    implementation composeBom
+    androidTestImplementation composeBom
+
+    implementation project(':shared')
+
+    implementation 'androidx.core:core-ktx:1.17.0'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.9.2'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'
+
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

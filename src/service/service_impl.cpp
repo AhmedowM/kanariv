@@ -27,8 +27,8 @@
 #include <kanariv/ipc/protocol.hpp>
 #endif
 #include <kanariv/service/service.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/base64.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
@@ -199,6 +199,9 @@ Service::ExpectedService Service::create(const ServiceConfig& cfg,
     ecfg.fadeOutMs = cfg.base.fadeOutMs;
     ecfg.crossfadeMs = cfg.base.crossfadeMs;
     ecfg.interTrackGapMs = cfg.base.interTrackGapMs;
+    ecfg.gaplessMs = cfg.base.gaplessMs;
+    ecfg.historyThresholdPct = cfg.base.historyThresholdPct;
+    ecfg.historyThresholdSecs = cfg.base.historyThresholdSecs;
     ecfg.device = cfg.base.device;
     ecfg.deviceName = cfg.base.deviceName;
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
@@ -402,9 +405,10 @@ kanariv::utils::Expected<void> Service::Impl::run(std::stop_token st) {
     if (server_)
         server_->run(st, dispatcher);
 #endif
-    // block until stop requested
+    // block until stop requested (ticking daemon-side A-B repeat & sleep timers)
     while (!st.stop_requested() && !shutdownRequested_.load(std::memory_order_acquire)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const bool fastLoop = tickPlaybackTimers();
+        std::this_thread::sleep_for(std::chrono::milliseconds(fastLoop ? 20 : 50));
     }
     if (logger_)
         logger_->info("daemon stopping");
@@ -456,6 +460,7 @@ void Service::Impl::shutdown() {
     }
     if (server_)
         server_->shutdown();
+    stopPreview();
     {
         std::lock_guard<std::mutex> dlk(dispatchMtx_);
         if (engine_)
@@ -562,6 +567,8 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::statusResult() {
     auto st = detail::buildStatus(*engine_, storage_);
     if (!st)
         return std::unexpected{st.error()};
+    populatePreviewStatus(*st);
+    populateTimerStatus(*st);
     return kanariv::ipc::Result{*st};
 }
 
@@ -756,6 +763,8 @@ bool commandRunsWithoutDatabase(const kanariv::ipc::Command& cmd) {
            std::holds_alternative<kanariv::ipc::Prev>(cmd) ||
            std::holds_alternative<kanariv::ipc::Seek>(cmd) ||
            std::holds_alternative<kanariv::ipc::SeekBy>(cmd) ||
+           std::holds_alternative<kanariv::ipc::AbRepeatSet>(cmd) ||
+           std::holds_alternative<kanariv::ipc::SleepTimerSet>(cmd) ||
            std::holds_alternative<kanariv::ipc::VolumeSet>(cmd) ||
            std::holds_alternative<kanariv::ipc::StatusReq>(cmd) ||
            std::holds_alternative<kanariv::ipc::StatusWait>(cmd) ||
@@ -802,6 +811,81 @@ bool commandRequiresDatabase(const kanariv::ipc::Command& cmd,
 
 } // namespace
 
+void Service::Impl::stopPreview(bool resumeDuckedQueue) noexcept {
+    std::unique_ptr<kanariv::player::Player> active;
+    bool shouldResume = false;
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        active = std::move(previewPlayer_);
+        previewFile_.clear();
+        previewDuration_ = 0.0;
+        if (resumeDuckedQueue) {
+            shouldResume = std::exchange(previewPausedQueue_, false);
+        } else {
+            previewPausedQueue_ = false;
+        }
+    }
+    if (active) {
+        (void)active->stop();
+        active.reset();
+    }
+    if (shouldResume && engine_ &&
+        engine_->playbackState() == kanariv::types::PlaybackState::Paused) {
+        if (engine_->resume()) {
+            requestMediaSessionRefresh();
+            noteStateChanged();
+        }
+    }
+}
+
+void Service::Impl::populatePreviewStatus(kanariv::ipc::Status& status) noexcept {
+    std::unique_ptr<kanariv::player::Player> finished;
+    bool shouldResume = false;
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        if (!previewPlayer_)
+            return;
+        const auto pState = previewPlayer_->playbackState();
+        if (pState == kanariv::types::PlaybackState::Stopped ||
+            pState == kanariv::types::PlaybackState::Error) {
+            finished = std::move(previewPlayer_);
+            previewFile_.clear();
+            previewDuration_ = 0.0;
+            shouldResume = std::exchange(previewPausedQueue_, false);
+        } else {
+            status.preview_active = true;
+            status.preview_pos = previewPlayer_->position().count();
+            status.preview_dur = previewDuration_;
+            status.preview_file = previewFile_;
+            return;
+        }
+    }
+    finished.reset();
+    if (shouldResume && engine_ &&
+        engine_->playbackState() == kanariv::types::PlaybackState::Paused) {
+        if (engine_->resume()) {
+            status.state = engine_->playbackState();
+            requestMediaSessionRefresh();
+            noteStateChanged();
+        }
+    }
+}
+
+void Service::Impl::syncEnginePlaybackPolicy() noexcept {
+    if (!engine_)
+        return;
+    engine_->setPlaybackPolicy(kanariv::engine::Engine::PlaybackPolicy{
+        .replayGain = config_.base.replayGain,
+        .fadeInMs = config_.base.fadeInMs,
+        .fadeOutMs = config_.base.fadeOutMs,
+        .crossfadeMs = config_.base.crossfadeMs,
+        .interTrackGapMs = config_.base.interTrackGapMs,
+        .gaplessMs = config_.base.gaplessMs,
+        .historyThresholdPct = config_.base.historyThresholdPct,
+        .historyThresholdSecs = config_.base.historyThresholdSecs,
+    });
+}
+
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
     // Per-command trace at debug: what the daemon was asked to do. Guarded
@@ -826,16 +910,78 @@ Service::Impl::dispatch(const kanariv::ipc::Command& cmd) {
         }
         // StatusWait blocks on a condition variable; holding the dispatch lock
         // while waiting would serialize every other client behind a long poll.
-        // The snapshot is taken under the lock (so it cannot race a mutating
-        // handler) but does not bump the sequence (S5).
+        // StatusReq, SpectrumReq and AudioFeaturesReq are pure reads against
+        // lock-free engine atomics, SQLite's own mutex, or per-analyzer mutexes,
+        // so running them outside dispatchMtx_ guarantees status/visualizers
+        // never freeze behind long-running commands (e.g. LibraryScan/Analyze).
         if (const auto* wait = std::get_if<kanariv::ipc::StatusWait>(&cmd)) {
             waitForStatusChange(std::chrono::milliseconds(wait->timeout_ms));
             if (shuttingDown_.load(std::memory_order_acquire)) {
                 return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State,
                                                                  "service is shutting down")};
             }
-            std::lock_guard<std::mutex> lk(dispatchMtx_);
             return statusResult();
+        }
+        if (const auto* statusReq = std::get_if<kanariv::ipc::StatusReq>(&cmd)) {
+            return handle(*statusReq);
+        }
+        if (const auto* specReq = std::get_if<kanariv::ipc::SpectrumReq>(&cmd)) {
+            return handle(*specReq);
+        }
+        if (const auto* featReq = std::get_if<kanariv::ipc::AudioFeaturesReq>(&cmd)) {
+            return handle(*featReq);
+        }
+        // LibraryScan and LibraryAnalyze perform heavy disk/decoder I/O; serialize
+        // them on scanAnalyzeMtx_ instead of dispatchMtx_ so transport controls
+        // (Play/Pause/Next/Prev/Seek) stay instantaneous while scanning/analyzing.
+        if (const auto* scanCmd = std::get_if<kanariv::ipc::LibraryScan>(&cmd)) {
+            if (commandRequiresDatabase(cmd, storage_)) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::State,
+                    "database unavailable: command requires a database")};
+            }
+            std::lock_guard<std::mutex> slk(scanAnalyzeMtx_);
+            return handle(*scanCmd);
+        }
+        if (const auto* analyzeCmd = std::get_if<kanariv::ipc::LibraryAnalyze>(&cmd)) {
+            if (commandRequiresDatabase(cmd, storage_)) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::State,
+                    "database unavailable: command requires a database")};
+            }
+            std::lock_guard<std::mutex> slk(scanAnalyzeMtx_);
+            return handle(*analyzeCmd);
+        }
+        // WaveformGet decodes the entire track file on cache miss; running that
+        // outside dispatchMtx_ keeps Play/Pause/Seek/StatusReq/SpectrumReq
+        // responsive while the overview computes (waveformCache_ has its own
+        // waveformMtx_). When no path is provided, resolve it briefly under the
+        // lock first.
+        if (const auto* wf = std::get_if<kanariv::ipc::WaveformGet>(&cmd)) {
+            kanariv::ipc::WaveformGet resolved = *wf;
+            if (!resolved.path || resolved.path->empty()) {
+                std::lock_guard<std::mutex> lk(dispatchMtx_);
+                if (commandRequiresDatabase(cmd, storage_)) {
+                    return std::unexpected{kanariv::utils::makeError(
+                        kanariv::utils::StatusCode::State,
+                        "database unavailable: command requires a database")};
+                }
+                if (engine_) {
+                    const std::int64_t tid = engine_->currentTrack().id();
+#ifdef KANARIV_ENABLE_DATABASE
+                    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+                    if (tid > 0 && db) {
+                        if (auto t = db->tracks().getTrack(tid); t)
+                            resolved.path = t->path;
+                    }
+#endif
+                }
+            }
+            if (!resolved.path || resolved.path->empty()) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::NotFound, "no track path for waveform")};
+            }
+            return handle(resolved);
         }
         // Serialized dispatch (S2): one writer into Engine/Database at a time,
         // matching the documented IPC model and keeping the status sequence a

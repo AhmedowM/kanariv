@@ -3,9 +3,9 @@ package com.kanariv.app;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Bundle;
 import android.util.Log;
 import android.view.KeyEvent;
+import androidx.core.content.IntentCompat;
 
 /**
  * Broadcast receiver for media button events (headset buttons, lock-screen
@@ -24,12 +24,7 @@ public class MediaButtonReceiver extends BroadcastReceiver {
             return;
         }
 
-        Bundle extras = intent.getExtras();
-        if (extras == null) {
-            return;
-        }
-
-        KeyEvent keyEvent = (KeyEvent) extras.get(Intent.EXTRA_KEY_EVENT);
+        KeyEvent keyEvent = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent.class);
         if (keyEvent == null) {
             return;
         }

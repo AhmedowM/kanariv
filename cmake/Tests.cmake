@@ -33,7 +33,7 @@ if(KANARIV_ENABLE_TESTS)
       # + src/: white-box tests cover src-internal helpers (engine detail fns)
       # directly. Build-tree only -- src/ is never installed.
       target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
-      target_include_directories(${name} SYSTEM PRIVATE third_party)
+      target_include_directories(${name} SYSTEM PRIVATE third_party third_party/sqlite3 third_party/blake3)
     endif()
     target_compile_features(${name} PRIVATE cxx_std_23)
     kanariv_apply_extra_flags(${name})
@@ -63,6 +63,7 @@ if(KANARIV_ENABLE_TESTS)
 
   set(_kanariv_blackbox_test_srcs
     tests/test_analyzer.cpp
+    tests/test_visualizer.cpp
     tests/test_decoder.cpp
     tests/test_dsp_extras.cpp
     tests/test_eq.cpp

@@ -1,24 +1,15 @@
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-    dependencies {
-        // AGP 9 requires Gradle 9.1+ (the project builds with Gradle 9.8)
-        // and aligns uncompressed native libraries to 16 KB zip boundaries,
-        // which Android 16 (16 KB page size) requires.
-        classpath "com.android.tools.build:gradle:9.5.1"
-    }
+plugins {
+    // AGP 9 requires Gradle 9.1+ (the project builds with Gradle 9.8.1)
+    // and aligns uncompressed native libraries to 16 KB zip boundaries,
+    // which Android 16+ (16 KB page size) requires.
+    id 'com.android.application' version '9.5.1' apply false
+    id 'com.android.kotlin.multiplatform.library' version '9.5.1' apply false
+    id 'org.jetbrains.kotlin.multiplatform' version '2.5.0' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.5.0' apply false
+    id 'org.jetbrains.kotlin.plugin.serialization' version '2.5.0' apply false
+    id 'org.jetbrains.compose' version '1.13.0' apply false
 }
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-
-task clean(type: Delete) {
-    delete rootProject.buildDir
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
 }

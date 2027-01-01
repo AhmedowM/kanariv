@@ -119,6 +119,40 @@ struct Status final {
      * no wording, so a client never probes before acting to choose a message.
      */
     std::string transition;
+    /// True while a non-blocking Preview audition clip is actively playing.
+    bool preview_active{false};
+    /// Current playback position of the active Preview clip in seconds.
+    double preview_pos{0.0};
+    /// Total duration of the active Preview clip in seconds.
+    double preview_dur{0.0};
+    /// File path of the active Preview clip.
+    std::string preview_file{};
+    /// Optional daemon-side A-B repeat loop start (seconds).
+    std::optional<double> ab_point_a{};
+    /// Optional daemon-side A-B repeat loop end (seconds).
+    std::optional<double> ab_point_b{};
+    /// Active daemon-side sleep timer mode ("off", "duration", "tracks", or "end_of_track").
+    std::string sleep_timer_mode{"off"};
+    /// Remaining seconds for timed sleep timer (0 when off, tracks, or end_of_track).
+    int64_t sleep_timer_remaining_sec{0};
+    /// Remaining tracks for track-count sleep timer (or 1 when waiting for end_of_track).
+    int32_t sleep_timer_remaining_tracks{0};
+    /// True when timed sleep timer finishes the active track after time expires.
+    bool sleep_timer_finish_track{false};
+    /// Read-only peek of the previous track in active playback order (0 if none).
+    int64_t prev_track_id{0};
+    std::string prev_title{};
+    std::string prev_artist{};
+    std::string prev_album{};
+    std::string prev_path{};
+    double prev_dur{0.0};
+    /// Read-only peek of the next track in active playback order (0 if none).
+    int64_t next_track_id{0};
+    std::string next_title{};
+    std::string next_artist{};
+    std::string next_album{};
+    std::string next_path{};
+    double next_dur{0.0};
 };
 
 // ---------------------------------------------------------------------------
@@ -835,6 +869,16 @@ namespace kanariv::ipc {
  * @param source Provenance label.
  * @param fetched_at Epoch milliseconds when the lyrics were stored.
  */
+/**
+ * @struct LyricLine
+ * @brief Single parsed lyric line (optional millisecond timestamp for synced LRC).
+ * @ingroup kanariv_ipc
+ */
+struct LyricLine final {
+    std::optional<int64_t> time_ms{};
+    std::string text{};
+};
+
 struct Lyrics final {
     /**
      * @brief Row id (PK).
@@ -860,6 +904,10 @@ struct Lyrics final {
      * @brief Epoch milliseconds when the lyrics were stored.
      */
     int64_t fetched_at{};
+    /**
+     * @brief Canonical SDK-parsed synced/plain lyric lines.
+     */
+    std::vector<LyricLine> lines{};
 };
 
 } // namespace kanariv::ipc
@@ -915,6 +963,23 @@ struct Spectrum final {
     bool active{false};
     /// Normalized `0..255` frequency band levels.
     std::vector<std::uint8_t> bands{};
+};
+
+/**
+ * @struct VisualizerFrame
+ * @brief Synchronized spectrum bars + raw-PCM reactivity signals for any visualizer.
+ * @ingroup kanariv_ipc
+ */
+struct VisualizerFrame final {
+    bool active{false};
+    std::vector<std::uint8_t> bands{};
+    float bass_energy{0.0f};
+    float bass_punch{0.0f};
+    float mid_punch{0.0f};
+    float high_energy{0.0f};
+    float overall_energy{0.0f};
+    std::string backend{"cava"};
+    std::string reactivity{"balanced"};
 };
 
 /**
@@ -1044,7 +1109,8 @@ using Result =
                  Playlists, PlaylistData, PlaylistCreated, PlaylistImportReport, ScanReport,
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
-                 Spectrum, AudioFeatures, DspSettings, EqPresets, BuildInfo, WaveformData>;
+                 Spectrum, VisualizerFrame, AudioFeatures, DspSettings, EqPresets, BuildInfo,
+                 WaveformData>;
 
 /**
  * @brief Expected type for replies that can fail.

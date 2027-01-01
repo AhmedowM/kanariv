@@ -7,23 +7,23 @@
 #include <expected>
 #ifdef KANARIV_ENABLE_DSP
 #include <kanariv/dsp/analyzer.hpp>
-#include <kanariv/dsp/cava.hpp>
 #include <kanariv/dsp/fft.hpp>
+#include <kanariv/dsp/visualizer.hpp>
 #include <kanariv/dsp/waveform.hpp>
 #endif
-#include <kanariv/media/decoder.hpp>
-#include <kanariv/media/reader.hpp>
 #include <filesystem>
 #include <kanariv/config/config.hpp>
 #include <kanariv/engine/queue_manager.hpp>
-#include <kanariv/storage/storage.hpp>
-#include <kanariv/utils/json.hpp>
 #include <kanariv/fwd.hpp>
+#include <kanariv/media/decoder.hpp>
+#include <kanariv/media/reader.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
 #include <kanariv/types/command.hpp>
 #include <kanariv/types/result.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/status_format.hpp>
 #include <kanariv/version.hpp>
 #include <memory>
@@ -52,6 +52,7 @@ using kanariv::ipc::VolumeSet;
 
 // Play command: start/resume playback of active queue
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Play&) {
+    stopPreview();
     const auto before = engine_->playbackState();
     const int64_t beforeTrack = engine_->currentTrack().id();
     const double beforePos = engine_->currentTrack().positionSeconds();
@@ -89,6 +90,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Resume&) {
+    stopPreview();
     // Forgiving resume, resolved server-side: Playing is a no-op success the
     // reply marks "already_playing" (clients used to warn), and Stopped
     // replays the persisted track instead of failing State.
@@ -108,6 +110,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Restart&) {
+    stopPreview();
     // Restart always begins at the head of the current track. Stopped is the
     // only state without a loaded track (stop, natural end and loadState all
     // clear it), so that is the one case that starts the active queue instead
@@ -135,6 +138,7 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Stop&) {
+    stopPreview();
     auto r = engine_->stop();
     if (!r)
         return std::unexpected{r.error()};
@@ -196,6 +200,173 @@ Service::Impl::handle(const kanariv::ipc::SeekBy& s) {
     // Mutations are real state changes: bump the status sequence so
     // StatusWait waiters observe them (S5).
     return statusAfterChange();
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::AbRepeatSet& cmd) {
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (cmd.clear) {
+            abPointA_.reset();
+            abPointB_.reset();
+            abTrackId_ = 0;
+        } else {
+            const int64_t tid = engine_->currentTrack().id();
+            if (tid != abTrackId_) {
+                abPointA_.reset();
+                abPointB_.reset();
+                abTrackId_ = tid;
+            }
+            if (cmd.point_a.has_value()) {
+                if (!std::isfinite(*cmd.point_a) || *cmd.point_a < 0.0)
+                    abPointA_.reset();
+                else
+                    abPointA_ = *cmd.point_a;
+            }
+            if (cmd.point_b.has_value()) {
+                if (!std::isfinite(*cmd.point_b) || *cmd.point_b < 0.0)
+                    abPointB_.reset();
+                else
+                    abPointB_ = *cmd.point_b;
+            }
+        }
+    }
+    return statusAfterChange();
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::SleepTimerSet& cmd) {
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (cmd.mode == "duration" && cmd.duration_sec > 0) {
+            sleepMode_ = "duration";
+            sleepDeadline_ =
+                std::chrono::steady_clock::now() + std::chrono::seconds(cmd.duration_sec);
+            sleepTrackId_ = 0;
+            sleepRemainingTracks_ = 0;
+            sleepFinishTrack_ = cmd.finish_track;
+        } else if (cmd.mode == "tracks" && cmd.tracks_count > 0) {
+            sleepMode_ = "tracks";
+            sleepTrackId_ = engine_->currentTrack().id();
+            sleepRemainingTracks_ = cmd.tracks_count;
+            sleepFinishTrack_ = false;
+        } else if (cmd.mode == "end_of_track") {
+            sleepMode_ = "end_of_track";
+            sleepTrackId_ = engine_->currentTrack().id();
+            sleepRemainingTracks_ = 1;
+            sleepFinishTrack_ = false;
+        } else {
+            sleepMode_ = "off";
+            sleepTrackId_ = 0;
+            sleepRemainingTracks_ = 0;
+            sleepFinishTrack_ = false;
+        }
+    }
+    return statusAfterChange();
+}
+
+bool Service::Impl::tickPlaybackTimers() noexcept {
+    if (!engine_)
+        return false;
+    bool fastLoop = false;
+    std::optional<double> seekTarget;
+    bool shouldPauseForSleep = false;
+    bool timerStateChanged = false;
+
+    const auto state = engine_->playbackState();
+    const int64_t curTrackId = engine_->currentTrack().id();
+    const double curPos = engine_->currentTrack().positionSeconds();
+
+    {
+        std::lock_guard<std::mutex> lk(timerMtx_);
+        if (abPointA_.has_value() || abPointB_.has_value()) {
+            if (state == kanariv::types::PlaybackState::Stopped ||
+                (abTrackId_ != 0 && curTrackId != abTrackId_)) {
+                abPointA_.reset();
+                abPointB_.reset();
+                abTrackId_ = 0;
+                timerStateChanged = true;
+            } else if (state == kanariv::types::PlaybackState::Playing && abPointA_.has_value() &&
+                       abPointB_.has_value() && *abPointB_ > *abPointA_) {
+                fastLoop = true;
+                if (curPos >= *abPointB_) {
+                    seekTarget = *abPointA_;
+                }
+            }
+        }
+
+        if (sleepMode_ == "duration") {
+            if (std::chrono::steady_clock::now() >= sleepDeadline_) {
+                if (sleepFinishTrack_ && state == kanariv::types::PlaybackState::Playing &&
+                    curTrackId != 0) {
+                    sleepMode_ = "end_of_track";
+                    sleepTrackId_ = curTrackId;
+                    sleepRemainingTracks_ = 1;
+                    timerStateChanged = true;
+                } else {
+                    sleepMode_ = "off";
+                    sleepTrackId_ = 0;
+                    sleepRemainingTracks_ = 0;
+                    sleepFinishTrack_ = false;
+                    shouldPauseForSleep = true;
+                }
+            }
+        } else if (sleepMode_ == "tracks" || sleepMode_ == "end_of_track") {
+            if (sleepTrackId_ == 0 && curTrackId != 0) {
+                sleepTrackId_ = curTrackId;
+            } else if (sleepTrackId_ != 0 && curTrackId != sleepTrackId_) {
+                sleepRemainingTracks_ = std::max(0, sleepRemainingTracks_ - 1);
+                sleepTrackId_ = curTrackId;
+                if (sleepRemainingTracks_ <= 0 || state == kanariv::types::PlaybackState::Stopped) {
+                    sleepMode_ = "off";
+                    sleepTrackId_ = 0;
+                    sleepRemainingTracks_ = 0;
+                    sleepFinishTrack_ = false;
+                    shouldPauseForSleep = true;
+                } else {
+                    timerStateChanged = true;
+                }
+            }
+        }
+    }
+
+    if (seekTarget.has_value()) {
+        std::lock_guard<std::mutex> dlk(dispatchMtx_);
+        (void)engine_->seek(*seekTarget);
+        requestMediaSessionRefresh();
+    }
+    if (shouldPauseForSleep) {
+        {
+            std::lock_guard<std::mutex> dlk(dispatchMtx_);
+            if (engine_->playbackState() == kanariv::types::PlaybackState::Playing)
+                (void)engine_->pause();
+        }
+        requestMediaSessionRefresh();
+        noteStateChanged();
+    } else if (timerStateChanged) {
+        noteStateChanged();
+    }
+    return fastLoop;
+}
+
+void Service::Impl::populateTimerStatus(kanariv::ipc::Status& status) noexcept {
+    std::lock_guard<std::mutex> lk(timerMtx_);
+    status.ab_point_a = abPointA_;
+    status.ab_point_b = abPointB_;
+    status.sleep_timer_mode = sleepMode_;
+    status.sleep_timer_remaining_tracks = sleepRemainingTracks_;
+    status.sleep_timer_finish_track = sleepFinishTrack_;
+    if (sleepMode_ == "duration") {
+        const auto now = std::chrono::steady_clock::now();
+        if (sleepDeadline_ > now) {
+            status.sleep_timer_remaining_sec =
+                std::chrono::duration_cast<std::chrono::seconds>(sleepDeadline_ - now).count();
+        } else {
+            status.sleep_timer_remaining_sec = 0;
+        }
+    } else {
+        status.sleep_timer_remaining_sec = 0;
+    }
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result>
@@ -305,6 +476,9 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         sp.bands.assign(bandCount, 0);
         return Result{std::move(sp)};
     }
+    using kanariv::dsp::visualizer::SpectrumVisualizer;
+    using kanariv::dsp::visualizer::VisualizerBackend;
+
     const bool useSmart = req.backend && *req.backend == "smart";
     if (useSmart) {
         std::array<float, 4096> pcm{};
@@ -312,22 +486,21 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         std::size_t newSamples = 0;
         std::scoped_lock lock(smartMtx_);
         if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, smartCursor_, newSamples)) {
-            lastSmartBands_.clear();
+            if (smartVis_)
+                smartVis_->reset();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
-        if (!smart_ || smart_->bands() != static_cast<std::uint16_t>(bandCount) ||
-            smart_->sampleRate() != sampleRate) {
-            smart_ = std::make_unique<kanariv::dsp::analyzer::SmartSpectrumAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate);
-            lastSmartBands_.clear();
-        }
-        if (newSamples > 0 || lastSmartBands_.empty()) {
-            lastSmartBands_ = smart_->execute(std::span<const float>(pcm.data(), newSamples));
+        if (!smartVis_) {
+            smartVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            smartVis_->configure(VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount),
+                                 sampleRate, false);
         }
         sp.active = true;
-        sp.bands = lastSmartBands_;
+        sp.bands = smartVis_->execute(std::span<const float>(pcm.data(), newSamples));
         return Result{std::move(sp)};
     }
     const bool useCava = req.backend && (*req.backend == "cava" || *req.backend == "auto");
@@ -339,24 +512,23 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
         std::size_t newFrames = 0;
         std::scoped_lock lock(cavaMtx_);
         if (!engine_->currentTrack().copyStereoPcmSince(pcm, sampleRate, cavaCursor_, newFrames)) {
-            lastCavaBands_.clear();
+            if (cavaVis_)
+                cavaVis_->reset();
             sp.active = false;
             sp.bands.assign(bandCount, 0);
             return Result{std::move(sp)};
         }
         const bool wantStereo = bandCount >= 2;
-        if (!cava_ || cava_->bands() != static_cast<std::uint16_t>(bandCount) ||
-            cava_->sampleRate() != sampleRate || cava_->isStereo() != wantStereo) {
-            cava_ = std::make_unique<kanariv::dsp::cava::CavaAnalyzer>(
-                static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
-            lastCavaBands_.clear();
-        }
-        if (newFrames > 0 || lastCavaBands_.empty()) {
-            lastCavaBands_ =
-                cava_->executeStereo(std::span<const float>(pcm.data(), newFrames * 2));
+        if (!cavaVis_) {
+            cavaVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount), sampleRate,
+                wantStereo);
+        } else {
+            cavaVis_->configure(VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount),
+                                sampleRate, wantStereo);
         }
         sp.active = true;
-        sp.bands = lastCavaBands_;
+        sp.bands = cavaVis_->executeStereo(std::span<const float>(pcm.data(), newFrames * 2));
         return Result{std::move(sp)};
     }
     std::array<float, 2048> pcm{};
@@ -379,6 +551,156 @@ Service::Impl::handle(const kanariv::ipc::SpectrumReq& req) {
     sp.active = true;
     sp.bands = std::move(*bands);
     return Result{std::move(sp)};
+#endif
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::VisualizerFrameReq& req) {
+#ifndef KANARIV_ENABLE_DSP
+    (void)req;
+    return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::Unsupported,
+                                                     "DSP support is disabled in this build")};
+#else
+    using kanariv::dsp::visualizer::parseReactivityPreset;
+    using kanariv::dsp::visualizer::parseVisualizerBackend;
+    using kanariv::dsp::visualizer::SpectrumVisualizer;
+    using kanariv::dsp::visualizer::toString;
+    using kanariv::dsp::visualizer::VisualizerBackend;
+    using kanariv::dsp::visualizer::VisualizerSignals;
+    using kanariv::dsp::visualizer::VisualizerTracker;
+
+    const std::size_t bandCount = std::clamp<std::size_t>(req.bands == 0 ? 32 : req.bands, 1, 128);
+    const auto backend = parseVisualizerBackend(
+        (req.backend && !req.backend->empty()) ? std::string_view{*req.backend} : "cava");
+    const auto preset =
+        parseReactivityPreset(req.reactivity ? std::string_view{*req.reactivity} : "balanced");
+
+    VisualizerFrame out{};
+    out.backend = std::string{toString(backend)};
+    out.reactivity = std::string{toString(preset)};
+
+    if (!engine_) {
+        out.bands.assign(bandCount, 0);
+        return Result{std::move(out)};
+    }
+
+    auto updateTracker = [&](std::uint32_t sampleRate, auto&& feedFn) -> VisualizerSignals {
+        if (!visTracker_) {
+            visTracker_ = std::make_unique<VisualizerTracker>(sampleRate, preset);
+        } else {
+            visTracker_->setSampleRate(sampleRate);
+            visTracker_->setPreset(preset);
+        }
+        return feedFn(*visTracker_);
+    };
+
+    // Single-pass PCM capture: read the track buffer once per frame and feed both
+    // the unified SpectrumVisualizer (cava/smart/fft) and raw-PCM VisualizerTracker.
+    if (backend == VisualizerBackend::Smart) {
+        std::array<float, 4096> pcm{};
+        std::uint32_t sampleRate = 48000;
+        std::size_t newSamples = 0;
+        std::scoped_lock lock(smartMtx_, visMtx_);
+        if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, smartCursor_, newSamples)) {
+            if (smartVis_)
+                smartVis_->reset();
+            if (visTracker_)
+                visTracker_->reset();
+            out.active = false;
+            out.bands.assign(bandCount, 0);
+            return Result{std::move(out)};
+        }
+        if (!smartVis_) {
+            smartVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            smartVis_->configure(VisualizerBackend::Smart, static_cast<std::uint16_t>(bandCount),
+                                 sampleRate, false);
+        }
+        const std::span<const float> monoSpan(pcm.data(), newSamples);
+        out.bands = smartVis_->execute(monoSpan);
+        const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
+            return (newSamples > 0) ? t.push(monoSpan) : t.latest();
+        });
+        out.active = true;
+        out.bass_energy = signals.bassEnergy;
+        out.bass_punch = signals.bassPunch;
+        out.mid_punch = signals.midPunch;
+        out.high_energy = signals.highEnergy;
+        out.overall_energy = signals.overallEnergy;
+        return Result{std::move(out)};
+    }
+
+    if (backend == VisualizerBackend::Fft) {
+        std::array<float, 4096> pcm{};
+        std::uint32_t sampleRate = 48000;
+        std::size_t newSamples = 0;
+        std::scoped_lock lock(visMtx_);
+        if (!engine_->currentTrack().copyPcmSince(pcm, sampleRate, visCursor_, newSamples)) {
+            if (fftVis_)
+                fftVis_->reset();
+            if (visTracker_)
+                visTracker_->reset();
+            out.active = false;
+            out.bands.assign(bandCount, 0);
+            return Result{std::move(out)};
+        }
+        if (!fftVis_) {
+            fftVis_ = std::make_unique<SpectrumVisualizer>(
+                VisualizerBackend::Fft, static_cast<std::uint16_t>(bandCount), sampleRate, false);
+        } else {
+            fftVis_->configure(VisualizerBackend::Fft, static_cast<std::uint16_t>(bandCount),
+                               sampleRate, false);
+        }
+        const std::span<const float> monoSpan(pcm.data(), newSamples);
+        out.bands = fftVis_->execute(monoSpan);
+        const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
+            return (newSamples > 0) ? t.push(monoSpan) : t.latest();
+        });
+        out.active = true;
+        out.bass_energy = signals.bassEnergy;
+        out.bass_punch = signals.bassPunch;
+        out.mid_punch = signals.midPunch;
+        out.high_energy = signals.highEnergy;
+        out.overall_energy = signals.overallEnergy;
+        return Result{std::move(out)};
+    }
+
+    // Default: cava stereo single-pass capture.
+    std::array<float, 8192> stereoPcm{};
+    std::uint32_t sampleRate = 48000;
+    std::size_t newFrames = 0;
+    std::scoped_lock lock(cavaMtx_, visMtx_);
+    if (!engine_->currentTrack().copyStereoPcmSince(stereoPcm, sampleRate, cavaCursor_,
+                                                    newFrames)) {
+        if (cavaVis_)
+            cavaVis_->reset();
+        if (visTracker_)
+            visTracker_->reset();
+        out.active = false;
+        out.bands.assign(bandCount, 0);
+        return Result{std::move(out)};
+    }
+    const bool wantStereo = bandCount >= 2;
+    if (!cavaVis_) {
+        cavaVis_ = std::make_unique<SpectrumVisualizer>(
+            VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount), sampleRate, wantStereo);
+    } else {
+        cavaVis_->configure(VisualizerBackend::Cava, static_cast<std::uint16_t>(bandCount),
+                            sampleRate, wantStereo);
+    }
+    const std::span<const float> stereoSpan(stereoPcm.data(), newFrames * 2);
+    out.bands = cavaVis_->executeStereo(stereoSpan);
+    const auto signals = updateTracker(sampleRate, [&](VisualizerTracker& t) {
+        return (newFrames > 0) ? t.pushInterleavedStereo(stereoSpan) : t.latest();
+    });
+    out.active = true;
+    out.bass_energy = signals.bassEnergy;
+    out.bass_punch = signals.bassPunch;
+    out.mid_punch = signals.midPunch;
+    out.high_energy = signals.highEnergy;
+    out.overall_energy = signals.overallEnergy;
+    return Result{std::move(out)};
 #endif
 }
 
@@ -585,11 +907,33 @@ Service::Impl::handle(const kanariv::ipc::EqPresetLoad& req) {
                                                          "invalid eq preset bands_json")};
     DspSet set{};
     set.eq_enabled = true;
-    set.limiter_enabled = config_.base.limiterEnabled;
-    set.preamp_db = config_.base.eqPreampDb;
-    set.balance = config_.base.balance;
-    set.mono = config_.base.mono;
-    set.crossfeed_preset = config_.base.crossfeedPreset;
+    if (engine_) {
+        bool curEq = false;
+        std::uint8_t curCf = 0;
+        engine_->dspSettings(curEq, set.limiter_enabled, set.preamp_db, set.gains_db, set.balance,
+                             set.mono, curCf);
+        set.crossfeed_preset = static_cast<int>(curCf);
+        set.speed = engine_->playbackSpeed();
+        std::vector<kanariv::engine::Engine::ParametricBand> pb;
+        engine_->parametricEq(set.parametric_enabled, pb);
+        set.parametric_bands.reserve(pb.size());
+        for (const auto& b : pb) {
+            set.parametric_bands.push_back(ParametricBandSpec{
+                .type = b.type,
+                .frequency_hz = b.frequencyHz,
+                .q = b.q,
+                .gain_db = b.gainDb,
+                .enabled = b.enabled,
+            });
+        }
+    } else {
+        set.limiter_enabled = config_.base.limiterEnabled;
+        set.preamp_db = config_.base.eqPreampDb;
+        set.balance = config_.base.balance;
+        set.mono = config_.base.mono;
+        set.crossfeed_preset = config_.base.crossfeedPreset;
+    }
+    set.gains_db.fill(0.0);
     const std::size_t n = std::min<std::size_t>(parsed.size(), 10);
     for (std::size_t i = 0; i < n; ++i) {
         if (auto e = parsed.at(i); e && e->isNumber())

@@ -1,4 +1,5 @@
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -46,6 +47,13 @@ struct WireStatusWait {
 struct WireSpectrumReq {
     std::optional<uint16_t> bands;
     std::optional<std::string> backend;
+    bool binary{false};
+};
+
+struct WireVisualizerFrameReq {
+    std::optional<uint16_t> bands;
+    std::optional<std::string> backend;
+    std::optional<std::string> reactivity;
     bool binary{false};
 };
 
@@ -183,6 +191,12 @@ kanariv::utils::Expected<IpcRequest> deserializeRequest(std::string_view sv) {
                 if (detail::parseFast(cmdSv, w))
                     return IpcRequest{id, SpectrumReq{w.bands.value_or(32), std::move(w.backend),
                                                       w.binary}};
+            } else if (ct.type == "VisualizerFrameReq") {
+                detail::WireVisualizerFrameReq w{};
+                if (detail::parseFast(cmdSv, w))
+                    return IpcRequest{id, VisualizerFrameReq{w.bands.value_or(32),
+                                                             std::move(w.backend),
+                                                             std::move(w.reactivity), w.binary}};
             } else if (ct.type == "Seek") {
                 detail::WireSeek w{};
                 if (detail::parseFast(cmdSv, w))
@@ -415,6 +429,45 @@ kanariv::utils::Expected<std::vector<std::byte>> frameReply(const IpcReply& rep,
             out.push_back(static_cast<std::byte>(BinaryFrameKind::Spectrum));
             out.push_back(static_cast<std::byte>(sp->active ? 1 : 0));
             for (std::uint8_t b : sp->bands)
+                out.push_back(static_cast<std::byte>(b));
+            return out;
+        }
+        if (const auto* vf = std::get_if<VisualizerFrame>(&*rep.result)) {
+            // Binary layout: [id:4BE][kind=3:1][active:1][backend:1][reactivity:1][5xf32 LE:20][bands:N]
+            const std::size_t payloadLen = 4 + 1 + 1 + 1 + 1 + 20 + vf->bands.size();
+            if (payloadLen > maxFrameBytes) {
+                return std::unexpected{kanariv::utils::makeError(
+                    kanariv::utils::StatusCode::InvalidArg, "frame too large")};
+            }
+            const std::uint8_t backendCode =
+                (vf->backend == "fft") ? 1 : ((vf->backend == "smart") ? 2 : 0);
+            const std::uint8_t reactCode =
+                (vf->reactivity == "calm") ? 0 : ((vf->reactivity == "punchy") ? 2 : 1);
+
+            std::vector<std::byte> out;
+            out.reserve(frameHeaderBytes + payloadLen);
+            const auto hdr =
+                encodeFrameLength(binaryFrameFlag | static_cast<std::uint32_t>(payloadLen));
+            const auto idBytes = encodeFrameLength(rep.id);
+            out.insert(out.end(), hdr.begin(), hdr.end());
+            out.insert(out.end(), idBytes.begin(), idBytes.end());
+            out.push_back(static_cast<std::byte>(BinaryFrameKind::VisualizerFrame));
+            out.push_back(static_cast<std::byte>(vf->active ? 1 : 0));
+            out.push_back(static_cast<std::byte>(backendCode));
+            out.push_back(static_cast<std::byte>(reactCode));
+            auto appendF32Le = [&](float val) {
+                const auto bits = std::bit_cast<std::uint32_t>(val);
+                out.push_back(static_cast<std::byte>(bits & 0xFFu));
+                out.push_back(static_cast<std::byte>((bits >> 8) & 0xFFu));
+                out.push_back(static_cast<std::byte>((bits >> 16) & 0xFFu));
+                out.push_back(static_cast<std::byte>((bits >> 24) & 0xFFu));
+            };
+            appendF32Le(vf->bass_energy);
+            appendF32Le(vf->bass_punch);
+            appendF32Le(vf->mid_punch);
+            appendF32Le(vf->high_energy);
+            appendF32Le(vf->overall_energy);
+            for (std::uint8_t b : vf->bands)
                 out.push_back(static_cast<std::byte>(b));
             return out;
         }

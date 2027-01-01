@@ -8,6 +8,7 @@
  */
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -25,13 +26,14 @@
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/command.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/result.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <kanariv/utils/log.hpp>
 #include <kanariv/utils/math.hpp>
 #include <kanariv/utils/parse.hpp>
 #include <kanariv/utils/status_format.hpp>
+#include <kanariv/utils/time.hpp>
 #include <span>
 #include <string>
 #include <system_error>
@@ -109,6 +111,8 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
                               .findByPath(t.path);
                 ex && ex->size == t.size && ex->mtime == t.mtime)
                 continue;
+            if (t.date_added == 0)
+                t.date_added = kanariv::utils::unixMillis();
             auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                          ->tracks()
                          .insertTrack(t);
@@ -170,7 +174,8 @@ kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::LibraryStats& cmd) {
     auto st = static_cast<kanariv::storage::Storage*>(storage_.database.get())
                   ->library()
-                  .libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres, cmd.top_artists);
+                  .libraryStats(cmd.top_tracks, cmd.top_albums, cmd.top_genres, cmd.top_artists,
+                                cmd.since_ms);
     if (!st)
         return std::unexpected{st.error()};
     return Result{std::move(*st)};
@@ -252,6 +257,7 @@ Service::Impl::handle(const kanariv::ipc::LibraryAdd& cmd) {
         auto ftime = std::filesystem::last_write_time(fp, ec2);
         if (!ec2)
             t.mtime = kanariv::utils::fileTimeToUnixSeconds(ftime);
+        t.date_added = kanariv::utils::unixMillis();
         // Extract metadata (title, artist, album, etc.)
         if (auto meta = kanariv::media::extractMetadata(t.path); meta) {
             t.title = std::move(meta->title);
@@ -409,36 +415,125 @@ Service::Impl::handle(const kanariv::ipc::LibraryRemove& cmd) {
 
 kanariv::utils::Expected<kanariv::ipc::Result>
 Service::Impl::handle(const kanariv::ipc::Preview& cmd) {
+    if (cmd.stop) {
+        stopPreview(/*resumeDuckedQueue=*/true);
+        return Result{Empty{}};
+    }
+    if (cmd.seek_sec.has_value()) {
+        if (!std::isfinite(*cmd.seek_sec) || *cmd.seek_sec < 0.0) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::InvalidArg, "preview: invalid seek_sec")};
+        }
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        if (!previewPlayer_) {
+            return std::unexpected{kanariv::utils::makeError(
+                kanariv::utils::StatusCode::State, "preview: no active preview")};
+        }
+        double target = *cmd.seek_sec;
+        if (previewDuration_ > 0.0 && target > previewDuration_)
+            target = previewDuration_;
+        if (auto sr = previewPlayer_->seek(target); !sr)
+            return std::unexpected{sr.error()};
+        return Result{Empty{}};
+    }
     if (cmd.file.empty()) {
         return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg,
                                                          "preview: missing file path")};
     }
+    const auto filePath = kanariv::utils::detail::pathFromUtf8(cmd.file);
     std::error_code ec;
-    if (!std::filesystem::exists(std::filesystem::path{cmd.file}, ec)) {
+    if (!std::filesystem::exists(filePath, ec)) {
         return std::unexpected{
             kanariv::utils::makeError(kanariv::utils::StatusCode::NotFound,
                                       std::format("preview: file not found {}", cmd.file))};
     }
-    auto playerRes = kanariv::player::Player::create();
+
+    // Stop any previous preview player while preserving whether we already paused the queue.
+    std::unique_ptr<kanariv::player::Player> oldPreview;
+    bool alreadyPausedQueue = false;
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        oldPreview = std::move(previewPlayer_);
+        alreadyPausedQueue = previewPausedQueue_;
+    }
+    if (oldPreview) {
+        (void)oldPreview->stop();
+        oldPreview.reset();
+    }
+
+    // Auto-pause active queue playback while auditioning so the two streams do not overlap.
+    bool pausedNow = alreadyPausedQueue;
+    if (!pausedNow && engine_ &&
+        engine_->playbackState() == kanariv::types::PlaybackState::Playing) {
+        if (engine_->pause()) {
+            pausedNow = true;
+            requestMediaSessionRefresh();
+            noteStateChanged();
+        }
+    }
+
+    double durSec = 0.0;
+    if (auto meta = kanariv::media::extractMetadata(cmd.file); meta && meta->duration > 0.0)
+        durSec = meta->duration;
+    if (durSec <= 0.0)
+        durSec = detail::durationFromDecoder(filePath);
+
+    kanariv::player::PlayerOptions opts{};
+    opts.logger = logger_.get();
+    auto playerRes = kanariv::player::Player::create(opts);
     if (!playerRes) {
+        if (pausedNow && !alreadyPausedQueue && engine_)
+            (void)engine_->resume();
         return std::unexpected{playerRes.error()};
     }
-    auto& player = *playerRes.value();
-    auto openRes = player.open(cmd.file);
-    if (!openRes) {
+    auto player = std::move(*playerRes);
+    if (auto openRes = player->open(cmd.file); !openRes) {
+        if (pausedNow && !alreadyPausedQueue && engine_)
+            (void)engine_->resume();
         return std::unexpected{openRes.error()};
     }
-    auto playRes = player.play();
-    if (!playRes) {
+    if (auto playRes = player->play(); !playRes) {
+        if (pausedNow && !alreadyPausedQueue && engine_)
+            (void)engine_->resume();
         return std::unexpected{playRes.error()};
     }
-    while (player.playbackState() == kanariv::player::State::Playing) {
-        if (runStop_.stop_requested() || shuttingDown_.load(std::memory_order_acquire)) {
-            (void)player.stop();
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {
+        std::lock_guard<std::mutex> lk(previewMtx_);
+        previewPlayer_ = std::move(player);
+        previewFile_ = cmd.file;
+        previewDuration_ = durSec;
+        previewPausedQueue_ = pausedNow;
     }
+    noteStateChanged();
+    return Result{Empty{}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::LibraryExport& cmd) {
+    if (cmd.path.empty()) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg, "library export: missing path")};
+    }
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                 ->library()
+                 .exportLibraryJson(kanariv::utils::detail::pathFromUtf8(cmd.path));
+    if (!r)
+        return std::unexpected{r.error()};
+    return Result{Empty{}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::LibraryImport& cmd) {
+    if (cmd.path.empty()) {
+        return std::unexpected{kanariv::utils::makeError(
+            kanariv::utils::StatusCode::InvalidArg, "library import: missing path")};
+    }
+    auto r = static_cast<kanariv::storage::Storage*>(storage_.database.get())
+                 ->library()
+                 .importLibraryJson(kanariv::utils::detail::pathFromUtf8(cmd.path));
+    if (!r)
+        return std::unexpected{r.error()};
+    noteStateChanged();
     return Result{Empty{}};
 }
 

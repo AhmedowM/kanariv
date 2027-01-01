@@ -4,16 +4,19 @@
 #include <filesystem>
 #include <jni_bridge.hpp>
 #include <jni_helpers.hpp>
+#include <kanariv/config/config.hpp>
 #include <kanariv/config/runtime.hpp>
-#include <kanariv/storage/storage.hpp>
 #include <kanariv/engine/engine.hpp>
-#include <kanariv/types/command.hpp>
+#include <kanariv/ipc/protocol.hpp>
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/service/host.hpp>
 #include <kanariv/service/service.hpp>
+#include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
 #include <kanariv/types/record.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
+#include <kanariv/utils/json.hpp>
 #include <kanariv/utils/log.hpp>
 #include <media_session_android.hpp>
 #include <memory>
@@ -30,22 +33,32 @@ namespace {
 /**
  * @brief The in-process daemon host, owned by the bridge.
  * @details Only one daemon instance exists per app process. Created by
- * nativeStartDaemon and destroyed by nativeStopDaemon.
+ * nativeStartDaemon and destroyed by nativeStopDaemon. Stored as a shared_ptr
+ * so callers copy a reference under g_hostMutex and execute dispatchCommand()
+ * unlocked (Service::dispatchCommand serializes mutating commands internally
+ * while allowing StatusWait and WaveformGet to run concurrently).
  */
-std::unique_ptr<kanariv::service::Host> g_host;
+std::shared_ptr<kanariv::service::Host> g_host;
 std::mutex g_hostMutex;
 
 const char* bridgeClass = "com/kanariv/app/KanarivBridge";
 
+std::shared_ptr<kanariv::service::Host> acquireHost() noexcept {
+    std::lock_guard<std::mutex> lock(g_hostMutex);
+    return g_host;
+}
+
 /**
  * @brief Dispatch an IPC command through the service and return whether it
  * succeeded.
- * @callfrom Java thread (serialized via g_hostMutex).
+ * @callfrom Java thread (host lifetime protected via acquireHost(); Service
+ *           handles command serialization internally).
  */
 [[maybe_unused]] bool dispatchCmd(kanariv::ipc::Command cmd) noexcept {
-    if (!g_host)
+    auto host = acquireHost();
+    if (!host)
         return false;
-    auto res = g_host->service().dispatchCommand(cmd);
+    auto res = host->service().dispatchCommand(cmd);
     if (!res) {
         LOGE("dispatchCommand failed: %s", res.error().message.c_str());
         return false;
@@ -93,8 +106,15 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
     kanariv::config::RuntimePaths runtime;
     runtime.database = getStr(dbPath);
     runtime.logs = getStr(logsPath);
-    runtime.configuration = getStr(configPath);
+    std::string cfgPathStr = getStr(configPath);
+    if (cfgPathStr.empty() && !runtime.database.empty()) {
+        runtime.configuration = runtime.database.parent_path() / "config.json";
+    } else {
+        runtime.configuration = cfgPathStr;
+    }
     cfg.runtime = runtime;
+    cfg.base.dbPath = runtime.database;
+    cfg.base.configPath = runtime.configuration;
 
     // Ensure runtime directories exist before creating the service.
     if (auto ec = runtime.ensureDirectories(); !ec) {
@@ -104,6 +124,22 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
                 env->ThrowNew(ieCls, ec.error().message.c_str());
         }
         return 0;
+    }
+
+    // Load persisted engine settings (crossfadeMs, gaplessMs, replayGain, policies, etc.)
+    // so ConfigSet changes survive app restarts.
+    std::error_code cfgEc;
+    if (!runtime.configuration.empty() && std::filesystem::exists(runtime.configuration, cfgEc)) {
+        if (auto loaded = kanariv::config::loadConfig(runtime.configuration)) {
+            cfg.base = std::move(*loaded);
+            cfg.base.dbPath = runtime.database;
+            cfg.base.configPath = runtime.configuration;
+            LOGD("nativeStartDaemon: loaded config from %s (crossfadeMs=%d gaplessMs=%d)",
+                 runtime.configuration.c_str(), cfg.base.crossfadeMs, cfg.base.gaplessMs);
+        } else {
+            LOGE("nativeStartDaemon: failed to load %s: %s (using defaults)",
+                 runtime.configuration.c_str(), loaded.error().message.c_str());
+        }
     }
 
     // Open the database before creating the service.
@@ -125,7 +161,7 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
         return 0;
     }
 
-    g_host = std::move(*hostRes);
+    g_host = std::shared_ptr<kanariv::service::Host>(std::move(*hostRes));
     return reinterpret_cast<jlong>(g_host.get());
 }
 
@@ -134,10 +170,14 @@ static jlong nativeStartDaemon(JNIEnv* env, jclass clazz, jstring dbPath, jstrin
  * @callfrom Java thread.
  */
 static void nativeStopDaemon(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (g_host) {
-        g_host->stop();
-        g_host.reset();
+    std::shared_ptr<kanariv::service::Host> host;
+    {
+        std::lock_guard<std::mutex> lock(g_hostMutex);
+        host = std::move(g_host);
+    }
+    if (host) {
+        host->stop();
+        host.reset();
     }
     kanariv::android::jniClearCallbackObject();
 }
@@ -148,8 +188,8 @@ static void nativeStopDaemon(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static jboolean nativeIsDaemonRunning(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    return g_host && g_host->running() ? JNI_TRUE : JNI_FALSE;
+    auto host = acquireHost();
+    return host && host->running() ? JNI_TRUE : JNI_FALSE;
 }
 
 /**
@@ -157,12 +197,9 @@ static jboolean nativeIsDaemonRunning(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePlay(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePlay: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Play{})) {
+        LOGE("nativePlay failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Play{});
 }
 
 /**
@@ -170,12 +207,9 @@ static void nativePlay(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePause(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePause: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Pause{})) {
+        LOGE("nativePause failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Pause{});
 }
 
 /**
@@ -183,12 +217,9 @@ static void nativePause(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeStop(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeStop: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Stop{})) {
+        LOGE("nativeStop failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Stop{});
 }
 
 /**
@@ -196,12 +227,9 @@ static void nativeStop(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeNext(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeNext: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Next{})) {
+        LOGE("nativeNext failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Next{});
 }
 
 /**
@@ -209,12 +237,9 @@ static void nativeNext(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativePrev(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativePrev: g_host is null");
-        return;
+    if (!dispatchCmd(kanariv::ipc::Prev{})) {
+        LOGE("nativePrev failed or daemon not running");
     }
-    dispatchCmd(kanariv::ipc::Prev{});
 }
 
 /**
@@ -224,15 +249,15 @@ static void nativePrev(JNIEnv*, jclass) noexcept {
  * @callfrom Java thread.
  */
 static void nativeTogglePlayPause(JNIEnv*, jclass) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
+    auto host = acquireHost();
+    if (!host) {
         LOGE("nativeTogglePlayPause: g_host is null");
         return;
     }
-    if (g_host->service().engine().state() == kanariv::types::PlaybackState::Playing)
-        dispatchCmd(kanariv::ipc::Pause{});
+    if (host->service().engine().playbackState() == kanariv::types::PlaybackState::Playing)
+        (void)host->service().dispatchCommand(kanariv::ipc::Pause{});
     else
-        dispatchCmd(kanariv::ipc::Play{});
+        (void)host->service().dispatchCommand(kanariv::ipc::Play{});
 }
 
 /**
@@ -253,11 +278,6 @@ static void nativeSetCallbackInstance(JNIEnv*, jclass, jobject instance) noexcep
  * @callfrom Java thread.
  */
 static void nativeSeek(JNIEnv*, jclass, jdouble delta) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSeek: g_host is null");
-        return;
-    }
     kanariv::ipc::Seek cmd;
     cmd.seconds = delta;
     dispatchCmd(std::move(cmd));
@@ -269,11 +289,6 @@ static void nativeSeek(JNIEnv*, jclass, jdouble delta) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSeekTo(JNIEnv*, jclass, jdouble position) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSeekTo: g_host is null");
-        return;
-    }
     kanariv::ipc::Seek cmd;
     cmd.seconds = position;
     dispatchCmd(std::move(cmd));
@@ -285,11 +300,6 @@ static void nativeSeekTo(JNIEnv*, jclass, jdouble position) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetVolume(JNIEnv*, jclass, jfloat volume) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetVolume: g_host is null");
-        return;
-    }
     kanariv::ipc::VolumeSet cmd;
     cmd.level = static_cast<float>(volume) * 100.0f;
     dispatchCmd(std::move(cmd));
@@ -301,11 +311,6 @@ static void nativeSetVolume(JNIEnv*, jclass, jfloat volume) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetRepeat(JNIEnv*, jclass, jint repeat) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetRepeat: g_host is null");
-        return;
-    }
     kanariv::ipc::QueueRepeat cmd;
     switch (repeat) {
     case 0:
@@ -329,11 +334,6 @@ static void nativeSetRepeat(JNIEnv*, jclass, jint repeat) noexcept {
  * @callfrom Java thread.
  */
 static void nativeSetShuffle(JNIEnv*, jclass, jboolean shuffle) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
-        LOGE("nativeSetShuffle: g_host is null");
-        return;
-    }
     kanariv::ipc::QueueShuffle cmd;
     cmd.on = shuffle == JNI_TRUE;
     dispatchCmd(std::move(cmd));
@@ -347,8 +347,8 @@ static void nativeSetShuffle(JNIEnv*, jclass, jboolean shuffle) noexcept {
  * @callfrom Java thread.
  */
 static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
-    std::lock_guard<std::mutex> lock(g_hostMutex);
-    if (!g_host) {
+    auto host = acquireHost();
+    if (!host) {
         LOGE("nativeLibraryAdd: g_host is null");
         return JNI_FALSE;
     }
@@ -379,13 +379,60 @@ static jboolean nativeLibraryAdd(JNIEnv* env, jclass, jstring path) noexcept {
     cmd.query = pathStr;
     cmd.search = false;
 
-    if (!dispatchCmd(std::move(cmd))) {
+    if (!host->service().dispatchCommand(std::move(cmd))) {
         LOGE("nativeLibraryAdd: QueueAdd command failed");
         return JNI_FALSE;
     }
 
     LOGD("nativeLibraryAdd: QueueAdd command succeeded");
     return JNI_TRUE;
+}
+
+/**
+ * @brief Dispatch an arbitrary IPC Command JSON string and return the Result JSON.
+ * @param env JNI environment.
+ * @param commandJson JSON object matching `kanariv::ipc::commandFromJson`.
+ * @return JSON string of `kanariv::ipc::Result`, or `{"ok":false,"error":"..."}`.
+ * @callfrom Java/Kotlin background thread (unlocked across dispatchCommand so
+ *           StatusWait and WaveformGet do not block interactive transport calls).
+ */
+static jstring nativeDispatchJson(JNIEnv* env, jclass, jstring commandJson) noexcept {
+    auto makeStr = [env](const std::string& s) -> jstring { return env->NewStringUTF(s.c_str()); };
+    auto makeErr = [&](const std::string& msg) -> jstring {
+        kanariv::utils::Json err = kanariv::utils::Json::object();
+        err["ok"] = false;
+        err["error"] = msg;
+        return makeStr(err.dump());
+    };
+
+    if (!commandJson)
+        return makeErr("null command json");
+
+    auto host = acquireHost();
+    if (!host)
+        return makeErr("daemon not running");
+
+    const char* cstr = env->GetStringUTFChars(commandJson, nullptr);
+    std::string raw(cstr ? cstr : "");
+    if (cstr)
+        env->ReleaseStringUTFChars(commandJson, cstr);
+
+    kanariv::utils::Json parsed;
+    try {
+        parsed = kanariv::utils::Json::parse(raw);
+    } catch (const std::exception& e) {
+        return makeErr(std::string("json parse error: ") + e.what());
+    }
+
+    auto cmd = kanariv::ipc::commandFromJson(parsed);
+    if (!cmd)
+        return makeErr("invalid command: " + cmd.error().message);
+
+    auto res = host->service().dispatchCommand(*cmd);
+    if (!res)
+        return makeErr(res.error().message);
+
+    return makeStr(kanariv::ipc::toJsonString(*res));
 }
 
 // ---------------------------------------------------------------------------
@@ -409,6 +456,8 @@ static JNINativeMethod methods[] = {
     {"nativeSetRepeat", "(I)V", reinterpret_cast<void*>(nativeSetRepeat)},
     {"nativeSetShuffle", "(Z)V", reinterpret_cast<void*>(nativeSetShuffle)},
     {"nativeLibraryAdd", "(Ljava/lang/String;)Z", reinterpret_cast<void*>(nativeLibraryAdd)},
+    {"nativeDispatchJson", "(Ljava/lang/String;)Ljava/lang/String;",
+     reinterpret_cast<void*>(nativeDispatchJson)},
     {"nativeSetCallbackInstance", "(Lcom/kanariv/app/KanarivBridge;)V",
      reinterpret_cast<void*>(nativeSetCallbackInstance)},
 };

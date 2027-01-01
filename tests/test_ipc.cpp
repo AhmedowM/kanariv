@@ -5,11 +5,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <kanariv/contracts/storage.hpp>
-#include <kanariv/types/command.hpp>
 #include <kanariv/ipc/protocol.hpp>
-#include <kanariv/types/result.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
+#include <kanariv/types/command.hpp>
+#include <kanariv/types/result.hpp>
 #include <kanariv/types/storage.hpp>
 #include <kanariv/types/wire.hpp>
 #include <kanariv/utils/error.hpp>
@@ -816,6 +816,52 @@ TEST_CASE("track rate and smart playlist protocol roundtrip", "[ipc]") {
     REQUIRE(plVal != nullptr);
     CHECK(plVal->name == "top rated");
     CHECK(plVal->smart_query == "rating=5");
+
+    // Preview seek, TagSetCover, LibraryExport/Import, and Status preview fields roundtrip.
+    Command pvSeek{Preview{.file = "", .stop = false, .seek_sec = 42.5}};
+    auto pvBack = commandFromJson(toJson(pvSeek));
+    REQUIRE(pvBack.has_value());
+    auto* pvVal = std::get_if<Preview>(&*pvBack);
+    REQUIRE(pvVal != nullptr);
+    REQUIRE(pvVal->seek_sec.has_value());
+    CHECK(std::abs(*pvVal->seek_sec - 42.5) < 1e-6);
+
+    Command setCover{TagSetCover{.id = 12, .path = std::nullopt, .image_path = "/tmp/cover.png"}};
+    auto covBack = commandFromJson(toJson(setCover));
+    REQUIRE(covBack.has_value());
+    auto* covVal = std::get_if<TagSetCover>(&*covBack);
+    REQUIRE(covVal != nullptr);
+    REQUIRE(covVal->id.has_value());
+    CHECK(*covVal->id == 12);
+    CHECK(covVal->image_path == "/tmp/cover.png");
+
+    Command libExp{LibraryExport{.path = "/tmp/lib.json"}};
+    auto expBack = commandFromJson(toJson(libExp));
+    REQUIRE(expBack.has_value());
+    auto* expVal = std::get_if<LibraryExport>(&*expBack);
+    REQUIRE(expVal != nullptr);
+    CHECK(expVal->path == "/tmp/lib.json");
+
+    Command libImp{LibraryImport{.path = "/tmp/lib.json"}};
+    auto impBack = commandFromJson(toJson(libImp));
+    REQUIRE(impBack.has_value());
+    auto* impVal = std::get_if<LibraryImport>(&*impBack);
+    REQUIRE(impVal != nullptr);
+    CHECK(impVal->path == "/tmp/lib.json");
+
+    Status st{};
+    st.preview_active = true;
+    st.preview_pos = 12.25;
+    st.preview_dur = 180.0;
+    st.preview_file = "/tmp/sample.flac";
+    auto stBack = resultFromJson(toJson(Result{st}));
+    REQUIRE(stBack.has_value());
+    auto* stVal = std::get_if<Status>(&*stBack);
+    REQUIRE(stVal != nullptr);
+    CHECK(stVal->preview_active);
+    CHECK(std::abs(stVal->preview_pos - 12.25) < 1e-6);
+    CHECK(std::abs(stVal->preview_dur - 180.0) < 1e-6);
+    CHECK(stVal->preview_file == "/tmp/sample.flac");
 }
 
 TEST_CASE("daemon track rate and smart playlist roundtrip", "[ipc][cli]") {
@@ -1044,6 +1090,83 @@ TEST_CASE("SpectrumReq and Spectrum JSON round-trip", "[ipc]") {
     CHECK(sp->bands == std::vector<std::uint8_t>{0, 128, 255});
 }
 
+TEST_CASE("VisualizerFrameReq and VisualizerFrame JSON + binary round-trip", "[ipc]") {
+    const Command cmd = VisualizerFrameReq{
+        .bands = 48,
+        .backend = std::string{"smart"},
+        .reactivity = std::string{"punchy"},
+        .binary = true,
+    };
+    const auto cmdJson = toJson(cmd);
+    REQUIRE(cmdJson.contains("type"));
+    CHECK(cmdJson["type"].getOrThrow<std::string>() == "VisualizerFrameReq");
+    CHECK(cmdJson["bands"].getOrThrow<int>() == 48);
+    CHECK(cmdJson["backend"].getOrThrow<std::string>() == "smart");
+    CHECK(cmdJson["reactivity"].getOrThrow<std::string>() == "punchy");
+    CHECK(cmdJson["binary"].getOrThrow<bool>() == true);
+
+    const auto parsedCmd = commandFromJson(cmdJson);
+    REQUIRE(parsedCmd.has_value());
+    const auto* req = std::get_if<VisualizerFrameReq>(&*parsedCmd);
+    REQUIRE(req != nullptr);
+    CHECK(req->bands == 48);
+    CHECK(req->backend == std::optional<std::string>{"smart"});
+    CHECK(req->reactivity == std::optional<std::string>{"punchy"});
+    CHECK(req->binary);
+
+    // Fast-path wire parser check.
+    const auto reqLine = serializeRequest(IpcRequest{.id = 7, .cmd = cmd});
+    const auto fastParsed = deserializeRequest(reqLine);
+    REQUIRE(fastParsed.has_value());
+    CHECK(fastParsed->id == 7);
+    const auto* fastReq = std::get_if<VisualizerFrameReq>(&fastParsed->cmd);
+    REQUIRE(fastReq != nullptr);
+    CHECK(fastReq->bands == 48);
+    CHECK(fastReq->backend == std::optional<std::string>{"smart"});
+    CHECK(fastReq->reactivity == std::optional<std::string>{"punchy"});
+    CHECK(fastReq->binary);
+
+    const VisualizerFrame vf{
+        .active = true,
+        .bands = {10, 120, 255},
+        .bass_energy = 0.625f,
+        .bass_punch = 0.875f,
+        .mid_punch = 0.25f,
+        .high_energy = 0.5f,
+        .overall_energy = 0.75f,
+        .backend = "smart",
+        .reactivity = "punchy",
+    };
+    const auto resJson = toJson(Result{vf});
+    CHECK(resJson["type"].getOrThrow<std::string>() == "VisualizerFrame");
+    const auto parsedRes = resultFromJson(resJson);
+    REQUIRE(parsedRes.has_value());
+    const auto* out = std::get_if<VisualizerFrame>(&*parsedRes);
+    REQUIRE(out != nullptr);
+    CHECK(out->active);
+    CHECK(out->bands == vf.bands);
+    CHECK(out->bass_energy == vf.bass_energy);
+    CHECK(out->bass_punch == vf.bass_punch);
+    CHECK(out->mid_punch == vf.mid_punch);
+    CHECK(out->high_energy == vf.high_energy);
+    CHECK(out->overall_energy == vf.overall_energy);
+    CHECK(out->backend == "smart");
+    CHECK(out->reactivity == "punchy");
+
+    // Compact binary frame check: 4-byte length hdr + 4-byte id + 1 kind + 3 flags + 20 f32 + 3 bands.
+    const auto binFrame = frameReply(IpcReply{.id = 7, .result = Result{vf}}, true);
+    REQUIRE(binFrame.has_value());
+    REQUIRE(binFrame->size() == 4 + 28 + 3);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[8]) ==
+          static_cast<std::uint8_t>(BinaryFrameKind::VisualizerFrame));
+    CHECK(static_cast<std::uint8_t>((*binFrame)[9]) == 1);  // active
+    CHECK(static_cast<std::uint8_t>((*binFrame)[10]) == 2); // smart
+    CHECK(static_cast<std::uint8_t>((*binFrame)[11]) == 2); // punchy
+    CHECK(static_cast<std::uint8_t>((*binFrame)[32]) == 10);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[33]) == 120);
+    CHECK(static_cast<std::uint8_t>((*binFrame)[34]) == 255);
+}
+
 TEST_CASE("AudioFeaturesReq and AudioFeatures JSON round-trip", "[ipc]") {
     const Command cmd = AudioFeaturesReq{};
     const auto cmdJson = toJson(cmd);
@@ -1191,5 +1314,207 @@ TEST_CASE("daemon playlist save active queue, smart rejection, remove and reorde
     svcThread.request_stop();
     svcThread.join();
     svc.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("ConfigSet and ConfigReset update engine PlaybackPolicy live", "[ipc][service][config]") {
+    std::filesystem::path dir = tempDirPath("ipc_live_config_policy");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+
+    auto svcRes = openServiceWithDatabase(cfg.base.dbPath.generic_string(), cfg);
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(svcRes.value());
+
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "replayGain", .value = "album"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "crossfadeMs", .value = "3500"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "fadeInMs", .value = "120"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "fadeOutMs", .value = "240"}).has_value());
+    REQUIRE(svc->dispatchCommand(ConfigSet{.key = "interTrackGapMs", .value = "500"}).has_value());
+    REQUIRE(
+        svc->dispatchCommand(ConfigSet{.key = "clearStopsPlayback", .value = "false"}).has_value());
+
+    auto policy = svc->engine().playbackPolicy();
+    CHECK(policy.replayGain == kanariv::types::ReplayGainMode::Album);
+    CHECK(policy.crossfadeMs == 3500);
+    CHECK(policy.fadeInMs == 120);
+    CHECK(policy.fadeOutMs == 240);
+    CHECK(policy.interTrackGapMs == 500);
+
+    // Invalid values are rejected without corrupting live policy.
+    auto badCrossfade = svc->dispatchCommand(ConfigSet{.key = "crossfadeMs", .value = "-10"});
+    REQUIRE_FALSE(badCrossfade.has_value());
+    CHECK(badCrossfade.error().code == StatusCode::InvalidArg);
+    CHECK(svc->engine().playbackPolicy().crossfadeMs == 3500);
+
+    auto badRg = svc->dispatchCommand(ConfigSet{.key = "replayGain", .value = "loudness"});
+    REQUIRE_FALSE(badRg.has_value());
+    CHECK(badRg.error().code == StatusCode::InvalidArg);
+
+    // ConfigReset restores engine playback policy to defaults immediately.
+    REQUIRE(svc->dispatchCommand(ConfigReset{}).has_value());
+    auto resetPolicy = svc->engine().playbackPolicy();
+    CHECK(resetPolicy.replayGain == kanariv::types::ReplayGainMode::Off);
+    CHECK(resetPolicy.crossfadeMs == 0);
+    CHECK(resetPolicy.fadeInMs == 0);
+    CHECK(resetPolicy.fadeOutMs == 0);
+    CHECK(resetPolicy.interTrackGapMs == 0);
+
+    svc.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Preview stop protocol roundtrip and non-blocking cancel", "[ipc][service]") {
+    Command stopCmd{Preview{.file = {}, .stop = true}};
+    auto stopJson = toJson(stopCmd);
+    auto stopBack = commandFromJson(stopJson);
+    REQUIRE(stopBack.has_value());
+    auto* parsedStop = std::get_if<Preview>(&*stopBack);
+    REQUIRE(parsedStop != nullptr);
+    CHECK(parsedStop->stop);
+
+    Command startCmd{Preview{.file = "/music/clip.flac", .stop = false}};
+    auto startJson = toJson(startCmd);
+    auto startBack = commandFromJson(startJson);
+    REQUIRE(startBack.has_value());
+    auto* parsedStart = std::get_if<Preview>(&*startBack);
+    REQUIRE(parsedStart != nullptr);
+    CHECK_FALSE(parsedStart->stop);
+    CHECK(parsedStart->file == "/music/clip.flac");
+
+    std::filesystem::path dir = tempDirPath("ipc_preview_stop");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+
+    auto svcRes = openServiceWithDatabase(cfg.base.dbPath.generic_string(), cfg);
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(svcRes.value());
+
+    // Stopping when idle succeeds cleanly without blocking.
+    auto stopRes = svc->dispatchCommand(Preview{.file = {}, .stop = true});
+    REQUIRE(stopRes.has_value());
+
+    // Missing file returns NotFound immediately.
+    auto missingRes =
+        svc->dispatchCommand(Preview{.file = (dir / "does_not_exist.wav").string(), .stop = false});
+    REQUIRE_FALSE(missingRes.has_value());
+    CHECK(missingRes.error().code == StatusCode::NotFound);
+
+    svc.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("LibraryStats since_ms filters top charts by history timestamp",
+          "[ipc][storage][stats]") {
+    Command statsCmd{LibraryStats{.top_tracks = 10,
+                                  .top_albums = 10,
+                                  .top_genres = 10,
+                                  .top_artists = 10,
+                                  .since_ms = 1700000000000LL}};
+    auto parsed = commandFromJson(toJson(statsCmd));
+    REQUIRE(parsed.has_value());
+    auto* parsedStats = std::get_if<LibraryStats>(&*parsed);
+    REQUIRE(parsedStats != nullptr);
+    REQUIRE(parsedStats->since_ms.has_value());
+    CHECK(*parsedStats->since_ms == 1700000000000LL);
+
+    std::filesystem::path dir = tempDirPath("ipc_windowed_stats");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    auto dbRes = Storage::open((dir / "library.db").generic_string());
+    REQUIRE(dbRes.has_value());
+    auto db = std::shared_ptr<Storage>(std::move(*dbRes));
+
+    kanariv::types::TrackRow oldTrack{};
+    oldTrack.path = (dir / "old.flac").generic_string();
+    oldTrack.fingerprint.fill(0x11);
+    oldTrack.title = "Old Classic";
+    oldTrack.artist = "Vintage Band";
+    oldTrack.album = "Archive";
+    oldTrack.genre = "Jazz";
+    oldTrack.duration = 200.0;
+    auto oldId = db->tracks().insertTrack(oldTrack);
+    REQUIRE(oldId.has_value());
+
+    kanariv::types::TrackRow recentTrack{};
+    recentTrack.path = (dir / "recent.flac").generic_string();
+    recentTrack.fingerprint.fill(0x22);
+    recentTrack.title = "Fresh Track";
+    recentTrack.artist = "Modern Artist";
+    recentTrack.album = "New Release";
+    recentTrack.genre = "Ambient";
+    recentTrack.duration = 180.0;
+    auto recentId = db->tracks().insertTrack(recentTrack);
+    REQUIRE(recentId.has_value());
+
+    const int64_t tOld = 1'000'000'000'000LL;
+    const int64_t tCutoff = 1'700'000'000'000LL;
+    const int64_t tRecent = 1'750'000'000'000LL;
+
+    // Play oldTrack 3 times before cutoff, recentTrack 2 times after cutoff.
+    for (int i = 0; i < 3; ++i)
+        REQUIRE(db->history()
+                    .markPlayed(*oldId, tOld + i * 1000, tOld + i * 1000 + 180000, 180000, 90.0, 1)
+                    .has_value());
+    for (int i = 0; i < 2; ++i)
+        REQUIRE(db->history()
+                    .markPlayed(*recentId, tRecent + i * 1000, tRecent + i * 1000 + 150000, 150000,
+                                85.0, 1)
+                    .has_value());
+
+    ServiceConfig cfg;
+    cfg.inProcess = true;
+    cfg.base.dbPath = dir / "library.db";
+    cfg.base.configPath = dir / "config.json";
+    auto svcRes = Service::create(cfg, makeStorage(db));
+    REQUIRE(svcRes.has_value());
+    auto svc = std::move(*svcRes);
+
+    // All-time stats rank oldTrack #1 (3 plays > 2 plays).
+    auto allRes = svc->dispatchCommand(
+        LibraryStats{.top_tracks = 10, .top_albums = 10, .top_genres = 10, .top_artists = 10});
+    REQUIRE(allRes.has_value());
+    const auto& allStats = std::get<kanariv::types::LibraryStats>(*allRes);
+    REQUIRE(allStats.top_tracks.has_value());
+    REQUIRE(allStats.top_tracks->size() == 2);
+    CHECK(allStats.top_tracks->front().id == *oldId);
+
+    // Windowed stats (>= tCutoff) include ONLY recentTrack (2 plays) and exclude oldTrack.
+    auto winRes = svc->dispatchCommand(LibraryStats{.top_tracks = 10,
+                                                    .top_albums = 10,
+                                                    .top_genres = 10,
+                                                    .top_artists = 10,
+                                                    .since_ms = tCutoff});
+    REQUIRE(winRes.has_value());
+    const auto& winStats = std::get<kanariv::types::LibraryStats>(*winRes);
+    REQUIRE(winStats.top_tracks.has_value());
+    REQUIRE(winStats.top_tracks->size() == 1);
+    CHECK(winStats.top_tracks->front().id == *recentId);
+    CHECK(winStats.top_tracks->front().play_count == 2);
+    REQUIRE(winStats.top_artists.has_value());
+    REQUIRE(winStats.top_artists->size() == 1);
+    CHECK(winStats.top_artists->front().name == "Modern Artist");
+    CHECK(winStats.top_artists->front().total_plays == 2);
+    REQUIRE(winStats.top_albums.has_value());
+    REQUIRE(winStats.top_albums->size() == 1);
+    CHECK(winStats.top_albums->front().name == "New Release");
+    REQUIRE(winStats.top_genres.has_value());
+    REQUIRE(winStats.top_genres->size() == 1);
+    CHECK(winStats.top_genres->front().name == "Ambient");
+    CHECK(winStats.total_play_time_ms == 300000);
+
+    svc.reset();
+    db.reset();
     std::filesystem::remove_all(dir, ec);
 }

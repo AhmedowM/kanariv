@@ -51,8 +51,12 @@ void Engine::Impl::doHistoryMark(const TickSnapshot& snap) {
     const double dur = snap.duration;
     const double played =
         static_cast<double>(accumulatedPlaybackMs_.load(std::memory_order_acquire)) / 1000.0;
-    int pct = cfg_.historyThresholdPct ? cfg_.historyThresholdPct : 60;
-    int secs = cfg_.historyThresholdSecs ? cfg_.historyThresholdSecs : 90;
+    int pct = historyThresholdPct_.load(std::memory_order_acquire);
+    if (pct <= 0)
+        pct = 60;
+    int secs = historyThresholdSecs_.load(std::memory_order_acquire);
+    if (secs <= 0)
+        secs = 90;
     if (!detail::shouldMarkPlayed(dur, played, false, pct, secs))
         return;
     // The snapshot is a few instructions old; a track change in between would
@@ -153,9 +157,9 @@ void Engine::Impl::engineTick() {
         detail::NearEndInput in;
         in.remainingSec = snap.duration - snap.position;
         in.hasCurrent = snap.hasCurrent;
-        in.crossfadeMs = cfg_.crossfadeMs;
-        in.gaplessMs = cfg_.gaplessMs;
-        in.interTrackGapMs = cfg_.interTrackGapMs;
+        in.crossfadeMs = crossfadeMs_.load(std::memory_order_acquire);
+        in.gaplessMs = gaplessMs_.load(std::memory_order_acquire);
+        in.interTrackGapMs = interTrackGapMs_.load(std::memory_order_acquire);
         in.crossfadeActive = crossfadeActive_.load(std::memory_order_acquire);
         in.crossfadePending = crossfadePending_.load(std::memory_order_acquire);
         in.crossfadeRefused = snap.crossfadeRefused;
@@ -213,10 +217,12 @@ bool Engine::Impl::tryPublishCrossfade() {
         // Gain of the incoming track, before the move empties crossfadeTrack_.
         // The sink already runs on the outgoing track's gain; the incoming one
         // must take over on publication (user volume is untouched).
-        const float gain = detail::replayGainLinear(cfg_.replayGain, crossfadeTrack_);
+        const float gain = detail::replayGainLinear(replayGainMode_.load(std::memory_order_acquire),
+                                                    crossfadeTrack_);
 
         decoder_ = std::move(crossfadeDecoder_);
         reader_ = std::move(crossfadeReader_);
+        currentTrackGainMeta_ = crossfadeTrack_;
         crossfadeTrack_ = {};
         duration_ = trackDuration;
         // Gain of the incoming track takes over on the live sink (user volume
@@ -231,10 +237,11 @@ bool Engine::Impl::tryPublishCrossfade() {
         fadeInSamples_ = 0;
         fadeOutSamples_ = 0;
         fadeOutStart_ = 0;
-        if (cfg_.fadeOutMs > 0 && sampleRate > 0.0 && trackDuration > 0.0) {
+        const int liveFadeOutMs = fadeOutMs_.load(std::memory_order_acquire);
+        if (liveFadeOutMs > 0 && sampleRate > 0.0 && trackDuration > 0.0) {
             fadeOutSamples_ =
-                static_cast<uint64_t>(cfg_.fadeOutMs) * static_cast<uint64_t>(sampleRate) / 1000;
-            fadeOutStart_ = trackDuration - static_cast<double>(cfg_.fadeOutMs) / 1000.0;
+                static_cast<uint64_t>(liveFadeOutMs) * static_cast<uint64_t>(sampleRate) / 1000;
+            fadeOutStart_ = trackDuration - static_cast<double>(liveFadeOutMs) / 1000.0;
             if (fadeOutStart_ < 0.0)
                 fadeOutStart_ = 0.0;
         }
@@ -417,8 +424,9 @@ void Engine::Impl::preloadCrossfade() {
             uint32_t overlapRate = decoder_ ? decoder_->sampleRate() : 0;
             if (overlapRate == 0)
                 overlapRate = crossfadeDecoder_->sampleRate();
+            const int liveCrossfadeMs = crossfadeMs_.load(std::memory_order_acquire);
             crossfadeSamples_ =
-                static_cast<uint64_t>(cfg_.crossfadeMs) * static_cast<uint64_t>(overlapRate) / 1000;
+                static_cast<uint64_t>(liveCrossfadeMs) * static_cast<uint64_t>(overlapRate) / 1000;
             crossfadeSample_ = 0;
             armedTrackId = crossfadeTrack_.id;
             armed = true;
@@ -457,6 +465,26 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
     const bool playback = mode == ProduceMode::Playback;
     if (playback)
         e.preloadCrossfade();
+
+#ifdef KANARIV_ENABLE_DSP
+    // Drain already time-stretched overflow samples before decoding new frames
+    // so slow playback speeds (< 1.0x) never grow stretchOverflow_ unboundedly.
+    if (playback) {
+        const double speed = e.playbackSpeed_.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lk(e.decodeMtx_);
+        if (!token.current())
+            return {};
+        if (std::abs(speed - 1.0) > 1e-4 && e.stretchOverflow_.size() >= out.size() &&
+            !out.empty()) {
+            const std::size_t take = out.size();
+            std::copy_n(e.stretchOverflow_.begin(), take, out.begin());
+            e.stretchOverflow_.erase(e.stretchOverflow_.begin(),
+                                     e.stretchOverflow_.begin() +
+                                         static_cast<std::ptrdiff_t>(take));
+            return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
+        }
+    }
+#endif
 
     std::uint32_t ch = 0;
     std::uint32_t sampleRate = 0;
@@ -572,13 +600,37 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
             return {out.first(0),
                     kanariv::player::detail::PipelineStatus::EndOfStream}; // short file: stop
                                                                            // prerolling
+#ifdef KANARIV_ENABLE_DSP
+        // Flush any buffered WSOLA tail before running end-of-stream transitions.
+        {
+            std::lock_guard<std::mutex> lk(e.decodeMtx_);
+            if (token.current()) {
+                if (e.stretcher_.has_value()) {
+                    auto tail = e.stretcher_->flush();
+                    if (!tail.empty())
+                        e.stretchOverflow_.insert(e.stretchOverflow_.end(), tail.begin(),
+                                                  tail.end());
+                }
+                if (!e.stretchOverflow_.empty() && !out.empty()) {
+                    const std::size_t take = (std::min)(e.stretchOverflow_.size(), out.size());
+                    std::copy_n(e.stretchOverflow_.begin(), take, out.begin());
+                    e.stretchOverflow_.erase(e.stretchOverflow_.begin(),
+                                             e.stretchOverflow_.begin() +
+                                                 static_cast<std::ptrdiff_t>(take));
+                    return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
+                }
+            }
+        }
+#endif
         // EOF reached: the policy names who owns the transition; the caller
         // gathers the gap sub-state and applies the action.
         detail::EofInput eof;
         eof.crossfadeActive = e.crossfadeActive_.load(std::memory_order_acquire);
         eof.crossfadeRefused = refused;
-        eof.crossfadeMs = e.cfg_.crossfadeMs;
-        eof.interTrackGapMs = e.cfg_.interTrackGapMs;
+        const int liveCrossfadeMs = e.crossfadeMs_.load(std::memory_order_acquire);
+        const int liveGapMs = e.interTrackGapMs_.load(std::memory_order_acquire);
+        eof.crossfadeMs = liveCrossfadeMs;
+        eof.interTrackGapMs = liveGapMs;
         if (!eof.crossfadeActive && eof.crossfadeMs == 0 && eof.interTrackGapMs > 0) {
             eof.gapArmed = e.interTrackGapArmed_.load(std::memory_order_acquire);
             if (!eof.gapArmed) {
@@ -586,8 +638,8 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
                 // zero-fills on underrun.
                 eof.gapTailDrained = e.pipeline_->bufferedFrames() == 0;
             } else {
-                eof.gapElapsed = detail::nowMs() - e.interTrackGapStartMs_ >=
-                                 static_cast<uint64_t>(e.cfg_.interTrackGapMs);
+                eof.gapElapsed =
+                    detail::nowMs() - e.interTrackGapStartMs_ >= static_cast<uint64_t>(liveGapMs);
             }
         }
         switch (detail::eofAction(eof)) {
@@ -634,37 +686,41 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
     if (playback && ch > 0 && sampleRate >= 8000 && sampleRate <= 384000) {
         const double speed = e.playbackSpeed_.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> lk(e.decodeMtx_);
+        if (!token.current())
+            return {};
         if (std::abs(speed - 1.0) > 1e-4) {
             if (!e.stretcher_.has_value() || e.stretcher_->channels() != ch ||
                 std::abs(e.stretcher_->sampleRate() - static_cast<double>(sampleRate)) > 0.5) {
-                if (auto st = kanariv::dsp::timestretch::WsolaStretcher::create(
+                if (auto st = kanariv::dsp::timestretch::TimeStretcher::create(
                         static_cast<double>(sampleRate), ch)) {
                     e.stretcher_ = std::move(*st);
+                    e.stretchOverflow_.clear();
                 }
             }
             if (e.stretcher_.has_value()) {
                 e.stretcher_->setRate(speed);
-                auto stretched = e.stretcher_->process(out.first(frames * ch));
-                if (!e.stretchOverflow_.empty()) {
+                auto stretched = e.stretcher_->processStreaming(out.first(frames * ch));
+                if (!stretched.empty()) {
                     e.stretchOverflow_.insert(e.stretchOverflow_.end(), stretched.begin(),
                                               stretched.end());
-                    const std::size_t take = (std::min)(e.stretchOverflow_.size(), out.size());
-                    std::copy_n(e.stretchOverflow_.begin(), take, out.begin());
-                    e.stretchOverflow_.erase(e.stretchOverflow_.begin(),
-                                             e.stretchOverflow_.begin() +
-                                                 static_cast<std::ptrdiff_t>(take));
-                    return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
                 }
-                const std::size_t take = (std::min)(stretched.size(), out.size());
-                std::copy_n(stretched.begin(), take, out.begin());
-                if (stretched.size() > take) {
-                    e.stretchOverflow_.assign(
-                        stretched.begin() + static_cast<std::ptrdiff_t>(take), stretched.end());
+                if (e.stretchOverflow_.empty()) {
+                    // Still accumulating the initial WSOLA lookahead window (~50 ms);
+                    // return empty Continue so the pipeline immediately requests the next chunk.
+                    return {};
                 }
+                const std::size_t take = (std::min)(e.stretchOverflow_.size(), out.size());
+                std::copy_n(e.stretchOverflow_.begin(), take, out.begin());
+                e.stretchOverflow_.erase(e.stretchOverflow_.begin(),
+                                         e.stretchOverflow_.begin() +
+                                             static_cast<std::ptrdiff_t>(take));
                 return {out.first(take), kanariv::player::detail::PipelineStatus::Continue};
             }
-        } else if (!e.stretchOverflow_.empty()) {
-            e.stretchOverflow_.clear();
+        } else {
+            if (e.stretcher_.has_value())
+                e.stretcher_->reset();
+            if (!e.stretchOverflow_.empty())
+                e.stretchOverflow_.clear();
         }
     }
 #endif
@@ -673,6 +729,11 @@ Engine::Impl::EngineSource::produce(std::span<float> out,
 
 kanariv::utils::Expected<void> Engine::Impl::EngineSource::seek(double seconds) {
     std::lock_guard<std::mutex> lk(impl_.decodeMtx_);
+#ifdef KANARIV_ENABLE_DSP
+    if (impl_.stretcher_.has_value())
+        impl_.stretcher_->reset();
+    impl_.stretchOverflow_.clear();
+#endif
     // A clock-only graph (simulated playback) has no source to move; the
     // pipeline already rebased its clock.
     if (!impl_.decoder_)

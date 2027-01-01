@@ -182,6 +182,7 @@ constexpr std::string_view knownConfigKeys[] = {
     "autoResumeOnPlay",      "clearStopsPlayback", "repeatDefault",
     "autostart",             "replayGain",         "fadeInMs",
     "fadeOutMs",             "interTrackGapMs",    "crossfadeMs",
+    "gaplessMs",             "historyThresholdPct", "historyThresholdSecs",
     "queueActivationPolicy", "playingEntryPolicy", "shuffleMode",
     "shuffleCyclePolicy",    "eqEnabled",          "limiterEnabled",
     "eqPreampDb",            "eqBands",            "balance",
@@ -317,6 +318,17 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
             // audible behaviour it had; the key now means real silence.
             cfg.crossfadeMs = cfg.interTrackGapMs;
             cfg.interTrackGapMs = 0;
+        }
+        if (j.contains("gaplessMs") && j["gaplessMs"].isInteger()) {
+            cfg.gaplessMs = std::clamp(j["gaplessMs"].getOrThrow<int>(), 0, 2000);
+        }
+        if (j.contains("historyThresholdPct") && j["historyThresholdPct"].isInteger()) {
+            cfg.historyThresholdPct =
+                std::clamp(j["historyThresholdPct"].getOrThrow<int>(), 1, 100);
+        }
+        if (j.contains("historyThresholdSecs") && j["historyThresholdSecs"].isInteger()) {
+            cfg.historyThresholdSecs =
+                std::clamp(j["historyThresholdSecs"].getOrThrow<int>(), 1, 3600);
         }
         if (j.contains("queueActivationPolicy") && j["queueActivationPolicy"].isString()) {
             cfg.queueActivationPolicy =
@@ -482,6 +494,9 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["fadeOutMs"] = cfg.fadeOutMs;
         j["interTrackGapMs"] = cfg.interTrackGapMs;
         j["crossfadeMs"] = cfg.crossfadeMs;
+        j["gaplessMs"] = cfg.gaplessMs;
+        j["historyThresholdPct"] = cfg.historyThresholdPct;
+        j["historyThresholdSecs"] = cfg.historyThresholdSecs;
         j["queueActivationPolicy"] = queueActivationPolicyName(cfg.queueActivationPolicy);
         j["playingEntryPolicy"] = playingEntryPolicyName(cfg.playingEntryPolicy);
         j["shuffleMode"] = shuffleModeName(cfg.shuffleMode);

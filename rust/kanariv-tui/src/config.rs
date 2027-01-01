@@ -66,7 +66,7 @@ pub enum VisualizerBackend {
     Auto,
     /// Built-in daemon FFT (`SpectrumReq` IPC).
     DaemonFft,
-    /// External `cava` subprocess in raw binary mode.
+    /// Compiled-in `cavacore` analyzer running inside the daemon.
     Cava,
     /// Smart decomposed spectrum (HPSS + spectral-flux onset + role-aware envelopes).
     Smart,
@@ -81,6 +81,41 @@ impl VisualizerBackend {
             Self::DaemonFft => "fft",
             Self::Cava => "cava",
             Self::Smart => "smart",
+        }
+    }
+}
+
+/// Raw-PCM reactivity curve preset for `VisualizerFrameReq`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerReactivity {
+    /// Gentle breathing response for acoustic, classical, or ambient tracks.
+    Calm,
+    /// Balanced transient punch across mixed genres.
+    #[default]
+    Balanced,
+    /// Aggressive Trap Nation / Phonk kick & drop punch.
+    Punchy,
+}
+
+impl VisualizerReactivity {
+    /// Cycles to the next reactivity preset.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Calm => Self::Balanced,
+            Self::Balanced => Self::Punchy,
+            Self::Punchy => Self::Calm,
+        }
+    }
+
+    /// Human-readable wire label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Calm => "calm",
+            Self::Balanced => "balanced",
+            Self::Punchy => "punchy",
         }
     }
 }
@@ -128,6 +163,7 @@ pub struct TuiConfig {
     pub cover_mode: CoverMode,
     pub visualizer_enabled: bool,
     pub visualizer_backend: VisualizerBackend,
+    pub visualizer_reactivity: VisualizerReactivity,
     pub visualizer_style: VisualizerStyle,
     pub visualizer_fps: u8,
     pub mouse_enabled: bool,
@@ -140,6 +176,7 @@ impl Default for TuiConfig {
             cover_mode: CoverMode::Auto,
             visualizer_enabled: true,
             visualizer_backend: VisualizerBackend::Auto,
+            visualizer_reactivity: VisualizerReactivity::Balanced,
             visualizer_style: VisualizerStyle::Bars,
             visualizer_fps: 60,
             mouse_enabled: true,

@@ -268,6 +268,9 @@ pub enum Command {
         /// Maximum top artists to include (`None` omits).
         #[serde(skip_serializing_if = "Option::is_none")]
         top_artists: Option<i32>,
+        /// Optional Unix epoch milliseconds lower bound (`history.started_at >= since_ms`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_ms: Option<i64>,
     },
     /// Add a file or directory directly to the library.
     LibraryAdd {
@@ -315,7 +318,7 @@ pub enum Command {
         #[serde(default)]
         rating: Option<i32>,
     },
-    /// Run library maintenance (`"check"`, `"prune"`, `"dedup"`, etc.).
+    /// Run library maintenance (`"report"`, `"prune"`).
     LibraryMaintenance {
         /// Maintenance action name.
         action: String,
@@ -323,6 +326,16 @@ pub enum Command {
         dry_run: bool,
         /// Target library identifier.
         library_id: i64,
+    },
+    /// Export the full library catalog to a JSON file.
+    LibraryExport {
+        /// Destination JSON file path.
+        path: String,
+    },
+    /// Import library catalog entries from a JSON export file.
+    LibraryImport {
+        /// Source JSON file path.
+        path: String,
     },
     /// Edit a single tag field on a track and persist it to disk and DB.
     TagEdit {
@@ -343,6 +356,17 @@ pub enum Command {
         path: Option<String>,
         /// Include base64-encoded front cover art in the reply.
         cover: bool,
+    },
+    /// Embed or remove front-cover artwork inside an audio file's metadata tags.
+    TagSetCover {
+        /// Track identifier (`None` if `path` is given).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<i64>,
+        /// Track file path (`None` if `id` is given).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        /// Path to JPEG/PNG image file, or empty string to remove embedded cover.
+        image_path: String,
     },
     /// Apply multiple tag edits in a single batch.
     TagBatchEdit {
@@ -434,10 +458,17 @@ pub enum Command {
     },
     /// Gracefully shut down the daemon.
     Shutdown,
-    /// Preview a local audio file without modifying queues or the library.
+    /// Preview a local audio file non-blockingly without modifying queues, seek, or stop an active preview.
     Preview {
-        /// Path to the audio file.
+        /// Path to the audio file (empty when `stop` or `seek_sec` is set).
+        #[serde(default)]
         file: String,
+        /// Stop any active preview playback when `true`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stop: bool,
+        /// Optional seek target in seconds for an active preview clip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seek_sec: Option<f64>,
     },
     /// List available audio output devices.
     DeviceList,
@@ -470,6 +501,18 @@ pub enum Command {
         /// Optional DSP backend override (`"auto"`, `"fft"`, or `"cava"`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
+    },
+    /// Request a synchronized spectrum + raw-PCM reactivity frame.
+    VisualizerFrameReq {
+        /// Number of output bands (`1..=128`, default 32).
+        #[serde(default = "default_spectrum_bands")]
+        bands: u16,
+        /// Optional bar backend override (`"cava"`, `"smart"`, or `"fft"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
+        /// Optional reactivity preset (`"calm"`, `"balanced"`, or `"punchy"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactivity: Option<String>,
     },
     /// Request real-time multi-feature audio analysis snapshot for the active stream.
     AudioFeaturesReq,

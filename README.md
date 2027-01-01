@@ -10,10 +10,10 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-23-blue.svg)](https://en.cppreference.com/w/cpp/23)
 [![CMake](https://img.shields.io/badge/CMake-%3E%3D3.28-red)](CMakeLists.txt)
 
-`kanariv` is a headless, local music player and a reusable C++23 library. It
+`kanariv` is a local, offline music player and reusable C++23 library. It
 decodes audio with FFmpeg, stores the library and playback state in SQLite,
-and exposes a command-line client backed by a daemon. There is no GUI and no
-cloud service.
+and ships a daemon, a Rust CLI/TUI client, and a Compose Multiplatform GUI for
+Android and Desktop. There is no cloud service.
 
 ## Contents
 
@@ -190,15 +190,16 @@ list of project options, inspect the [configuration reference](#configuration).
 - **Windows:** use a Ninja shell with Visual Studio environment variables for
   MSVC, or use LLVM Clang targeting the MSVC ABI. MinGW GCC is also supported.
 - **FreeBSD:** the tested path is FreeBSD 15.1 with GCC 14 and system FFmpeg.
-- **Android:** configure the native shared-library target with
+- **Android & Desktop GUI:** configure the native shared-library target with
   `python scripts/build-ffmpeg.py --android-ndk <path>` followed by
   `python scripts/configure.py android --ndk <path> --ffmpeg-root <prefix>`.
-  The `android/` directory also contains a Java app that hosts the daemon
-  in-process and integrates with the system media controls (notification,
-  lock screen, Bluetooth/headset buttons); see `android/README.md` for the
-  APK build, install and verification steps. The x86 variant automatically
-  disables FFmpeg assembly because its 32-bit assembly is not PIC-compatible
-  with Android shared libraries.
+  The `android/` directory contains the Compose Multiplatform GUI (`:shared`,
+  Android `:app` hosting the daemon in-process with system `MediaSession`
+  controls, and Desktop `:desktop` talking to `kanarivd` over Named Pipe /
+  Unix socket); see [`android/README.md`](android/README.md) for test, APK,
+  and desktop build steps. The x86 variant automatically disables FFmpeg
+  assembly because its 32-bit assembly is not PIC-compatible with Android
+  shared libraries.
 - **WebAssembly (Emscripten):** build static trimmed FFmpeg with
   `python scripts/build-ffmpeg.py --emscripten --emsdk <path>`, then
   configure with

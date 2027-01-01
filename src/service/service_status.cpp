@@ -82,6 +82,22 @@ buildStatus(kanariv::engine::Engine& eng, const kanariv::contracts::Storage& sto
             if (auto idx = storage.queues->queueIndexOf(activeQ, s.track_id); idx && *idx)
                 s.q_idx = **idx;
         }
+        if (auto prev = eng.peekPrev(); prev && prev->id != 0) {
+            s.prev_track_id = prev->id;
+            s.prev_title = prev->title;
+            s.prev_artist = prev->artist;
+            s.prev_album = prev->album;
+            s.prev_path = prev->path;
+            s.prev_dur = static_cast<double>(prev->duration);
+        }
+        if (auto next = eng.peekNext(); next && next->id != 0) {
+            s.next_track_id = next->id;
+            s.next_title = next->title;
+            s.next_artist = next->artist;
+            s.next_album = next->album;
+            s.next_path = next->path;
+            s.next_dur = static_cast<double>(next->duration);
+        }
     } catch (...) {
     }
     return s;

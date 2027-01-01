@@ -26,8 +26,8 @@
 #include <kanariv/fwd.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/reader.hpp>
-#include <kanariv/types/storage.hpp>
 #include <kanariv/types/engine.hpp>
+#include <kanariv/types/storage.hpp>
 #include <kanariv/utils/error.hpp>
 #include <memory>
 #include <mutex>
@@ -262,6 +262,8 @@ struct Engine::Impl {
      */
     ExpectedVoid autoNextIfEpoch(uint64_t epoch);
     ExpectedVoid prev();
+    std::optional<kanariv::types::TrackRow> peekNext() const;
+    std::optional<kanariv::types::TrackRow> peekPrev() const;
     ExpectedVoid advanceLocked(bool stopAtEnd, int lockWaitMs = 0,
                                std::optional<uint64_t> expectedEpoch = std::nullopt);
 
@@ -290,6 +292,8 @@ struct Engine::Impl {
     ExpectedVoid setQueueRepeat(int64_t qid, kanariv::types::RepeatMode mode);
 
     // volume / state accessors
+    void setPlaybackPolicy(const Engine::PlaybackPolicy& policy) noexcept;
+    Engine::PlaybackPolicy playbackPolicy() const noexcept;
     ExpectedVoid setVolume(float g);
     float volume() const noexcept;
     ExpectedVoid setPreMuteVolume(float g);
@@ -356,7 +360,8 @@ struct Engine::Impl {
      * never fire under the queue lock (E8).
      */
     kanariv::utils::Expected<kanariv::engine::EngineEvent> doPlayTrack(kanariv::types::TrackRow& t,
-                                                                       double startSec = 0.0);
+                                                                       double startSec = 0.0,
+                                                                       bool startPaused = false);
 
     // callbacks / events
     ExpectedVoid setCallbacks(const kanariv::engine::EngineCallbacks& cbs);
@@ -458,6 +463,16 @@ struct Engine::Impl {
     //   accounting counters are atomics (written under the relevant lock,
     //   read lock-free).
     kanariv::engine::EngineConfig cfg_{};
+    std::atomic<kanariv::types::ReplayGainMode> replayGainMode_{
+        kanariv::types::ReplayGainMode::Off};
+    std::atomic<int> fadeInMs_{0};
+    std::atomic<int> fadeOutMs_{0};
+    std::atomic<int> crossfadeMs_{0};
+    std::atomic<int> interTrackGapMs_{0};
+    std::atomic<int> gaplessMs_{300};
+    std::atomic<int> historyThresholdPct_{60};
+    std::atomic<int> historyThresholdSecs_{90};
+    kanariv::types::TrackRow currentTrackGainMeta_{}; ///< decodeMtx_ only.
     LivePlaybackAtomics state_{};
     QueueState queue_{};
     std::atomic<bool> hasCurrent_{false};
@@ -562,7 +577,7 @@ struct Engine::Impl {
     bool crossfadeRefused_{false}; ///< decodeMtx_ only.
     std::atomic<double> playbackSpeed_{1.0};
 #ifdef KANARIV_ENABLE_DSP
-    std::optional<kanariv::dsp::timestretch::WsolaStretcher> stretcher_; ///< decodeMtx_ only.
+    std::optional<kanariv::dsp::timestretch::TimeStretcher> stretcher_; ///< decodeMtx_ only.
     std::vector<float> stretchOverflow_; ///< decodeMtx_ only: leftover stretched samples.
 #endif
     mutable detail::QueueLock queueMutex_;

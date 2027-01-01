@@ -26,8 +26,8 @@ using ::kanariv::dsp::analyzer::BeatState;
 using ::kanariv::dsp::analyzer::kBandCount;
 using ::kanariv::dsp::analyzer::OnsetEvent;
 using ::kanariv::dsp::analyzer::OnsetSet;
-using ::kanariv::dsp::analyzer::SmartSpectrumAnalyzer;
 using ::kanariv::dsp::analyzer::SpectralDescriptors;
+using ::kanariv::dsp::analyzer::SpectrumAnalyzer;
 } // namespace kanariv::dsp::analyzer
 
 export namespace kanariv::dsp::eq {
@@ -52,8 +52,19 @@ using ::kanariv::dsp::crossfeed::presetConfig;
 } // namespace kanariv::dsp::crossfeed
 
 export namespace kanariv::dsp::timestretch {
-using ::kanariv::dsp::timestretch::WsolaStretcher;
+using ::kanariv::dsp::timestretch::TimeStretcher;
 } // namespace kanariv::dsp::timestretch
+
+export namespace kanariv::dsp::visualizer {
+using ::kanariv::dsp::visualizer::parseReactivityPreset;
+using ::kanariv::dsp::visualizer::parseVisualizerBackend;
+using ::kanariv::dsp::visualizer::ReactivityPreset;
+using ::kanariv::dsp::visualizer::SpectrumVisualizer;
+using ::kanariv::dsp::visualizer::toString;
+using ::kanariv::dsp::visualizer::VisualizerBackend;
+using ::kanariv::dsp::visualizer::VisualizerSignals;
+using ::kanariv::dsp::visualizer::VisualizerTracker;
+} // namespace kanariv::dsp::visualizer
 
 export namespace kanariv::dsp::waveform {
 using ::kanariv::dsp::waveform::computeOverview;

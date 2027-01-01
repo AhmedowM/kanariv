@@ -1,94 +1,95 @@
-# Kanariv Android app
+# Kanariv Compose Multiplatform GUI (Android + Desktop)
 
-This directory contains the Android front end: a Java app that hosts the
-native kanariv daemon in-process through JNI and mirrors its playback state
-into an Android `MediaSession` and a `MediaStyle` foreground notification.
-The system media controls (notification shade, lock screen, quick settings,
-Bluetooth and headset buttons) therefore show real metadata, artwork,
-progress, a working seek bar, and play/pause/next/previous actions.
+This directory contains Kanariv's unified **Compose Multiplatform** frontend targeting both **Android (`:app`)** and **Desktop JVM (`:desktop`)** from a single shared UI/controller/repository module (`:shared`).
 
-The Java sources live under `app/src/main/java/com/kanariv/app/`; the JNI
-bridge and the Android media-session backend are the C++ files directly in
-this directory. The daemon itself is the normal kanariv C++ code under
-`../src`.
+- **`:shared`** (`android/shared`): Shared Compose UI, `KanarivController`, `KanarivRepository` (full C++23 JSON IPC protocol coverage), zero-recomposition `PlaybackTelemetry` (`StateFlow` bus for 60 fps Cava/scrub/live `AudioFeatures` ticks), 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material`), 5 backdrop modes, `MockKanarivTransport`, and `:shared:desktopTest` UI + repository tests.
+- **`:app`** (`android/app`): Android entry point (`MainActivity`), foreground `KanarivService`, `MediaSession` + `MediaStyle` notifications, SAF file/folder/playlist/config pickers, `ACTION_VIEW` (`PlayFiles`) intent handling, and JNI bridge (`jni_bridge.cpp` / `media_session_android.cpp`) hosting the C++23 engine in-process.
+- **`:desktop`** (`android/desktop`): Desktop JVM runner (`DesktopIpcTransport` over Windows Named Pipes and Linux/macOS Unix Domain Sockets, keyboard shortcuts, in-app volume/mute control, and offline mock preview fallback).
 
 ## Requirements
 
-- JDK 17 or newer (JDK 21 is used in CI).
-- Android SDK with platform and build-tools 36.
-- Android NDK 30 (`ANDROID_NDK_ROOT`).
-- Gradle 9.1 or newer (`gradle` on `PATH`). The build uses Android Gradle
-  plugin 9.x, which also aligns the packaged native libraries for Android's
-  16 KB page size.
-- `adb` for installing and inspecting the device.
+- **JDK 21** (`JAVA_HOME`).
+- **Android SDK** with platform 36/37 and build-tools 36 (`ANDROID_HOME`).
+- **Android NDK r30** (`ANDROID_NDK_ROOT`) for rebuilding native `.so` libraries.
+- **Gradle Wrapper** (`./gradlew` / `.\gradlew.bat`, bundled with Gradle 9.x and AGP 9.x for Android 16 KB page-size alignment).
+- `adb` for installing and inspecting on Android devices.
 
-The app currently packages `arm64-v8a` only, matching the prebuilt native
-libraries under `../build/android-arm64`.
+## Build & Test
 
-## Build
+### 1. Run Shared Compose UI & Repository Tests + Desktop Compile (no Android NDK required)
 
-1. Build the native component libraries for Android. From the repository
-   root:
+```sh
+cd android
+./gradlew :shared:desktopTest :desktop:compileKotlinJvm
+```
+
+On Windows PowerShell 5.1:
+
+```powershell
+$env:JAVA_HOME='D:\Java\jdk-21'; $env:ANDROID_HOME='D:\android-sdk'
+Set-Location android
+.\gradlew.bat :shared:desktopTest :desktop:compileKotlinJvm '-Dorg.gradle.jvmargs=-Xmx1280m' '-Pkotlin.compiler.execution.strategy=in-process'
+```
+
+### 2. Run Desktop GUI
+
+Connects automatically to a running `kanarivd` daemon over the OS default pipe/socket (or `--pipe=<path>`), falling back to an interactive mock engine (`--mock`):
+
+```sh
+./gradlew :desktop:run
+# Or against a custom pipe/socket:
+./gradlew :desktop:run --args="--pipe=/run/user/1000/kanariv.sock"
+```
+
+### 3. Build & Stage Native Android Libraries (`.so` files are gitignored)
+
+1. Build `libkanariv.so` for your target ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`) from the repo root:
 
    ```sh
-   python scripts/configure.py android --ndk "$ANDROID_NDK_ROOT" \
-     --ffmpeg-root <ffmpeg-prefix>
-   cmake --build build/android-arm64 -j
+   python3 scripts/configure.py android --ndk "$ANDROID_NDK_ROOT" \
+     --android-abi arm64-v8a --android-api 24 \
+     --ffmpeg-root <ffmpeg-android-prefix> \
+     --build-dir build/android-arm64 --build
    ```
 
-2. Build the JNI library against those prebuilt components:
+2. Build the JNI bridge `libkanariv_android.so`:
 
    ```sh
-   cmake -S android -B android/build/cmake-test -G Ninja \
+   cmake -S android -B android/build/cmake-arm64 -G Ninja \
      -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
-     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
-   cmake --build android/build/cmake-test -j
+     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_shared
+   cmake --build android/build/cmake-arm64 -j
    ```
 
-3. Copy the component libraries and the JNI library into the app's
-   `jniLibs` directory. `.so` files are ignored by Git, so this step is
-   needed after every native rebuild:
+3. Strip and copy `libkanariv.so`, `libkanariv_android.so`, trimmed FFmpeg `.so` libs, and `libc++_shared.so` into `android/app/src/main/jniLibs/<abi>/`:
 
    ```sh
-   cp build/android-arm64/*.so android/app/src/main/jniLibs/arm64-v8a/
-   cp android/build/cmake-test/libkanariv_android.so \
-      android/app/src/main/jniLibs/arm64-v8a/
+   mkdir -p android/app/src/main/jniLibs/arm64-v8a
+   cp build/android-arm64/libkanariv.so android/app/src/main/jniLibs/arm64-v8a/
+   cp android/build/cmake-arm64/libkanariv_android.so android/app/src/main/jniLibs/arm64-v8a/
+   "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded \
+     android/app/src/main/jniLibs/arm64-v8a/libkanariv.so \
+     android/app/src/main/jniLibs/arm64-v8a/libkanariv_android.so
    ```
 
-4. Build the debug APK:
+4. Build the Android APK (pass `-Pkanariv.abis=arm64-v8a,armeabi-v7a,x86_64` for multi-ABI builds; set `KANARIV_KEYSTORE_PATH` / `KANARIV_KEYSTORE_PASSWORD` / `KANARIV_KEY_ALIAS` / `KANARIV_KEY_PASSWORD` for signed `:app:assembleRelease` builds):
 
    ```sh
-   export JAVA_HOME=/path/to/jdk-21
-   gradle -p android :app:assembleDebug
+   cd android
+   ./gradlew :app:assembleDebug
    ```
 
-The APK is written to
-`android/app/build/outputs/apk/debug/app-debug.apk`.
+The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-## Install and run
+## Install & Verify on Device
 
 ```sh
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.kanariv.app/.MainActivity
-```
-
-Tap **START DAEMON**, then **IMPORT AUDIO** to add a track and **PLAY** to
-start playback. Grant the notification permission when prompted (Android 13+).
-
-## Verify the media session
-
-```sh
-adb shell dumpsys media_session | grep -A 12 "Kanariv com.kanariv.app"
-adb shell dumpsys notification --noredact | grep -A 20 "pkg=com.kanariv.app"
 adb logcat -s KanarivBridge KanarivService KanarivMain
 ```
 
-A healthy session reports `state=PLAYING`/`PAUSED`, a non-zero
-`buffered position`, and `metadata: size=7` with the track title, artist and
-album. The notification should show the artwork, title/artist, the play/pause
-button and the seek bar.
-
-Media keys can be exercised without touching the device:
+Exercise media-session controls without touching the device:
 
 ```sh
 adb shell cmd media_session dispatch play-pause
@@ -96,18 +97,9 @@ adb shell cmd media_session dispatch next
 adb shell cmd media_session dispatch previous
 ```
 
-## Architecture notes
+## Architecture Notes
 
-- `KanarivBridge` loads only `libkanariv_android.so`. The combined
-  `libkanariv.so` is not packaged or loaded, because it contains a second
-  copy of the service and media-session classes that would shadow the
-  component libraries.
-- `JNI_OnLoad` registers `createAndroid` through
-  `MediaSession::setAndroidFactory()`, so `libservice.so` can create the
-  Android backend without linking JNI code into the core library.
-- Playback state is translated from the engine enum to the stable
-  `android.media.session.PlaybackState` constants in C++ before crossing
-  JNI.
-- Notification action buttons and headset buttons call
-  `nativeTogglePlayPause`, which asks the engine whether it is playing and
-  dispatches the opposite command.
+- `KanarivBridge` loads `libkanariv_android.so` (which links against the unified `libkanariv.so` SDK and trimmed FFmpeg `.so` libraries).
+- `android/jni_bridge.cpp` stores the in-process `kanariv::service::Host` in a `std::shared_ptr` and releases `g_hostMutex` before calling `Service::dispatchCommand`, so unlocked commands (`StatusWait` and `WaveformGet`) never block `Play`/`Pause`/`Seek`/`SpectrumReq`.
+- `JNI_OnLoad` registers `createAndroid` through `MediaSession::setAndroidFactory()`, keeping JNI code out of the core C++ SDK.
+- R8/ProGuard keep rules live in `android/app/proguard-rules.pro`.
