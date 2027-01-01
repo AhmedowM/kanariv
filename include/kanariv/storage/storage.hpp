@@ -164,6 +164,9 @@ class KANARIV_API Storage final {
     kanariv::utils::Expected<void> setFolderPrefs(const kanariv::types::FolderPrefs& prefs);
     kanariv::utils::Expected<std::vector<kanariv::types::FolderPrefs>> listFolderPrefs();
     kanariv::utils::Expected<std::vector<kanariv::types::DuplicateGroup>> findDuplicates();
+    /// Computes on-device listening calendar buckets, streaks, and top entities over [fromMs, toMs].
+    kanariv::utils::Expected<kanariv::types::ListeningRecap>
+    listeningRecap(int64_t fromMs = 0, int64_t toMs = 0, int topN = 10);
     /// Returns the shared equalizer preset store handle.
     [[nodiscard]] std::shared_ptr<EqPresetStore> eqPresetStore() const noexcept {
         return eqPresets_;

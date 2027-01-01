@@ -55,6 +55,7 @@ data class KanarivUiState(
     val bookmarks: List<BookmarkItem> = emptyList(),
     val stats: LibraryStatsState = LibraryStatsState(),
     val statsTimeRange: StatsTimeRange = StatsTimeRange.ALL_TIME,
+    val listeningRecap: ListeningRecapState = ListeningRecapState(),
     val history: List<HistoryEntryItem> = emptyList(),
     val inspectedTrack: TrackItem? = null,
     val waveformPeaks: List<Float> = DEFAULT_WAVEFORM,

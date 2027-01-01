@@ -603,6 +603,19 @@ pub enum Command {
     },
     /// Find duplicate tracks in the library.
     LibraryDuplicates,
+    /// Compute on-device listening recap and daily heatmap over [from_ms, to_ms].
+    StatsRecap {
+        #[serde(default)]
+        from_ms: i64,
+        #[serde(default)]
+        to_ms: i64,
+        #[serde(default = "default_top_n")]
+        top_n: i32,
+    },
+}
+
+const fn default_top_n() -> i32 {
+    10
 }
 
 const fn default_spectrum_bands() -> u16 {

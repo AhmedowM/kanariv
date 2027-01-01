@@ -1114,6 +1114,10 @@ struct DuplicatesResult final {
     std::vector<kanariv::types::DuplicateGroup> groups;
 };
 
+struct ListeningRecapResult final {
+    kanariv::types::ListeningRecap recap;
+};
+
 using Result =
     std::variant<Status, QueueTracks, QueueAddReport, QueueRemoveReport, Queues, QueueCreated,
                  PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
@@ -1121,7 +1125,7 @@ using Result =
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
                  Spectrum, VisualizerFrame, AudioFeatures, DspSettings, EqPresets, BuildInfo,
-                 WaveformData, FolderPrefsResult, DuplicatesResult>;
+                 WaveformData, FolderPrefsResult, DuplicatesResult, ListeningRecapResult>;
 
 /**
  * @brief Expected type for replies that can fail.

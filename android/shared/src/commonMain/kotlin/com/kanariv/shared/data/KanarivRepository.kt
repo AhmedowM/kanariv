@@ -707,6 +707,47 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
+    suspend fun getListeningRecap(
+        fromMs: Long = 0L,
+        toMs: Long = 0L,
+        topN: Int = 10,
+    ): com.kanariv.shared.ui.state.ListeningRecapState? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "StatsRecap")
+                if (fromMs > 0L) put("from_ms", fromMs)
+                if (toMs > 0L) put("to_ms", toMs)
+                put("top_n", topN)
+            },
+        ) ?: return null
+        if (res.str("type") != "ListeningRecapResult") return null
+        val daily = res.arr("daily")?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.DailyListeningBucket(
+                dayEpochMs = o.long("day_epoch_ms"),
+                listenMs = o.long("listen_ms"),
+                playCount = o.int("play_count"),
+            )
+        } ?: emptyList()
+        fun parseTop(key: String): List<Pair<String, Long>> =
+            res.arr(key)?.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                o.str("name") to o.long("plays")
+            } ?: emptyList()
+        return com.kanariv.shared.ui.state.ListeningRecapState(
+            totalListenMs = res.long("total_listen_ms"),
+            totalPlays = res.int("total_plays"),
+            uniqueTracks = res.int("unique_tracks"),
+            uniqueArtists = res.int("unique_artists"),
+            currentStreakDays = res.int("current_streak_days"),
+            longestStreakDays = res.int("longest_streak_days"),
+            peakHour = res.int("peak_hour"),
+            daily = daily,
+            topArtists = parseTop("top_artists"),
+            topGenres = parseTop("top_genres"),
+        )
+    }
+
     private fun parseEqPresetNames(res: JsonObject): List<String> {
         val arr = res.arr("presets") ?: return emptyList()
         return buildList {

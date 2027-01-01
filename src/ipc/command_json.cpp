@@ -168,6 +168,7 @@ constexpr std::array commandSchemas{
     commandSchema<FolderPrefsList>("FolderPrefsList"),
     commandSchema<TrackResumeSet>("TrackResumeSet"),
     commandSchema<LibraryDuplicates>("LibraryDuplicates"),
+    commandSchema<StatsRecap>("StatsRecap"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -245,6 +246,13 @@ Json toJson(const Command& cmd) {
                 j["track_id"] = v.track_id;
                 j["position_ms"] = v.position_ms;
             } else if constexpr (std::is_same_v<T, LibraryDuplicates>) {
+            } else if constexpr (std::is_same_v<T, StatsRecap>) {
+                if (v.from_ms > 0)
+                    j["from_ms"] = v.from_ms;
+                if (v.to_ms > 0)
+                    j["to_ms"] = v.to_ms;
+                if (v.top_n != 10)
+                    j["top_n"] = v.top_n;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -677,6 +685,15 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             return v;
         } else if constexpr (std::is_same_v<T, LibraryDuplicates>) {
             return LibraryDuplicates{};
+        } else if constexpr (std::is_same_v<T, StatsRecap>) {
+            StatsRecap v{};
+            if (j.contains("from_ms") && j["from_ms"].isNumber())
+                v.from_ms = j["from_ms"].getOrThrow<int64_t>();
+            if (j.contains("to_ms") && j["to_ms"].isNumber())
+                v.to_ms = j["to_ms"].getOrThrow<int64_t>();
+            if (j.contains("top_n") && j["top_n"].isNumber())
+                v.top_n = j["top_n"].getOrThrow<int32_t>();
+            return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};
         else if constexpr (std::is_same_v<T, StatusWait>) {

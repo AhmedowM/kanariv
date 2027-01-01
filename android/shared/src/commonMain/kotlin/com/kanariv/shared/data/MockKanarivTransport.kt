@@ -383,6 +383,7 @@ class MockKanarivTransport(
             "FolderPrefsSet", "FolderPrefsList" -> """{"type":"FolderPrefsResult","items":[]}"""
             "TrackResumeSet" -> """{"type":"Empty"}"""
             "LibraryDuplicates" -> """{"type":"DuplicatesResult","groups":[]}"""
+            "StatsRecap" -> """{"type":"ListeningRecapResult","from_ms":0,"to_ms":0,"total_listen_ms":14400000,"total_plays":42,"unique_tracks":18,"unique_artists":7,"current_streak_days":5,"longest_streak_days":9,"peak_hour":21,"daily":[],"top_artists":[{"name":"Mock Artist","plays":12}],"top_albums":[],"top_genres":[{"name":"Electronic","plays":18}],"top_tracks":[]}"""
             "EqImportAutoEq" -> {
                 val text = cmd["text"]?.jsonPrimitive?.contentOrNull ?: ""
                 val bands = mutableListOf<MockParametric>()

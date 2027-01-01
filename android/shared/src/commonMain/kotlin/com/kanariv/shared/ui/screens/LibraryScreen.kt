@@ -1217,7 +1217,7 @@ private fun MostPlayedTabbedContent(
     bottomPadding: androidx.compose.ui.unit.Dp,
 ) {
     val tokens = LocalKanarivTokens.current
-    val tabs = listOf("Tracks", "Artists", "Albums", "Genres")
+    val tabs = listOf("Tracks", "Artists", "Albums", "Genres", "Recap")
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
 
@@ -1346,7 +1346,7 @@ private fun MostPlayedTabbedContent(
                         }
                     }
 
-                    else -> {
+                    3 -> {
                         if (topGenres.isEmpty()) {
                             item { EmptyLibraryHint("No played genres yet", "Genres with at least 1 play will appear here.") }
                         } else {
@@ -1356,6 +1356,120 @@ private fun MostPlayedTabbedContent(
                                     if (matching.isNotEmpty()) actions.onOpenDrillGroup(genre.name, matching)
                                 }
                             }
+                        }
+                    }
+                    else -> {
+                        item(key = "recap_summary") {
+                            ListeningRecapCard(recap = state.listeningRecap)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListeningRecapCard(
+    recap: com.kanariv.shared.ui.state.ListeningRecapState,
+) {
+    val tokens = LocalKanarivTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "On-Device Listening Recap",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                )
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    StatMetric("Listen Time", formatDuration(recap.totalListenMs / 1000.0))
+                    StatMetric("Plays", recap.totalPlays.toString())
+                    StatMetric("Artists", recap.uniqueArtists.toString())
+                }
+                HorizontalDivider(color = tokens.pillBorder)
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    StatMetric("Current Streak", "${recap.currentStreakDays}d")
+                    StatMetric("Best Streak", "${recap.longestStreakDays}d")
+                    StatMetric("Peak Hour", "${recap.peakHour.toString().padStart(2, '0')}:00")
+                }
+            }
+        }
+        GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Listening Calendar (Last 12 Weeks)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textPrimary,
+                )
+                val maxPlays = (recap.daily.maxOfOrNull { it.playCount } ?: 1).coerceAtLeast(1)
+                val last84 = recap.daily.takeLast(84)
+                if (last84.isEmpty()) {
+                    Text(
+                        text = "Play tracks to populate your on-device listening calendar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textMuted,
+                    )
+                } else {
+                    val cols = 12
+                    val rows = 7
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        for (c in 0 until cols) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                for (r in 0 until rows) {
+                                    val idx = c * rows + r
+                                    val bucket = last84.getOrNull(idx)
+                                    val intensity = if (bucket == null || bucket.playCount <= 0) {
+                                        0.08f
+                                    } else {
+                                        (0.22f + 0.78f * (bucket.playCount.toFloat() / maxPlays.toFloat())).coerceIn(0.22f, 1f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(12.dp)
+                                            .clip(tokens.pillShape)
+                                            .background(tokens.accent.copy(alpha = intensity)),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (recap.topArtists.isNotEmpty() || recap.topGenres.isNotEmpty()) {
+            GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Top Highlights",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = tokens.textPrimary,
+                    )
+                    recap.topArtists.take(5).forEachIndexed { idx, (name, plays) ->
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "${idx + 1}. $name",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "$plays plays",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.accent,
+                            )
                         }
                     }
                 }

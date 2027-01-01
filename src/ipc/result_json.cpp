@@ -488,6 +488,43 @@ Json toJson(const Result& r) {
                     j["groups"].push_back(jg);
                 }
                 return j;
+            } else if constexpr (std::is_same_v<T, ListeningRecapResult>) {
+                Json j;
+                j["type"] = "ListeningRecapResult";
+                const auto& r = v.recap;
+                j["from_ms"] = r.from_ms;
+                j["to_ms"] = r.to_ms;
+                j["total_listen_ms"] = r.total_listen_ms;
+                j["total_plays"] = r.total_plays;
+                j["unique_tracks"] = r.unique_tracks;
+                j["unique_artists"] = r.unique_artists;
+                j["current_streak_days"] = r.current_streak_days;
+                j["longest_streak_days"] = r.longest_streak_days;
+                j["peak_hour"] = r.peak_hour;
+                j["daily"] = Json::array();
+                for (const auto& d : r.daily) {
+                    Json jd;
+                    jd["day_epoch_ms"] = d.day_epoch_ms;
+                    jd["listen_ms"] = d.listen_ms;
+                    jd["play_count"] = d.play_count;
+                    j["daily"].push_back(jd);
+                }
+                auto writeTop = [&](const char* key, const std::vector<kanariv::types::TopEntity>& list) {
+                    j[key] = Json::array();
+                    for (const auto& e : list) {
+                        Json je;
+                        je["name"] = e.name;
+                        je["plays"] = e.total_plays;
+                        j[key].push_back(je);
+                    }
+                };
+                writeTop("top_artists", r.top_artists);
+                writeTop("top_albums", r.top_albums);
+                writeTop("top_genres", r.top_genres);
+                j["top_tracks"] = Json::array();
+                for (const auto& tr : r.top_tracks)
+                    j["top_tracks"].push_back(kanariv::utils::trackToJson(tr));
+                return j;
             } else if constexpr (std::is_same_v<T, WaveformData>) {
                 Json j;
                 j["type"] = "WaveformData";
@@ -1362,6 +1399,66 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             return dr;
+        }
+        if (t == "ListeningRecapResult") {
+            ListeningRecapResult out{};
+            auto& r = out.recap;
+            if (j.contains("from_ms") && j["from_ms"].isNumber())
+                r.from_ms = j["from_ms"].getOrThrow<int64_t>();
+            if (j.contains("to_ms") && j["to_ms"].isNumber())
+                r.to_ms = j["to_ms"].getOrThrow<int64_t>();
+            if (j.contains("total_listen_ms") && j["total_listen_ms"].isNumber())
+                r.total_listen_ms = j["total_listen_ms"].getOrThrow<int64_t>();
+            if (j.contains("total_plays") && j["total_plays"].isNumber())
+                r.total_plays = j["total_plays"].getOrThrow<int32_t>();
+            if (j.contains("unique_tracks") && j["unique_tracks"].isNumber())
+                r.unique_tracks = j["unique_tracks"].getOrThrow<int32_t>();
+            if (j.contains("unique_artists") && j["unique_artists"].isNumber())
+                r.unique_artists = j["unique_artists"].getOrThrow<int32_t>();
+            if (j.contains("current_streak_days") && j["current_streak_days"].isNumber())
+                r.current_streak_days = j["current_streak_days"].getOrThrow<int32_t>();
+            if (j.contains("longest_streak_days") && j["longest_streak_days"].isNumber())
+                r.longest_streak_days = j["longest_streak_days"].getOrThrow<int32_t>();
+            if (j.contains("peak_hour") && j["peak_hour"].isNumber())
+                r.peak_hour = j["peak_hour"].getOrThrow<int32_t>();
+            if (j.contains("daily") && j["daily"].isArray()) {
+                const Json arr = j["daily"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jdOpt = arr.at(i);
+                    if (!jdOpt || !jdOpt->isObject())
+                        continue;
+                    const Json jd = *jdOpt;
+                    kanariv::types::DailyListeningBucket b{};
+                    if (jd.contains("day_epoch_ms") && jd["day_epoch_ms"].isNumber())
+                        b.day_epoch_ms = jd["day_epoch_ms"].getOrThrow<int64_t>();
+                    if (jd.contains("listen_ms") && jd["listen_ms"].isNumber())
+                        b.listen_ms = jd["listen_ms"].getOrThrow<int64_t>();
+                    if (jd.contains("play_count") && jd["play_count"].isNumber())
+                        b.play_count = jd["play_count"].getOrThrow<int32_t>();
+                    r.daily.push_back(b);
+                }
+            }
+            auto readTop = [&](const char* key, std::vector<kanariv::types::TopEntity>& dst) {
+                if (!j.contains(key) || !j[key].isArray())
+                    return;
+                const Json arr = j[key];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jeOpt = arr.at(i);
+                    if (!jeOpt || !jeOpt->isObject())
+                        continue;
+                    const Json je = *jeOpt;
+                    kanariv::types::TopEntity e{};
+                    if (je.contains("name") && je["name"].isString())
+                        e.name = je["name"].getOrThrow<std::string>();
+                    if (je.contains("plays") && je["plays"].isNumber())
+                        e.total_plays = je["plays"].getOrThrow<int64_t>();
+                    dst.push_back(std::move(e));
+                }
+            };
+            readTop("top_artists", r.top_artists);
+            readTop("top_albums", r.top_albums);
+            readTop("top_genres", r.top_genres);
+            return out;
         }
         if (t == "WaveformData") {
             WaveformData wf{};

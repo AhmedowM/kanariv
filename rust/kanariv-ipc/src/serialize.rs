@@ -302,6 +302,13 @@ pub fn result(reply: &Reply) -> Option<Value> {
             }
             Some(value)
         }
+        Reply::ListeningRecapResult(data) => {
+            let mut value = serde_json::to_value(data).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("ListeningRecapResult"));
+            }
+            Some(value)
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }

@@ -360,4 +360,35 @@ struct Lyrics {
     UnixMillis fetched_at{}; ///< Epoch milliseconds when the lyrics were stored.
 };
 
+/**
+ * @brief Daily listening time bucket for on-device calendar heatmaps.
+ * @ingroup kanariv_types
+ */
+struct DailyListeningBucket {
+    int64_t day_epoch_ms{0}; ///< UTC midnight epoch milliseconds for the day.
+    int64_t listen_ms{0};    ///< Total milliseconds listened on this day.
+    int32_t play_count{0};   ///< Number of history play entries on this day.
+};
+
+/**
+ * @brief On-device listening recap summary (daily heatmap, streaks, top entities).
+ * @ingroup kanariv_types
+ */
+struct ListeningRecap {
+    int64_t from_ms{0};
+    int64_t to_ms{0};
+    int64_t total_listen_ms{0};
+    int32_t total_plays{0};
+    int32_t unique_tracks{0};
+    int32_t unique_artists{0};
+    int32_t current_streak_days{0};
+    int32_t longest_streak_days{0};
+    int32_t peak_hour{0}; ///< 0..23 UTC hour with highest play count.
+    std::vector<DailyListeningBucket> daily{};
+    std::vector<TopEntity> top_artists{};
+    std::vector<TopEntity> top_albums{};
+    std::vector<TopEntity> top_genres{};
+    std::vector<TrackRow> top_tracks{};
+};
+
 } // namespace kanariv::types

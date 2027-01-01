@@ -796,4 +796,155 @@ kanariv::utils::Expected<std::vector<kanariv::types::DuplicateGroup>> Storage::f
     }
     return groups;
 }
+
+kanariv::utils::Expected<kanariv::types::ListeningRecap>
+Storage::listeningRecap(int64_t fromMs, int64_t toMs, int topN) {
+    std::lock_guard<std::mutex> lk(conn_->dbMutex_);
+    auto* db = conn_->db_.get();
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+
+    const int limit = std::clamp(topN, 1, 50);
+    kanariv::types::ListeningRecap recap{};
+    recap.from_ms = fromMs;
+    recap.to_ms = toMs;
+
+    constexpr int64_t kDayMs = 86400000LL;
+    std::map<int64_t, kanariv::types::DailyListeningBucket> dayMap;
+    std::array<int32_t, 24> hourCounts{};
+    std::unordered_map<int64_t, int32_t> trackPlays;
+    std::unordered_map<int64_t, kanariv::types::TrackRow> trackMeta;
+    std::unordered_map<std::string, int64_t> artistCounts;
+    std::unordered_map<std::string, int64_t> albumCounts;
+    std::unordered_map<std::string, int64_t> genreCounts;
+
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT h.track_id, h.started_at, h.position_ms, "
+        "       t.path, t.title, t.artist, t.album, t.genre, t.duration "
+        "FROM history h "
+        "JOIN tracks t ON t.id = h.track_id "
+        "WHERE (?1 <= 0 OR h.started_at >= ?1) "
+        "  AND (?2 <= 0 OR h.started_at <= ?2) "
+        "ORDER BY h.started_at ASC;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+
+    sqlite3_bind_int64(stmt, 1, fromMs);
+    sqlite3_bind_int64(stmt, 2, toMs);
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int64_t tid = sqlite3_column_int64(stmt, 0);
+        const int64_t startedAt = sqlite3_column_int64(stmt, 1);
+        const int64_t posMs = sqlite3_column_int64(stmt, 2);
+        const auto* pathC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const auto* titleC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const auto* artistC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const auto* albumC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const auto* genreC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const double durSec = sqlite3_column_double(stmt, 8);
+
+        const int64_t listenMs =
+            posMs > 0 ? posMs : static_cast<int64_t>(std::max(0.0, durSec) * 1000.0);
+        recap.total_listen_ms += listenMs;
+        recap.total_plays += 1;
+
+        if (startedAt > 0) {
+            const int64_t dayEpoch = (startedAt / kDayMs) * kDayMs;
+            auto& bucket = dayMap[dayEpoch];
+            bucket.day_epoch_ms = dayEpoch;
+            bucket.listen_ms += listenMs;
+            bucket.play_count += 1;
+            const std::size_t hour =
+                static_cast<std::size_t>((startedAt / 3600000LL) % 24LL);
+            hourCounts[hour] += 1;
+        }
+
+        trackPlays[tid] += 1;
+        if (!trackMeta.contains(tid)) {
+            kanariv::types::TrackRow tr{};
+            tr.id = tid;
+            tr.path = pathC ? pathC : "";
+            tr.title = titleC ? titleC : "";
+            tr.artist = artistC ? artistC : "";
+            tr.album = albumC ? albumC : "";
+            tr.genre = genreC ? genreC : "";
+            tr.duration = durSec;
+            trackMeta.emplace(tid, std::move(tr));
+        }
+
+        if (artistC && artistC[0] != '\0')
+            artistCounts[artistC] += 1;
+        if (albumC && albumC[0] != '\0')
+            albumCounts[albumC] += 1;
+        if (genreC && genreC[0] != '\0')
+            genreCounts[genreC] += 1;
+    }
+    sqlite3_finalize(stmt);
+
+    recap.unique_tracks = static_cast<int32_t>(trackPlays.size());
+    recap.unique_artists = static_cast<int32_t>(artistCounts.size());
+
+    int32_t bestHour = 0;
+    int32_t bestHourCount = -1;
+    for (int32_t h = 0; h < 24; ++h) {
+        if (hourCounts[static_cast<std::size_t>(h)] > bestHourCount) {
+            bestHourCount = hourCounts[static_cast<std::size_t>(h)];
+            bestHour = h;
+        }
+    }
+    recap.peak_hour = bestHour;
+
+    recap.daily.reserve(dayMap.size());
+    int32_t runStreak = 0;
+    int32_t longestStreak = 0;
+    int64_t prevDay = -1;
+    for (const auto& [dayEpoch, bucket] : dayMap) {
+        recap.daily.push_back(bucket);
+        if (prevDay >= 0 && dayEpoch == prevDay + kDayMs) {
+            runStreak += 1;
+        } else {
+            runStreak = 1;
+        }
+        if (runStreak > longestStreak)
+            longestStreak = runStreak;
+        prevDay = dayEpoch;
+    }
+    recap.longest_streak_days = longestStreak;
+    recap.current_streak_days = dayMap.empty() ? 0 : runStreak;
+
+    auto topEntities = [limit](const std::unordered_map<std::string, int64_t>& counts) {
+        std::vector<kanariv::types::TopEntity> out;
+        out.reserve(counts.size());
+        for (const auto& [name, plays] : counts) {
+            out.push_back(kanariv::types::TopEntity{.name = name, .total_plays = plays});
+        }
+        std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+            return a.total_plays != b.total_plays ? a.total_plays > b.total_plays : a.name < b.name;
+        });
+        if (static_cast<int>(out.size()) > limit)
+            out.resize(static_cast<std::size_t>(limit));
+        return out;
+    };
+
+    recap.top_artists = topEntities(artistCounts);
+    recap.top_albums = topEntities(albumCounts);
+    recap.top_genres = topEntities(genreCounts);
+
+    std::vector<std::pair<int64_t, int32_t>> sortedTracks(trackPlays.begin(), trackPlays.end());
+    std::sort(sortedTracks.begin(), sortedTracks.end(), [](const auto& a, const auto& b) {
+        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    });
+    if (static_cast<int>(sortedTracks.size()) > limit)
+        sortedTracks.resize(static_cast<std::size_t>(limit));
+    recap.top_tracks.reserve(sortedTracks.size());
+    for (const auto& [tid, plays] : sortedTracks) {
+        auto tr = trackMeta[tid];
+        tr.play_count = plays;
+        recap.top_tracks.push_back(std::move(tr));
+    }
+
+    return recap;
+}
 } // namespace kanariv::storage

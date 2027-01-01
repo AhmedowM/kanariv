@@ -207,6 +207,7 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::FolderPrefsList& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TrackResumeSet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryDuplicates& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatsRecap& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetLoad& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetDelete& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusReq&);

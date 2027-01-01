@@ -673,4 +673,16 @@ Service::Impl::handle(const kanariv::ipc::LibraryDuplicates&) {
     return Result{DuplicatesResult{.groups = std::move(*groups)}};
 }
 
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::StatsRecap& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto recap = db->listeningRecap(req.from_ms, req.to_ms, req.top_n);
+    if (!recap)
+        return std::unexpected{recap.error()};
+    return Result{ListeningRecapResult{.recap = std::move(*recap)}};
+}
+
 } // namespace kanariv::service

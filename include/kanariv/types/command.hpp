@@ -1822,6 +1822,12 @@ struct TrackResumeSet final {
 
 struct LibraryDuplicates final {};
 
+struct StatsRecap final {
+    int64_t from_ms{0};
+    int64_t to_ms{0};
+    int32_t top_n{10};
+};
+
 /**
  * @struct EqPresetLoad
  * @brief Load a saved preset by name, apply it live, and persist it.
@@ -1874,7 +1880,8 @@ using Command = std::variant<
     AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
     EqImportAutoEq,
     BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
-    SleepTimerSet, FolderPrefsSet, FolderPrefsList, TrackResumeSet, LibraryDuplicates>;
+    SleepTimerSet, FolderPrefsSet, FolderPrefsList, TrackResumeSet, LibraryDuplicates,
+    StatsRecap>;
 
 // helper concepts
 namespace detail {

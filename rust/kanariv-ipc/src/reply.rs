@@ -376,6 +376,7 @@ pub enum Reply {
     WaveformData(WaveformOverviewData),
     FolderPrefsResult(FolderPrefsListData),
     DuplicatesResult(DuplicatesListData),
+    ListeningRecapResult(ListeningRecapData),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -568,6 +569,39 @@ pub struct DuplicateGroupItem {
 #[serde(default)]
 pub struct DuplicatesListData {
     pub groups: Vec<DuplicateGroupItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct DailyListeningItem {
+    pub day_epoch_ms: i64,
+    pub listen_ms: i64,
+    pub play_count: i32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct RecapTopEntityItem {
+    pub name: String,
+    pub plays: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct ListeningRecapData {
+    pub from_ms: i64,
+    pub to_ms: i64,
+    pub total_listen_ms: i64,
+    pub total_plays: i32,
+    pub unique_tracks: i32,
+    pub unique_artists: i32,
+    pub current_streak_days: i32,
+    pub longest_streak_days: i32,
+    pub peak_hour: i32,
+    pub daily: Vec<DailyListeningItem>,
+    pub top_artists: Vec<RecapTopEntityItem>,
+    pub top_albums: Vec<RecapTopEntityItem>,
+    pub top_genres: Vec<RecapTopEntityItem>,
 }
 
 /// Saved equalizer preset entry from SQLite `eq_presets`.
@@ -774,6 +808,10 @@ impl Reply {
             "DuplicatesResult" => Ok(Self::DuplicatesResult(
                 serde_json::from_value(j.clone())
                     .map_err(|err| WireError::corrupt(format!("malformed DuplicatesResult: {err}")))?,
+            )),
+            "ListeningRecapResult" => Ok(Self::ListeningRecapResult(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed ListeningRecapResult: {err}")))?,
             )),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),

@@ -316,6 +316,27 @@ data class AudioFeaturesSnapshot(
     val percussiveBands: List<Float> = emptyList(),
 )
 
+@Immutable
+data class DailyListeningBucket(
+    val dayEpochMs: Long = 0L,
+    val listenMs: Long = 0L,
+    val playCount: Int = 0,
+)
+
+@Immutable
+data class ListeningRecapState(
+    val totalListenMs: Long = 0L,
+    val totalPlays: Int = 0,
+    val uniqueTracks: Int = 0,
+    val uniqueArtists: Int = 0,
+    val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0,
+    val peakHour: Int = 0,
+    val daily: List<DailyListeningBucket> = emptyList(),
+    val topArtists: List<Pair<String, Long>> = emptyList(),
+    val topGenres: List<Pair<String, Long>> = emptyList(),
+)
+
 /**
  * Top-level grouped sections in SettingsScreen.
  */

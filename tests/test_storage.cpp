@@ -1480,3 +1480,43 @@ TEST_CASE("Schema v13 resume position, folder prefs, and duplicate finder", "[st
     REQUIRE(dups->size() == 1);
     CHECK((*dups)[0].tracks.size() == 2);
 }
+
+TEST_CASE("Storage listeningRecap aggregates daily buckets, streaks, and top artists", "[storage]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto& db = *dbRes;
+
+    kanariv::types::TrackRow t1{};
+    t1.path = "/music/recap1.flac";
+    t1.title = "Night Drive";
+    t1.artist = "Synth Artist";
+    t1.album = "Neon";
+    t1.genre = "Electronic";
+    t1.duration = 210.0;
+    t1.fingerprint.fill(11);
+    auto id1 = db->tracks().insertTrack(t1);
+    REQUIRE(id1.has_value());
+
+    constexpr int64_t kDayMs = 86400000LL;
+    const int64_t day1 = 20000LL * kDayMs + 14LL * 3600000LL; // 14:00 UTC
+    const int64_t day2 = 20001LL * kDayMs + 14LL * 3600000LL;
+    const int64_t day3 = 20002LL * kDayMs + 20LL * 3600000LL;
+
+    REQUIRE(db->history().markPlayed(*id1, day1, day1 + 180000, 180000, 85.0, 1).has_value());
+    REQUIRE(db->history().markPlayed(*id1, day2, day2 + 200000, 200000, 95.0, 1).has_value());
+    REQUIRE(db->history().markPlayed(*id1, day3, day3 + 120000, 120000, 60.0, 1).has_value());
+
+    auto recap = db->listeningRecap(0, 0, 5);
+    REQUIRE(recap.has_value());
+    CHECK(recap->total_plays == 3);
+    CHECK(recap->total_listen_ms == 500000);
+    CHECK(recap->unique_tracks == 1);
+    CHECK(recap->unique_artists == 1);
+    CHECK(recap->daily.size() == 3);
+    CHECK(recap->longest_streak_days == 3);
+    CHECK(recap->current_streak_days == 3);
+    CHECK(recap->peak_hour == 14);
+    REQUIRE(recap->top_artists.size() == 1);
+    CHECK(recap->top_artists[0].name == "Synth Artist");
+    CHECK(recap->top_artists[0].total_plays == 3);
+}

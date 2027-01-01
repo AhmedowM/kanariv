@@ -86,6 +86,7 @@ using ::kanariv::ipc::Seek;
 using ::kanariv::ipc::SeekBy;
 using ::kanariv::ipc::Shutdown;
 using ::kanariv::ipc::SpectrumReq;
+using ::kanariv::ipc::StatsRecap;
 using ::kanariv::ipc::StatusReq;
 using ::kanariv::ipc::StatusWait;
 using ::kanariv::ipc::Stop;

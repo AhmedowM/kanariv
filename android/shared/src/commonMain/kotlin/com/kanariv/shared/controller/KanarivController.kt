@@ -1835,7 +1835,9 @@ class KanarivController(
                         val days = uiState.statsTimeRange.days
                         val sinceMs = days?.let { currentEpochMillis() - it.toLong() * 86_400_000L }
                         val st = repository.getLibraryStats(topN = 50, sinceMs = sinceMs)
+                        val recap = repository.getListeningRecap(fromMs = sinceMs ?: 0L, toMs = 0L, topN = 10)
                         if (st != null) uiState = uiState.copy(stats = st)
+                        if (recap != null) uiState = uiState.copy(listeningRecap = recap)
                         if (sinceMs != null && st != null) {
                             st.topTracks.filter { it.playCount > 0L }
                         } else {
@@ -1866,6 +1868,8 @@ class KanarivController(
             scope.launch {
                 val sinceMs = range.days?.let { currentEpochMillis() - it.toLong() * 86_400_000L }
                 val st = repository.getLibraryStats(topN = 50, sinceMs = sinceMs)
+                val recap = repository.getListeningRecap(fromMs = sinceMs ?: 0L, toMs = 0L, topN = 10)
+                if (recap != null) uiState = uiState.copy(listeningRecap = recap)
                 if (st != null) {
                     val tracks = if (sinceMs != null) {
                         st.topTracks.filter { it.playCount > 0L }
