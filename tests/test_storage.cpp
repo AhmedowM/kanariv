@@ -9,6 +9,7 @@
 #include <fstream>
 #include <kanariv/storage/json_state_store.hpp>
 #include <kanariv/storage/smart.hpp>
+#include <kanariv/media/filename_pattern.hpp>
 #include <kanariv/storage/storage.hpp>
 #include <kanariv/types/storage.hpp>
 #include <kanariv/types/engine.hpp>
@@ -1519,4 +1520,69 @@ TEST_CASE("Storage listeningRecap aggregates daily buckets, streaks, and top art
     REQUIRE(recap->top_artists.size() == 1);
     CHECK(recap->top_artists[0].name == "Synth Artist");
     CHECK(recap->top_artists[0].total_plays == 3);
+}
+
+TEST_CASE("Schema v14 folder tree, device audio profiles, and filename patterns", "[storage]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto& db = *dbRes;
+
+    kanariv::types::TrackRow t1{};
+    t1.path = "/music/rock/01 - Queen - Bohemian Rhapsody.flac";
+    t1.title = "Bohemian Rhapsody";
+    t1.artist = "Queen";
+    t1.track_num = 1;
+    t1.duration = 354.0;
+    t1.fingerprint.fill(21);
+    REQUIRE(db->tracks().insertTrack(t1).has_value());
+
+    kanariv::types::TrackRow t2{};
+    t2.path = "/music/jazz/02 - Miles Davis - So What.flac";
+    t2.title = "So What";
+    t2.artist = "Miles Davis";
+    t2.track_num = 2;
+    t2.duration = 562.0;
+    t2.fingerprint.fill(22);
+    REQUIRE(db->tracks().insertTrack(t2).has_value());
+
+    auto subTree = db->listFolderTree("/music");
+    REQUIRE(subTree.has_value());
+    REQUIRE(subTree->folders.size() == 2);
+    CHECK(subTree->tracks.empty());
+
+    auto rockTree = db->listFolderTree("/music/rock");
+    REQUIRE(rockTree.has_value());
+    CHECK(rockTree->folders.empty());
+    REQUIRE(rockTree->tracks.size() == 1);
+    CHECK(rockTree->tracks[0].title == "Bohemian Rhapsody");
+
+    kanariv::types::DeviceAudioProfile prof{};
+    prof.device_key = "bt:WH-1000XM5";
+    prof.display_name = "Sony WH-1000XM5";
+    prof.eq_preset = "Sony WH-1000XM5";
+    prof.preamp_db = -5.5;
+    prof.crossfeed_preset = 1;
+    prof.volume = 0.72f;
+    prof.auto_apply = true;
+    REQUIRE(db->saveDeviceProfile(prof).has_value());
+    auto list = db->listDeviceProfiles();
+    REQUIRE(list.has_value());
+    REQUIRE(list->size() == 1);
+    CHECK((*list)[0].device_key == "bt:WH-1000XM5");
+    CHECK((*list)[0].eq_preset == "Sony WH-1000XM5");
+    REQUIRE(db->deleteDeviceProfile("bt:WH-1000XM5").has_value());
+    auto emptyList = db->listDeviceProfiles();
+    REQUIRE(emptyList.has_value());
+    CHECK(emptyList->empty());
+
+    auto parsed = kanariv::media::parseTagsFromFilename(
+        "/music/rock/01 - Queen - Bohemian Rhapsody.flac", "%track% - %artist% - %title%");
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->track_num == 1);
+    CHECK(parsed->artist == "Queen");
+    CHECK(parsed->title == "Bohemian Rhapsody");
+
+    auto formatted = kanariv::media::formatFilenameFromTags(t1, "%track% - %artist% - %title%");
+    REQUIRE(formatted.has_value());
+    CHECK(*formatted == "01 - Queen - Bohemian Rhapsody");
 }

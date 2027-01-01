@@ -169,6 +169,12 @@ constexpr std::array commandSchemas{
     commandSchema<TrackResumeSet>("TrackResumeSet"),
     commandSchema<LibraryDuplicates>("LibraryDuplicates"),
     commandSchema<StatsRecap>("StatsRecap"),
+    commandSchema<LibraryFolderTree>("LibraryFolderTree"),
+    commandSchema<DeviceProfileList>("DeviceProfileList"),
+    commandSchema<DeviceProfileSave>("DeviceProfileSave"),
+    commandSchema<DeviceProfileDelete>("DeviceProfileDelete"),
+    commandSchema<TagsFromFilename>("TagsFromFilename", TransportPolicy::Batch),
+    commandSchema<RenameFromTags>("RenameFromTags", TransportPolicy::Batch),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -253,6 +259,30 @@ Json toJson(const Command& cmd) {
                     j["to_ms"] = v.to_ms;
                 if (v.top_n != 10)
                     j["top_n"] = v.top_n;
+            } else if constexpr (std::is_same_v<T, LibraryFolderTree>) {
+                if (!v.parent_path.empty())
+                    j["parent_path"] = v.parent_path;
+            } else if constexpr (std::is_same_v<T, DeviceProfileList>) {
+            } else if constexpr (std::is_same_v<T, DeviceProfileSave>) {
+                j["device_key"] = v.profile.device_key;
+                j["display_name"] = v.profile.display_name;
+                j["eq_preset"] = v.profile.eq_preset;
+                j["preamp_db"] = v.profile.preamp_db;
+                j["crossfeed_preset"] = v.profile.crossfeed_preset;
+                j["volume"] = static_cast<double>(v.profile.volume);
+                j["auto_apply"] = v.profile.auto_apply;
+            } else if constexpr (std::is_same_v<T, DeviceProfileDelete>) {
+                j["device_key"] = v.device_key;
+            } else if constexpr (std::is_same_v<T, TagsFromFilename> ||
+                                 std::is_same_v<T, RenameFromTags>) {
+                j["pattern"] = v.pattern;
+                j["dry_run"] = v.dry_run;
+                j["track_ids"] = Json::array();
+                for (int64_t tid : v.track_ids) {
+                    Json jt;
+                    jt = tid;
+                    j["track_ids"].push_back(jt);
+                }
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -693,6 +723,51 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                 v.to_ms = j["to_ms"].getOrThrow<int64_t>();
             if (j.contains("top_n") && j["top_n"].isNumber())
                 v.top_n = j["top_n"].getOrThrow<int32_t>();
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryFolderTree>) {
+            LibraryFolderTree v{};
+            if (j.contains("parent_path") && j["parent_path"].isString())
+                v.parent_path = j["parent_path"].getOrThrow<std::string>();
+            return v;
+        } else if constexpr (std::is_same_v<T, DeviceProfileList>) {
+            return DeviceProfileList{};
+        } else if constexpr (std::is_same_v<T, DeviceProfileSave>) {
+            DeviceProfileSave v{};
+            if (auto r = detail::requiredString(j, "device_key", v.profile.device_key); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("display_name") && j["display_name"].isString())
+                v.profile.display_name = j["display_name"].getOrThrow<std::string>();
+            if (j.contains("eq_preset") && j["eq_preset"].isString())
+                v.profile.eq_preset = j["eq_preset"].getOrThrow<std::string>();
+            if (j.contains("preamp_db") && j["preamp_db"].isNumber())
+                v.profile.preamp_db = j["preamp_db"].getOrThrow<double>();
+            if (j.contains("crossfeed_preset") && j["crossfeed_preset"].isNumber())
+                v.profile.crossfeed_preset = j["crossfeed_preset"].getOrThrow<int32_t>();
+            if (j.contains("volume") && j["volume"].isNumber())
+                v.profile.volume = static_cast<float>(j["volume"].getOrThrow<double>());
+            if (j.contains("auto_apply") && j["auto_apply"].isBoolean())
+                v.profile.auto_apply = j["auto_apply"].getOrThrow<bool>();
+            return v;
+        } else if constexpr (std::is_same_v<T, DeviceProfileDelete>) {
+            DeviceProfileDelete v{};
+            if (auto r = detail::requiredString(j, "device_key", v.device_key); !r)
+                return std::unexpected{std::move(r.error())};
+            return v;
+        } else if constexpr (std::is_same_v<T, TagsFromFilename> ||
+                             std::is_same_v<T, RenameFromTags>) {
+            T v{};
+            if (auto r = detail::requiredString(j, "pattern", v.pattern); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("dry_run") && j["dry_run"].isBoolean())
+                v.dry_run = j["dry_run"].getOrThrow<bool>();
+            if (j.contains("track_ids") && j["track_ids"].isArray()) {
+                const Json arr = j["track_ids"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto el = arr.at(i);
+                    if (el && el->isNumber())
+                        v.track_ids.push_back(el->getOrThrow<int64_t>());
+                }
+            }
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};

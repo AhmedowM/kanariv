@@ -208,6 +208,12 @@ struct Service::Impl {
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TrackResumeSet& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryDuplicates& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatsRecap& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::LibraryFolderTree& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DeviceProfileList& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DeviceProfileSave& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::DeviceProfileDelete& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::TagsFromFilename& req);
+    kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::RenameFromTags& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetLoad& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::EqPresetDelete& req);
     kanariv::utils::Expected<kanariv::ipc::Result> handle(const kanariv::ipc::StatusReq&);

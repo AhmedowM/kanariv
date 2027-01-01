@@ -167,6 +167,16 @@ class KANARIV_API Storage final {
     /// Computes on-device listening calendar buckets, streaks, and top entities over [fromMs, toMs].
     kanariv::utils::Expected<kanariv::types::ListeningRecap>
     listeningRecap(int64_t fromMs = 0, int64_t toMs = 0, int topN = 10);
+    /// Returns hierarchical child folders and direct child tracks under @p parentPath (empty = root).
+    kanariv::utils::Expected<kanariv::types::FolderTree>
+    listFolderTree(std::string_view parentPath = {});
+    /// Lists all saved per-device audio/EQ auto-profiles.
+    kanariv::utils::Expected<std::vector<kanariv::types::DeviceAudioProfile>> listDeviceProfiles();
+    /// Saves or updates a per-device audio/EQ auto-profile.
+    kanariv::utils::Expected<void>
+    saveDeviceProfile(const kanariv::types::DeviceAudioProfile& profile);
+    /// Deletes a saved per-device audio/EQ auto-profile by @p deviceKey.
+    kanariv::utils::Expected<void> deleteDeviceProfile(std::string_view deviceKey);
     /// Returns the shared equalizer preset store handle.
     [[nodiscard]] std::shared_ptr<EqPresetStore> eqPresetStore() const noexcept {
         return eqPresets_;

@@ -1828,6 +1828,32 @@ struct StatsRecap final {
     int32_t top_n{10};
 };
 
+struct LibraryFolderTree final {
+    std::string parent_path{};
+};
+
+struct DeviceProfileList final {};
+
+struct DeviceProfileSave final {
+    kanariv::types::DeviceAudioProfile profile{};
+};
+
+struct DeviceProfileDelete final {
+    std::string device_key{};
+};
+
+struct TagsFromFilename final {
+    std::vector<int64_t> track_ids{};
+    std::string pattern{};
+    bool dry_run{true};
+};
+
+struct RenameFromTags final {
+    std::vector<int64_t> track_ids{};
+    std::string pattern{};
+    bool dry_run{true};
+};
+
 /**
  * @struct EqPresetLoad
  * @brief Load a saved preset by name, apply it live, and persist it.
@@ -1881,7 +1907,8 @@ using Command = std::variant<
     EqImportAutoEq,
     BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
     SleepTimerSet, FolderPrefsSet, FolderPrefsList, TrackResumeSet, LibraryDuplicates,
-    StatsRecap>;
+    StatsRecap, LibraryFolderTree, DeviceProfileList, DeviceProfileSave, DeviceProfileDelete,
+    TagsFromFilename, RenameFromTags>;
 
 // helper concepts
 namespace detail {

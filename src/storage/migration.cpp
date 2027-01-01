@@ -406,8 +406,21 @@ kanariv::utils::Expected<void> migrateResumeAndFolderPrefs(sqlite3* db) {
                    "create folder_prefs");
 }
 
+kanariv::utils::Expected<void> migrateDeviceProfiles(sqlite3* db) {
+    return execSql(db,
+                   "CREATE TABLE IF NOT EXISTS device_profiles ("
+                   "device_key TEXT PRIMARY KEY, "
+                   "display_name TEXT NOT NULL DEFAULT '', "
+                   "eq_preset TEXT NOT NULL DEFAULT '', "
+                   "preamp_db REAL NOT NULL DEFAULT 0.0, "
+                   "crossfeed_preset INTEGER NOT NULL DEFAULT 0, "
+                   "volume REAL NOT NULL DEFAULT -1.0, "
+                   "auto_apply BOOLEAN NOT NULL DEFAULT 1);",
+                   "create device_profiles");
+}
+
 std::span<const MigrationStep> schemaMigrations() noexcept {
-    static constexpr std::array<MigrationStep, 13> steps{{
+    static constexpr std::array<MigrationStep, 14> steps{{
         MigrationStep{1, "base schema", baseSchema, nullptr},
         MigrationStep{2, "queue position uniqueness", queuePositionUniqueness, nullptr},
         MigrationStep{3, "track source identity", {}, &migrateSourceIdentity},
@@ -442,6 +455,7 @@ std::span<const MigrationStep> schemaMigrations() noexcept {
         MigrationStep{12, "per-queue playback state", {}, &migrateQueuePlaybackState},
         MigrationStep{13, "track resume position and folder prefs", {},
                       &migrateResumeAndFolderPrefs},
+        MigrationStep{14, "per-device audio profiles", {}, &migrateDeviceProfiles},
     }};
     return steps;
 }

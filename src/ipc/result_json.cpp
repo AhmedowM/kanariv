@@ -525,6 +525,57 @@ Json toJson(const Result& r) {
                 for (const auto& tr : r.top_tracks)
                     j["top_tracks"].push_back(kanariv::utils::trackToJson(tr));
                 return j;
+            } else if constexpr (std::is_same_v<T, FolderTreeResult>) {
+                Json j;
+                j["type"] = "FolderTreeResult";
+                j["parent_path"] = v.tree.parent_path;
+                j["folders"] = Json::array();
+                for (const auto& f : v.tree.folders) {
+                    Json jf;
+                    jf["path"] = f.path;
+                    jf["name"] = f.name;
+                    jf["track_count"] = f.track_count;
+                    jf["subfolder_count"] = f.subfolder_count;
+                    jf["excluded"] = f.excluded;
+                    jf["remember_position"] = f.remember_position;
+                    j["folders"].push_back(jf);
+                }
+                j["tracks"] = Json::array();
+                for (const auto& tr : v.tree.tracks)
+                    j["tracks"].push_back(kanariv::utils::trackToJson(tr));
+                return j;
+            } else if constexpr (std::is_same_v<T, DeviceProfilesResult>) {
+                Json j;
+                j["type"] = "DeviceProfilesResult";
+                j["profiles"] = Json::array();
+                for (const auto& p : v.profiles) {
+                    Json jp;
+                    jp["device_key"] = p.device_key;
+                    jp["display_name"] = p.display_name;
+                    jp["eq_preset"] = p.eq_preset;
+                    jp["preamp_db"] = p.preamp_db;
+                    jp["crossfeed_preset"] = p.crossfeed_preset;
+                    jp["volume"] = static_cast<double>(p.volume);
+                    jp["auto_apply"] = p.auto_apply;
+                    j["profiles"].push_back(jp);
+                }
+                return j;
+            } else if constexpr (std::is_same_v<T, PatternBatchResult>) {
+                Json j;
+                j["type"] = "PatternBatchResult";
+                j["dry_run"] = v.dry_run;
+                j["items"] = Json::array();
+                for (const auto& it : v.items) {
+                    Json ji;
+                    ji["track_id"] = it.track_id;
+                    ji["source"] = it.source;
+                    ji["target"] = it.target;
+                    ji["applied"] = it.applied;
+                    if (!it.error.empty())
+                        ji["error"] = it.error;
+                    j["items"].push_back(ji);
+                }
+                return j;
             } else if constexpr (std::is_same_v<T, WaveformData>) {
                 Json j;
                 j["type"] = "WaveformData";
@@ -1458,6 +1509,91 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
             readTop("top_artists", r.top_artists);
             readTop("top_albums", r.top_albums);
             readTop("top_genres", r.top_genres);
+            return out;
+        }
+        if (t == "FolderTreeResult") {
+            FolderTreeResult out{};
+            if (j.contains("parent_path") && j["parent_path"].isString())
+                out.tree.parent_path = j["parent_path"].getOrThrow<std::string>();
+            if (j.contains("folders") && j["folders"].isArray()) {
+                const Json arr = j["folders"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto el = arr.at(i);
+                    if (!el || !el->isObject())
+                        continue;
+                    const Json jf = *el;
+                    kanariv::types::FolderEntry fe{};
+                    if (jf.contains("path") && jf["path"].isString())
+                        fe.path = jf["path"].getOrThrow<std::string>();
+                    if (jf.contains("name") && jf["name"].isString())
+                        fe.name = jf["name"].getOrThrow<std::string>();
+                    if (jf.contains("track_count") && jf["track_count"].isNumber())
+                        fe.track_count = jf["track_count"].getOrThrow<int32_t>();
+                    if (jf.contains("subfolder_count") && jf["subfolder_count"].isNumber())
+                        fe.subfolder_count = jf["subfolder_count"].getOrThrow<int32_t>();
+                    if (jf.contains("excluded") && jf["excluded"].isBoolean())
+                        fe.excluded = jf["excluded"].getOrThrow<bool>();
+                    if (jf.contains("remember_position") && jf["remember_position"].isBoolean())
+                        fe.remember_position = jf["remember_position"].getOrThrow<bool>();
+                    out.tree.folders.push_back(std::move(fe));
+                }
+            }
+            return out;
+        }
+        if (t == "DeviceProfilesResult") {
+            DeviceProfilesResult out{};
+            if (j.contains("profiles") && j["profiles"].isArray()) {
+                const Json arr = j["profiles"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto el = arr.at(i);
+                    if (!el || !el->isObject())
+                        continue;
+                    const Json jp = *el;
+                    kanariv::types::DeviceAudioProfile p{};
+                    if (jp.contains("device_key") && jp["device_key"].isString())
+                        p.device_key = jp["device_key"].getOrThrow<std::string>();
+                    if (jp.contains("display_name") && jp["display_name"].isString())
+                        p.display_name = jp["display_name"].getOrThrow<std::string>();
+                    if (jp.contains("eq_preset") && jp["eq_preset"].isString())
+                        p.eq_preset = jp["eq_preset"].getOrThrow<std::string>();
+                    if (jp.contains("preamp_db") && jp["preamp_db"].isNumber())
+                        p.preamp_db = jp["preamp_db"].getOrThrow<double>();
+                    if (jp.contains("crossfeed_preset") && jp["crossfeed_preset"].isNumber())
+                        p.crossfeed_preset = jp["crossfeed_preset"].getOrThrow<int32_t>();
+                    if (jp.contains("volume") && jp["volume"].isNumber())
+                        p.volume = static_cast<float>(jp["volume"].getOrThrow<double>());
+                    if (jp.contains("auto_apply") && jp["auto_apply"].isBoolean())
+                        p.auto_apply = jp["auto_apply"].getOrThrow<bool>();
+                    out.profiles.push_back(std::move(p));
+                }
+            }
+            return out;
+        }
+        if (t == "PatternBatchResult") {
+            PatternBatchResult out{};
+            if (j.contains("dry_run") && j["dry_run"].isBoolean())
+                out.dry_run = j["dry_run"].getOrThrow<bool>();
+            if (j.contains("items") && j["items"].isArray()) {
+                const Json arr = j["items"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto el = arr.at(i);
+                    if (!el || !el->isObject())
+                        continue;
+                    const Json ji = *el;
+                    PatternBatchItem item{};
+                    if (ji.contains("track_id") && ji["track_id"].isNumber())
+                        item.track_id = ji["track_id"].getOrThrow<int64_t>();
+                    if (ji.contains("source") && ji["source"].isString())
+                        item.source = ji["source"].getOrThrow<std::string>();
+                    if (ji.contains("target") && ji["target"].isString())
+                        item.target = ji["target"].getOrThrow<std::string>();
+                    if (ji.contains("applied") && ji["applied"].isBoolean())
+                        item.applied = ji["applied"].getOrThrow<bool>();
+                    if (ji.contains("error") && ji["error"].isString())
+                        item.error = ji["error"].getOrThrow<std::string>();
+                    out.items.push_back(std::move(item));
+                }
+            }
             return out;
         }
         if (t == "WaveformData") {

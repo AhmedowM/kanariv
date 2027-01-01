@@ -947,4 +947,222 @@ Storage::listeningRecap(int64_t fromMs, int64_t toMs, int topN) {
 
     return recap;
 }
+
+kanariv::utils::Expected<kanariv::types::FolderTree>
+Storage::listFolderTree(std::string_view parentPath) {
+    std::lock_guard<std::mutex> lk(conn_->dbMutex_);
+    auto* db = conn_->db_.get();
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+
+    auto normPath = [](std::string_view raw) {
+        std::string s(raw);
+        for (char& c : s)
+            if (c == '\\')
+                c = '/';
+        while (s.size() > 1 && s.back() == '/')
+            s.pop_back();
+        return s;
+    };
+
+    const std::string parent = normPath(parentPath);
+
+    // Load folder_prefs for quick lookup.
+    std::unordered_map<std::string, kanariv::types::FolderPrefs> prefsMap;
+    {
+        sqlite3_stmt* ps = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT path, remember_position, excluded FROM folder_prefs;",
+                               -1, &ps, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(ps) == SQLITE_ROW) {
+                const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(ps, 0));
+                if (!p)
+                    continue;
+                kanariv::types::FolderPrefs fp;
+                fp.path = normPath(p);
+                fp.remember_position = sqlite3_column_int(ps, 1) != 0;
+                fp.excluded = sqlite3_column_int(ps, 2) != 0;
+                prefsMap[fp.path] = std::move(fp);
+            }
+            sqlite3_finalize(ps);
+        }
+    }
+
+    kanariv::types::FolderTree tree{};
+    tree.parent_path = parent;
+
+    std::map<std::string, kanariv::types::FolderEntry> childFolders;
+    std::map<std::string, std::unordered_map<std::string, bool>> childSubfolders;
+
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT id, path, title, artist, album, album_artist, genre, duration, track_num, "
+        "       disc_num, year, play_count, rating, size, resume_position_ms "
+        "FROM tracks ORDER BY path ASC;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto* rawPathC = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        if (!rawPathC || rawPathC[0] == '\0')
+            continue;
+        const std::string full = normPath(rawPathC);
+        const std::size_t slash = full.rfind('/');
+        const std::string dir = (slash == std::string::npos) ? "" : full.substr(0, slash);
+
+        if (parent.empty()) {
+            // Root view: show top-level parent directories containing tracks.
+            if (!dir.empty()) {
+                auto& entry = childFolders[dir];
+                if (entry.path.empty()) {
+                    entry.path = dir;
+                    const std::size_t ls = dir.rfind('/');
+                    entry.name = (ls == std::string::npos) ? dir : dir.substr(ls + 1);
+                    if (auto it = prefsMap.find(dir); it != prefsMap.end()) {
+                        entry.excluded = it->second.excluded;
+                        entry.remember_position = it->second.remember_position;
+                    }
+                }
+                entry.track_count += 1;
+            }
+            continue;
+        }
+
+        if (dir == parent) {
+            kanariv::types::TrackRow tr{};
+            tr.id = sqlite3_column_int64(stmt, 0);
+            tr.path = rawPathC;
+            const auto colStr = [&](int idx) -> std::string {
+                const auto* c = reinterpret_cast<const char*>(sqlite3_column_text(stmt, idx));
+                return c ? c : "";
+            };
+            tr.title = colStr(2);
+            tr.artist = colStr(3);
+            tr.album = colStr(4);
+            tr.album_artist = colStr(5);
+            tr.genre = colStr(6);
+            tr.duration = sqlite3_column_double(stmt, 7);
+            tr.track_num = sqlite3_column_int(stmt, 8);
+            tr.disc_num = sqlite3_column_int(stmt, 9);
+            tr.year = sqlite3_column_int(stmt, 10);
+            tr.play_count = sqlite3_column_int64(stmt, 11);
+            tr.rating = sqlite3_column_int(stmt, 12);
+            tr.size = sqlite3_column_int64(stmt, 13);
+            tr.resume_position_ms = sqlite3_column_int64(stmt, 14);
+            tree.tracks.push_back(std::move(tr));
+        } else if (dir.size() > parent.size() + 1 && dir.starts_with(parent) &&
+                   dir[parent.size()] == '/') {
+            const std::size_t nextSlash = dir.find('/', parent.size() + 1);
+            const std::string immediate =
+                (nextSlash == std::string::npos) ? dir : dir.substr(0, nextSlash);
+            auto& entry = childFolders[immediate];
+            if (entry.path.empty()) {
+                entry.path = immediate;
+                entry.name = immediate.substr(parent.size() + 1);
+                if (auto it = prefsMap.find(immediate); it != prefsMap.end()) {
+                    entry.excluded = it->second.excluded;
+                    entry.remember_position = it->second.remember_position;
+                }
+            }
+            entry.track_count += 1;
+            if (nextSlash != std::string::npos) {
+                childSubfolders[immediate][dir] = true;
+            }
+        }
+    }
+    sqlite3_finalize(stmt);
+
+    tree.folders.reserve(childFolders.size());
+    for (auto& [k, entry] : childFolders) {
+        if (auto it = childSubfolders.find(k); it != childSubfolders.end())
+            entry.subfolder_count = static_cast<int32_t>(it->second.size());
+        tree.folders.push_back(std::move(entry));
+    }
+    return tree;
+}
+
+kanariv::utils::Expected<std::vector<kanariv::types::DeviceAudioProfile>>
+Storage::listDeviceProfiles() {
+    std::lock_guard<std::mutex> lk(conn_->dbMutex_);
+    auto* db = conn_->db_.get();
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT device_key, display_name, eq_preset, preamp_db, crossfeed_preset, volume, auto_apply "
+        "FROM device_profiles ORDER BY display_name ASC, device_key ASC;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    std::vector<kanariv::types::DeviceAudioProfile> out;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        kanariv::types::DeviceAudioProfile p{};
+        const auto colStr = [&](int idx) -> std::string {
+            const auto* c = reinterpret_cast<const char*>(sqlite3_column_text(stmt, idx));
+            return c ? c : "";
+        };
+        p.device_key = colStr(0);
+        p.display_name = colStr(1);
+        p.eq_preset = colStr(2);
+        p.preamp_db = sqlite3_column_double(stmt, 3);
+        p.crossfeed_preset = sqlite3_column_int(stmt, 4);
+        p.volume = static_cast<float>(sqlite3_column_double(stmt, 5));
+        p.auto_apply = sqlite3_column_int(stmt, 6) != 0;
+        out.push_back(std::move(p));
+    }
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+kanariv::utils::Expected<void>
+Storage::saveDeviceProfile(const kanariv::types::DeviceAudioProfile& profile) {
+    if (profile.device_key.empty())
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::InvalidArg, "device_key empty")};
+    std::lock_guard<std::mutex> lk(conn_->dbMutex_);
+    auto* db = conn_->db_.get();
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "INSERT INTO device_profiles (device_key, display_name, eq_preset, preamp_db, "
+        "crossfeed_preset, volume, auto_apply) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) "
+        "ON CONFLICT(device_key) DO UPDATE SET "
+        "display_name=excluded.display_name, eq_preset=excluded.eq_preset, "
+        "preamp_db=excluded.preamp_db, crossfeed_preset=excluded.crossfeed_preset, "
+        "volume=excluded.volume, auto_apply=excluded.auto_apply;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    sqlite3_bind_text(stmt, 1, profile.device_key.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, profile.display_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, profile.eq_preset.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(stmt, 4, profile.preamp_db);
+    sqlite3_bind_int(stmt, 5, profile.crossfeed_preset);
+    sqlite3_bind_double(stmt, 6, static_cast<double>(profile.volume));
+    sqlite3_bind_int(stmt, 7, profile.auto_apply ? 1 : 0);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, rc)};
+    return {};
+}
+
+kanariv::utils::Expected<void> Storage::deleteDeviceProfile(std::string_view deviceKey) {
+    std::lock_guard<std::mutex> lk(conn_->dbMutex_);
+    auto* db = conn_->db_.get();
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "DELETE FROM device_profiles WHERE device_key = ?1;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    sqlite3_bind_text(stmt, 1, deviceKey.data(), static_cast<int>(deviceKey.size()), SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, rc)};
+    return {};
+}
 } // namespace kanariv::storage

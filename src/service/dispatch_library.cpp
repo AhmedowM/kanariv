@@ -21,6 +21,7 @@
 #include <kanariv/media/audio_ext.hpp>
 #include <kanariv/media/decoder.hpp>
 #include <kanariv/media/fingerprint.hpp>
+#include <kanariv/media/filename_pattern.hpp>
 #include <kanariv/media/scan.hpp>
 #include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
@@ -683,6 +684,176 @@ Service::Impl::handle(const kanariv::ipc::StatsRecap& req) {
     if (!recap)
         return std::unexpected{recap.error()};
     return Result{ListeningRecapResult{.recap = std::move(*recap)}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::LibraryFolderTree& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto tree = db->listFolderTree(req.parent_path);
+    if (!tree)
+        return std::unexpected{tree.error()};
+    return Result{FolderTreeResult{.tree = std::move(*tree)}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::DeviceProfileList&) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto profiles = db->listDeviceProfiles();
+    if (!profiles)
+        return std::unexpected{profiles.error()};
+    return Result{DeviceProfilesResult{.profiles = std::move(*profiles)}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::DeviceProfileSave& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    if (auto r = db->saveDeviceProfile(req.profile); !r)
+        return std::unexpected{r.error()};
+    return handle(DeviceProfileList{});
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::DeviceProfileDelete& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    if (auto r = db->deleteDeviceProfile(req.device_key); !r)
+        return std::unexpected{r.error()};
+    return handle(DeviceProfileList{});
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::TagsFromFilename& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    PatternBatchResult res{};
+    res.dry_run = req.dry_run;
+    for (int64_t tid : req.track_ids) {
+        auto trRes = db->tracks().getTrack(tid);
+        if (!trRes) {
+            res.items.push_back(PatternBatchItem{
+                .track_id = tid, .error = trRes.error().message});
+            continue;
+        }
+        auto tr = *trRes;
+        auto parsed = kanariv::media::parseTagsFromFilename(tr.path, req.pattern);
+        if (!parsed) {
+            res.items.push_back(PatternBatchItem{
+                .track_id = tid, .source = tr.path, .error = parsed.error().message});
+            continue;
+        }
+        std::string preview;
+        if (parsed->artist) {
+            tr.artist = *parsed->artist;
+            preview += "artist=" + *parsed->artist + "; ";
+        }
+        if (parsed->title) {
+            tr.title = *parsed->title;
+            preview += "title=" + *parsed->title + "; ";
+        }
+        if (parsed->album) {
+            tr.album = *parsed->album;
+            preview += "album=" + *parsed->album + "; ";
+        }
+        if (parsed->album_artist)
+            tr.album_artist = *parsed->album_artist;
+        if (parsed->genre)
+            tr.genre = *parsed->genre;
+        if (parsed->track_num) {
+            tr.track_num = *parsed->track_num;
+            preview += "track=" + std::to_string(*parsed->track_num) + "; ";
+        }
+        if (parsed->disc_num)
+            tr.disc_num = *parsed->disc_num;
+        if (parsed->year)
+            tr.year = *parsed->year;
+
+        bool applied = false;
+        std::string err;
+        if (!req.dry_run) {
+            if (auto u = db->tracks().updateTrack(tr); !u)
+                err = u.error().message;
+            else
+                applied = true;
+        }
+        res.items.push_back(PatternBatchItem{
+            .track_id = tid,
+            .source = tr.path,
+            .target = std::move(preview),
+            .applied = applied,
+            .error = std::move(err),
+        });
+    }
+    return Result{std::move(res)};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::RenameFromTags& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    PatternBatchResult res{};
+    res.dry_run = req.dry_run;
+    for (int64_t tid : req.track_ids) {
+        auto trRes = db->tracks().getTrack(tid);
+        if (!trRes) {
+            res.items.push_back(PatternBatchItem{
+                .track_id = tid, .error = trRes.error().message});
+            continue;
+        }
+        auto tr = *trRes;
+        auto stemRes = kanariv::media::formatFilenameFromTags(tr, req.pattern);
+        if (!stemRes) {
+            res.items.push_back(PatternBatchItem{
+                .track_id = tid, .source = tr.path, .error = stemRes.error().message});
+            continue;
+        }
+        const std::filesystem::path oldPath(tr.path);
+        const std::filesystem::path newPath =
+            oldPath.parent_path() / (*stemRes + oldPath.extension().string());
+        bool applied = false;
+        std::string err;
+        if (!req.dry_run && newPath != oldPath) {
+            std::error_code ec;
+            if (std::filesystem::exists(newPath, ec)) {
+                err = "target file already exists";
+            } else {
+                std::filesystem::rename(oldPath, newPath, ec);
+                if (ec) {
+                    err = ec.message();
+                } else {
+                    tr.path = newPath.string();
+                    if (tr.source.kind == kanariv::types::SourceKind::Path)
+                        tr.source.key = tr.path;
+                    if (auto u = db->tracks().updateTrack(tr); !u)
+                        err = u.error().message;
+                    else
+                        applied = true;
+                }
+            }
+        }
+        res.items.push_back(PatternBatchItem{
+            .track_id = tid,
+            .source = oldPath.string(),
+            .target = newPath.string(),
+            .applied = applied,
+            .error = std::move(err),
+        });
+    }
+    return Result{std::move(res)};
 }
 
 } // namespace kanariv::service

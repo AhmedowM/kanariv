@@ -42,9 +42,13 @@ using ::kanariv::ipc::Status;
 using ::kanariv::ipc::TagBatchEditResult;
 using ::kanariv::ipc::TrackInfo;
 using ::kanariv::ipc::Tracks;
+using ::kanariv::ipc::DeviceProfilesResult;
 using ::kanariv::ipc::DuplicatesResult;
 using ::kanariv::ipc::FolderPrefsResult;
+using ::kanariv::ipc::FolderTreeResult;
 using ::kanariv::ipc::ListeningRecapResult;
+using ::kanariv::ipc::PatternBatchItem;
+using ::kanariv::ipc::PatternBatchResult;
 using ::kanariv::ipc::VolumeInfo;
 using ::kanariv::ipc::WaveformData;
 } // namespace kanariv::ipc

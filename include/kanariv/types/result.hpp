@@ -1118,6 +1118,27 @@ struct ListeningRecapResult final {
     kanariv::types::ListeningRecap recap;
 };
 
+struct FolderTreeResult final {
+    kanariv::types::FolderTree tree;
+};
+
+struct DeviceProfilesResult final {
+    std::vector<kanariv::types::DeviceAudioProfile> profiles;
+};
+
+struct PatternBatchItem final {
+    int64_t track_id{0};
+    std::string source{};
+    std::string target{};
+    bool applied{false};
+    std::string error{};
+};
+
+struct PatternBatchResult final {
+    bool dry_run{true};
+    std::vector<PatternBatchItem> items;
+};
+
 using Result =
     std::variant<Status, QueueTracks, QueueAddReport, QueueRemoveReport, Queues, QueueCreated,
                  PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
@@ -1125,7 +1146,8 @@ using Result =
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
                  Spectrum, VisualizerFrame, AudioFeatures, DspSettings, EqPresets, BuildInfo,
-                 WaveformData, FolderPrefsResult, DuplicatesResult, ListeningRecapResult>;
+                 WaveformData, FolderPrefsResult, DuplicatesResult, ListeningRecapResult,
+                 FolderTreeResult, DeviceProfilesResult, PatternBatchResult>;
 
 /**
  * @brief Expected type for replies that can fail.

@@ -391,4 +391,41 @@ struct ListeningRecap {
     std::vector<TrackRow> top_tracks{};
 };
 
+/**
+ * @brief Hierarchical folder node returned by `Storage::listFolderTree()`.
+ * @ingroup kanariv_types
+ */
+struct FolderEntry {
+    std::string path{};
+    std::string name{};
+    int32_t track_count{0};
+    int32_t subfolder_count{0};
+    bool excluded{false};
+    bool remember_position{false};
+};
+
+/**
+ * @brief Folder tree view: child folders + direct child tracks under a parent directory.
+ * @ingroup kanariv_types
+ */
+struct FolderTree {
+    std::string parent_path{};
+    std::vector<FolderEntry> folders{};
+    std::vector<TrackRow> tracks{};
+};
+
+/**
+ * @brief Saved per-output-device audio & EQ auto-profile (`device_profiles` table).
+ * @ingroup kanariv_types
+ */
+struct DeviceAudioProfile {
+    std::string device_key{};
+    std::string display_name{};
+    std::string eq_preset{};
+    double preamp_db{0.0};
+    int32_t crossfeed_preset{0};
+    float volume{-1.0f}; ///< -1.0 = do not override volume; [0.0..1.0] = apply on connect.
+    bool auto_apply{true};
+};
+
 } // namespace kanariv::types

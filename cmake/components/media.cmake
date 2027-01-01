@@ -13,6 +13,7 @@ set(KANARIV_MEDIA_SOURCES
   src/media/ffmpeg_decoder.cpp
   src/media/scan.cpp
   src/media/fingerprint.cpp
+  src/media/filename_pattern.cpp
 )
 # INCLUDES third_party/blake3: src/media/scan.cpp and fingerprint.cpp include <blake3.h>.
 # PRIVATE_DEPS carries the decode backend (FFmpeg, used only by
