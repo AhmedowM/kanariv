@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.2.0] - 2027-01-02
+
+### Added
+- **True Folder-Tree Browser (`LibraryFolderTree`):** Added `Storage::listFolderTree()`, `FolderEntry`/`FolderTree` types, and hierarchical folder-tree IPC with subfolder counts, exclusion, and audiobook-resume flags.
+- **Android Home-Screen Widgets (Jetpack Glance):** Added 3 Material You home-screen widgets (`4×1` Compact Player, `4×2` Full Player, and `4×2` Synced Lyrics) wired directly to `KanarivBridge` & `KanarivStateBus`.
+- **Android Auto Integration (AndroidX Media3):** Added `KanarivMediaLibraryService` (`androidx.media3:media3-session`) exposing browsable library categories (`Recently Played`, `All Songs`, `Playlists`) and offline FTS5 voice search.
+- **Per-Device Audio & EQ Auto-Profiles (Schema `v14`):** Added `device_profiles` SQLite table, `DeviceProfileList`/`Save`/`Delete` IPC, and Android `AudioRouteMonitor` (`AudioDeviceCallback`) automatically applying saved EQ preset, preamp, crossfeed, and volume per Bluetooth/USB DAC/Wired/Speaker output.
+- **Tag-from-Filename & Filename-from-Tag:** Added `kanariv::media::parseTagsFromFilename()` & `formatFilenameFromTags()` (`%track%`, `%disc%`, `%artist%`, `%album_artist%`, `%album%`, `%title%`, `%year%`, `%genre%`) with `TagsFromFilename` & `RenameFromTags` dry-run/apply IPC commands.
+- **Multi-Skin Now Playing & Foldable Posture Support:** Added `NowPlayingSkin` (`Kanariv Glass`, `Classic`, `Expressive`, `Minimal`) persisted in `AppearanceStore` and Jetpack `WindowInfoTracker` posture detection (`FLAT`, `TABLETOP`, `BOOK`).
+
 ## [v3.1.0] - 2027-01-02
 
 ### Added

@@ -5,7 +5,15 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.1.0 (latest)
+## v3.2.0 (latest)
+
+- **Android Home-Screen Widgets (Jetpack Glance):** 3 Material You home-screen widgets (`4×1` Compact, `4×2` Full, `4×2` Synced Lyrics) wired directly to Kanariv's playback engine.
+- **Android Auto (`Media3` `MediaLibraryService`):** Native Android Auto browsing (`Recently Played`, `All Songs`, `Playlists`) and offline FTS5 voice search.
+- **Per-Device Audio & EQ Auto-Profiles (Schema `v14`):** Automatically switches saved EQ preset, preamp, crossfeed, and volume per connected Bluetooth device, USB-C DAC, wired headset, or speaker.
+- **True Folder-Tree Browser & Batch Filename Tagging:** Hierarchical `LibraryFolderTree` browsing + `%track% - %artist% - %title%` tag extraction and safe file renaming (`TagsFromFilename`, `RenameFromTags`).
+- **Multi-Skin Now Playing & Foldable Support:** Selectable `NowPlayingSkin` templates (`Kanariv Glass`, `Classic`, `Expressive`, `Minimal`) + Jetpack `WindowInfoTracker` foldable tabletop/book posture detection.
+
+## v3.1.0
 
 - **Independent Pitch Shift (`±12` semitones):** Pitch transposition independent of playback speed via `signalsmith-stretch`, wired across C++23 SDK, IPC, `kanariv eq pitch`, and the Compose EQ screen.
 - **Sleep Timer Volume Fade-Out:** Smooth equal-power fade-out over the final seconds of a timed or track-count sleep timer without altering saved user volume.

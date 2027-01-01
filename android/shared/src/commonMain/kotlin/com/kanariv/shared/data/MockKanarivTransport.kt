@@ -1023,7 +1023,7 @@ class MockKanarivTransport(
             }
             "BuildInfoReq" -> buildJsonObject {
                 put("type", "BuildInfo")
-                put("json", """{"version":"3.1.0","engine":"C++23","dsp":true,"cava":true,"mode":"desktop-mock"}""")
+                put("json", """{"version":"3.2.0","engine":"C++23","dsp":true,"cava":true,"mode":"desktop-mock"}""")
             }.toString()
             else -> """{"type":"Empty"}"""
         }
