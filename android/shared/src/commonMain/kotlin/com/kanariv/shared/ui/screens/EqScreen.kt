@@ -11,9 +11,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kanariv.shared.ui.components.GlassIconPill
 import com.kanariv.shared.ui.components.GlassSurface
@@ -134,12 +137,15 @@ fun EqScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .displayCutoutPadding(),
     ) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val contentTopPad = if (isLandscape) 108.dp else 168.dp
         // Full-bleed scrollable EQ content with directional tab transitions!
         val motionMode = LocalMotionMode.current
         val reducedMotion = motionMode != MotionMode.FULL
@@ -154,9 +160,9 @@ fun EqScreen(
             modifier = Modifier.fillMaxSize(),
         ) { tab ->
             when (tab) {
-                0 -> GraphicEqTab(dsp, actions)
-                1 -> ParametricEqTab(dsp, actions)
-                else -> OutputDspTab(dsp, engineConfig, actions)
+                0 -> GraphicEqTab(dsp, actions, topPad = contentTopPad)
+                1 -> ParametricEqTab(dsp, actions, topPad = contentTopPad)
+                else -> OutputDspTab(dsp, engineConfig, actions, topPad = contentTopPad)
             }
         }
 
@@ -173,98 +179,148 @@ fun EqScreen(
                 isDock = true,
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                val presetSelector: @Composable (Modifier) -> Unit = { mod ->
+                    Box(modifier = mod) {
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            onClick = { presetMenuOpen = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isLandscape) 34.dp else 40.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                            ) {
+                                Text("Preset: ${dsp.selectedPreset}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Select preset", tint = tokens.textMuted)
+                            }
+                        }
+                        ThemedDropdownMenu(
+                            expanded = presetMenuOpen,
+                            onDismissRequest = { presetMenuOpen = false },
+                            alignment = Alignment.TopStart,
+                        ) {
+                            dsp.presets.forEach { preset ->
+                                ThemedDropdownItem(
+                                    text = preset,
+                                    selected = preset == dsp.selectedPreset,
+                                    onClick = {
+                                        presetMenuOpen = false
+                                        actions.onSelectPreset(preset)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 10.dp, vertical = if (isLandscape) 6.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GlassIconPill(modifier = Modifier.size(38.dp)) {
+                    if (isLandscape) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            GlassIconPill(modifier = Modifier.size(34.dp)) {
                                 IconButton(onClick = actions::onBack) {
-                                    Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
                                 }
                             }
                             Text("EQ & DSP", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassSurface(
                                 shape = tokens.pillShape,
                                 prominentTint = if (dsp.eqEnabled) tokens.accent else null,
                                 onClick = actions::onToggleEqEnabled,
-                                modifier = Modifier.height(36.dp),
+                                modifier = Modifier.height(34.dp),
                             ) {
                                 Text(
                                     text = if (dsp.eqEnabled) "ON" else "OFF",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (dsp.eqEnabled) tokens.accent else tokens.textPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
                                 )
                             }
-                            GlassIconPill(modifier = Modifier.size(38.dp)) {
+                            presetSelector(Modifier.weight(1f))
+                            GlassIconPill(modifier = Modifier.size(34.dp)) {
+                                IconButton(onClick = { showSavePresetDialog = true }) {
+                                    Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            if (dsp.selectedPreset.isNotBlank() && dsp.selectedPreset in dsp.presets) {
+                                GlassIconPill(modifier = Modifier.size(34.dp)) {
+                                    IconButton(onClick = { actions.onDeletePreset(dsp.selectedPreset) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            GlassIconPill(modifier = Modifier.size(34.dp)) {
                                 IconButton(onClick = actions::onOpenMenu) {
-                                    Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
-                    }
-
-                    // Preset picker + Save / Delete
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            GlassSurface(
-                                shape = tokens.pillShape,
-                                onClick = { presetMenuOpen = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(40.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp),
-                                ) {
-                                    Text("Preset: ${dsp.selectedPreset}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = tokens.textPrimary)
-                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Select preset", tint = tokens.textMuted)
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                                    IconButton(onClick = actions::onBack) {
+                                        Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = "Back", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                                    }
                                 }
+                                Text("EQ & DSP", style = MaterialTheme.typography.titleMedium, color = tokens.textPrimary)
                             }
-                            ThemedDropdownMenu(
-                                expanded = presetMenuOpen,
-                                onDismissRequest = { presetMenuOpen = false },
-                                alignment = Alignment.TopStart,
-                            ) {
-                                dsp.presets.forEach { preset ->
-                                    ThemedDropdownItem(
-                                        text = preset,
-                                        selected = preset == dsp.selectedPreset,
-                                        onClick = {
-                                            presetMenuOpen = false
-                                            actions.onSelectPreset(preset)
-                                        },
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassSurface(
+                                    shape = tokens.pillShape,
+                                    prominentTint = if (dsp.eqEnabled) tokens.accent else null,
+                                    onClick = actions::onToggleEqEnabled,
+                                    modifier = Modifier.height(36.dp),
+                                ) {
+                                    Text(
+                                        text = if (dsp.eqEnabled) "ON" else "OFF",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (dsp.eqEnabled) tokens.accent else tokens.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 14.dp),
                                     )
                                 }
+                                GlassIconPill(modifier = Modifier.size(38.dp)) {
+                                    IconButton(onClick = actions::onOpenMenu) {
+                                        Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                }
                             }
                         }
-                        GlassIconPill(modifier = Modifier.size(40.dp)) {
-                            IconButton(onClick = { showSavePresetDialog = true }) {
-                                Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        if (dsp.selectedPreset.isNotBlank() && dsp.selectedPreset in dsp.presets) {
+
+                        // Preset picker + Save / Delete
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            presetSelector(Modifier.weight(1f))
                             GlassIconPill(modifier = Modifier.size(40.dp)) {
-                                IconButton(onClick = { actions.onDeletePreset(dsp.selectedPreset) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset", tint = tokens.textMuted, modifier = Modifier.size(19.dp))
+                                IconButton(onClick = { showSavePresetDialog = true }) {
+                                    Icon(Icons.Rounded.Save, contentDescription = "Save EQ preset", tint = tokens.accent, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                            if (dsp.selectedPreset.isNotBlank() && dsp.selectedPreset in dsp.presets) {
+                                GlassIconPill(modifier = Modifier.size(40.dp)) {
+                                    IconButton(onClick = { actions.onDeletePreset(dsp.selectedPreset) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset", tint = tokens.textMuted, modifier = Modifier.size(19.dp))
+                                    }
                                 }
                             }
                         }
@@ -281,7 +337,7 @@ fun EqScreen(
                                 shape = tokens.pillShape,
                                 prominentTint = if (selected) tokens.accent else null,
                                 onClick = { activeTab = i },
-                                modifier = Modifier.weight(1f).height(34.dp),
+                                modifier = Modifier.weight(1f).height(if (isLandscape) 30.dp else 34.dp),
                             ) {
                                 Text(
                                     text = label,
@@ -351,7 +407,7 @@ fun EqScreen(
 }
 
 @Composable
-private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
+private fun GraphicEqTab(dsp: DspState, actions: EqActions, topPad: Dp = 168.dp) {
     val tokens = LocalKanarivTokens.current
     val motionMode = LocalMotionMode.current
     val curvePath = remember { Path() }
@@ -371,7 +427,7 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 168.dp, bottom = 84.dp),
+                .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = 84.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             GlassSurface(shape = tokens.cardShape, modifier = Modifier.fillMaxWidth()) {
@@ -580,11 +636,11 @@ private fun GraphicEqTab(dsp: DspState, actions: EqActions) {
 }
 
 @Composable
-private fun ParametricEqTab(dsp: DspState, actions: EqActions) {
+private fun ParametricEqTab(dsp: DspState, actions: EqActions, topPad: Dp = 168.dp) {
     val tokens = LocalKanarivTokens.current
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 168.dp, bottom = 84.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPad, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "peq_header") {
@@ -706,6 +762,7 @@ private fun OutputDspTab(
     dsp: DspState,
     engineConfig: Map<String, String>,
     actions: EqActions,
+    topPad: Dp = 168.dp,
 ) {
     val tokens = LocalKanarivTokens.current
     val rgMode = engineConfig["replayGain"] ?: "off"
@@ -713,7 +770,7 @@ private fun OutputDspTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 168.dp, bottom = 84.dp),
+            .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // ReplayGain Mode (moved from Settings into EQ Output DSP!)

@@ -16,10 +16,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -316,15 +318,18 @@ fun LibraryScreen(
     val isMostPlayedView = state.activeCollection == LibraryCollection.MOST_PLAYED
     val totalSongCount = maxOf(state.stats.totalTracks, state.libraryTracks.size)
 
-    // Full-screen Box so content genuinely scrolls BEHIND the floating top & bottom docks!
-    Box(
+    // Full-screen BoxWithConstraints so content scrolls BEHIND the floating docks
+    // and switches to single-row top dock + 4-column tiles in landscape!
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .displayCutoutPadding(),
     ) {
-        val topContentPad = 132.dp
-        val bottomContentPad = if (selectionActive) 152.dp else 94.dp
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val topContentPad = if (isLandscape) 78.dp else 132.dp
+        val bottomContentPad = if (selectionActive) 144.dp else 90.dp
 
         // Smooth directional AnimatedContent across Library root, categories, and drill-downs!
         val viewKey = Triple(state.libraryCategory, drillTitle, isMostPlayedView)
@@ -577,51 +582,91 @@ fun LibraryScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = tokens.textMuted,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        CollectionTile(Icons.Rounded.LibraryMusic, "All Songs", "$totalSongCount", Modifier.weight(1f)) {
-                                            actions.onOpenCollection(LibraryCollection.ALL_SONGS)
+                                    if (isLandscape) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.LibraryMusic, "All Songs", "$totalSongCount", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.ALL_SONGS)
+                                            }
+                                            CollectionTile(Icons.AutoMirrored.Rounded.TrendingUp, "Most Played", "Top charts", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.MOST_PLAYED)
+                                            }
+                                            CollectionTile(Icons.Rounded.History, "Recently Played", "Latest plays", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.RECENTLY_PLAYED)
+                                            }
+                                            CollectionTile(Icons.Rounded.Schedule, "Recently Added", "Newest", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.RECENTLY_ADDED)
+                                            }
                                         }
-                                        CollectionTile(Icons.AutoMirrored.Rounded.TrendingUp, "Most Played", "Top charts", Modifier.weight(1f)) {
-                                            actions.onOpenCollection(LibraryCollection.MOST_PLAYED)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.Favorite, "Favorites", "${state.favoriteTrackIds.size}", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.FAVOURITES)
+                                            }
+                                            CollectionTile(Icons.Rounded.Bookmark, "Bookmarks", "${state.bookmarks.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.BOOKMARKS)
+                                            }
+                                            CollectionTile(Icons.Rounded.Person, "Artists", "${groupedArtists.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.ARTISTS)
+                                            }
+                                            CollectionTile(Icons.Rounded.Album, "Albums", "${groupedAlbums.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.ALBUMS)
+                                            }
                                         }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        CollectionTile(Icons.Rounded.History, "Recently Played", "Latest plays", Modifier.weight(1f)) {
-                                            actions.onOpenCollection(LibraryCollection.RECENTLY_PLAYED)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.Folder, "Folders", "${maxOf(state.watchedFolders.size, state.folders.size)}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.FOLDERS)
+                                            }
+                                            CollectionTile(Icons.Rounded.History, "Play History", "${state.history.size} plays", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.HISTORY)
+                                            }
+                                            Spacer(Modifier.weight(2f))
                                         }
-                                        CollectionTile(Icons.Rounded.Schedule, "Recently Added", "Newest", Modifier.weight(1f)) {
-                                            actions.onOpenCollection(LibraryCollection.RECENTLY_ADDED)
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.LibraryMusic, "All Songs", "$totalSongCount", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.ALL_SONGS)
+                                            }
+                                            CollectionTile(Icons.AutoMirrored.Rounded.TrendingUp, "Most Played", "Top charts", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.MOST_PLAYED)
+                                            }
                                         }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        CollectionTile(Icons.Rounded.Favorite, "Favorites", "${state.favoriteTrackIds.size}", Modifier.weight(1f)) {
-                                            actions.onOpenCollection(LibraryCollection.FAVOURITES)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.History, "Recently Played", "Latest plays", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.RECENTLY_PLAYED)
+                                            }
+                                            CollectionTile(Icons.Rounded.Schedule, "Recently Added", "Newest", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.RECENTLY_ADDED)
+                                            }
                                         }
-                                        CollectionTile(Icons.Rounded.Bookmark, "Bookmarks", "${state.bookmarks.size}", Modifier.weight(1f)) {
-                                            actions.onSelectCategory(LibraryCategory.BOOKMARKS)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.Favorite, "Favorites", "${state.favoriteTrackIds.size}", Modifier.weight(1f)) {
+                                                actions.onOpenCollection(LibraryCollection.FAVOURITES)
+                                            }
+                                            CollectionTile(Icons.Rounded.Bookmark, "Bookmarks", "${state.bookmarks.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.BOOKMARKS)
+                                            }
                                         }
-                                    }
 
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "Browse",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = tokens.textMuted,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        CollectionTile(Icons.Rounded.Person, "Artists", "${groupedArtists.size}", Modifier.weight(1f)) {
-                                            actions.onSelectCategory(LibraryCategory.ARTISTS)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Browse",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = tokens.textMuted,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.Person, "Artists", "${groupedArtists.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.ARTISTS)
+                                            }
+                                            CollectionTile(Icons.Rounded.Album, "Albums", "${groupedAlbums.size}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.ALBUMS)
+                                            }
                                         }
-                                        CollectionTile(Icons.Rounded.Album, "Albums", "${groupedAlbums.size}", Modifier.weight(1f)) {
-                                            actions.onSelectCategory(LibraryCategory.ALBUMS)
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        CollectionTile(Icons.Rounded.Folder, "Folders", "${maxOf(state.watchedFolders.size, state.folders.size)}", Modifier.weight(1f)) {
-                                            actions.onSelectCategory(LibraryCategory.FOLDERS)
-                                        }
-                                        CollectionTile(Icons.Rounded.History, "Play History", "${state.history.size} plays", Modifier.weight(1f)) {
-                                            actions.onSelectCategory(LibraryCategory.HISTORY)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            CollectionTile(Icons.Rounded.Folder, "Folders", "${maxOf(state.watchedFolders.size, state.folders.size)}", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.FOLDERS)
+                                            }
+                                            CollectionTile(Icons.Rounded.History, "Play History", "${state.history.size} plays", Modifier.weight(1f)) {
+                                                actions.onSelectCategory(LibraryCategory.HISTORY)
+                                            }
                                         }
                                     }
                                 }
@@ -905,73 +950,61 @@ fun LibraryScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (drillTitle != null || isInCategorySubView) {
-                            GlassIconPill(modifier = Modifier.size(38.dp)) {
-                                IconButton(
-                                    onClick = {
-                                        if (drillTitle != null) actions.onCloseCollection()
-                                        else actions.onSelectCategory(LibraryCategory.PLAYLISTS)
-                                    },
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Library", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        } else {
-                            GlassIconPill(modifier = Modifier.size(38.dp)) {
-                                IconButton(onClick = actions::onOpenDrawer) {
-                                    Icon(Icons.Rounded.Menu, contentDescription = "Open menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
-                                }
-                            }
+            val navAndTitle: @Composable () -> Unit = {
+                if (drillTitle != null || isInCategorySubView) {
+                    GlassIconPill(modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)) {
+                        IconButton(
+                            onClick = {
+                                if (drillTitle != null) actions.onCloseCollection()
+                                else actions.onSelectCategory(LibraryCategory.PLAYLISTS)
+                            },
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Library", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
                         }
-
-                        Text(
-                            text = drillTitle ?: if (isInCategorySubView) state.libraryCategory.label else "Library",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = tokens.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
-
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GlassIconPill(modifier = Modifier.size(36.dp)) {
-                            IconButton(onClick = actions::onImportAudio) {
-                                Icon(Icons.Rounded.AudioFile, contentDescription = "Import audio file", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        GlassIconPill(modifier = Modifier.size(36.dp)) {
-                            IconButton(onClick = actions::onAddFolder) {
-                                Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Add watched folder", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        GlassIconPill(modifier = Modifier.size(36.dp)) {
-                            IconButton(onClick = actions::onRescanLibrary, enabled = !state.isScanningLibrary) {
-                                if (state.isScanningLibrary) {
-                                    CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = tokens.accent)
-                                } else {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "Rescan library", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
-                                }
-                            }
+                } else {
+                    GlassIconPill(modifier = Modifier.size(if (isLandscape) 34.dp else 38.dp)) {
+                        IconButton(onClick = actions::onOpenDrawer) {
+                            Icon(Icons.Rounded.Menu, contentDescription = "Open menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
 
+                Text(
+                    text = drillTitle ?: if (isInCategorySubView) state.libraryCategory.label else "Library",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val topActions: @Composable () -> Unit = {
+                val btnSize = if (isLandscape) 34.dp else 36.dp
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlassIconPill(modifier = Modifier.size(btnSize)) {
+                        IconButton(onClick = actions::onImportAudio) {
+                            Icon(Icons.Rounded.AudioFile, contentDescription = "Import audio file", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    GlassIconPill(modifier = Modifier.size(btnSize)) {
+                        IconButton(onClick = actions::onAddFolder) {
+                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Add watched folder", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    GlassIconPill(modifier = Modifier.size(btnSize)) {
+                        IconButton(onClick = actions::onRescanLibrary, enabled = !state.isScanningLibrary) {
+                            if (state.isScanningLibrary) {
+                                CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = tokens.accent)
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Rescan library", tint = tokens.textPrimary, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            val searchField: @Composable (Modifier) -> Unit = { fieldMod ->
                 OutlinedTextField(
                     value = state.librarySearchQuery,
                     onValueChange = actions::onSearchChange,
@@ -992,8 +1025,45 @@ fun LibraryScreen(
                         focusedBorderColor = tokens.accent,
                         unfocusedBorderColor = tokens.pillBorder,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = fieldMod,
                 )
+            }
+
+            if (isLandscape) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    navAndTitle()
+                    searchField(Modifier.weight(1f))
+                    topActions()
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            navAndTitle()
+                        }
+                        topActions()
+                    }
+                    searchField(Modifier.fillMaxWidth())
+                }
             }
         }
 

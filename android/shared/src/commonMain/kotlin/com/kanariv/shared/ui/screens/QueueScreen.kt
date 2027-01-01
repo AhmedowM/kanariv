@@ -14,9 +14,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -256,15 +258,26 @@ fun QueueScreen(
         }
     }
 
-    // Full-screen Box so track list genuinely scrolls BEHIND top & bottom floating docks!
-    Box(
+    // Full-screen BoxWithConstraints so track list genuinely scrolls BEHIND top & bottom floating docks
+    // and collapses into sleek single-row docks in landscape!
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .displayCutoutPadding(),
     ) {
-        val topPad = if (isInspectingOther) 156.dp else 118.dp
-        val bottomPad = if (selectionMode && selectedIndices.isNotEmpty()) 206.dp else 154.dp
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val topPad = if (isLandscape) {
+            if (isInspectingOther) 104.dp else 68.dp
+        } else {
+            if (isInspectingOther) 156.dp else 118.dp
+        }
+        val bottomPad = if (isLandscape) {
+            if (selectionMode && selectedIndices.isNotEmpty()) 134.dp else 84.dp
+        } else {
+            if (selectionMode && selectedIndices.isNotEmpty()) 206.dp else 154.dp
+        }
         val baseEntries = remember(state.displayedQueueId, filtered) {
             val seen = HashMap<Long, Int>()
             filtered.map { pair ->
@@ -383,218 +396,344 @@ fun QueueScreen(
                 isDock = true,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            GlassSurface(
-                                shape = tokens.pillShape,
-                                prominentTint = if (!isInspectingOther) tokens.accent else null,
-                                onClick = { queueDropdownOpen = true },
+                val showPause = !isInspectingOther && state.isPlaying
+                val transportLabel = when {
+                    isInspectingOther -> "Play Queue"
+                    showPause -> "Pause"
+                    else -> "Resume"
+                }
+                val queueDropdownPill: @Composable (Modifier) -> Unit = { pillMod ->
+                    Box(modifier = pillMod) {
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = if (!isInspectingOther) tokens.accent else null,
+                            onClick = { queueDropdownOpen = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isLandscape) 36.dp else 40.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(40.dp),
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(if (!isInspectingOther) tokens.accent else tokens.textMuted.copy(alpha = 0.55f)),
-                                        )
-                                        Text(
-                                            text = state.displayedQueueName,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = tokens.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Switch queue", tint = tokens.textMuted)
-                                }
-                            }
-
-                            ThemedDropdownMenu(
-                                expanded = queueDropdownOpen,
-                                onDismissRequest = { queueDropdownOpen = false },
-                                alignment = Alignment.TopStart,
-                            ) {
-                                state.queues.forEach { queue ->
-                                    val isActive = queue.id == state.activeQueueId
-                                    ThemedDropdownItem(
-                                        text = "${queue.name} (${queue.trackCount})",
-                                        selected = isActive,
-                                        onClick = {
-                                            queueDropdownOpen = false
-                                            actions.onSelectQueue(queue.id)
-                                        },
-                                        trailing = if (isActive) {
-                                            {
-                                                Text(
-                                                    text = "Active",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = tokens.accent,
-                                                )
-                                            }
-                                        } else null,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (!isInspectingOther) tokens.accent else tokens.textMuted.copy(alpha = 0.55f)),
+                                    )
+                                    Text(
+                                        text = state.displayedQueueName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = tokens.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (state.queues.size > 1) {
-                                    HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
-                                    ThemedDropdownItem(
-                                        text = "Delete \"${state.displayedQueueName}\"",
-                                        leadingIcon = Icons.Rounded.DeleteOutline,
-                                        onClick = {
-                                            queueDropdownOpen = false
-                                            actions.onDeleteQueue(state.displayedQueueId)
-                                        },
-                                    )
-                                }
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Switch queue", tint = tokens.textMuted)
                             }
                         }
 
-                        GlassIconPill(modifier = Modifier.size(38.dp)) {
-                            IconButton(onClick = { showCreateDialog = true }) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Create new queue", tint = tokens.accent, modifier = Modifier.size(20.dp))
+                        ThemedDropdownMenu(
+                            expanded = queueDropdownOpen,
+                            onDismissRequest = { queueDropdownOpen = false },
+                            alignment = Alignment.TopStart,
+                        ) {
+                            state.queues.forEach { queue ->
+                                val isActive = queue.id == state.activeQueueId
+                                ThemedDropdownItem(
+                                    text = "${queue.name} (${queue.trackCount})",
+                                    selected = isActive,
+                                    onClick = {
+                                        queueDropdownOpen = false
+                                        actions.onSelectQueue(queue.id)
+                                    },
+                                    trailing = if (isActive) {
+                                        {
+                                            Text(
+                                                text = "Active",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = tokens.accent,
+                                            )
+                                        }
+                                    } else null,
+                                )
                             }
-                        }
-
-                        GlassIconPill(modifier = Modifier.size(38.dp)) {
-                            IconButton(onClick = actions::onOpenMenu) {
-                                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                            if (state.queues.size > 1) {
+                                HorizontalDivider(color = tokens.pillBorder, modifier = Modifier.padding(vertical = 2.dp))
+                                ThemedDropdownItem(
+                                    text = "Delete \"${state.displayedQueueName}\"",
+                                    leadingIcon = Icons.Rounded.DeleteOutline,
+                                    onClick = {
+                                        queueDropdownOpen = false
+                                        actions.onDeleteQueue(state.displayedQueueId)
+                                    },
+                                )
                             }
                         }
                     }
+                }
 
+                if (isLandscape) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
-                        val showPause = !isInspectingOther && state.isPlaying
-                        val transportLabel = when {
-                            isInspectingOther -> "Play Queue"
-                            showPause -> "Pause"
-                            else -> "Resume"
+                        queueDropdownPill(Modifier.weight(1f))
+
+                        GlassIconPill(modifier = Modifier.size(34.dp)) {
+                            IconButton(onClick = { showCreateDialog = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Create new queue", tint = tokens.accent, modifier = Modifier.size(18.dp))
+                            }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                        GlassSurface(
+                            shape = tokens.pillShape,
+                            prominentTint = if (showPause || isInspectingOther) tokens.accent else null,
+                            onClick = actions::onResumeQueue,
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = transportLabel,
+                                    tint = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = transportLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
+                                )
+                            }
+                        }
+
+                        if (!isInspectingOther && displayedTracks.isNotEmpty()) {
                             GlassSurface(
                                 shape = tokens.pillShape,
-                                prominentTint = if (showPause || isInspectingOther) tokens.accent else null,
-                                onClick = actions::onResumeQueue,
+                                prominentTint = if (selectionMode) tokens.accent else null,
+                                onClick = {
+                                    selectionMode = !selectionMode
+                                    if (!selectionMode) selectedIndices = emptySet()
+                                },
                                 modifier = Modifier.height(34.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = transportLabel,
-                                        tint = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
-                                        modifier = Modifier.size(16.dp),
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = "Select tracks",
+                                        tint = if (selectionMode) tokens.accent else tokens.textMuted,
+                                        modifier = Modifier.size(15.dp),
                                     )
                                     Text(
-                                        text = transportLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
+                                        text = if (selectionMode) "Done" else "Select",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selectionMode) tokens.accent else tokens.textPrimary,
                                     )
                                 }
                             }
+                        }
 
-                            if (!isInspectingOther && displayedTracks.isNotEmpty()) {
-                                GlassSurface(
-                                    shape = tokens.pillShape,
-                                    prominentTint = if (selectionMode) tokens.accent else null,
-                                    onClick = {
-                                        selectionMode = !selectionMode
-                                        if (!selectionMode) selectedIndices = emptySet()
-                                    },
-                                    modifier = Modifier.height(34.dp),
+                        if (displayedTracks.size > 1) {
+                            GlassSurface(
+                                shape = tokens.pillShape,
+                                prominentTint = if (isAddedOrder) tokens.accent else null,
+                                onClick = actions::onToggleQueueOrder,
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Checklist,
-                                            contentDescription = "Select tracks",
-                                            tint = if (selectionMode) tokens.accent else tokens.textMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = if (selectionMode) "Done" else "Select",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (selectionMode) tokens.accent else tokens.textPrimary,
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (displayedTracks.size > 1) {
-                                GlassSurface(
-                                    shape = tokens.pillShape,
-                                    prominentTint = if (isAddedOrder) tokens.accent else null,
-                                    onClick = actions::onToggleQueueOrder,
-                                    modifier = Modifier.height(34.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier.padding(horizontal = 9.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SwapVert,
-                                            contentDescription = "Toggle queue order",
-                                            tint = if (isAddedOrder) tokens.accent else tokens.textMuted,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = if (isAddedOrder) "Added" else "Order",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (isAddedOrder) tokens.accent else tokens.textPrimary,
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapVert,
+                                        contentDescription = "Toggle queue order",
+                                        tint = if (isAddedOrder) tokens.accent else tokens.textMuted,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (isAddedOrder) "Added" else "Order",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isAddedOrder) tokens.accent else tokens.textPrimary,
+                                    )
                                 }
                             }
                         }
 
                         Text(
-                            text = "${filtered.size} tracks",
+                            text = "${filtered.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = tokens.textMuted,
                         )
 
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (!isInspectingOther && displayedTracks.isNotEmpty()) {
-                                IconButton(onClick = { showClearConfirm = true }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Rounded.ClearAll, contentDescription = "Clear queue", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                        if (!isInspectingOther && displayedTracks.isNotEmpty()) {
+                            IconButton(onClick = { showClearConfirm = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.ClearAll, contentDescription = "Clear queue", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (!isInspectingOther) {
+                            IconButton(onClick = { showSaveDialog = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Save, contentDescription = "Save as playlist", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        GlassIconPill(modifier = Modifier.size(34.dp)) {
+                            IconButton(onClick = actions::onOpenMenu) {
+                                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            queueDropdownPill(Modifier.weight(1f))
+
+                            GlassIconPill(modifier = Modifier.size(38.dp)) {
+                                IconButton(onClick = { showCreateDialog = true }) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Create new queue", tint = tokens.accent, modifier = Modifier.size(20.dp))
                                 }
                             }
-                            if (!isInspectingOther) {
-                                IconButton(onClick = { showSaveDialog = true }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Rounded.Save, contentDescription = "Save as playlist", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+
+                            GlassIconPill(modifier = Modifier.size(38.dp)) {
+                                IconButton(onClick = actions::onOpenMenu) {
+                                    Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = tokens.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                GlassSurface(
+                                    shape = tokens.pillShape,
+                                    prominentTint = if (showPause || isInspectingOther) tokens.accent else null,
+                                    onClick = actions::onResumeQueue,
+                                    modifier = Modifier.height(34.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showPause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = transportLabel,
+                                            tint = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = transportLabel,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (showPause || isInspectingOther) tokens.accent else tokens.textPrimary,
+                                        )
+                                    }
+                                }
+
+                                if (!isInspectingOther && displayedTracks.isNotEmpty()) {
+                                    GlassSurface(
+                                        shape = tokens.pillShape,
+                                        prominentTint = if (selectionMode) tokens.accent else null,
+                                        onClick = {
+                                            selectionMode = !selectionMode
+                                            if (!selectionMode) selectedIndices = emptySet()
+                                        },
+                                        modifier = Modifier.height(34.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Checklist,
+                                                contentDescription = "Select tracks",
+                                                tint = if (selectionMode) tokens.accent else tokens.textMuted,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = if (selectionMode) "Done" else "Select",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selectionMode) tokens.accent else tokens.textPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (displayedTracks.size > 1) {
+                                    GlassSurface(
+                                        shape = tokens.pillShape,
+                                        prominentTint = if (isAddedOrder) tokens.accent else null,
+                                        onClick = actions::onToggleQueueOrder,
+                                        modifier = Modifier.height(34.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = "Toggle queue order",
+                                                tint = if (isAddedOrder) tokens.accent else tokens.textMuted,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Text(
+                                                text = if (isAddedOrder) "Added" else "Order",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isAddedOrder) tokens.accent else tokens.textPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "${filtered.size} tracks",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textMuted,
+                            )
+
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (!isInspectingOther && displayedTracks.isNotEmpty()) {
+                                    IconButton(onClick = { showClearConfirm = true }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.ClearAll, contentDescription = "Clear queue", tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                if (!isInspectingOther) {
+                                    IconButton(onClick = { showSaveDialog = true }, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.Save, contentDescription = "Save as playlist", tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }
@@ -751,51 +890,81 @@ fun QueueScreen(
                 }
             }
 
-            // Floating Search Pill
-            GlassSurface(
-                shape = tokens.dockShape,
-                isDock = true,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                OutlinedTextField(
-                    value = state.queueSearchQuery,
-                    onValueChange = actions::onSearchChange,
-                    placeholder = { Text("Search in this queue", style = MaterialTheme.typography.bodySmall) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    trailingIcon = if (state.queueSearchQuery.isNotBlank()) {
-                        {
-                            IconButton(onClick = { actions.onSearchChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
+            val searchPill: @Composable (Modifier) -> Unit = { pillMod ->
+                GlassSurface(
                     shape = tokens.dockShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedBorderColor = tokens.accent,
-                        unfocusedBorderColor = Color.Transparent,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    isDock = true,
+                    modifier = pillMod,
+                ) {
+                    OutlinedTextField(
+                        value = state.queueSearchQuery,
+                        onValueChange = actions::onSearchChange,
+                        placeholder = { Text("Search in this queue", style = MaterialTheme.typography.bodySmall) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = if (state.queueSearchQuery.isNotBlank()) {
+                            {
+                                IconButton(onClick = { actions.onSearchChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = tokens.dockShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedBorderColor = tokens.accent,
+                            unfocusedBorderColor = Color.Transparent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
-            // Floating Now Playing Mini Dock (morphs into seekable Preview Dock when previewing!)
-            FloatingMiniPlayerDock(
-                track = state.currentTrack,
-                queueName = state.activeQueueName,
-                isPlaying = state.isPlaying,
-                fallbackProgress = state.progress,
-                onTogglePlayPause = actions::onTogglePlayPause,
-                onNext = actions::onNext,
-                onPrev = actions::onPrev,
-                onExpand = actions::onBack,
-                previewActive = !state.previewingTrackPath.isNullOrBlank(),
-                previewTitle = state.previewingTrackTitle,
-                onSeekPreview = actions::onSeekPreview,
-                onStopPreview = actions::onStopPreview,
-            )
+            if (isLandscape) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    searchPill(Modifier.weight(0.40f))
+                    Box(modifier = Modifier.weight(0.60f)) {
+                        FloatingMiniPlayerDock(
+                            track = state.currentTrack,
+                            queueName = state.activeQueueName,
+                            isPlaying = state.isPlaying,
+                            fallbackProgress = state.progress,
+                            onTogglePlayPause = actions::onTogglePlayPause,
+                            onNext = actions::onNext,
+                            onPrev = actions::onPrev,
+                            onExpand = actions::onBack,
+                            previewActive = !state.previewingTrackPath.isNullOrBlank(),
+                            previewTitle = state.previewingTrackTitle,
+                            onSeekPreview = actions::onSeekPreview,
+                            onStopPreview = actions::onStopPreview,
+                        )
+                    }
+                }
+            } else {
+                // Floating Search Pill
+                searchPill(Modifier.fillMaxWidth())
+
+                // Floating Now Playing Mini Dock (morphs into seekable Preview Dock when previewing!)
+                FloatingMiniPlayerDock(
+                    track = state.currentTrack,
+                    queueName = state.activeQueueName,
+                    isPlaying = state.isPlaying,
+                    fallbackProgress = state.progress,
+                    onTogglePlayPause = actions::onTogglePlayPause,
+                    onNext = actions::onNext,
+                    onPrev = actions::onPrev,
+                    onExpand = actions::onBack,
+                    previewActive = !state.previewingTrackPath.isNullOrBlank(),
+                    previewTitle = state.previewingTrackTitle,
+                    onSeekPreview = actions::onSeekPreview,
+                    onStopPreview = actions::onStopPreview,
+                )
+            }
         }
     }
 }

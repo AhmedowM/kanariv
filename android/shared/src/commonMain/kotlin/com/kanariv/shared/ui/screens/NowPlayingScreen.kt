@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -224,6 +226,7 @@ class NowPlayingGestureZones {
     var rootTopLeft: Offset = Offset.Zero
     var waveformBounds: Rect? = null
     var cardSlotBounds: Rect? = null
+    var heroBounds: Rect? = null
     var isFullBleed: Boolean = false
     var coverGesturesEnabled: Boolean = false
     var showLyrics: Boolean = false
@@ -685,11 +688,29 @@ fun NowPlayingScreen(
                 },
             ),
     ) {
-        val fullW = maxWidth
-        val fullHeroH = minOf(470.dp, maxHeight * 0.54f)
-        val fallbackCardSize = minOf(maxWidth - 40.dp, 356.dp, (maxHeight - 430.dp).coerceAtLeast(200.dp))
-        val fallbackCardLeft = (fullW - fallbackCardSize) / 2f
-        val fallbackCardTop = 108.dp
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val fullW = if (isLandscape) maxWidth * 0.48f else maxWidth
+        val fullHeroH = if (isLandscape) maxHeight else minOf(470.dp, maxHeight * 0.54f)
+        val fallbackCardSize = if (isLandscape) {
+            minOf(maxWidth * 0.42f, (maxHeight - 96.dp).coerceAtLeast(160.dp), 340.dp)
+        } else {
+            minOf(maxWidth - 40.dp, 356.dp, (maxHeight - 430.dp).coerceAtLeast(200.dp))
+        }
+        val fallbackCardLeft = if (isLandscape) 24.dp else (fullW - fallbackCardSize) / 2f
+        val fallbackCardTop = if (isLandscape) 64.dp else 108.dp
+
+        SideEffect {
+            gestureZones?.let { z ->
+                val fullWPx = with(density) { fullW.toPx() }
+                val fullHPx = with(density) { fullHeroH.toPx() }
+                z.heroBounds = Rect(
+                    left = rootTopLeft.x,
+                    top = rootTopLeft.y,
+                    right = rootTopLeft.x + fullWPx,
+                    bottom = rootTopLeft.y + fullHPx,
+                )
+            }
+        }
 
         val cardX = cardSlotBounds?.let { with(density) { (it.left - rootTopLeft.x).toDp() } } ?: fallbackCardLeft
         val cardY = cardSlotBounds?.let { with(density) { (it.top - rootTopLeft.y).toDp() } } ?: fallbackCardTop
@@ -710,6 +731,7 @@ fun NowPlayingScreen(
                 spectrumBands = state.spectrumBands,
                 isPlaying = state.isPlaying,
                 effectiveFullBleed = isFullBleed,
+                isLandscape = isLandscape,
                 showVisualizer = showVisualizer,
                 trackNavDir = trackNavDir,
                 skipNextTrackCoverAnim = skipNextTrackCoverAnim || swipeTargetArrived,
@@ -735,10 +757,17 @@ fun NowPlayingScreen(
             visible = horizonVizVisible,
             enter = MotionTokens.cheapFadeEnter(motionMode),
             exit = MotionTokens.cheapFadeExit(motionMode),
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset(y = (fullHeroH - 108.dp).coerceAtLeast(0.dp))
-                .height(154.dp),
+            modifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .width(fullW)
+                    .height(118.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .offset(y = (fullHeroH - 108.dp).coerceAtLeast(0.dp))
+                    .height(154.dp)
+            },
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 horizonLayers.forEach { layer ->
@@ -764,7 +793,7 @@ fun NowPlayingScreen(
             enter = MotionTokens.cheapFadeEnter(motionMode),
             exit = MotionTokens.cheapFadeExit(motionMode),
             modifier = Modifier
-                .fillMaxWidth()
+                .width(fullW)
                 .height(fullHeroH),
         ) {
             Box(
@@ -772,12 +801,21 @@ fun NowPlayingScreen(
                     .fillMaxSize()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithCache {
-                        val maskBrush = Brush.verticalGradient(
-                            0.0f to Color.Black,
-                            0.72f to Color.Black,
-                            0.92f to Color.Black.copy(alpha = 0.35f),
-                            1.0f to Color.Transparent,
-                        )
+                        val maskBrush = if (isLandscape) {
+                            Brush.horizontalGradient(
+                                0.0f to Color.Black,
+                                0.78f to Color.Black,
+                                0.94f to Color.Black.copy(alpha = 0.35f),
+                                1.0f to Color.Transparent,
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.0f to Color.Black,
+                                0.72f to Color.Black,
+                                0.92f to Color.Black.copy(alpha = 0.35f),
+                                1.0f to Color.Transparent,
+                            )
+                        }
                         onDrawWithContent {
                             drawContent()
                             drawRect(brush = maskBrush, blendMode = BlendMode.DstIn)
@@ -816,26 +854,19 @@ fun NowPlayingScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            // Top bar (extra-contrasted dock backing in Full-Bleed mode for high readability)
+        val topBarContent: @Composable () -> Unit = {
+            val topBtnSize = if (isLandscape) 38.dp else 44.dp
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp),
+                    .height(if (isLandscape) 48.dp else 60.dp),
             ) {
                 GlassSurface(
                     shape = tokens.buttonShape,
                     isDock = isFullBleed,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(topBtnSize),
                 ) {
                     IconButton(onClick = actions::onOpenDrawer) {
                         Icon(Icons.Rounded.Menu, contentDescription = "Open menu", tint = tokens.textPrimary)
@@ -855,7 +886,7 @@ fun NowPlayingScreen(
                         onClick = actions::onOpenQueue,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(topBtnSize),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -884,7 +915,7 @@ fun NowPlayingScreen(
                         onClick = actions::onOpenLibrary,
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(topBtnSize),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -914,27 +945,35 @@ fun NowPlayingScreen(
                 GlassSurface(
                     shape = tokens.buttonShape,
                     isDock = isFullBleed,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(topBtnSize),
                 ) {
                     IconButton(onClick = actions::onOpenTrackOptions) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", tint = tokens.textPrimary)
                     }
                 }
             }
+        }
 
-            // Artwork slot anchor (measures exact Card geometry for unified Hero Morph) & Synced Lyrics overlay
+        val artworkSlotContent: @Composable (Modifier) -> Unit = { slotModifier ->
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(vertical = 6.dp),
+                modifier = slotModifier,
             ) {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 356.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
+                        .then(
+                            if (isLandscape) {
+                                Modifier
+                                    .widthIn(max = 320.dp)
+                                    .fillMaxHeight()
+                                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            } else {
+                                Modifier
+                                    .widthIn(max = 356.dp)
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                            },
+                        )
                         .onGloballyPositioned { coords ->
                             val rect = coords.boundsInRoot()
                             if (rect.width > 10f && rect.height > 10f && rect != cardSlotBounds) {
@@ -971,7 +1010,9 @@ fun NowPlayingScreen(
                     }
                 }
             }
+        }
 
+        val controlsDeckContent: @Composable () -> Unit = {
             // Centered Metadata with direction-aware track-change transition
             AnimatedContent(
                 targetState = Triple(track?.title, track?.artist, track?.album),
@@ -1009,11 +1050,11 @@ fun NowPlayingScreen(
                             indication = null,
                             onClick = actions::onInspectCurrentTrack,
                         )
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = if (isLandscape) 2.dp else 6.dp),
                 ) {
                     Text(
                         text = title ?: "No track loaded",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                         color = tokens.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1057,10 +1098,11 @@ fun NowPlayingScreen(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (isLandscape) 6.dp else 10.dp))
 
             // 5-button Secondary Row below cover: Shuffle · EQ · A-B · Sleep · Repeat
             val abActive = state.abRepeat.visible || state.abRepeat.pointASec != null || state.abRepeat.pointBSec != null
+            val secBtnSize = if (isLandscape) 36.dp else 42.dp
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1069,14 +1111,14 @@ fun NowPlayingScreen(
                 val shuffleIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     prominentTint = if (state.shuffle) tokens.accent else null,
-                    modifier = Modifier.size(42.dp).pressScale(shuffleIx),
+                    modifier = Modifier.size(secBtnSize).pressScale(shuffleIx),
                 ) {
                     IconButton(onClick = actions::onToggleShuffle, interactionSource = shuffleIx) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = "Toggle shuffle",
                             tint = if (state.shuffle) tokens.accent else tokens.textPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp),
                         )
                     }
                 }
@@ -1084,14 +1126,14 @@ fun NowPlayingScreen(
                 val eqIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     prominentTint = if (state.dsp.eqEnabled) tokens.accent else null,
-                    modifier = Modifier.size(42.dp).pressScale(eqIx),
+                    modifier = Modifier.size(secBtnSize).pressScale(eqIx),
                 ) {
                     IconButton(onClick = actions::onOpenEq, interactionSource = eqIx) {
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = "Open EQ and DSP",
                             tint = if (state.dsp.eqEnabled) tokens.accent else tokens.textPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp),
                         )
                     }
                 }
@@ -1101,7 +1143,7 @@ fun NowPlayingScreen(
                     shape = tokens.pillShape,
                     prominentTint = if (abActive) tokens.accent else null,
                     modifier = Modifier
-                        .height(42.dp)
+                        .height(secBtnSize)
                         .pressScale(abIx, 0.94f)
                         .clickable(interactionSource = abIx, indication = null, onClick = actions::onToggleAbCard),
                 ) {
@@ -1109,7 +1151,7 @@ fun NowPlayingScreen(
                         text = "A-B",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = if (abActive) tokens.accent else tokens.textPrimary,
-                        modifier = Modifier.padding(horizontal = 13.dp),
+                        modifier = Modifier.padding(horizontal = if (isLandscape) 11.dp else 13.dp),
                     )
                 }
 
@@ -1117,14 +1159,14 @@ fun NowPlayingScreen(
                 val sleepIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     prominentTint = if (sleepActive) tokens.accent else null,
-                    modifier = Modifier.size(42.dp).pressScale(sleepIx),
+                    modifier = Modifier.size(secBtnSize).pressScale(sleepIx),
                 ) {
                     IconButton(onClick = { showSleepSheet = true }, interactionSource = sleepIx) {
                         Icon(
                             imageVector = Icons.Rounded.NightlightRound,
                             contentDescription = "Sleep timer",
                             tint = if (sleepActive) tokens.accent else tokens.textPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp),
                         )
                     }
                 }
@@ -1132,20 +1174,20 @@ fun NowPlayingScreen(
                 val repeatIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     prominentTint = if (state.repeat != RepeatMode.OFF) tokens.accent else null,
-                    modifier = Modifier.size(42.dp).pressScale(repeatIx),
+                    modifier = Modifier.size(secBtnSize).pressScale(repeatIx),
                 ) {
                     IconButton(onClick = actions::onCycleRepeat, interactionSource = repeatIx) {
                         Icon(
                             imageVector = if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Cycle repeat mode",
                             tint = if (state.repeat != RepeatMode.OFF) tokens.accent else tokens.textPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(if (isLandscape) 18.dp else 20.dp),
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (isLandscape) 8.dp else 14.dp))
 
             // Isolated live waveform seekbar + timestamps (ZERO recompositions to parent!)
             LiveProgressSection(
@@ -1161,18 +1203,21 @@ fun NowPlayingScreen(
                 },
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (isLandscape) 6.dp else 10.dp))
 
-            // Symmetric 5-button transport row with 76 dp hero Play/Pause
+            // Symmetric 5-button transport row with hero Play/Pause
+            val auxTransportSize = if (isLandscape) 40.dp else 48.dp
+            val skipBtnSize = if (isLandscape) 44.dp else 50.dp
+            val playBtnSize = if (isLandscape) 60.dp else 76.dp
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                    .padding(bottom = if (isLandscape) 4.dp else 16.dp),
             ) {
                 val bmIx = remember { MutableInteractionSource() }
-                GlassIconPill(modifier = Modifier.size(48.dp).pressScale(bmIx)) {
+                GlassIconPill(modifier = Modifier.size(auxTransportSize).pressScale(bmIx)) {
                     IconButton(onClick = actions::onAddBookmark, interactionSource = bmIx) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Add bookmark", tint = tokens.textPrimary)
                     }
@@ -1181,7 +1226,7 @@ fun NowPlayingScreen(
                 val prevIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(skipBtnSize)
                         .pressScale(prevIx)
                         .combinedClickable(
                             interactionSource = prevIx,
@@ -1197,7 +1242,7 @@ fun NowPlayingScreen(
                             },
                         ),
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track (hold for -${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track (hold for -${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(if (isLandscape) 24.dp else 28.dp))
                 }
 
                 val playIx = remember { MutableInteractionSource() }
@@ -1211,7 +1256,7 @@ fun NowPlayingScreen(
                     color = tokens.accent,
                     shadowElevation = 10.dp,
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(playBtnSize)
                         .pressScale(playIx, pressedScale = 0.90f),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1233,7 +1278,7 @@ fun NowPlayingScreen(
                                 imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playing) "Pause" else "Play",
                                 tint = tokens.onAccent,
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp),
                             )
                         }
                     }
@@ -1242,7 +1287,7 @@ fun NowPlayingScreen(
                 val nextIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(skipBtnSize)
                         .pressScale(nextIx)
                         .combinedClickable(
                             interactionSource = nextIx,
@@ -1258,13 +1303,13 @@ fun NowPlayingScreen(
                             },
                         ),
                 ) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track (hold for +${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track (hold for +${app.holdSeekSeconds}s)", tint = tokens.textPrimary, modifier = Modifier.size(if (isLandscape) 24.dp else 28.dp))
                 }
 
                 val favIx = remember { MutableInteractionSource() }
                 GlassIconPill(
                     prominentTint = if (track?.isFavorite == true) tokens.accent else null,
-                    modifier = Modifier.size(48.dp).pressScale(favIx),
+                    modifier = Modifier.size(auxTransportSize).pressScale(favIx),
                 ) {
                     IconButton(onClick = actions::onToggleFavorite, interactionSource = favIx) {
                         Icon(
@@ -1277,15 +1322,69 @@ fun NowPlayingScreen(
             }
         }
 
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = if (isLandscape) 16.dp else 20.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            topBarContent()
+
+            if (isLandscape) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 4.dp),
+                ) {
+                    artworkSlotContent(
+                        Modifier
+                            .weight(0.44f)
+                            .fillMaxHeight()
+                            .padding(vertical = 4.dp),
+                    )
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(0.56f)
+                            .fillMaxHeight(),
+                    ) {
+                        controlsDeckContent()
+                    }
+                }
+            } else {
+                artworkSlotContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
+                )
+                controlsDeckContent()
+            }
+        }
+
         // Squeeze-animated floating A-B Repeat card (symmetric enter & exit)
         AnimatedVisibility(
             visible = state.abRepeat.visible,
             enter = MotionTokens.squeezeEnter(TransformOrigin(0.5f, 1f), initialScale = 0.82f, motionMode = motionMode),
             exit = MotionTokens.squeezeExit(TransformOrigin(0.5f, 1f), targetScale = 0.82f, motionMode = motionMode),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 178.dp),
+            modifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(end = 18.dp, bottom = 76.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 178.dp)
+            },
         ) {
             AbRepeatCard(
                 ab = state.abRepeat,
@@ -1413,6 +1512,7 @@ private fun MorphingCoverLayer(
     spectrumBands: List<Float>,
     isPlaying: Boolean,
     effectiveFullBleed: Boolean,
+    isLandscape: Boolean = false,
     showVisualizer: Boolean,
     trackNavDir: Int,
     skipNextTrackCoverAnim: Boolean,
@@ -1495,12 +1595,21 @@ private fun MorphingCoverLayer(
                 }
                 .drawWithCache {
                     val maskBrush = if (clampedT > 0.02f) {
-                        Brush.verticalGradient(
-                            0.0f to Color.Black,
-                            0.62f to Color.Black,
-                            0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
-                            1.0f to Color.Black.copy(alpha = 1f - clampedT),
-                        )
+                        if (isLandscape) {
+                            Brush.horizontalGradient(
+                                0.0f to Color.Black,
+                                0.66f to Color.Black,
+                                0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
+                                1.0f to Color.Black.copy(alpha = 1f - clampedT),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.0f to Color.Black,
+                                0.62f to Color.Black,
+                                0.88f to Color.Black.copy(alpha = 1f - 0.65f * clampedT),
+                                1.0f to Color.Black.copy(alpha = 1f - clampedT),
+                            )
+                        }
                     } else {
                         null
                     }

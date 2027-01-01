@@ -13,12 +13,15 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -446,13 +449,20 @@ fun ThemedFloatingOverlay(
                 }
                 .background(Color.Black.copy(alpha = scrimAlphaBase)),
         )
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding(),
+        ) {
+            val isLandscape = maxWidth > maxHeight
+            val effectiveMaxW = if (isLandscape) maxOf(maxWidthDp.dp, minOf(maxWidth - 48.dp, 520.dp)) else maxWidthDp.dp
+            val effectiveMaxH = (maxHeight - 24.dp).coerceAtLeast(180.dp)
             Box(
                 modifier = Modifier
                     .align(anchor)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .graphicsLayer {
                         val p = interactiveOpenProgress().coerceIn(0f, 1f)
                         transformOrigin = origin
@@ -467,7 +477,8 @@ fun ThemedFloatingOverlay(
                     shape = tokens.dockShape,
                     isDock = true,
                     modifier = Modifier
-                        .widthIn(max = maxWidthDp.dp)
+                        .widthIn(max = effectiveMaxW)
+                        .heightIn(max = effectiveMaxH)
                         .fillMaxWidth(),
                 ) {
                     Column(
@@ -501,7 +512,16 @@ fun ThemedFloatingOverlay(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding(),
+    ) {
+        val isLandscape = maxWidth > maxHeight
+        val effectiveMaxW = if (isLandscape) maxOf(maxWidthDp.dp, minOf(maxWidth - 48.dp, 520.dp)) else maxWidthDp.dp
+        val effectiveMaxH = (maxHeight - 24.dp).coerceAtLeast(180.dp)
         AnimatedVisibility(
             visible = visible,
             enter = if (skipNextEnter) {
@@ -526,15 +546,14 @@ fun ThemedFloatingOverlay(
             },
             modifier = Modifier
                 .align(anchor)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             GlassSurface(
                 shape = tokens.dockShape,
                 isDock = true,
                 modifier = Modifier
-                    .widthIn(max = maxWidthDp.dp)
+                    .widthIn(max = effectiveMaxW)
+                    .heightIn(max = effectiveMaxH)
                     .fillMaxWidth()
                     .pointerInput(canDragDismiss, visible, fromBottom, fromTop, handleStripHeightPx) {
                         if (!canDragDismiss) return@pointerInput

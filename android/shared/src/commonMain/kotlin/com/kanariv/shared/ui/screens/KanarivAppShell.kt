@@ -354,7 +354,9 @@ fun KanarivAppShell(
                         val inWaveform = nowPlayingGestureZones.waveformBounds?.contains(rootPt) == true
                         val inCover = if (nowPlayingGestureZones.coverGesturesEnabled && !nowPlayingGestureZones.showLyrics) {
                             if (nowPlayingGestureZones.isFullBleed) {
-                                startPos.y > fullBleedTopSafePx && startPos.y < size.height * 0.54f
+                                startPos.y > fullBleedTopSafePx &&
+                                    (nowPlayingGestureZones.heroBounds?.contains(rootPt)
+                                        ?: (startPos.y < size.height * 0.54f))
                             } else {
                                 nowPlayingGestureZones.cardSlotBounds?.contains(rootPt) == true
                             }
