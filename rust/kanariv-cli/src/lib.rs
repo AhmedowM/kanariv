@@ -407,6 +407,7 @@ fn is_mutating(command: &Command) -> bool {
                     | LibraryCommand::Analyze { .. }
                     | LibraryCommand::Add { .. }
                     | LibraryCommand::Remove { .. }
+                    | LibraryCommand::Duplicates { .. }
                     | LibraryCommand::Maintenance { .. }
                     | LibraryCommand::Import { .. }
             )
@@ -892,6 +893,7 @@ fn dispatch_library(app: &App, command: LibraryCommand) -> i32 {
             limit,
             json,
         } => render(app.library_favorites(min_rating, limit), json),
+        LibraryCommand::Duplicates { json } => render(app.library_duplicates(), json),
         LibraryCommand::Maintenance {
             action,
             library,

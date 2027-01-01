@@ -54,6 +54,36 @@ using kanariv::ipc::VolumeSet;
 // Play command: start/resume playback of active queue
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Play&) {
     stopPreview();
+    auto saveResumeIfEligible = [&]() {
+        auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+        if (!db || !engine_)
+            return;
+        const int64_t tid = engine_->currentTrack().id();
+        const double dur = engine_->currentTrack().durationSeconds();
+        const double pos = engine_->currentTrack().positionSeconds();
+        if (tid <= 0 || dur <= 0.0)
+            return;
+        bool eligible = (config_.base.autoResumeMinDurationSec > 0 &&
+                         dur >= static_cast<double>(config_.base.autoResumeMinDurationSec));
+        if (!eligible) {
+            if (auto tr = db->tracks().getTrack(tid)) {
+                const auto parent = std::filesystem::path(tr->path).parent_path().string();
+                if (auto prefs = db->listFolderPrefs()) {
+                    for (const auto& p : *prefs) {
+                        if (p.remember_position && p.path == parent) {
+                            eligible = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (eligible) {
+            const int64_t ms = (pos >= dur * 0.98) ? 0 : static_cast<int64_t>(pos * 1000.0);
+            (void)db->setTrackResumePosition(tid, ms);
+        }
+    };
+    (void)saveResumeIfEligible;
     const auto before = engine_->playbackState();
     const int64_t beforeTrack = engine_->currentTrack().id();
     const double beforePos = engine_->currentTrack().positionSeconds();
@@ -62,6 +92,19 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
     auto r = engine_->play();
     if (!r)
         return std::unexpected{r.error()};
+    if (before == kanariv::types::PlaybackState::Stopped) {
+        if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+            const int64_t tid = engine_->currentTrack().id();
+            const double dur = engine_->currentTrack().durationSeconds();
+            if (tid > 0 && dur > 0.0) {
+                if (auto resMs = db->getTrackResumePosition(tid)) {
+                    if (*resMs > 2000 && *resMs < static_cast<int64_t>(dur * 980.0)) {
+                        (void)engine_->seek(static_cast<double>(*resMs) / 1000.0);
+                    }
+                }
+            }
+        }
+    }
     requestMediaSessionRefresh();
     // Mutations are real state changes: bump the status sequence so
     // StatusWait waiters observe them (S5).
@@ -81,6 +124,17 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 }
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Pause&) {
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+        const int64_t tid = engine_->currentTrack().id();
+        const double dur = engine_->currentTrack().durationSeconds();
+        const double pos = engine_->currentTrack().positionSeconds();
+        if (tid > 0 && dur > 0.0 &&
+            config_.base.autoResumeMinDurationSec > 0 &&
+            dur >= static_cast<double>(config_.base.autoResumeMinDurationSec)) {
+            const int64_t ms = (pos >= dur * 0.98) ? 0 : static_cast<int64_t>(pos * 1000.0);
+            (void)db->setTrackResumePosition(tid, ms);
+        }
+    }
     auto r = engine_->pause();
     if (!r)
         return std::unexpected{r.error()};
@@ -140,6 +194,17 @@ kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanar
 
 kanariv::utils::Expected<kanariv::ipc::Result> Service::Impl::handle(const kanariv::ipc::Stop&) {
     stopPreview();
+    if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+        const int64_t tid = engine_->currentTrack().id();
+        const double dur = engine_->currentTrack().durationSeconds();
+        const double pos = engine_->currentTrack().positionSeconds();
+        if (tid > 0 && dur > 0.0 &&
+            config_.base.autoResumeMinDurationSec > 0 &&
+            dur >= static_cast<double>(config_.base.autoResumeMinDurationSec)) {
+            const int64_t ms = (pos >= dur * 0.98) ? 0 : static_cast<int64_t>(pos * 1000.0);
+            (void)db->setTrackResumePosition(tid, ms);
+        }
+    }
     auto r = engine_->stop();
     if (!r)
         return std::unexpected{r.error()};

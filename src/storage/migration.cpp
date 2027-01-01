@@ -392,8 +392,22 @@ kanariv::utils::Expected<void> configureConnection(sqlite3* db) {
     return execSql(db, connectionPragmas, "connection pragmas");
 }
 
+kanariv::utils::Expected<void> migrateResumeAndFolderPrefs(sqlite3* db) {
+    if (auto r = ensureColumn(
+            db, "tracks", "resume_position_ms",
+            "ALTER TABLE tracks ADD COLUMN resume_position_ms INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    return execSql(db,
+                   "CREATE TABLE IF NOT EXISTS folder_prefs ("
+                   "path TEXT PRIMARY KEY, "
+                   "remember_position BOOLEAN NOT NULL DEFAULT 0, "
+                   "excluded BOOLEAN NOT NULL DEFAULT 0);",
+                   "create folder_prefs");
+}
+
 std::span<const MigrationStep> schemaMigrations() noexcept {
-    static constexpr std::array<MigrationStep, 12> steps{{
+    static constexpr std::array<MigrationStep, 13> steps{{
         MigrationStep{1, "base schema", baseSchema, nullptr},
         MigrationStep{2, "queue position uniqueness", queuePositionUniqueness, nullptr},
         MigrationStep{3, "track source identity", {}, &migrateSourceIdentity},
@@ -426,6 +440,8 @@ std::span<const MigrationStep> schemaMigrations() noexcept {
             "CREATE INDEX IF NOT EXISTS idx_tracks_play_count ON tracks(play_count);",
             nullptr},
         MigrationStep{12, "per-queue playback state", {}, &migrateQueuePlaybackState},
+        MigrationStep{13, "track resume position and folder prefs", {},
+                      &migrateResumeAndFolderPrefs},
     }};
     return steps;
 }

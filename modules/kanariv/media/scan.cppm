@@ -8,6 +8,7 @@ using ::kanariv::media::ScanIssue;
 using ::kanariv::media::ScanIssueKind;
 using ::kanariv::media::ScanIssueSink;
 using ::kanariv::media::ScanMode;
+using ::kanariv::media::ScanOptions;
 using ::kanariv::media::scanTracks;
 using ::kanariv::media::scanTracksToVector;
 } // namespace kanariv::media

@@ -1807,6 +1807,21 @@ struct EqImportAutoEq final {
     bool apply_now{true};
 };
 
+struct FolderPrefsSet final {
+    std::string path;
+    std::optional<bool> remember_position{};
+    std::optional<bool> excluded{};
+};
+
+struct FolderPrefsList final {};
+
+struct TrackResumeSet final {
+    int64_t track_id{0};
+    int64_t position_ms{0};
+};
+
+struct LibraryDuplicates final {};
+
 /**
  * @struct EqPresetLoad
  * @brief Load a saved preset by name, apply it live, and persist it.
@@ -1859,7 +1874,7 @@ using Command = std::variant<
     AudioFeaturesReq, DspGet, DspSet, EqPresetList, EqPresetSave, EqPresetLoad, EqPresetDelete,
     EqImportAutoEq,
     BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
-    SleepTimerSet>;
+    SleepTimerSet, FolderPrefsSet, FolderPrefsList, TrackResumeSet, LibraryDuplicates>;
 
 // helper concepts
 namespace detail {

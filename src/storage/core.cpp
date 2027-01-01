@@ -645,4 +645,155 @@ contracts::Storage makeStorage(std::shared_ptr<Storage> db) {
     c.database = std::move(db);
     return c;
 }
+
+kanariv::utils::Expected<void> Storage::setTrackResumePosition(int64_t trackId,
+                                                               int64_t positionMs) {
+    if (!isOpen() || !conn_ || !conn_->db_)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3* db = conn_->db_.get();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "UPDATE tracks SET resume_position_ms = ? WHERE id = ?;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    sqlite3_bind_int64(stmt, 1, std::max<int64_t>(0, positionMs));
+    sqlite3_bind_int64(stmt, 2, trackId);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, rc)};
+    return {};
+}
+
+kanariv::utils::Expected<int64_t> Storage::getTrackResumePosition(int64_t trackId) {
+    if (!isOpen() || !conn_ || !conn_->db_)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3* db = conn_->db_.get();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT resume_position_ms FROM tracks WHERE id = ?;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    sqlite3_bind_int64(stmt, 1, trackId);
+    int64_t pos = 0;
+    const int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW)
+        pos = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, rc)};
+    return pos;
+}
+
+kanariv::utils::Expected<void>
+Storage::setFolderPrefs(const kanariv::types::FolderPrefs& prefs) {
+    if (!isOpen() || !conn_ || !conn_->db_)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3* db = conn_->db_.get();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "INSERT INTO folder_prefs (path, remember_position, excluded) VALUES (?, ?, ?) "
+        "ON CONFLICT(path) DO UPDATE SET "
+        "remember_position = excluded.remember_position, excluded = excluded.excluded;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    sqlite3_bind_text(stmt, 1, prefs.path.c_str(), static_cast<int>(prefs.path.size()),
+                      SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 2, prefs.remember_position ? 1 : 0);
+    sqlite3_bind_int(stmt, 3, prefs.excluded ? 1 : 0);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, rc)};
+    return {};
+}
+
+kanariv::utils::Expected<std::vector<kanariv::types::FolderPrefs>> Storage::listFolderPrefs() {
+    if (!isOpen() || !conn_ || !conn_->db_)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3* db = conn_->db_.get();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT path, remember_position, excluded FROM folder_prefs ORDER BY path ASC;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+    std::vector<kanariv::types::FolderPrefs> out;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        kanariv::types::FolderPrefs p;
+        const auto* txt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        p.path = txt ? txt : "";
+        p.remember_position = sqlite3_column_int(stmt, 1) != 0;
+        p.excluded = sqlite3_column_int(stmt, 2) != 0;
+        out.push_back(std::move(p));
+    }
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+kanariv::utils::Expected<std::vector<kanariv::types::DuplicateGroup>> Storage::findDuplicates() {
+    if (!isOpen() || !conn_ || !conn_->db_)
+        return std::unexpected{kanariv::utils::makeError(kanariv::utils::StatusCode::State, "storage not open")};
+    sqlite3* db = conn_->db_.get();
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT id, path, title, artist, album, duration, size "
+        "FROM tracks "
+        "WHERE length(trim(title)) > 0 AND length(trim(artist)) > 0 "
+        "ORDER BY lower(trim(title)), lower(trim(artist)), duration;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+        return std::unexpected{kanariv::storage::internal::sqliteError(db, sqlite3_errcode(db))};
+
+    auto toLowerTrim = [](const unsigned char* s) {
+        std::string r = s ? reinterpret_cast<const char*>(s) : "";
+        while (!r.empty() && std::isspace(static_cast<unsigned char>(r.front())))
+            r.erase(r.begin());
+        while (!r.empty() && std::isspace(static_cast<unsigned char>(r.back())))
+            r.pop_back();
+        for (char& c : r)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return r;
+    };
+
+    std::vector<kanariv::types::TrackRow> all;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        kanariv::types::TrackRow row;
+        row.id = sqlite3_column_int64(stmt, 0);
+        const auto* p = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const auto* t = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const auto* a = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const auto* al = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        row.path = p ? p : "";
+        row.title = t ? t : "";
+        row.artist = a ? a : "";
+        row.album = al ? al : "";
+        row.duration = sqlite3_column_double(stmt, 5);
+        row.size = sqlite3_column_int64(stmt, 6);
+        all.push_back(std::move(row));
+    }
+    sqlite3_finalize(stmt);
+
+    std::vector<kanariv::types::DuplicateGroup> groups;
+    std::size_t i = 0;
+    while (i < all.size()) {
+        const std::string key =
+            toLowerTrim(reinterpret_cast<const unsigned char*>(all[i].title.c_str())) + " — " +
+            toLowerTrim(reinterpret_cast<const unsigned char*>(all[i].artist.c_str()));
+        const double baseDur = all[i].duration;
+        kanariv::types::DuplicateGroup grp;
+        grp.key = key;
+        grp.tracks.push_back(all[i]);
+        std::size_t j = i + 1;
+        while (j < all.size()) {
+            const std::string k2 =
+                toLowerTrim(reinterpret_cast<const unsigned char*>(all[j].title.c_str())) + " — " +
+                toLowerTrim(reinterpret_cast<const unsigned char*>(all[j].artist.c_str()));
+            if (k2 != key || std::abs(all[j].duration - baseDur) > 2.0)
+                break;
+            grp.tracks.push_back(all[j]);
+            ++j;
+        }
+        if (grp.tracks.size() >= 2)
+            groups.push_back(std::move(grp));
+        i = j;
+    }
+    return groups;
+}
 } // namespace kanariv::storage

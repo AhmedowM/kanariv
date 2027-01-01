@@ -288,6 +288,20 @@ pub fn result(reply: &Reply) -> Option<Value> {
             }
             Some(value)
         }
+        Reply::FolderPrefsResult(data) => {
+            let mut value = serde_json::to_value(data).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("FolderPrefsResult"));
+            }
+            Some(value)
+        }
+        Reply::DuplicatesResult(data) => {
+            let mut value = serde_json::to_value(data).unwrap_or_else(|_| json!({}));
+            if let Value::Object(ref mut map) = value {
+                map.insert("type".to_string(), json!("DuplicatesResult"));
+            }
+            Some(value)
+        }
         Reply::Empty => Some(json!({"type": "Empty"})),
         Reply::Other => None,
     }

@@ -103,7 +103,19 @@ Service::Impl::handle(const kanariv::ipc::LibraryScan& cmd) {
     std::size_t seen = 0;
     std::string lastFile;
     try {
-        for (auto t : kanariv::media::scanTracks(root, mode)) {
+        kanariv::media::ScanOptions scanOpts;
+        scanOpts.mode = mode;
+        scanOpts.excludedFolders = config_.base.excludedFolders;
+        scanOpts.minDurationSec = config_.base.minTrackDurationSec;
+        if (auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get())) {
+            if (auto prefs = db->listFolderPrefs()) {
+                for (const auto& p : *prefs) {
+                    if (p.excluded && !p.path.empty())
+                        scanOpts.excludedFolders.push_back(p.path);
+                }
+            }
+        }
+        for (auto t : kanariv::media::scanTracks(root, scanOpts, {})) {
             ++seen;
             lastFile = t.path;
             if (auto ex = static_cast<kanariv::storage::Storage*>(storage_.database.get())
@@ -599,6 +611,66 @@ Service::Impl::handle(const kanariv::ipc::LibraryMaintenance& cmd) {
         kanariv::utils::StatusCode::InvalidArg,
         std::format("library maintenance: unknown action '{}' (expected 'report' or 'prune')",
                     cmd.action))};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::FolderPrefsSet& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    kanariv::types::FolderPrefs prefs;
+    prefs.path = req.path;
+    if (auto existing = db->listFolderPrefs()) {
+        for (const auto& p : *existing) {
+            if (p.path == req.path) {
+                prefs = p;
+                break;
+            }
+        }
+    }
+    if (req.remember_position.has_value())
+        prefs.remember_position = *req.remember_position;
+    if (req.excluded.has_value())
+        prefs.excluded = *req.excluded;
+    if (auto r = db->setFolderPrefs(prefs); !r)
+        return std::unexpected{r.error()};
+    return handle(FolderPrefsList{});
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::FolderPrefsList&) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto items = db->listFolderPrefs();
+    if (!items)
+        return std::unexpected{items.error()};
+    return Result{FolderPrefsResult{.items = std::move(*items)}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::TrackResumeSet& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    if (auto r = db->setTrackResumePosition(req.track_id, req.position_ms); !r)
+        return std::unexpected{r.error()};
+    return Result{Empty{}};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::LibraryDuplicates&) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto groups = db->findDuplicates();
+    if (!groups)
+        return std::unexpected{groups.error()};
+    return Result{DuplicatesResult{.groups = std::move(*groups)}};
 }
 
 } // namespace kanariv::service

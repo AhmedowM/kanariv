@@ -148,6 +148,20 @@ struct TrackRow {
     std::array<uint8_t, 32> fingerprint{}; ///< BLAKE3-256 content fingerprint (UNIQUE).
     bool dirty{false};                     ///< True if metadata needs re-scan.
     SourceRef source{};                    ///< Durable source identity (path by default).
+    double replayGainTrack{};              ///< ReplayGain track gain in dB.
+    double replayGainAlbum{};              ///< ReplayGain album gain in dB.
+    int64_t resume_position_ms{0};         ///< Saved resume position in milliseconds.
+};
+
+struct FolderPrefs {
+    std::string path;
+    bool remember_position{false};
+    bool excluded{false};
+};
+
+struct DuplicateGroup {
+    std::string key;
+    std::vector<TrackRow> tracks;
     /// ReplayGain 2.0 track gain (dB); written by the library's analysis pass.
     /// 0 means "not analyzed" (a legitimate exactly-0 dB gain is re-measured).
     double replayGainTrack{};

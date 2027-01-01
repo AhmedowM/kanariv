@@ -158,6 +158,12 @@ class KANARIV_API Storage final {
     [[nodiscard]] const EqPresetStore& eqPresets() const noexcept {
         return *eqPresets_;
     }
+
+    kanariv::utils::Expected<void> setTrackResumePosition(int64_t trackId, int64_t positionMs);
+    kanariv::utils::Expected<int64_t> getTrackResumePosition(int64_t trackId);
+    kanariv::utils::Expected<void> setFolderPrefs(const kanariv::types::FolderPrefs& prefs);
+    kanariv::utils::Expected<std::vector<kanariv::types::FolderPrefs>> listFolderPrefs();
+    kanariv::utils::Expected<std::vector<kanariv::types::DuplicateGroup>> findDuplicates();
     /// Returns the shared equalizer preset store handle.
     [[nodiscard]] std::shared_ptr<EqPresetStore> eqPresetStore() const noexcept {
         return eqPresets_;

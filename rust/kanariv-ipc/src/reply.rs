@@ -374,6 +374,8 @@ pub enum Reply {
     BuildInfo(String),
     /// Downsampled waveform overview peaks (`0..=255`).
     WaveformData(WaveformOverviewData),
+    FolderPrefsResult(FolderPrefsListData),
+    DuplicatesResult(DuplicatesListData),
     /// Empty acknowledgement reply.
     Empty,
     /// Unrecognized reply `type` preserved via [`Payload::json`].
@@ -527,6 +529,45 @@ impl Default for DspSettingsData {
             parametric_bands: Vec::new(),
         }
     }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct FolderPrefsItem {
+    pub path: String,
+    pub remember_position: bool,
+    pub excluded: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct FolderPrefsListData {
+    pub items: Vec<FolderPrefsItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct DuplicateTrackItem {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: f64,
+    pub size: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct DuplicateGroupItem {
+    pub key: String,
+    pub tracks: Vec<DuplicateTrackItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct DuplicatesListData {
+    pub groups: Vec<DuplicateGroupItem>,
 }
 
 /// Saved equalizer preset entry from SQLite `eq_presets`.
@@ -725,6 +766,14 @@ impl Reply {
             "WaveformData" => Ok(Self::WaveformData(
                 serde_json::from_value(j.clone())
                     .map_err(|err| WireError::corrupt(format!("malformed WaveformData: {err}")))?,
+            )),
+            "FolderPrefsResult" => Ok(Self::FolderPrefsResult(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed FolderPrefsResult: {err}")))?,
+            )),
+            "DuplicatesResult" => Ok(Self::DuplicatesResult(
+                serde_json::from_value(j.clone())
+                    .map_err(|err| WireError::corrupt(format!("malformed DuplicatesResult: {err}")))?,
             )),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),

@@ -586,6 +586,23 @@ pub enum Command {
         /// Preset name.
         name: String,
     },
+    /// Set folder-level preferences (remember position / exclude from scan).
+    FolderPrefsSet {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remember_position: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        excluded: Option<bool>,
+    },
+    /// List all saved folder preferences.
+    FolderPrefsList,
+    /// Set or clear saved resume position (ms) for a track.
+    TrackResumeSet {
+        track_id: i64,
+        position_ms: i64,
+    },
+    /// Find duplicate tracks in the library.
+    LibraryDuplicates,
 }
 
 const fn default_spectrum_bands() -> u16 {

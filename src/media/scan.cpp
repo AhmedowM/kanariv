@@ -319,6 +319,41 @@ const std::optional<kanariv::utils::Error>& ScanWalker::walkError() const noexce
     return impl_ ? impl_->walkError : none;
 }
 
+kanariv::utils::Generator<kanariv::types::TrackRow>
+scanTracks(const std::filesystem::path& root, const ScanOptions& opts, ScanIssueSink onIssue) {
+    auto normalize = [](std::string s) {
+        for (char& c : s) {
+            if (c == '\\')
+                c = '/';
+        }
+        return s;
+    };
+    std::vector<std::string> prefixes;
+    prefixes.reserve(opts.excludedFolders.size());
+    for (const auto& f : opts.excludedFolders) {
+        if (!f.empty())
+            prefixes.push_back(normalize(f));
+    }
+
+    for (auto t : scanTracks(root, opts.mode, std::move(onIssue))) {
+        const std::string normPath = normalize(t.path);
+        bool excluded = false;
+        for (const auto& p : prefixes) {
+            if (normPath.rfind(p, 0) == 0) {
+                excluded = true;
+                break;
+            }
+        }
+        if (excluded)
+            continue;
+        if (opts.minDurationSec > 0 && t.duration > 0.0 &&
+            t.duration < static_cast<double>(opts.minDurationSec)) {
+            continue;
+        }
+        co_yield std::move(t);
+    }
+}
+
 } // namespace kanariv::media::internal
 
 namespace kanariv::media {
@@ -366,6 +401,41 @@ scanTracksToVector(const std::filesystem::path& root, ScanMode mode, ScanIssueSi
     if (const auto& walkError = walker.walkError())
         return std::unexpected{*walkError};
     return out;
+}
+
+kanariv::utils::Generator<kanariv::types::TrackRow>
+scanTracks(const std::filesystem::path& root, const ScanOptions& opts, ScanIssueSink onIssue) {
+    auto normalize = [](std::string s) {
+        for (char& c : s) {
+            if (c == '\\')
+                c = '/';
+        }
+        return s;
+    };
+    std::vector<std::string> prefixes;
+    prefixes.reserve(opts.excludedFolders.size());
+    for (const auto& f : opts.excludedFolders) {
+        if (!f.empty())
+            prefixes.push_back(normalize(f));
+    }
+
+    for (auto t : scanTracks(root, opts.mode, std::move(onIssue))) {
+        const std::string normPath = normalize(t.path);
+        bool excluded = false;
+        for (const auto& p : prefixes) {
+            if (normPath.rfind(p, 0) == 0) {
+                excluded = true;
+                break;
+            }
+        }
+        if (excluded)
+            continue;
+        if (opts.minDurationSec > 0 && t.duration > 0.0 &&
+            t.duration < static_cast<double>(opts.minDurationSec)) {
+            continue;
+        }
+        co_yield std::move(t);
+    }
 }
 
 } // namespace kanariv::media

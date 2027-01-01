@@ -114,6 +114,15 @@ impl App {
         Ok(Outcome::confirm(payload, Some(line)))
     }
 
+    pub fn library_duplicates(&self) -> Result<Outcome> {
+        let payload = self.send(&Command::LibraryDuplicates)?;
+        let line = match &payload.reply {
+            Reply::DuplicatesResult(d) => format!("{} duplicate group(s)", d.groups.len()),
+            _ => "OK".to_string(),
+        };
+        Ok(Outcome::confirm(payload, Some(line)))
+    }
+
     pub fn waveform(&self, path: Option<String>, buckets: i32) -> Result<Outcome> {
         let payload = self.send(&Command::WaveformGet { path, buckets })?;
         let line = match &payload.reply {

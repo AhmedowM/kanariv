@@ -855,6 +855,11 @@ pub enum LibraryCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Find duplicate tracks in the library
+    Duplicates {
+        #[arg(long)]
+        json: bool,
+    },
     /// Report or prune missing/duplicate tracks
     Maintenance {
         /// report or prune

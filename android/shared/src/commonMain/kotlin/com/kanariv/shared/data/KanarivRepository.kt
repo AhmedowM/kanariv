@@ -635,6 +635,78 @@ class KanarivRepository(val transport: KanarivTransport) {
         return if (res.str("type") == "DspSettings") parseDspObject(res) else null
     }
 
+    suspend fun setFolderPrefs(path: String, rememberPosition: Boolean? = null, excluded: Boolean? = null): List<com.kanariv.shared.ui.state.FolderPrefsItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "FolderPrefsSet")
+                put("path", path)
+                if (rememberPosition != null) put("remember_position", rememberPosition)
+                if (excluded != null) put("excluded", excluded)
+            },
+        ) ?: return null
+        if (res.str("type") != "FolderPrefsResult") return null
+        val arr = res.arr("items") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.FolderPrefsItem(
+                path = o.str("path"),
+                rememberPosition = o.bool("remember_position", false),
+                excluded = o.bool("excluded", false),
+            )
+        }
+    }
+
+    suspend fun listFolderPrefs(): List<com.kanariv.shared.ui.state.FolderPrefsItem>? {
+        val res = dispatch(buildJsonObject { put("type", "FolderPrefsList") }) ?: return null
+        if (res.str("type") != "FolderPrefsResult") return null
+        val arr = res.arr("items") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.FolderPrefsItem(
+                path = o.str("path"),
+                rememberPosition = o.bool("remember_position", false),
+                excluded = o.bool("excluded", false),
+            )
+        }
+    }
+
+    suspend fun setTrackResumePosition(trackId: Long, positionMs: Long): Boolean =
+        isOk(
+            dispatch(
+                buildJsonObject {
+                    put("type", "TrackResumeSet")
+                    put("track_id", trackId)
+                    put("position_ms", positionMs)
+                },
+            ),
+        )
+
+    suspend fun findDuplicates(): List<com.kanariv.shared.ui.state.DuplicateGroupItem>? {
+        val res = dispatch(buildJsonObject { put("type", "LibraryDuplicates") }) ?: return null
+        if (res.str("type") != "DuplicatesResult") return null
+        val arr = res.arr("groups") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val tArr = o.arr("tracks")
+            val tracks = tArr?.mapNotNull { te ->
+                val to = te as? JsonObject ?: return@mapNotNull null
+                TrackItem(
+                    id = to.long("id"),
+                    title = to.str("title"),
+                    artist = to.str("artist"),
+                    album = to.str("album"),
+                    durationSec = to.dbl("duration"),
+                    path = to.str("path"),
+                    fileSizeBytes = to.long("size"),
+                )
+            } ?: emptyList()
+            com.kanariv.shared.ui.state.DuplicateGroupItem(
+                key = o.str("key"),
+                tracks = tracks,
+            )
+        }
+    }
+
     private fun parseEqPresetNames(res: JsonObject): List<String> {
         val arr = res.arr("presets") ?: return emptyList()
         return buildList {

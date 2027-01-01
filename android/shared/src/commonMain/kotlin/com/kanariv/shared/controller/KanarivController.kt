@@ -2142,6 +2142,25 @@ class KanarivController(
         override fun onImportConfig() = hooks.onImportConfig()
         override fun onExportLibrary() = hooks.onExportLibrary()
         override fun onImportLibrary() = hooks.onImportLibrary()
+        override fun onSetMinTrackDurationSec(sec: Int) {
+            onSetEngineConfig("minTrackDurationSec", sec.coerceIn(0, 3600).toString())
+        }
+        override fun onSetAutoResumeMinDurationSec(sec: Int) {
+            onSetEngineConfig("autoResumeMinDurationSec", sec.coerceIn(0, 86400).toString())
+        }
+        override fun onScanDuplicates() {
+            scope.launch {
+                val groups = repository.findDuplicates()
+                if (groups == null) {
+                    showMessage("Could not scan for duplicates")
+                } else if (groups.isEmpty()) {
+                    showMessage("No duplicate tracks found")
+                } else {
+                    val total = groups.sumOf { it.tracks.size }
+                    showMessage("Found ${groups.size} duplicate group(s) ($total tracks)")
+                }
+            }
+        }
         override fun onSetEngineVolume(levelPct: Float) = nowPlayingActions.onSetVolume(levelPct)
         override fun onResetEngineConfig() {
             scope.launch {

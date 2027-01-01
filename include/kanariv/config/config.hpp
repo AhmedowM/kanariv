@@ -130,6 +130,12 @@ struct Config {
     int gaplessMs{300};
     /** @brief Sleep timer volume fade-out duration in seconds (0..120, 0 = off). Default: 15. */
     int sleepFadeOutSec{15};
+    /** @brief Folder prefixes excluded from library scanning. */
+    std::vector<std::string> excludedFolders{};
+    /** @brief Minimum track duration in seconds to include in scans (0 = off, 0..3600). */
+    int minTrackDurationSec{0};
+    /** @brief Minimum track duration in seconds for auto-resume (0 = off, 0..86400). Default: 900. */
+    int autoResumeMinDurationSec{900};
     /** @brief Minimum track completion percentage (1..100) to record play history. Default: 60. */
     int historyThresholdPct{60};
     /** @brief Minimum elapsed seconds (1..3600) to record play history. Default: 90. */

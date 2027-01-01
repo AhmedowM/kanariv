@@ -128,6 +128,7 @@ fun TrackOptionsSheet(
     onGoToAlbum: (String) -> Unit,
     onRemoveFromQueue: (TrackItem, Int?) -> Unit,
     onRemoveFromPlaylist: (Long, TrackItem) -> Unit,
+    onResetResumePosition: (TrackItem) -> Unit = {},
     onRemoveFromLibrary: (TrackItem) -> Unit,
 ) {
     val tokens = LocalKanarivTokens.current

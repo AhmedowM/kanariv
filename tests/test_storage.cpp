@@ -1435,3 +1435,48 @@ TEST_CASE("queue store v12 per-queue state, stable entry IDs, and atomic transac
     CHECK((*itemsAfterRem)[0].id == (*idsRes)[1]);
     CHECK((*itemsAfterRem)[1].id == (*idsRes)[2]);
 }
+
+TEST_CASE("Schema v13 resume position, folder prefs, and duplicate finder", "[storage]") {
+    auto dbRes = Storage::open(":memory:");
+    REQUIRE(dbRes.has_value());
+    auto& db = *dbRes;
+
+    kanariv::types::TrackRow t1{};
+    t1.path = "/music/a.flac";
+    t1.title = "Same Song";
+    t1.artist = "Same Artist";
+    t1.duration = 200.0;
+    t1.fingerprint.fill(1);
+    auto id1 = db->tracks().insertTrack(t1);
+    REQUIRE(id1.has_value());
+
+    kanariv::types::TrackRow t2{};
+    t2.path = "/music/b.mp3";
+    t2.title = "same song";
+    t2.artist = "SAME ARTIST";
+    t2.duration = 201.0;
+    t2.fingerprint.fill(2);
+    auto id2 = db->tracks().insertTrack(t2);
+    REQUIRE(id2.has_value());
+
+    REQUIRE(db->setTrackResumePosition(*id1, 45000).has_value());
+    auto pos = db->getTrackResumePosition(*id1);
+    REQUIRE(pos.has_value());
+    CHECK(*pos == 45000);
+
+    kanariv::types::FolderPrefs fp;
+    fp.path = "/audiobooks";
+    fp.remember_position = true;
+    fp.excluded = false;
+    REQUIRE(db->setFolderPrefs(fp).has_value());
+    auto prefs = db->listFolderPrefs();
+    REQUIRE(prefs.has_value());
+    REQUIRE(prefs->size() == 1);
+    CHECK((*prefs)[0].path == "/audiobooks");
+    CHECK((*prefs)[0].remember_position);
+
+    auto dups = db->findDuplicates();
+    REQUIRE(dups.has_value());
+    REQUIRE(dups->size() == 1);
+    CHECK((*dups)[0].tracks.size() == 2);
+}

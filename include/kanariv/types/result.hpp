@@ -1106,6 +1106,14 @@ struct BuildInfo final {
     std::string json;
 };
 
+struct FolderPrefsResult final {
+    std::vector<kanariv::types::FolderPrefs> items;
+};
+
+struct DuplicatesResult final {
+    std::vector<kanariv::types::DuplicateGroup> groups;
+};
+
 using Result =
     std::variant<Status, QueueTracks, QueueAddReport, QueueRemoveReport, Queues, QueueCreated,
                  PlaylistLoaded, VolumeInfo, kanariv::types::LibraryStats, Tracks, SearchResults,
@@ -1113,7 +1121,7 @@ using Result =
                  AnalyzeReport, LibraryMaintenanceReport, ConfigValue, ConfigValues, SingleTrack,
                  TrackInfo, History, Bookmarks, Lyrics, TagBatchEditResult, Empty, Devices,
                  Spectrum, VisualizerFrame, AudioFeatures, DspSettings, EqPresets, BuildInfo,
-                 WaveformData>;
+                 WaveformData, FolderPrefsResult, DuplicatesResult>;
 
 /**
  * @brief Expected type for replies that can fail.

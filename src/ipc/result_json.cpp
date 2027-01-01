@@ -454,6 +454,40 @@ Json toJson(const Result& r) {
                     j["parametric_bands"].push_back(jb);
                 }
                 return j;
+            } else if constexpr (std::is_same_v<T, FolderPrefsResult>) {
+                Json j;
+                j["type"] = "FolderPrefsResult";
+                j["items"] = Json::array();
+                for (const auto& it : v.items) {
+                    Json ji;
+                    ji["path"] = it.path;
+                    ji["remember_position"] = it.remember_position;
+                    ji["excluded"] = it.excluded;
+                    j["items"].push_back(ji);
+                }
+                return j;
+            } else if constexpr (std::is_same_v<T, DuplicatesResult>) {
+                Json j;
+                j["type"] = "DuplicatesResult";
+                j["groups"] = Json::array();
+                for (const auto& g : v.groups) {
+                    Json jg;
+                    jg["key"] = g.key;
+                    jg["tracks"] = Json::array();
+                    for (const auto& tr : g.tracks) {
+                        Json jt;
+                        jt["id"] = tr.id;
+                        jt["path"] = tr.path;
+                        jt["title"] = tr.title;
+                        jt["artist"] = tr.artist;
+                        jt["album"] = tr.album;
+                        jt["duration"] = tr.duration;
+                        jt["size"] = tr.size;
+                        jg["tracks"].push_back(jt);
+                    }
+                    j["groups"].push_back(jg);
+                }
+                return j;
             } else if constexpr (std::is_same_v<T, WaveformData>) {
                 Json j;
                 j["type"] = "WaveformData";
@@ -1265,6 +1299,69 @@ kanariv::utils::Expected<Result> resultFromJson(const Json& j) {
                 }
             }
             return Result{ds};
+        }
+        if (t == "FolderPrefsResult") {
+            FolderPrefsResult fr{};
+            if (j.contains("items") && j["items"].isArray()) {
+                const Json arr = j["items"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jiOpt = arr.at(i);
+                    if (!jiOpt || !jiOpt->isObject())
+                        continue;
+                    const Json ji = *jiOpt;
+                    kanariv::types::FolderPrefs fp;
+                    if (ji.contains("path") && ji["path"].isString())
+                        fp.path = ji["path"].getOrThrow<std::string>();
+                    if (ji.contains("remember_position") && ji["remember_position"].isBoolean())
+                        fp.remember_position = ji["remember_position"].getOrThrow<bool>();
+                    if (ji.contains("excluded") && ji["excluded"].isBoolean())
+                        fp.excluded = ji["excluded"].getOrThrow<bool>();
+                    fr.items.push_back(std::move(fp));
+                }
+            }
+            return fr;
+        }
+        if (t == "DuplicatesResult") {
+            DuplicatesResult dr{};
+            if (j.contains("groups") && j["groups"].isArray()) {
+                const Json arr = j["groups"];
+                for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                    auto jgOpt = arr.at(i);
+                    if (!jgOpt || !jgOpt->isObject())
+                        continue;
+                    const Json jg = *jgOpt;
+                    kanariv::types::DuplicateGroup grp;
+                    if (jg.contains("key") && jg["key"].isString())
+                        grp.key = jg["key"].getOrThrow<std::string>();
+                    if (jg.contains("tracks") && jg["tracks"].isArray()) {
+                        const Json tarr = jg["tracks"];
+                        for (std::size_t k = 0, tn = tarr.size(); k < tn; ++k) {
+                            auto jtOpt = tarr.at(k);
+                            if (!jtOpt || !jtOpt->isObject())
+                                continue;
+                            const Json jt = *jtOpt;
+                            kanariv::types::TrackRow tr;
+                            if (jt.contains("id") && jt["id"].isNumber())
+                                tr.id = jt["id"].getOrThrow<int64_t>();
+                            if (jt.contains("path") && jt["path"].isString())
+                                tr.path = jt["path"].getOrThrow<std::string>();
+                            if (jt.contains("title") && jt["title"].isString())
+                                tr.title = jt["title"].getOrThrow<std::string>();
+                            if (jt.contains("artist") && jt["artist"].isString())
+                                tr.artist = jt["artist"].getOrThrow<std::string>();
+                            if (jt.contains("album") && jt["album"].isString())
+                                tr.album = jt["album"].getOrThrow<std::string>();
+                            if (jt.contains("duration") && jt["duration"].isNumber())
+                                tr.duration = jt["duration"].getOrThrow<double>();
+                            if (jt.contains("size") && jt["size"].isNumber())
+                                tr.size = jt["size"].getOrThrow<int64_t>();
+                            grp.tracks.push_back(std::move(tr));
+                        }
+                    }
+                    dr.groups.push_back(std::move(grp));
+                }
+            }
+            return dr;
         }
         if (t == "WaveformData") {
             WaveformData wf{};

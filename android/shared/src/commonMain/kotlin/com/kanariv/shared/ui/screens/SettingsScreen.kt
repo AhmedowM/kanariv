@@ -148,6 +148,9 @@ interface SettingsActions {
     fun onResetEngineConfig() {}
     fun onExportLibrary() {}
     fun onImportLibrary() {}
+    fun onSetMinTrackDurationSec(sec: Int) {}
+    fun onSetAutoResumeMinDurationSec(sec: Int) {}
+    fun onScanDuplicates() {}
     fun onLoadBuildInfo()
 }
 
@@ -1833,6 +1836,66 @@ internal fun BackupSectionContent(
                 ) {
                     Text("Import Library", style = MaterialTheme.typography.labelMedium, color = tokens.textPrimary)
                 }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Minimum Track Duration (skip short clips)",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textPrimary,
+            )
+            var minDurSec by remember { mutableStateOf(0) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(0 to "Off", 10 to "10s", 30 to "30s", 60 to "60s").forEach { (sec, label) ->
+                    val selected = minDurSec == sec
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = if (selected) tokens.accent else null,
+                        onClick = {
+                            minDurSec = sec
+                            actions.onSetMinTrackDurationSec(sec)
+                        },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "Audiobook Auto-Resume",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.textPrimary,
+            )
+            var autoResumeSec by remember { mutableStateOf(900) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf(0 to "Off", 900 to "15m", 1800 to "30m").forEach { (sec, label) ->
+                    val selected = autoResumeSec == sec
+                    GlassSurface(
+                        shape = tokens.pillShape,
+                        prominentTint = if (selected) tokens.accent else null,
+                        onClick = {
+                            autoResumeSec = sec
+                            actions.onSetAutoResumeMinDurationSec(sec)
+                        },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) tokens.accent else tokens.textPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+            GlassSurface(
+                shape = tokens.pillShape,
+                onClick = actions::onScanDuplicates,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            ) {
+                Text("Scan for Duplicates", style = MaterialTheme.typography.labelMedium, color = tokens.accent)
             }
         }
 

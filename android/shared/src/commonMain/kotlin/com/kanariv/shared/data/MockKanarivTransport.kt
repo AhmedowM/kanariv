@@ -380,6 +380,9 @@ class MockKanarivTransport(
                 put("peaks", buildJsonArray { PreviewFixtures.sampleState.waveformPeaks.forEach { add(JsonPrimitive((it * 255).toInt())) } })
             }.toString()
             "DspGet" -> dspJson().toString()
+            "FolderPrefsSet", "FolderPrefsList" -> """{"type":"FolderPrefsResult","items":[]}"""
+            "TrackResumeSet" -> """{"type":"Empty"}"""
+            "LibraryDuplicates" -> """{"type":"DuplicatesResult","groups":[]}"""
             "EqImportAutoEq" -> {
                 val text = cmd["text"]?.jsonPrimitive?.contentOrNull ?: ""
                 val bands = mutableListOf<MockParametric>()

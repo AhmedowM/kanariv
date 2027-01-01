@@ -182,7 +182,8 @@ constexpr std::string_view knownConfigKeys[] = {
     "autoResumeOnPlay",      "clearStopsPlayback", "repeatDefault",
     "autostart",             "replayGain",         "fadeInMs",
     "fadeOutMs",             "interTrackGapMs",    "crossfadeMs",
-    "gaplessMs",             "sleepFadeOutSec",    "historyThresholdPct", "historyThresholdSecs",
+    "gaplessMs",             "sleepFadeOutSec",    "excludedFolders",     "minTrackDurationSec",
+    "autoResumeMinDurationSec", "historyThresholdPct", "historyThresholdSecs",
     "queueActivationPolicy", "playingEntryPolicy", "shuffleMode",
     "shuffleCyclePolicy",    "eqEnabled",          "limiterEnabled",
     "eqPreampDb",            "eqBands",            "balance",
@@ -324,6 +325,22 @@ kanariv::utils::Expected<Config> loadConfig(const std::filesystem::path& path) {
         }
         if (j.contains("sleepFadeOutSec") && j["sleepFadeOutSec"].isInteger()) {
             cfg.sleepFadeOutSec = std::clamp(j["sleepFadeOutSec"].getOrThrow<int>(), 0, 120);
+        }
+        if (j.contains("excludedFolders") && j["excludedFolders"].isArray()) {
+            cfg.excludedFolders.clear();
+            const auto arr = j["excludedFolders"];
+            for (std::size_t i = 0, n = arr.size(); i < n; ++i) {
+                if (auto e = arr.at(i); e && e->isString())
+                    cfg.excludedFolders.push_back(e->getOrThrow<std::string>());
+            }
+        }
+        if (j.contains("minTrackDurationSec") && j["minTrackDurationSec"].isInteger()) {
+            cfg.minTrackDurationSec =
+                std::clamp(j["minTrackDurationSec"].getOrThrow<int>(), 0, 3600);
+        }
+        if (j.contains("autoResumeMinDurationSec") && j["autoResumeMinDurationSec"].isInteger()) {
+            cfg.autoResumeMinDurationSec =
+                std::clamp(j["autoResumeMinDurationSec"].getOrThrow<int>(), 0, 86400);
         }
         if (j.contains("historyThresholdPct") && j["historyThresholdPct"].isInteger()) {
             cfg.historyThresholdPct =
@@ -499,6 +516,14 @@ kanariv::utils::Expected<void> saveConfig(const Config& cfg) {
         j["crossfadeMs"] = cfg.crossfadeMs;
         j["gaplessMs"] = cfg.gaplessMs;
         j["sleepFadeOutSec"] = cfg.sleepFadeOutSec;
+        j["excludedFolders"] = kanariv::utils::Json::array();
+        for (const auto& f : cfg.excludedFolders) {
+            kanariv::utils::Json jf;
+            jf = f;
+            j["excludedFolders"].push_back(jf);
+        }
+        j["minTrackDurationSec"] = cfg.minTrackDurationSec;
+        j["autoResumeMinDurationSec"] = cfg.autoResumeMinDurationSec;
         j["historyThresholdPct"] = cfg.historyThresholdPct;
         j["historyThresholdSecs"] = cfg.historyThresholdSecs;
         j["queueActivationPolicy"] = queueActivationPolicyName(cfg.queueActivationPolicy);

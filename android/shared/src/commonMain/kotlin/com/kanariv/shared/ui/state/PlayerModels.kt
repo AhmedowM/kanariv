@@ -116,6 +116,20 @@ data class TrackItem(
     val playCount: Long = 0L,
     val lastPlayedEpoch: Long = 0L,
     val dateAddedEpoch: Long = 0L,
+    val resumePositionMs: Long = 0L,
+)
+
+@Immutable
+data class FolderPrefsItem(
+    val path: String,
+    val rememberPosition: Boolean = false,
+    val excluded: Boolean = false,
+)
+
+@Immutable
+data class DuplicateGroupItem(
+    val key: String,
+    val tracks: List<TrackItem> = emptyList(),
 )
 
 /**

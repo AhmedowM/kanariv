@@ -42,6 +42,8 @@ using ::kanariv::ipc::Status;
 using ::kanariv::ipc::TagBatchEditResult;
 using ::kanariv::ipc::TrackInfo;
 using ::kanariv::ipc::Tracks;
+using ::kanariv::ipc::DuplicatesResult;
+using ::kanariv::ipc::FolderPrefsResult;
 using ::kanariv::ipc::VolumeInfo;
 using ::kanariv::ipc::WaveformData;
 } // namespace kanariv::ipc

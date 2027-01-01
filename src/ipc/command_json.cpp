@@ -164,6 +164,10 @@ constexpr std::array commandSchemas{
     commandSchema<LibraryImport>("LibraryImport", TransportPolicy::Batch),
     commandSchema<AbRepeatSet>("AbRepeatSet"),
     commandSchema<SleepTimerSet>("SleepTimerSet"),
+    commandSchema<FolderPrefsSet>("FolderPrefsSet"),
+    commandSchema<FolderPrefsList>("FolderPrefsList"),
+    commandSchema<TrackResumeSet>("TrackResumeSet"),
+    commandSchema<LibraryDuplicates>("LibraryDuplicates"),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -230,6 +234,17 @@ Json toJson(const Command& cmd) {
                     j["finish_track"] = true;
                 if (v.fade_out_sec >= 0)
                     j["fade_out_sec"] = v.fade_out_sec;
+            } else if constexpr (std::is_same_v<T, FolderPrefsSet>) {
+                j["path"] = v.path;
+                if (v.remember_position.has_value())
+                    j["remember_position"] = *v.remember_position;
+                if (v.excluded.has_value())
+                    j["excluded"] = *v.excluded;
+            } else if constexpr (std::is_same_v<T, FolderPrefsList>) {
+            } else if constexpr (std::is_same_v<T, TrackResumeSet>) {
+                j["track_id"] = v.track_id;
+                j["position_ms"] = v.position_ms;
+            } else if constexpr (std::is_same_v<T, LibraryDuplicates>) {
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -642,6 +657,26 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
             if (j.contains("fade_out_sec") && j["fade_out_sec"].isNumber())
                 v.fade_out_sec = j["fade_out_sec"].getOrThrow<int32_t>();
             return v;
+        } else if constexpr (std::is_same_v<T, FolderPrefsSet>) {
+            FolderPrefsSet v{};
+            if (auto r = detail::requiredString(j, "path", v.path); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("remember_position") && j["remember_position"].isBoolean())
+                v.remember_position = j["remember_position"].getOrThrow<bool>();
+            if (j.contains("excluded") && j["excluded"].isBoolean())
+                v.excluded = j["excluded"].getOrThrow<bool>();
+            return v;
+        } else if constexpr (std::is_same_v<T, FolderPrefsList>) {
+            return FolderPrefsList{};
+        } else if constexpr (std::is_same_v<T, TrackResumeSet>) {
+            TrackResumeSet v{};
+            if (j.contains("track_id") && j["track_id"].isNumber())
+                v.track_id = j["track_id"].getOrThrow<int64_t>();
+            if (j.contains("position_ms") && j["position_ms"].isNumber())
+                v.position_ms = j["position_ms"].getOrThrow<int64_t>();
+            return v;
+        } else if constexpr (std::is_same_v<T, LibraryDuplicates>) {
+            return LibraryDuplicates{};
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};
         else if constexpr (std::is_same_v<T, StatusWait>) {

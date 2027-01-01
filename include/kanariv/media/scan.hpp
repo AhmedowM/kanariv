@@ -40,6 +40,12 @@ enum class ScanMode {
     Full     ///< Full-file BLAKE3 -- slower, more collision-resistant.
 };
 
+struct ScanOptions {
+    ScanMode mode{ScanMode::Sampled};
+    std::vector<std::string> excludedFolders{};
+    int minDurationSec{0};
+};
+
 /**
  * @brief Why a scan produced fewer tracks than files.
  * @ingroup kanariv_media
@@ -114,6 +120,9 @@ scanTracks(const std::filesystem::path& root, ScanMode mode = ScanMode::Sampled)
  */
 KANARIV_API kanariv::utils::Generator<kanariv::types::TrackRow>
 scanTracks(const std::filesystem::path& root, ScanMode mode, ScanIssueSink onIssue);
+
+KANARIV_API kanariv::utils::Generator<kanariv::types::TrackRow>
+scanTracks(const std::filesystem::path& root, const ScanOptions& opts, ScanIssueSink onIssue);
 
 /**
  * @brief Scans a directory and collects all tracks into a vector.
