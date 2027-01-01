@@ -7,32 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0-rc4] - 2027-01-01
+
 ### Added
 - **Compose Multiplatform Android & Desktop GUI (`android/`):**
   - Unified Kotlin/Compose Multiplatform codebase (`:shared`, Android `:app`, Desktop `:desktop`) speaking Kanariv's full C++23 JSON IPC protocol (all user-facing IPC commands wired) with zero-recomposition `PlaybackTelemetry` (`StateFlow` bus), `MockKanarivTransport`, and `:shared:desktopTest` UI + repository test suite.
-  - 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material`), 5 backdrop modes (`Flat`, `Flat Texture`, `Cover Blur`, `Abstract 3D`, `Custom Image`), 4 color modes (`Dark`, `AMOLED`, `Light`, `System`), 3 shape geometries, adaptive cover accent extraction, unified motion physics (`MotionTokens`), and haptics.
-  - Now Playing (Card & Full-Bleed cover + 60 fps Cava visualizer, interactive waveform seekbar, `A-B` loop, hold Prev/Next for `±10s`, synced `.lrc` lyrics viewer/editor, live `AudioFeaturesReq` analyzer in Audio Info & Tags sheet, `Restart`/`Stop`), multi-queue inspection & drag-reorder + insertion/playback order toggle, Library collections/browse + Most Played charts with `All Time | 30 Days | 7 Days` time-range filters, custom playlist drag-reorder & `.m3u`/`.pls`/`.json` import/export, multi-select batch tag editor (`TagBatchEdit`), non-blocking quick-audition `Preview`, Android `ACTION_VIEW` (`PlayFiles`), 10-band graphic & parametric EQ + DSP controls, and Settings config backup/import/reset.
+  - 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material` 3), 5 backdrop modes (`Flat`, `Flat Texture`, `Cover Blur`, `Abstract 3D`, `Custom Image`), 4 color modes (`Dark`, `AMOLED`, `Light`, `System`), 3 shape geometries, adaptive cover accent extraction, unified motion physics (`MotionTokens`), Kanariv branding/adaptive icons/splash hold, tunable built-in covers, and haptics.
+  - **Reactive 3D studio backdrop:** AGSL `RuntimeShader` 3D sculptures with collision-free orbits, shape & motion controls (`Reactive` / `Active` / `Static`), offloaded to a dedicated `0.34x` GLES 2.0 thread with adaptive FPS.
+  - **Multi-layer Visualizer engine & settings:** Dedicated **Visualizers** settings section supporting a customizable multi-layer visualizer stack, per-layer backend selection (`Auto` / `Cava` / `Raw FFT` / `Smart FFT`), reactivity tuning, 4 new 2D/3D visualizer styles alongside cover-bottom mirrored horizons, `Edge Halo`, and `Fluid Mesh`, plus a `60Hz` / `120Hz` visualizer pacing toggle.
+  - **Now Playing, Queue, Library, EQ & Landscape UX:**
+    - Interactive scrubbable tab transitions with hold/cancel and live blur, scrubbable pull-down/sheet dismiss (handle-only drag), dock bloom, neighbor cover peek, smooth back transition, and zero-remount tab settle.
+    - Full-Bleed & Card cover modes, interactive waveform seekbar, `A-B` loop, redesigned Sleep Timer (`N` minutes or `N` songs + `Finish track` toggle + live countdown), synced `.lrc` lyrics viewer/editor, live `AudioFeaturesReq` analyzer, unified floating Track Options Dock, and Preview-in-Bottom-Dock morph.
+    - Multi-queue inspection with stationary drag-reorder + edge auto-scroll, insertion/playback order toggle, Library collections/browse + Most Played charts (`All Time | 30 Days | 7 Days`), custom playlist drag-reorder & `.m3u`/`.pls`/`.json` import/export, multi-select batch tag editor (`TagBatchEdit`), Android `ACTION_VIEW` (`PlayFiles`), headset auto-pause/resume controls, 10-band graphic & parametric EQ + DSP controls with humanized help, and two-pane landscape layouts with rotation state retention.
   - Desktop JVM client (`DesktopIpcTransport`) supporting Windows Named Pipes and Linux/macOS Unix Domain Sockets, in-app volume/mute slider, and keyboard shortcuts.
-  - Added `.github/workflows/gui.yml` CI workflow, `android/app/proguard-rules.pro`, and configurable multi-ABI packaging (`-Pkanariv.abis=...`) + env-driven release signing.
-- **SDK live config reload, non-blocking Preview & time-range stats:**
+  - Added `.github/workflows/gui.yml` CI workflow, `android/app/proguard-rules.pro`, configurable multi-ABI packaging (`-Pkanariv.abis=...`), automatic release `jniLibs` symbol stripping, env-driven release signing, and 4-ABI universal Release APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) assembly in `release.yml` and `release-bakeoff.yml` reusing the native Android builds.
+- **SDK features, DSP & IPC extensions:**
+  - Replaced WSOLA time-stretcher with MIT `signalsmith-stretch` v1.3.2 (`TimeStretcher`, `0.5x–2.0x`) wired into `src/engine/engine_decode.cpp` and exposed via `speed` in `OutputDspSettings` / `DspSet` / `DspSettings`, `kanariv speed [rate]`, `kanariv eq speed <rate>`, and TUI `[6] EQ`.
+  - Added raw-PCM `VisualizerTracker` (Butterworth biquads, single-pass PCM, binary framing, unclamped drop-punch tracking), `VisualizerFrameReq` IPC, and TUI reactivity meters.
+  - Moved `A-B` repeat, Sleep Timer (minutes + `N`-songs + `finishTrack`), and `.lrc` lyrics parsing into the C++ SDK with IPC support.
+  - Added native paused track switching (`stay paused on skip`) and `peekNext` / `peekPrev` metadata APIs.
+  - Added optional `qid` and `play_next` fields to `QueueAdd` and `QueueAddBatch`.
   - Added `Engine::setPlaybackPolicy()` / `playbackPolicy()` and wired `ConfigSet`, `ConfigImport`, and `ConfigReset` to apply `replayGain`, `crossfadeMs`, `fadeInMs`, `fadeOutMs`, `interTrackGapMs`, `clearStopsPlayback`, `autoResumeOnPlay`, and `repeatDefault` live without restarting the daemon.
-  - Made `ipc::Preview` non-blocking and cancellable (`Preview::stop`, plus automatic cancellation on `Play`/`Resume`/`Restart`/`Stop`/`QueueJump`/`PlayFiles`/`Shutdown`).
-  - Added optional `since_ms` (Unix epoch milliseconds) to `ipc::LibraryStats` and `storage::LibraryStore::libraryStats()` for windowed Most Played charts backed by the existing `history(started_at)` index.
-- **DSP controls & UI wiring (`8eedce60`):**
-  - TUI EQ preset picker in `[6] EQ` (`p` to browse, `Enter` to load, `s` to save, `Del` to delete via `EqPreset*` IPC).
-  - WSOLA `TimeStretch` (`0.5x–2.0x`) wired into `src/engine/engine_decode.cpp` (guarded by `KANARIV_ENABLE_DSP`), exposed via `speed` in `OutputDspSettings` / `DspSet` / `DspSettings`, `kanariv speed [rate]`, `kanariv eq speed <rate>`, and TUI `[6] EQ`.
-  - On-demand `Waveform` seekbar via `WaveformGet` / `WaveformData` IPC with a 32-entry in-memory cache and block-peak streaming decode, exposed via `kanariv waveform [file] [--buckets N]` and rendered inside the TUI seekbar.
-  - Series `ParametricEq` (`parametric_enabled` + `parametric_bands`) wired into `src/player/output.cpp`, exposed via `kanariv eq param <list|on|off|add|remove|clear>` and TUI `[6] EQ`.
-
-### Fixed
-- **Release packaging & Android/WASM archives (`e53caf08`, `1f3b8dd0`, `0fa871da`):**
-  - Fixed WASM artifact staging lookup (`-maxdepth 4`), staged `bindings/wasm/*`, `include/kanariv.hpp`, and generated `version_config.hpp`, normalized archive filename, and added fail-fast content assertions.
-  - Fixed Android artifact staging (`-maxdepth 4`), included headers, and matched symlinked `llvm-strip` (`-type f -o -type l`) so `libkanariv.so` is stripped.
-  - Updated `release-bakeoff.yml` with desktop content assertions, `bake-android` (3 ABIs), `bake-wasm`, and `tar -tzf | grep -q` SIGPIPE fix under `set -o pipefail`.
-  - Installed `daemon/kanariv.service` on Linux only, moved Linux `LICENSE` to `${CMAKE_INSTALL_DOCDIR}`, and preserved `.deb`/`.rpm` pre-release suffixes via `~rcN`.
-- **C++23 modules sync (`1f3b8dd0`):** Exported missing IPC/DSP/player types from `modules/kanariv/player/output.cppm`, `modules/kanariv/types/command.cppm`, and `modules/kanariv/types/result.cppm`.
+  - Made `ipc::Preview` non-blocking, seekable, and cancellable (`Preview::stop`, auto-pause/resume), and added `TagSetCover`, `LibraryExport` / `LibraryImport`, and optional `since_ms` to `ipc::LibraryStats` (backed by `history(started_at)`).
+  - Wired on-demand `Waveform` seekbar (`WaveformGet` / `WaveformData` with 32-entry cache), series `ParametricEq`, and TUI EQ preset picker (`EqPreset*`).
 
 ### Changed
+- **Unified DSP & third-party vendoring (`63d989e5`, `e03f6507`, `2be0bc52`, `110893c3`):**
+  - Unified `kanariv::dsp::visualizer::SpectrumVisualizer` + `VisualizerBackend`, internalized `cava.hpp`, renamed `WsolaStretcher` → `TimeStretcher` and `SmartSpectrumAnalyzer` → `SpectrumAnalyzer`, and deduplicated `ParametricBand`.
+  - Vendored `cavacore` and `signalsmith-stretch` alongside `blake3`, `kissfft`, `sqlite3`, and `miniaudio.h` in a structured `third_party/` layout with `third_party/versions.json` tracking exact versions and commits.
 - Removed stale WASM `_cpp` suffixes (`kanariv_cpp` → `kanariv`, `createKanarivCppModule` → `createKanarivModule`, `kanariv_cpp_ms_on_action` → `kanariv_ms_on_action`) (`0fa871da`).
 - **Dependencies & security upgrades (`31006804`, `73ba7879`, `dc050fee`, `b851aa66`):**
   - Upgraded `docs-site/` (`astro` `^7.5.3`, `@astrojs/markdown-remark`, Content Layer migration, Node `24`, `@fontsource/*` `^6.0.0`, `css-what`/`domutils` overrides).
@@ -40,6 +42,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Bumped trimmed FFmpeg `8.1.2` → `8.1.4`, SQLite `3.53.4` → `3.55.0`, miniaudio `0.11.25` → `0.11.26`, BLAKE3 `1.8.7` → `1.8.9` (with `blake3_dispatch.c`), and `cavacore`.
   - Updated GitHub Actions (`docker/login-action` v4, `actions/download-artifact` v8.0.2, `docker/build-push-action` v7, `softprops/action-gh-release` v3.0.5, `hendrikmuhs/ccache-action` v1.2.27) (`a140788f`, `c0ce628d`, `9d07b497`, `fa006e4e`, `31006804`).
 - Updated stale versions and paths in `README.md`, `CONTRIBUTING.md`, and `third_party/README.md`.
+
+### Fixed
+- **Android & GUI performance, stability & UX:**
+  - Throttled background `MediaSession` callbacks (cutting background CPU by ~46% and `KanarivCallback` overhead by ~71%), cached squircle/grain/visualizer brushes, converted screens to `LazyColumn`, and auto-stripped release `jniLibs`.
+  - Fixed live visualizer `feedKey` switch freeze, cold-start saved track hydration, `config.json` persistence on startup, cover reload flicker, one-handed horizontal gesture lock, tab settle flicker, ducked volume recovery, stale audio output device recovery, metadata clearing on queue end, and `WaveformGet` / `EqPresetLoad` locking.
+- **Storage & service fixes:** Fixed `last_played`/`date_added` sorting, excluded 0-play top albums/genres, and fixed queue counts.
+- **Release packaging & Android/WASM archives (`e53caf08`, `1f3b8dd0`, `0fa871da`):**
+  - Fixed WASM artifact staging lookup (`-maxdepth 4`), staged `bindings/wasm/*`, `include/kanariv.hpp`, and generated `version_config.hpp`, normalized archive filename, and added fail-fast content assertions.
+  - Fixed Android artifact staging (`-maxdepth 4`), included headers, and matched symlinked `llvm-strip` (`-type f -o -type l`) so `libkanariv.so` is stripped.
+  - Updated `release-bakeoff.yml` with desktop content assertions, `bake-android` (4 ABIs + universal APK), `bake-wasm`, and `tar -tzf | grep -q` SIGPIPE fix under `set -o pipefail`.
+  - Installed `daemon/kanariv.service` on Linux only, moved Linux `LICENSE` to `${CMAKE_INSTALL_DOCDIR}`, and preserved `.deb`/`.rpm` pre-release suffixes via `~rcN`.
+- **C++23 modules sync (`1f3b8dd0`, `63d989e5`):** Exported missing IPC/DSP/player/visualizer types from `modules/kanariv/*.cppm`.
 
 ## [v3.0.0-rc3] - 2026-12-25
 
