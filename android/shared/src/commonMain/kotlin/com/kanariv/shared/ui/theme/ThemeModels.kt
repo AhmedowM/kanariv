@@ -368,6 +368,8 @@ data class AppearanceSettings(
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
     /** Whether the primary live audio visualizer renders when the cover is maximized. */
     val visualizerEnabled: Boolean = true,
+    /** Allow visualizers to render at native high refresh rate (e.g. 120 Hz) instead of 60 FPS. */
+    val visualizerHighRefreshRate: Boolean = false,
     val cavaStyle: CavaStyle = CavaStyle.BARS,
     /** Optional mirrored glass reflection for all 3 primary visualizer styles. */
     val primaryVisualizerMirror: Boolean = true,

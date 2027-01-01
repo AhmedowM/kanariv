@@ -115,12 +115,17 @@ fun CavaVisualizer(
     val punchSmooth = remember { FloatArray(3) } // [0]=bassPunch, [1]=midPunch, [2]=highEnergy
 
     val currentFeedKey by rememberUpdatedState(feedKey)
+    val currentHighRefreshRate by rememberUpdatedState(tokens.appearance.visualizerHighRefreshRate)
     if (liveFromTelemetry && !reducedMotion) {
         LaunchedEffect(barCount, style) {
             var lastNanos = 0L
             while (true) {
                 var shouldSuspendUntilPlaying = false
                 withFrameNanos { nanos ->
+                    // Pace to ~60 FPS by default (skipping every 2nd Vsync on 120 Hz displays)
+                    // unless the user opts into native 120 Hz in Visualizers settings.
+                    val minFrameNanos = if (currentHighRefreshRate) 0L else 15_500_000L
+                    if (lastNanos != 0L && (nanos - lastNanos) < minFrameNanos) return@withFrameNanos
                     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     lastNanos = nanos
                     val feed = PlaybackTelemetry.feedFor(currentFeedKey)

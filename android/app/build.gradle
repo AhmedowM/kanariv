@@ -83,6 +83,55 @@ android {
     }
 }
 
+// Automatically strip DWARF debug symbols from staged jniLibs/*.so before release
+// packaging when an NDK llvm-strip binary is available (prevents shipping 130+ MB
+// unstripped .so files if AGP's stripReleaseDebugSymbols cannot locate ndkVersion).
+tasks.register('stripStagedReleaseJniLibs') {
+    doLast {
+        def jniDir = file('src/main/jniLibs')
+        if (!jniDir.exists()) return
+        def candidates = []
+        ['ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT', 'NDK_HOME'].each { envKey ->
+            def v = System.getenv(envKey)
+            if (v) candidates << file(v)
+        }
+        def localProps = rootProject.file('local.properties')
+        if (localProps.exists()) {
+            def props = new Properties()
+            localProps.withInputStream { props.load(it) }
+            def ndkDir = props.getProperty('ndk.dir')
+            if (ndkDir) candidates << file(ndkDir)
+        }
+        def stripBin = null
+        for (File root : candidates) {
+            if (!root.exists()) continue
+            def found = fileTree(root) {
+                include '**/llvm-strip', '**/llvm-strip.exe'
+            }.files.find { it.isFile() }
+            if (found != null) {
+                stripBin = found
+                break
+            }
+        }
+        if (stripBin == null) {
+            logger.lifecycle('stripStagedReleaseJniLibs: llvm-strip not found; skipping')
+            return
+        }
+        fileTree(jniDir) { include '**/*.so' }.files.each { soFile ->
+            def pb = new ProcessBuilder(stripBin.absolutePath, '--strip-unneeded', soFile.absolutePath)
+            pb.redirectErrorStream(true)
+            def proc = pb.start()
+            proc.waitFor()
+        }
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name == 'mergeReleaseJniLibFolders') {
+        t.dependsOn('stripStagedReleaseJniLibs')
+    }
+}
+
 dependencies {
     // Aligned with Compose Multiplatform 1.13.0 (ui 1.13.0 + material3 1.5.0).
     def composeBom = platform('androidx.compose:compose-bom:2026.11.01')

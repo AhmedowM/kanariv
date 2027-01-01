@@ -421,6 +421,8 @@ private fun ProceduralAbstract3DBackdrop(
         var lastNanos = 0L
         while (true) {
             withFrameNanos { nanos ->
+                // Pace Compose 3D fallback to ~60 FPS on 120 Hz displays to halve GPU/CPU power.
+                if (lastNanos != 0L && (nanos - lastNanos) < 15_500_000L) return@withFrameNanos
                 val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = nanos
                 val reactive = motion == Abstract3DMotion.REACTIVE && PlaybackTelemetry.isPlaying.value

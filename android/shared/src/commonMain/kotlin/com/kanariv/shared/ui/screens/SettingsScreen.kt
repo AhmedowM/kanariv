@@ -1067,6 +1067,12 @@ internal fun VisualizersSectionContent(
                     checked = app.visualizerEnabled,
                     onCheckedChange = { enabled -> actions.onUpdateAppearance { it.copy(visualizerEnabled = enabled) } },
                 )
+                SwitchRow(
+                    title = "High Refresh Rate (120 Hz)",
+                    subtitle = "Off caps visualizers at 60 FPS for lower CPU and battery use",
+                    checked = app.visualizerHighRefreshRate,
+                    onCheckedChange = { highHz -> actions.onUpdateAppearance { it.copy(visualizerHighRefreshRate = highHz) } },
+                )
                 Text(
                     text = "Top layers draw behind bottom layers.",
                     style = MaterialTheme.typography.labelSmall,

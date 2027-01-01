@@ -77,6 +77,7 @@ class AppearanceStore(context: Context) {
             fallbackCoverStyle = enumOrDefault(prefs.getString(KEY_FALLBACK_COVER, null), FallbackCoverStyle.GRADIENT),
             coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
             visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
+            visualizerHighRefreshRate = prefs.getBoolean(KEY_VISUALIZER_HIGH_REFRESH, false),
             cavaStyle = cavaStyle,
             primaryVisualizerMirror = prefs.getBoolean(KEY_PRIMARY_VIS_MIRROR, true),
             primaryVisualizerPeaks = prefs.getBoolean(KEY_PRIMARY_VIS_PEAKS, true),
@@ -149,6 +150,7 @@ class AppearanceStore(context: Context) {
             .putString(KEY_FALLBACK_COVER, settings.fallbackCoverStyle.name)
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
             .putBoolean(KEY_VISUALIZER_ENABLED, settings.visualizerEnabled)
+            .putBoolean(KEY_VISUALIZER_HIGH_REFRESH, settings.visualizerHighRefreshRate)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
             .putBoolean(KEY_PRIMARY_VIS_MIRROR, settings.primaryVisualizerMirror)
             .putBoolean(KEY_PRIMARY_VIS_PEAKS, settings.primaryVisualizerPeaks)
@@ -284,6 +286,7 @@ class AppearanceStore(context: Context) {
         private const val KEY_FALLBACK_COVER = "fallback_cover_style"
         private const val KEY_COVER_LAYOUT = "cover_layout"
         private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
+        private const val KEY_VISUALIZER_HIGH_REFRESH = "visualizer_high_refresh"
         private const val KEY_CAVA_STYLE = "cava_style"
         private const val KEY_PRIMARY_VIS_MIRROR = "primary_vis_mirror"
         private const val KEY_PRIMARY_VIS_PEAKS = "primary_vis_peaks"

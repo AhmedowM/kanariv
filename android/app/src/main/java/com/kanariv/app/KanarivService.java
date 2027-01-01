@@ -74,6 +74,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     private String mArtist = "";
     private String mAlbum = "";
     private String mMediaId = "";
+    private String mArtworkAttemptedPath = "";
     private Bitmap mArtwork;
     private long mDurationMs = 0;
     private long mPositionMs = 0;
@@ -108,6 +109,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 svc.mArtist = "";
                 svc.mAlbum = "";
                 svc.mMediaId = "";
+                svc.mArtworkAttemptedPath = "";
                 svc.mArtwork = null;
                 svc.mHasMetadata = false;
                 if (hadMetadata) {
@@ -123,7 +125,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                     || !safeTitle.equals(svc.mTitle)
                     || !safeArtist.equals(svc.mArtist));
             boolean needsArtwork = path != null && !path.isEmpty()
-                    && (trackChanged || svc.mArtwork == null);
+                    && (trackChanged || (svc.mArtwork == null && !path.equals(svc.mArtworkAttemptedPath)));
             boolean metadataChanged = trackChanged;
             if (trackChanged && !safeTitle.isEmpty()) {
                 svc.mTitle = safeTitle;
@@ -132,8 +134,10 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
                 svc.mMediaId = newMediaId;
                 svc.mHasMetadata = true;
                 svc.mArtwork = null;
+                svc.mArtworkAttemptedPath = "";
             }
             if (needsArtwork) {
+                svc.mArtworkAttemptedPath = path;
                 Bitmap art = svc.loadEmbeddedArtwork(path);
                 if (art != null) {
                     svc.mArtwork = art;
@@ -493,7 +497,7 @@ public class KanarivService extends Service implements AudioManager.OnAudioFocus
     }
 
     private void updatePlaybackState(int androidState, double position, double duration) {
-        updatePlaybackStateThrottled(androidState, position, duration, true);
+        updatePlaybackStateThrottled(androidState, position, duration, false);
     }
 
     private void updatePlaybackStateThrottled(int androidState, double position, double duration,
