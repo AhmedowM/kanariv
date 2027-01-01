@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.1.0] - 2027-01-02
+
+### Added
+- **Independent Pitch Shift (`±12` semitones):** Exposed `signalsmith-stretch` transposition on `TimeStretcher::setPitchSemitones()`, `Engine::setPlaybackPitchSemitones()`, `DspSet`/`DspSettings` (`pitch_semitones`), `kanariv eq pitch <semitones>`, and the Compose EQ screen.
+- **Sleep Timer Volume Fade-Out:** Added equal-power sine fade-out over the final `sleepFadeOutSec` seconds (`AudioOutput::setSleepFadeGain()`, `SleepTimerSet::fade_out_sec`, and Fade-Out chips in the Sleep Timer sheet) with silent `1.0f` restoration after pause.
+- **AutoEQ Parametric Profile Import & Offline Catalog:** Added `kanariv::dsp::eq::parseAutoEqText()`, `EqImportAutoEq` IPC, `kanariv eq import-autoeq <name> <file>`, and a searchable 36-headphone offline Harman-target catalog + `.txt` paste/import dialog in `EqScreen`.
+- **Library Exclusion Rules, Short-Clip Filter & Duplicate Finder (Schema `v13`):** Added `excludedFolders`, `minTrackDurationSec`, `ScanOptions` filtering, `folder_prefs` persistence (`FolderPrefsSet`/`FolderPrefsList`), and `Storage::findDuplicates()` (`LibraryDuplicates`, `kanariv library duplicates`).
+- **Per-Track / Audiobook Resume Position (Schema `v13`):** Persists `tracks.resume_position_ms` automatically for long-form tracks (`autoResumeMinDurationSec`) or `remember_position` folders, seeking seamlessly on play (`TrackResumeSet`).
+- **On-Device Listening Calendar & Recaps:** Added `Storage::listeningRecap()` (`StatsRecap` / `ListeningRecapResult`) computing daily heatmap buckets, current/longest streaks, peak listening hour, and top artists/albums/genres — surfaced in the new **Recap** tab inside Library → Most Played.
+
 ## [v3.0.0] - 2027-01-01
 
 ### Summary

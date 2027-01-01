@@ -5,7 +5,15 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.0.0 (latest)
+## v3.1.0 (latest)
+
+- **Independent Pitch Shift (`±12` semitones):** Pitch transposition independent of playback speed via `signalsmith-stretch`, wired across C++23 SDK, IPC, `kanariv eq pitch`, and the Compose EQ screen.
+- **Sleep Timer Volume Fade-Out:** Smooth equal-power fade-out over the final seconds of a timed or track-count sleep timer without altering saved user volume.
+- **AutoEQ Parametric Profile Import & Offline Catalog:** Equalizer APO `ParametricEQ.txt` parser (`EqImportAutoEq`, `kanariv eq import-autoeq`) plus a bundled offline searchable catalog of popular headphones & IEMs.
+- **Library Exclusions, Short-Clip Filter, Duplicate Finder & Audiobook Resume (Schema `v13`):** Skip excluded folders and short clips during scans, detect duplicate tracks, and auto-resume long-form tracks or audiobook folders from their last position.
+- **On-Device Listening Calendar & Recaps:** 100% local listening heatmap (last 12 weeks), streaks, peak listening hour, and top highlights inside Library → Most Played → Recap.
+
+## v3.0.0
 
 - **Compose Multiplatform Android & Desktop GUI:** Unified `:shared`, Android `:app`, and Desktop `:desktop` frontend with 4 surface themes, 5 backdrop modes (including GPU-offloaded reactive 3D studio sculptures), multi-layer customizable visualizers (`Auto`/`Cava`/`Raw FFT`/`Smart FFT`), scrubbable gesture transitions, stationary drag-reorder, two-pane landscape layouts, Sleep Timer, synced `.lrc` lyrics, live `AudioFeaturesReq` analysis, multi-queue & custom playlist management, batch tag editing, non-blocking `Preview`, and Graphic/Parametric EQ & DSP controls.
 - **Real-time DSP, Visualizers & Playback:** `signalsmith-stretch` v1.3.2 `TimeStretcher`, RBJ 10-band `GraphicEq10`, `ParametricEq`, `SoftLimiter`, Bauer `bs2b` `Crossfeed`, `AudioAnalyzer` / `SpectrumAnalyzer` / `SpectrumVisualizer` (`cava` 1.0.0 parity) / Butterworth `VisualizerTracker`, ReplayGain 2.0, A-B repeat, and live `Engine::setPlaybackPolicy()` reload.
