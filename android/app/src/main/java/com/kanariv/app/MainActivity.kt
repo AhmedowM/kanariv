@@ -42,6 +42,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import com.kanariv.app.audio.AudioRouteMonitor
 import com.kanariv.app.data.AndroidIpcTransport
 import com.kanariv.app.data.AppearanceStore
 import com.kanariv.app.data.KanarivStateBus
@@ -245,6 +248,42 @@ class MainActivity : ComponentActivity() {
         if (hasAudioReadPermission()) libraryWatcher.startObserving()
         ensureDaemonStarted()
         handleIncomingAudioIntent(intent)
+
+        // Monitor active audio output route (Bluetooth / USB DAC / Wired / Speaker)
+        // for automatic per-device EQ & audio profile switching.
+        val routeMonitor = AudioRouteMonitor(this) { key, name ->
+            controller.onActiveAudioDeviceChanged(key, name)
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                routeMonitor.start()
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    routeMonitor.stop()
+                }
+            }
+        }
+
+        // Observe foldable hinge posture (TABLETOP / BOOK / FLAT) via Jetpack WindowManager.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WindowInfoTracker.getOrCreate(this@MainActivity)
+                    .windowLayoutInfo(this@MainActivity)
+                    .collect { info ->
+                        val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
+                        val posture = when {
+                            fold == null || fold.state != FoldingFeature.State.HALF_OPENED ->
+                                com.kanariv.shared.ui.state.FoldPosture.FLAT
+                            fold.orientation == FoldingFeature.Orientation.HORIZONTAL ->
+                                com.kanariv.shared.ui.state.FoldPosture.TABLETOP
+                            else ->
+                                com.kanariv.shared.ui.state.FoldPosture.BOOK
+                        }
+                        controller.onSetFoldPosture(posture)
+                    }
+            }
+        }
 
         // Collect live artwork pushed from KanarivService, deduplicating identical
         // Bitmap instances so playback position ticks never recreate ImageBitmap wrappers

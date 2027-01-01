@@ -52,6 +52,55 @@
             </intent-filter>
         </receiver>
 
+        <!-- Android Auto Media3 MediaLibraryService -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <service
+            android:name=".auto.KanarivMediaLibraryService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <!-- Jetpack Glance Home-Screen Widgets -->
+        <receiver
+            android:name=".widgets.KanarivCompactWidgetReceiver"
+            android:exported="true"
+            android:label="Kanariv Player (4x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kanariv_widget_compact" />
+        </receiver>
+        <receiver
+            android:name=".widgets.KanarivFullWidgetReceiver"
+            android:exported="true"
+            android:label="Kanariv Player (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kanariv_widget_full" />
+        </receiver>
+        <receiver
+            android:name=".widgets.KanarivLyricsWidgetReceiver"
+            android:exported="true"
+            android:label="Kanariv Synced Lyrics">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/kanariv_widget_lyrics" />
+        </receiver>
+
     </application>
 
 </manifest>

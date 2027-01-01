@@ -51,6 +51,16 @@ enum class CoverLayoutMode(val label: String) {
 }
 
 /**
+ * Switchable Now Playing layout skins.
+ */
+enum class NowPlayingSkin(val label: String) {
+    KANARIV_GLASS("Kanariv Glass"),
+    CLASSIC_COMPACT("Classic"),
+    EXPRESSIVE_FULL("Expressive"),
+    MINIMAL_TYPOGRAPHY("Minimal"),
+}
+
+/**
  * Global motion accessibility & performance mode.
  */
 enum class MotionMode(val label: String, val subtitle: String) {
@@ -366,6 +376,7 @@ data class AppearanceSettings(
     val accentMode: AccentMode = AccentMode.KANARIV_TEAL,
     val fallbackCoverStyle: FallbackCoverStyle = FallbackCoverStyle.GRADIENT,
     val coverLayoutMode: CoverLayoutMode = CoverLayoutMode.CARD,
+    val nowPlayingSkin: NowPlayingSkin = NowPlayingSkin.KANARIV_GLASS,
     /** Whether the primary live audio visualizer renders when the cover is maximized. */
     val visualizerEnabled: Boolean = true,
     /** Allow visualizers to render at native high refresh rate (e.g. 120 Hz) instead of 60 FPS. */

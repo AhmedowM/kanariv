@@ -337,6 +337,49 @@ data class ListeningRecapState(
     val topGenres: List<Pair<String, Long>> = emptyList(),
 )
 
+@Immutable
+data class FolderTreeEntry(
+    val path: String = "",
+    val name: String = "",
+    val trackCount: Int = 0,
+    val subfolderCount: Int = 0,
+    val excluded: Boolean = false,
+    val rememberPosition: Boolean = false,
+)
+
+@Immutable
+data class FolderTreeState(
+    val parentPath: String = "",
+    val folders: List<FolderTreeEntry> = emptyList(),
+    val tracks: List<TrackItem> = emptyList(),
+)
+
+@Immutable
+data class DeviceAudioProfileItem(
+    val deviceKey: String = "",
+    val displayName: String = "",
+    val eqPreset: String = "",
+    val preampDb: Float = 0f,
+    val crossfeedPreset: Int = 0,
+    val volume: Float = -1f,
+    val autoApply: Boolean = true,
+)
+
+@Immutable
+data class PatternBatchResultItem(
+    val trackId: Long = 0L,
+    val source: String = "",
+    val target: String = "",
+    val applied: Boolean = false,
+    val error: String = "",
+)
+
+enum class FoldPosture {
+    FLAT,
+    TABLETOP,
+    BOOK,
+}
+
 /**
  * Top-level grouped sections in SettingsScreen.
  */

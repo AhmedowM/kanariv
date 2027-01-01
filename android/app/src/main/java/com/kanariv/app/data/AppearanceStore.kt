@@ -10,6 +10,7 @@ import com.kanariv.shared.ui.theme.CavaStyle
 import com.kanariv.shared.ui.theme.ColorMode
 import com.kanariv.shared.ui.theme.CoverGestureAction
 import com.kanariv.shared.ui.theme.CoverLayoutMode
+import com.kanariv.shared.ui.theme.NowPlayingSkin
 import com.kanariv.shared.ui.theme.CoverTransitionStyle
 import com.kanariv.shared.ui.theme.FallbackCoverStyle
 import com.kanariv.shared.ui.theme.GlassStyle
@@ -76,6 +77,7 @@ class AppearanceStore(context: Context) {
             accentMode = enumOrDefault(prefs.getString(KEY_ACCENT_MODE, null), AccentMode.KANARIV_TEAL),
             fallbackCoverStyle = enumOrDefault(prefs.getString(KEY_FALLBACK_COVER, null), FallbackCoverStyle.GRADIENT),
             coverLayoutMode = enumOrDefault(prefs.getString(KEY_COVER_LAYOUT, null), CoverLayoutMode.CARD),
+            nowPlayingSkin = enumOrDefault(prefs.getString(KEY_NOW_PLAYING_SKIN, null), NowPlayingSkin.KANARIV_GLASS),
             visualizerEnabled = prefs.getBoolean(KEY_VISUALIZER_ENABLED, true),
             visualizerHighRefreshRate = prefs.getBoolean(KEY_VISUALIZER_HIGH_REFRESH, false),
             cavaStyle = cavaStyle,
@@ -149,6 +151,7 @@ class AppearanceStore(context: Context) {
             .putString(KEY_ACCENT_MODE, settings.accentMode.name)
             .putString(KEY_FALLBACK_COVER, settings.fallbackCoverStyle.name)
             .putString(KEY_COVER_LAYOUT, settings.coverLayoutMode.name)
+            .putString(KEY_NOW_PLAYING_SKIN, settings.nowPlayingSkin.name)
             .putBoolean(KEY_VISUALIZER_ENABLED, settings.visualizerEnabled)
             .putBoolean(KEY_VISUALIZER_HIGH_REFRESH, settings.visualizerHighRefreshRate)
             .putString(KEY_CAVA_STYLE, settings.cavaStyle.name)
@@ -285,6 +288,7 @@ class AppearanceStore(context: Context) {
         private const val KEY_ACCENT_MODE = "accent_mode"
         private const val KEY_FALLBACK_COVER = "fallback_cover_style"
         private const val KEY_COVER_LAYOUT = "cover_layout"
+        private const val KEY_NOW_PLAYING_SKIN = "now_playing_skin"
         private const val KEY_VISUALIZER_ENABLED = "visualizer_enabled"
         private const val KEY_VISUALIZER_HIGH_REFRESH = "visualizer_high_refresh"
         private const val KEY_CAVA_STYLE = "cava_style"

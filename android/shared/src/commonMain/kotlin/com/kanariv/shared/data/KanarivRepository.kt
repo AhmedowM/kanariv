@@ -748,6 +748,129 @@ class KanarivRepository(val transport: KanarivTransport) {
         )
     }
 
+    suspend fun getFolderTree(parentPath: String = ""): com.kanariv.shared.ui.state.FolderTreeState? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "LibraryFolderTree")
+                if (parentPath.isNotEmpty()) put("parent_path", parentPath)
+            },
+        ) ?: return null
+        if (res.str("type") != "FolderTreeResult") return null
+        val folders = res.arr("folders")?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.FolderTreeEntry(
+                path = o.str("path"),
+                name = o.str("name"),
+                trackCount = o.int("track_count"),
+                subfolderCount = o.int("subfolder_count"),
+                excluded = o.bool("excluded"),
+                rememberPosition = o.bool("remember_position"),
+            )
+        } ?: emptyList()
+        val tracks = res.arr("tracks")?.mapNotNull { el ->
+            (el as? JsonObject)?.let(::parseTrackObject)
+        } ?: emptyList()
+        return com.kanariv.shared.ui.state.FolderTreeState(
+            parentPath = res.str("parent_path"),
+            folders = folders,
+            tracks = tracks,
+        )
+    }
+
+    suspend fun listDeviceProfiles(): List<com.kanariv.shared.ui.state.DeviceAudioProfileItem>? {
+        val res = dispatch(buildJsonObject { put("type", "DeviceProfileList") }) ?: return null
+        return parseDeviceProfiles(res)
+    }
+
+    suspend fun saveDeviceProfile(
+        profile: com.kanariv.shared.ui.state.DeviceAudioProfileItem,
+    ): List<com.kanariv.shared.ui.state.DeviceAudioProfileItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "DeviceProfileSave")
+                put("device_key", profile.deviceKey)
+                put("display_name", profile.displayName)
+                put("eq_preset", profile.eqPreset)
+                put("preamp_db", profile.preampDb.toDouble())
+                put("crossfeed_preset", profile.crossfeedPreset)
+                put("volume", profile.volume.toDouble())
+                put("auto_apply", profile.autoApply)
+            },
+        ) ?: return null
+        return parseDeviceProfiles(res)
+    }
+
+    suspend fun deleteDeviceProfile(
+        deviceKey: String,
+    ): List<com.kanariv.shared.ui.state.DeviceAudioProfileItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "DeviceProfileDelete")
+                put("device_key", deviceKey)
+            },
+        ) ?: return null
+        return parseDeviceProfiles(res)
+    }
+
+    private fun parseDeviceProfiles(res: JsonObject): List<com.kanariv.shared.ui.state.DeviceAudioProfileItem>? {
+        if (res.str("type") != "DeviceProfilesResult") return null
+        val arr = res.arr("profiles") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.DeviceAudioProfileItem(
+                deviceKey = o.str("device_key"),
+                displayName = o.str("display_name"),
+                eqPreset = o.str("eq_preset"),
+                preampDb = o.dbl("preamp_db").toFloat(),
+                crossfeedPreset = o.int("crossfeed_preset"),
+                volume = o.dbl("volume", -1.0).toFloat(),
+                autoApply = o.bool("auto_apply", true),
+            )
+        }
+    }
+
+    suspend fun tagsFromFilename(
+        trackIds: List<Long>,
+        pattern: String,
+        dryRun: Boolean = true,
+    ): List<com.kanariv.shared.ui.state.PatternBatchResultItem>? =
+        runPatternBatch("TagsFromFilename", trackIds, pattern, dryRun)
+
+    suspend fun renameFromTags(
+        trackIds: List<Long>,
+        pattern: String,
+        dryRun: Boolean = true,
+    ): List<com.kanariv.shared.ui.state.PatternBatchResultItem>? =
+        runPatternBatch("RenameFromTags", trackIds, pattern, dryRun)
+
+    private suspend fun runPatternBatch(
+        type: String,
+        trackIds: List<Long>,
+        pattern: String,
+        dryRun: Boolean,
+    ): List<com.kanariv.shared.ui.state.PatternBatchResultItem>? {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", type)
+                put("pattern", pattern)
+                put("dry_run", dryRun)
+                put("track_ids", buildJsonArray { trackIds.forEach { add(JsonPrimitive(it)) } })
+            },
+        ) ?: return null
+        if (res.str("type") != "PatternBatchResult") return null
+        val arr = res.arr("items") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            com.kanariv.shared.ui.state.PatternBatchResultItem(
+                trackId = o.long("track_id"),
+                source = o.str("source"),
+                target = o.str("target"),
+                applied = o.bool("applied"),
+                error = o.str("error"),
+            )
+        }
+    }
+
     private fun parseEqPresetNames(res: JsonObject): List<String> {
         val arr = res.arr("presets") ?: return emptyList()
         return buildList {

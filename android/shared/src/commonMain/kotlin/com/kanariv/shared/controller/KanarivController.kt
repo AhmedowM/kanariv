@@ -135,6 +135,113 @@ class KanarivController(
         uiState = uiState.copy(watchedFolders = folders)
     }
 
+    fun onSetFoldPosture(posture: com.kanariv.shared.ui.state.FoldPosture) {
+        if (uiState.foldPosture != posture) {
+            uiState = uiState.copy(foldPosture = posture)
+        }
+    }
+
+    fun onOpenFolderTree(parentPath: String = "") {
+        scope.launch {
+            val tree = repository.getFolderTree(parentPath)
+            if (tree != null) {
+                uiState = uiState.copy(folderTree = tree)
+            }
+        }
+    }
+
+    fun onActiveAudioDeviceChanged(deviceKey: String, displayName: String) {
+        if (deviceKey.isBlank()) return
+        val changed = uiState.activeAudioDeviceKey != deviceKey
+        uiState = uiState.copy(
+            activeAudioDeviceKey = deviceKey,
+            activeAudioDeviceName = displayName,
+        )
+        if (!changed) return
+        scope.launch {
+            val profiles = repository.listDeviceProfiles() ?: uiState.deviceProfiles
+            uiState = uiState.copy(deviceProfiles = profiles)
+            val match = profiles.firstOrNull { it.deviceKey == deviceKey && it.autoApply } ?: return@launch
+            if (match.eqPreset.isNotBlank()) {
+                repository.loadEqPreset(match.eqPreset)?.let { loaded ->
+                    uiState = uiState.copy(dsp = loaded)
+                }
+            }
+            val updatedDsp = uiState.dsp.copy(
+                preampDb = match.preampDb,
+                crossfeed = com.kanariv.shared.ui.state.CrossfeedPreset.entries.getOrElse(match.crossfeedPreset) { uiState.dsp.crossfeed },
+            )
+            repository.setDsp(updatedDsp)?.let { applied ->
+                uiState = uiState.copy(dsp = applied)
+            }
+            if (match.volume in 0f..1f) {
+                repository.setVolume(levelPct = match.volume * 100f)
+            }
+            showMessage("Applied audio profile for ${match.displayName.ifBlank { displayName }}")
+        }
+    }
+
+    fun onSaveCurrentDeviceProfile() {
+        val key = uiState.activeAudioDeviceKey
+        if (key.isBlank()) {
+            showMessage("No active audio output detected")
+            return
+        }
+        val name = uiState.activeAudioDeviceName.ifBlank { key }
+        val profile = com.kanariv.shared.ui.state.DeviceAudioProfileItem(
+            deviceKey = key,
+            displayName = name,
+            eqPreset = uiState.dsp.selectedPreset,
+            preampDb = uiState.dsp.preampDb,
+            crossfeedPreset = uiState.dsp.crossfeed.ordinal,
+            volume = uiState.volumePct / 100f,
+            autoApply = true,
+        )
+        scope.launch {
+            val updated = repository.saveDeviceProfile(profile)
+            if (updated != null) {
+                uiState = uiState.copy(deviceProfiles = updated)
+                showMessage("Saved audio profile for $name")
+            } else {
+                showMessage("Could not save device profile")
+            }
+        }
+    }
+
+    fun onDeleteDeviceProfile(deviceKey: String) {
+        scope.launch {
+            val updated = repository.deleteDeviceProfile(deviceKey)
+            if (updated != null) {
+                uiState = uiState.copy(deviceProfiles = updated)
+                showMessage("Removed device profile")
+            }
+        }
+    }
+
+    fun onTagsFromFilename(trackIds: List<Long>, pattern: String, dryRun: Boolean = false) {
+        scope.launch {
+            val res = repository.tagsFromFilename(trackIds, pattern, dryRun)
+            if (res == null) {
+                showMessage("Tag extraction failed")
+            } else {
+                val okCount = res.count { it.error.isEmpty() }
+                showMessage(if (dryRun) "Preview matched $okCount/${res.size} tracks" else "Updated tags for $okCount/${res.size} tracks")
+            }
+        }
+    }
+
+    fun onRenameFromTags(trackIds: List<Long>, pattern: String, dryRun: Boolean = false) {
+        scope.launch {
+            val res = repository.renameFromTags(trackIds, pattern, dryRun)
+            if (res == null) {
+                showMessage("Rename failed")
+            } else {
+                val okCount = res.count { it.error.isEmpty() }
+                showMessage(if (dryRun) "Preview ready for $okCount/${res.size} files" else "Renamed $okCount/${res.size} files")
+            }
+        }
+    }
+
     fun setScanningLibrary(scanning: Boolean) {
         uiState = uiState.copy(isScanningLibrary = scanning)
     }
