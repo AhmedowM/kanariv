@@ -128,6 +128,9 @@ if(KANARIV_ENABLE_TESTS)
     WITH_TEST_DATA
     WITH_ALLOW_MULTIPLE_DEFINITION
   )
+  if(MSVC)
+    target_compile_options(kanariv_whitebox_tests PRIVATE /bigobj)
+  endif()
 
   if(APPLE)
     kanariv_add_catch_test(test_media_session_mac

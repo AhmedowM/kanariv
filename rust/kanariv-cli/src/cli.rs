@@ -311,7 +311,7 @@ pub enum EqCommand {
         #[command(subcommand)]
         command: EqPresetCommand,
     },
-    /// Import an AutoEQ / Equalizer APO ParametricEQ.txt file as a parametric preset
+    /// Import an `AutoEQ` / Equalizer APO `ParametricEQ.txt` file as a parametric preset
     ImportAutoeq {
         /// Preset name
         name: String,

@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <kanariv/dsp/autoeq_parser.hpp>
 #include <kanariv/utils/error.hpp>
 #include <optional>
@@ -33,13 +33,15 @@ std::string toUpper(std::string_view sv) {
 
 std::optional<double> parseDouble(std::string_view sv) noexcept {
     sv = trim(sv);
-    if (sv.empty())
+    if (sv.empty() || sv.size() >= 64)
         return std::nullopt;
-    double val = 0.0;
-    const auto* begin = sv.data();
-    const auto* end = begin + sv.size();
-    auto [ptr, ec] = std::from_chars(begin, end, val);
-    if (ec != std::errc{} || ptr != end || !std::isfinite(val))
+    char buf[64];
+    for (std::size_t i = 0; i < sv.size(); ++i)
+        buf[i] = sv[i];
+    buf[sv.size()] = '\0';
+    char* endPtr = nullptr;
+    const double val = std::strtod(buf, &endPtr);
+    if (endPtr != buf + sv.size() || !std::isfinite(val))
         return std::nullopt;
     return val;
 }

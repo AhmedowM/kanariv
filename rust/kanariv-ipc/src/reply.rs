@@ -802,16 +802,19 @@ impl Reply {
                     .map_err(|err| WireError::corrupt(format!("malformed WaveformData: {err}")))?,
             )),
             "FolderPrefsResult" => Ok(Self::FolderPrefsResult(
-                serde_json::from_value(j.clone())
-                    .map_err(|err| WireError::corrupt(format!("malformed FolderPrefsResult: {err}")))?,
+                serde_json::from_value(j.clone()).map_err(|err| {
+                    WireError::corrupt(format!("malformed FolderPrefsResult: {err}"))
+                })?,
             )),
             "DuplicatesResult" => Ok(Self::DuplicatesResult(
-                serde_json::from_value(j.clone())
-                    .map_err(|err| WireError::corrupt(format!("malformed DuplicatesResult: {err}")))?,
+                serde_json::from_value(j.clone()).map_err(|err| {
+                    WireError::corrupt(format!("malformed DuplicatesResult: {err}"))
+                })?,
             )),
             "ListeningRecapResult" => Ok(Self::ListeningRecapResult(
-                serde_json::from_value(j.clone())
-                    .map_err(|err| WireError::corrupt(format!("malformed ListeningRecapResult: {err}")))?,
+                serde_json::from_value(j.clone()).map_err(|err| {
+                    WireError::corrupt(format!("malformed ListeningRecapResult: {err}"))
+                })?,
             )),
             "Empty" => Ok(Self::Empty),
             _ => Ok(Self::Other),

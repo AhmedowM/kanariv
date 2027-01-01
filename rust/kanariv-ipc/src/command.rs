@@ -566,7 +566,7 @@ pub enum Command {
         /// JSON array of 10 band gain values in dB.
         bands_json: String,
     },
-    /// Parse an AutoEQ / Equalizer APO ParametricEQ.txt profile, save as preset, and optionally apply it.
+    /// Parse an `AutoEQ` / Equalizer APO `ParametricEQ.txt` profile, save as preset, and optionally apply it.
     EqImportAutoEq {
         /// Preset name.
         name: String,
@@ -597,13 +597,10 @@ pub enum Command {
     /// List all saved folder preferences.
     FolderPrefsList,
     /// Set or clear saved resume position (ms) for a track.
-    TrackResumeSet {
-        track_id: i64,
-        position_ms: i64,
-    },
+    TrackResumeSet { track_id: i64, position_ms: i64 },
     /// Find duplicate tracks in the library.
     LibraryDuplicates,
-    /// Compute on-device listening recap and daily heatmap over [from_ms, to_ms].
+    /// Compute on-device listening recap and daily heatmap over `[from_ms, to_ms]`.
     StatsRecap {
         #[serde(default)]
         from_ms: i64,
