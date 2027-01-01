@@ -5,7 +5,15 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.0.0-rc4 (latest)
+## v3.0.0 (latest)
+
+- **Compose Multiplatform Android & Desktop GUI:** Unified `:shared`, Android `:app`, and Desktop `:desktop` frontend with 4 surface themes, 5 backdrop modes (including GPU-offloaded reactive 3D studio sculptures), multi-layer customizable visualizers (`Auto`/`Cava`/`Raw FFT`/`Smart FFT`), scrubbable gesture transitions, stationary drag-reorder, two-pane landscape layouts, Sleep Timer, synced `.lrc` lyrics, live `AudioFeaturesReq` analysis, multi-queue & custom playlist management, batch tag editing, non-blocking `Preview`, and Graphic/Parametric EQ & DSP controls.
+- **Real-time DSP, Visualizers & Playback:** `signalsmith-stretch` v1.3.2 `TimeStretcher`, RBJ 10-band `GraphicEq10`, `ParametricEq`, `SoftLimiter`, Bauer `bs2b` `Crossfeed`, `AudioAnalyzer` / `SpectrumAnalyzer` / `SpectrumVisualizer` (`cava` 1.0.0 parity) / Butterworth `VisualizerTracker`, ReplayGain 2.0, A-B repeat, and live `Engine::setPlaybackPolicy()` reload.
+- **Multi-queue, Bookmarks & Synced Lyrics:** `QueueManager` with per-queue persisted playback state, `Storage::bookmarks()`, `Storage::lyrics()`, `CurrentTrackView`, `EngineEventBus`, and TagLib v2.3.2 tagging.
+- **WebAssembly & Build Provenance:** Single-threaded `wasm32-unknown-emscripten` build (`kanariv`) with `IDBFS`/`WASMFS` persistence and ESM/TS wrapper, plus `BuildInfoReq`/`BuildInfo` C++ build provenance.
+- **Multi-platform Packaging:** 4-ABI universal Android APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`), Linux `DEB`/`RPM`, Windows `NSIS` installer, macOS `codesign`, and WASM release archives.
+
+## v3.0.0-rc4
 
 - **Compose Multiplatform Android & Desktop GUI (`android/`):** Unified `:shared`, Android `:app`, and Desktop `:desktop` frontend with 4 surface themes (`Frosted Glass`, `Liquid Glass`, `Liquid Metal`, `Material` 3), 5 backdrop modes (including a GPU-offloaded AGSL/GLES 2.0 reactive 3D studio sculpture backdrop), multi-layer customizable visualizers (`Auto`/`Cava`/`Raw FFT`/`Smart FFT` + 60Hz/120Hz pacing), scrubbable gesture transitions, stationary drag-reorder, two-pane landscape layouts, redesigned Sleep Timer (`N` minutes / `N` songs + finish track), synced `.lrc` lyrics, live `AudioFeaturesReq` analysis, multi-queue & custom playlist management, batch tag editing, non-blocking quick-audition `Preview`, Graphic/Parametric EQ & DSP controls, and 4-ABI universal Release APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) packaging.
 - **SDK DSP, Visualizer & Playback upgrades:** Replaced WSOLA with MIT `signalsmith-stretch` v1.3.2 (`TimeStretcher`), unified `SpectrumVisualizer`, added Butterworth raw-PCM `VisualizerTracker` + `VisualizerFrameReq`, moved A-B repeat / Sleep Timer / `.lrc` parsing into the C++ SDK, added native paused track switching + `peekNext`/`peekPrev` metadata, optional `qid`/`play_next` queue insertion, and vendored `third_party/` with `versions.json`.

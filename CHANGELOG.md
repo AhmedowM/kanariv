@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.0.0] - 2027-01-01
+
+### Summary
+- General Availability release of Kanariv v3.0.0, consolidating all features and stabilization from `v3.0.0-rc1` through `v3.0.0-rc4`: Compose Multiplatform Android & Desktop GUI, real-time C++23 DSP & visualizer engine, multi-queue management, WebAssembly target, TagLib v2.3.2 tagging, and multi-platform packaging (4-ABI universal Android APK, Linux DEB/RPM, Windows NSIS, macOS, WASM).
+
+### Fixed
+- **Deterministic file-timestamp conversion (`971705ea`):** Switched `fileTimeToUnixSeconds` (`include/kanariv/utils/math.hpp`) to C++20 `std::filesystem::file_time_type::clock::to_sys()` to eliminate ±1s clock-sampling jitter across second boundaries on MinGW/Windows.
+
 ## [v3.0.0-rc4] - 2027-01-01
 
 ### Added
