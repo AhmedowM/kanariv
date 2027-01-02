@@ -14,6 +14,8 @@ set(KANARIV_DSP_SOURCES
   src/dsp/timestretch.cpp
   src/dsp/waveform.cpp
   src/dsp/cava_spectrum.cpp
+  src/dsp/effects.cpp
+  src/dsp/silence_detector.cpp
   src/dsp/visualizer.cpp
 )
 kanariv_add_component(dsp SOURCES ${KANARIV_DSP_SOURCES} MODULE_SOURCES ${KANARIV_DSP_MODULE_SOURCES} DEPS kanariv::utils PRIVATE_DEPS kissfft cavacore)

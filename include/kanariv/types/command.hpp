@@ -1854,6 +1854,17 @@ struct RenameFromTags final {
     bool dry_run{true};
 };
 
+struct AudioExport final {
+    int64_t track_id{0};
+    std::string output_path{};
+    std::string format{"wav"}; ///< "wav", "flac", "aac", or "opus".
+    int32_t bitrate_kbps{192};
+    int64_t start_ms{0};
+    int64_t end_ms{0};
+    int32_t fade_in_ms{0};
+    int32_t fade_out_ms{0};
+};
+
 /**
  * @struct EqPresetLoad
  * @brief Load a saved preset by name, apply it live, and persist it.
@@ -1908,7 +1919,7 @@ using Command = std::variant<
     BuildInfoReq, WaveformGet, TagSetCover, LibraryExport, LibraryImport, AbRepeatSet,
     SleepTimerSet, FolderPrefsSet, FolderPrefsList, TrackResumeSet, LibraryDuplicates,
     StatsRecap, LibraryFolderTree, DeviceProfileList, DeviceProfileSave, DeviceProfileDelete,
-    TagsFromFilename, RenameFromTags>;
+    TagsFromFilename, RenameFromTags, AudioExport>;
 
 // helper concepts
 namespace detail {

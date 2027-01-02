@@ -151,6 +151,9 @@ struct TrackRow {
     double replayGainTrack{};              ///< ReplayGain track gain in dB.
     double replayGainAlbum{};              ///< ReplayGain album gain in dB.
     int64_t resume_position_ms{0};         ///< Saved resume position in milliseconds.
+    std::string cue_sheet_path{};          ///< Backing .cue sheet path (empty = regular file).
+    int64_t cue_start_ms{0};               ///< Virtual CUE track start offset in ms.
+    int64_t cue_end_ms{0};                 ///< Virtual CUE track end offset in ms (0 = EOF).
 };
 
 struct FolderPrefs {

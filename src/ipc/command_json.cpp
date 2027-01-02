@@ -175,6 +175,7 @@ constexpr std::array commandSchemas{
     commandSchema<DeviceProfileDelete>("DeviceProfileDelete"),
     commandSchema<TagsFromFilename>("TagsFromFilename", TransportPolicy::Batch),
     commandSchema<RenameFromTags>("RenameFromTags", TransportPolicy::Batch),
+    commandSchema<AudioExport>("AudioExport", TransportPolicy::LongRunning),
 };
 
 static_assert(commandSchemas.size() == std::variant_size_v<Command>,
@@ -283,6 +284,19 @@ Json toJson(const Command& cmd) {
                     jt = tid;
                     j["track_ids"].push_back(jt);
                 }
+            } else if constexpr (std::is_same_v<T, AudioExport>) {
+                j["track_id"] = v.track_id;
+                j["output_path"] = v.output_path;
+                j["format"] = v.format;
+                j["bitrate_kbps"] = v.bitrate_kbps;
+                if (v.start_ms > 0)
+                    j["start_ms"] = v.start_ms;
+                if (v.end_ms > 0)
+                    j["end_ms"] = v.end_ms;
+                if (v.fade_in_ms > 0)
+                    j["fade_in_ms"] = v.fade_in_ms;
+                if (v.fade_out_ms > 0)
+                    j["fade_out_ms"] = v.fade_out_ms;
             } else if constexpr (std::is_same_v<T, StatusReq>) {
             } else if constexpr (std::is_same_v<T, StatusWait>) {
                 j["timeout_ms"] = v.timeout_ms;
@@ -768,6 +782,25 @@ kanariv::utils::Expected<T> parseCommandPayload(const Json& j) {
                         v.track_ids.push_back(el->getOrThrow<int64_t>());
                 }
             }
+            return v;
+        } else if constexpr (std::is_same_v<T, AudioExport>) {
+            AudioExport v{};
+            if (j.contains("track_id") && j["track_id"].isNumber())
+                v.track_id = j["track_id"].getOrThrow<int64_t>();
+            if (auto r = detail::requiredString(j, "output_path", v.output_path); !r)
+                return std::unexpected{std::move(r.error())};
+            if (j.contains("format") && j["format"].isString())
+                v.format = j["format"].getOrThrow<std::string>();
+            if (j.contains("bitrate_kbps") && j["bitrate_kbps"].isNumber())
+                v.bitrate_kbps = j["bitrate_kbps"].getOrThrow<int32_t>();
+            if (j.contains("start_ms") && j["start_ms"].isNumber())
+                v.start_ms = j["start_ms"].getOrThrow<int64_t>();
+            if (j.contains("end_ms") && j["end_ms"].isNumber())
+                v.end_ms = j["end_ms"].getOrThrow<int64_t>();
+            if (j.contains("fade_in_ms") && j["fade_in_ms"].isNumber())
+                v.fade_in_ms = j["fade_in_ms"].getOrThrow<int32_t>();
+            if (j.contains("fade_out_ms") && j["fade_out_ms"].isNumber())
+                v.fade_out_ms = j["fade_out_ms"].getOrThrow<int32_t>();
             return v;
         } else if constexpr (std::is_same_v<T, StatusReq>)
             return StatusReq{};

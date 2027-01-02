@@ -107,6 +107,17 @@ struct OutputDspSettings {
     double pitchSemitones{0.0};       ///< Independent pitch shift in semitones [-12.0, +12.0].
     bool parametricEnabled{false};    ///< Enable series parametric EQ stage.
     std::vector<OutputParametricBand> parametricBands{};
+    bool bassBoostEnabled{false};     ///< Low-shelf + harmonic bass boost.
+    float bassBoostDb{0.0f};          ///< Bass boost gain in dB [0.0, 12.0].
+    bool reverbEnabled{false};        ///< Schroeder/Freeverb stereo reverb.
+    float reverbRoomSize{0.5f};       ///< Reverb room size [0.0, 1.0].
+    float reverbDamping{0.5f};        ///< Reverb high-frequency damping [0.0, 1.0].
+    float reverbMix{0.25f};           ///< Reverb wet mix [0.0, 1.0].
+    float stereoWidth{1.0f};          ///< Mid/Side stereo width [0.0, 2.0] (1.0 = natural).
+    bool vocalRemoval{false};         ///< Karaoke center-channel vocal attenuation.
+    bool autoPanEnabled{false};       ///< 8D circular azimuth auto-panner.
+    float autoPanRateHz{0.25f};       ///< 8D panner LFO rate in Hz [0.05, 4.0].
+    float autoPanDepth{0.85f};        ///< 8D panner depth [0.0, 1.0].
 };
 
 /**
@@ -159,6 +170,12 @@ struct AudioOutputConfig {
      * `deviceName` resolution and never touches OS audio hardware.
      */
     bool useNullBackend{false};
+    /** @brief Request exclusive audio device access (e.g. Android AAudio exclusive mode). */
+    bool exclusiveMode{false};
+    /** @brief Match output device sample rate to decoded source rate when supported. */
+    bool matchSourceSampleRate{false};
+    /** @brief Bit-perfect mode: bypass all inline EQ, crossfeed, balance, and DSP effects. */
+    bool bitPerfectBypass{false};
 };
 
 /**

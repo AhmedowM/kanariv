@@ -5,6 +5,10 @@
 #include <cstddef>
 #include <kanariv/dsp/crossfeed.hpp>
 #include <kanariv/dsp/autoeq_parser.hpp>
+#include <kanariv/dsp/effects.hpp>
+#include <kanariv/dsp/silence_detector.hpp>
+#include <kanariv/media/cue_parser.hpp>
+#include <kanariv/media/lrc_parser.hpp>
 #include <kanariv/dsp/timestretch.hpp>
 #include <kanariv/dsp/waveform.hpp>
 #include <numbers>
@@ -201,4 +205,93 @@ Filter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70
 
     auto empty = parseAutoEqText("# only comments\n\n");
     CHECK_FALSE(empty.has_value());
+}
+
+TEST_CASE("SilenceDetector skips continuous silence and applies resume splice", "[dsp]") {
+    using namespace kanariv::dsp::silence;
+    SilenceDetector det(48000.0, 2, SilenceConfig{.thresholdDb = -45.0, .minSilenceMs = 20.0, .spliceMs = 5.0});
+    std::vector<float> quiet(2048 * 2, 0.0f);
+    CHECK(det.shouldSkipBlock(quiet));
+    std::vector<float> loud(1024 * 2, 0.5f);
+    CHECK_FALSE(det.shouldSkipBlock(loud));
+    det.applyResumeSplice(loud);
+    CHECK(loud[0] == Catch::Approx(0.0f).margin(1e-4f));
+    CHECK(loud.back() == Catch::Approx(0.5f).margin(1e-3f));
+}
+
+TEST_CASE("Extended DSP effects suite produces finite bounded output", "[dsp]") {
+    using namespace kanariv::dsp::effects;
+    std::vector<float> buf(1024 * 2);
+    for (std::size_t i = 0; i < 1024; ++i) {
+        const float v = 0.25f * std::sin(2.0f * 3.14159265f * 100.0f * static_cast<float>(i) / 48000.0f);
+        buf[i * 2] = v;
+        buf[i * 2 + 1] = v * 0.8f;
+    }
+    BassBoost bb;
+    bb.configure(48000.0, 2);
+    bb.setParams(true, 6.0f);
+    bb.processInterleaved(buf);
+
+    Reverb rev;
+    rev.configure(48000.0, 2);
+    rev.setParams(true, 0.6f, 0.4f, 0.3f);
+    rev.processInterleaved(buf);
+
+    StereoWidener sw;
+    sw.setParams(1.5f, false);
+    sw.processInterleaved(buf, 2);
+
+    AutoPanner ap;
+    ap.configure(48000.0);
+    ap.setParams(true, 0.5f, 0.8f);
+    ap.processInterleaved(buf, 2);
+
+    for (float s : buf) {
+        REQUIRE(std::isfinite(s));
+    }
+}
+
+TEST_CASE("parseCueText parses virtual CUE tracks with start/end bounds", "[media]") {
+    const char* cue =
+        "REM GENRE Electronic\n"
+        "REM DATE 2026\n"
+        "PERFORMER \"Album Artist\"\n"
+        "TITLE \"Live Set\"\n"
+        "FILE \"album.flac\" WAVE\n"
+        "  TRACK 01 AUDIO\n"
+        "    TITLE \"Intro\"\n"
+        "    INDEX 01 00:00:00\n"
+        "  TRACK 02 AUDIO\n"
+        "    TITLE \"Main Drop\"\n"
+        "    PERFORMER \"Guest\"\n"
+        "    INDEX 01 02:30:00\n";
+    auto sheet = kanariv::media::parseCueText(cue);
+    REQUIRE(sheet.has_value());
+    CHECK(sheet->album_title == "Live Set");
+    CHECK(sheet->genre == "Electronic");
+    CHECK(sheet->year == 2026);
+    REQUIRE(sheet->tracks.size() == 2);
+    CHECK(sheet->tracks[0].start_ms == 0);
+    CHECK(sheet->tracks[0].end_ms == 150000);
+    CHECK(sheet->tracks[0].performer == "Album Artist");
+    CHECK(sheet->tracks[1].start_ms == 150000);
+    CHECK(sheet->tracks[1].end_ms == 0);
+    CHECK(sheet->tracks[1].performer == "Guest");
+}
+
+TEST_CASE("parseLrc parses Enhanced LRC (ELRC) word-by-word timestamps", "[media]") {
+    const char* elrc =
+        "[00:12.34]<00:12.34>Hello <00:12.75>world\n"
+        "[00:15.00]Plain line\n";
+    auto lines = kanariv::media::parseLrc(elrc);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].start_ms == 12340);
+    CHECK(lines[0].text == "Hello world");
+    REQUIRE(lines[0].words.size() == 2);
+    CHECK(lines[0].words[0].start_ms == 12340);
+    CHECK(lines[0].words[0].end_ms == 12750);
+    CHECK(lines[0].words[0].text == "Hello ");
+    CHECK(lines[0].words[1].start_ms == 12750);
+    CHECK(lines[0].words[1].text == "world");
+    CHECK(lines[1].words.empty());
 }

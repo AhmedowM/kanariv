@@ -4,6 +4,7 @@
 export module kanariv.types:command;
 
 export namespace kanariv::ipc {
+using ::kanariv::ipc::AudioExport;
 using ::kanariv::ipc::AudioFeaturesReq;
 using ::kanariv::ipc::BookmarkAdd;
 using ::kanariv::ipc::BookmarkGoto;

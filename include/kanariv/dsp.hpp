@@ -21,8 +21,10 @@
 #include <kanariv/dsp/analyzer.hpp>
 #include <kanariv/dsp/autoeq_parser.hpp>
 #include <kanariv/dsp/crossfeed.hpp>
+#include <kanariv/dsp/effects.hpp>
 #include <kanariv/dsp/eq.hpp>
 #include <kanariv/dsp/fft.hpp>
+#include <kanariv/dsp/silence_detector.hpp>
 #include <kanariv/dsp/visualizer.hpp>
 #include <kanariv/dsp/loudness.hpp>
 #include <kanariv/dsp/timestretch.hpp>

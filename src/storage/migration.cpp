@@ -419,8 +419,23 @@ kanariv::utils::Expected<void> migrateDeviceProfiles(sqlite3* db) {
                    "create device_profiles");
 }
 
+kanariv::utils::Expected<void> migrateCueTracks(sqlite3* db) {
+    if (auto r = ensureColumn(
+            db, "tracks", "cue_sheet_path",
+            "ALTER TABLE tracks ADD COLUMN cue_sheet_path TEXT NOT NULL DEFAULT ''");
+        !r)
+        return r;
+    if (auto r = ensureColumn(
+            db, "tracks", "cue_start_ms",
+            "ALTER TABLE tracks ADD COLUMN cue_start_ms INTEGER NOT NULL DEFAULT 0");
+        !r)
+        return r;
+    return ensureColumn(db, "tracks", "cue_end_ms",
+                        "ALTER TABLE tracks ADD COLUMN cue_end_ms INTEGER NOT NULL DEFAULT 0");
+}
+
 std::span<const MigrationStep> schemaMigrations() noexcept {
-    static constexpr std::array<MigrationStep, 14> steps{{
+    static constexpr std::array<MigrationStep, 15> steps{{
         MigrationStep{1, "base schema", baseSchema, nullptr},
         MigrationStep{2, "queue position uniqueness", queuePositionUniqueness, nullptr},
         MigrationStep{3, "track source identity", {}, &migrateSourceIdentity},
@@ -456,6 +471,7 @@ std::span<const MigrationStep> schemaMigrations() noexcept {
         MigrationStep{13, "track resume position and folder prefs", {},
                       &migrateResumeAndFolderPrefs},
         MigrationStep{14, "per-device audio profiles", {}, &migrateDeviceProfiles},
+        MigrationStep{15, "cue sheet virtual track bounds", {}, &migrateCueTracks},
     }};
     return steps;
 }

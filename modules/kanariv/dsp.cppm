@@ -82,3 +82,15 @@ using ::kanariv::dsp::loudness::LoudnessMeter;
 using ::kanariv::dsp::loudness::LoudnessResult;
 using ::kanariv::dsp::loudness::replayGainDb;
 } // namespace kanariv::dsp::loudness
+
+export namespace kanariv::dsp::silence {
+using ::kanariv::dsp::silence::SilenceConfig;
+using ::kanariv::dsp::silence::SilenceDetector;
+} // namespace kanariv::dsp::silence
+
+export namespace kanariv::dsp::effects {
+using ::kanariv::dsp::effects::AutoPanner;
+using ::kanariv::dsp::effects::BassBoost;
+using ::kanariv::dsp::effects::Reverb;
+using ::kanariv::dsp::effects::StereoWidener;
+} // namespace kanariv::dsp::effects

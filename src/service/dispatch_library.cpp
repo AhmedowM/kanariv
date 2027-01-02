@@ -23,6 +23,7 @@
 #include <kanariv/media/fingerprint.hpp>
 #include <kanariv/media/filename_pattern.hpp>
 #include <kanariv/media/scan.hpp>
+#include <kanariv/media/transcoder.hpp>
 #include <kanariv/player/player.hpp>
 #include <kanariv/service/service.hpp>
 #include <kanariv/storage/storage.hpp>
@@ -854,6 +855,37 @@ Service::Impl::handle(const kanariv::ipc::RenameFromTags& req) {
         });
     }
     return Result{std::move(res)};
+}
+
+kanariv::utils::Expected<kanariv::ipc::Result>
+Service::Impl::handle(const kanariv::ipc::AudioExport& req) {
+    auto* db = static_cast<kanariv::storage::Storage*>(storage_.database.get());
+    if (!db)
+        return std::unexpected{
+            kanariv::utils::makeError(kanariv::utils::StatusCode::State, "no storage attached")};
+    auto tr = db->tracks().getTrack(req.track_id);
+    if (!tr)
+        return std::unexpected{tr.error()};
+    kanariv::media::TranscodeRequest treq{};
+    treq.input_path = tr->path;
+    treq.output_path = req.output_path;
+    treq.bitrate_kbps = req.bitrate_kbps;
+    treq.start_ms = req.start_ms;
+    treq.end_ms = req.end_ms;
+    treq.fade_in_ms = req.fade_in_ms;
+    treq.fade_out_ms = req.fade_out_ms;
+    if (req.format == "flac")
+        treq.format = kanariv::media::TranscodeFormat::Flac;
+    else if (req.format == "aac")
+        treq.format = kanariv::media::TranscodeFormat::Aac;
+    else if (req.format == "opus")
+        treq.format = kanariv::media::TranscodeFormat::Opus;
+    else
+        treq.format = kanariv::media::TranscodeFormat::Wav;
+    auto expRes = kanariv::media::transcodeAudio(treq);
+    if (!expRes)
+        return std::unexpected{expRes.error()};
+    return Result{Empty{}};
 }
 
 } // namespace kanariv::service

@@ -631,8 +631,19 @@ AudioOutput::ExpectedVoid AudioOutput::init(const AudioOutputConfig& cfg) {
     deviceConfig.pUserData = impl_.get();
     if (impl_->hasSelectedDevice)
         deviceConfig.playback.pDeviceID = &impl_->selectedDeviceId;
+    if (cfg.exclusiveMode && !cfg.useNullBackend) {
+        deviceConfig.playback.shareMode = ma_share_mode_exclusive;
+        deviceConfig.aaudio.usage = ma_aaudio_usage_media;
+    }
 
-    const ma_result res = ma_device_init(pContext, &deviceConfig, &impl_->device);
+    ma_result res = ma_device_init(pContext, &deviceConfig, &impl_->device);
+    if (res != MA_SUCCESS && cfg.exclusiveMode && !cfg.useNullBackend) {
+        if (cfg.logger)
+            cfg.logger->warn("exclusive audio mode unavailable ({}); falling back to shared mode",
+                             ma_result_description(res));
+        deviceConfig.playback.shareMode = ma_share_mode_shared;
+        res = ma_device_init(pContext, &deviceConfig, &impl_->device);
+    }
     if (res != MA_SUCCESS) {
         impl_->hasSelectedDevice = false;
         if (impl_->ownsDeviceContext) {
@@ -673,43 +684,46 @@ void AudioOutput::Impl::dataCallback(ma_device* pDevice, void* pOutput, const vo
     self->pushTap(output, frameCount, channels);
 
     // Inline DSP: per-track ReplayGain -> EQ + soft limiter -> mono/balance -> user volume.
-    self->syncDspParams();
-    if (gain != 1.0f) {
-        for (float& s : samples)
-            s *= gain;
-    }
-    if (self->appliedEqEnabled && self->graphicEq.has_value()) {
-        self->graphicEq->processInterleaved(samples);
-    } else if (self->appliedLimiterEnabled && gain > 1.0f) {
-        self->softLimiter.processInPlace(samples);
-    }
-    if (std::unique_lock<std::mutex> lk(self->paramEqMutex, std::try_to_lock); lk.owns_lock()) {
-        if (self->paramEqEnabled && self->paramEq.has_value()) {
-            self->paramEq->processInterleaved(samples);
+    // Bypassed completely in bit-perfect mode.
+    if (!self->cfg.bitPerfectBypass) {
+        self->syncDspParams();
+        if (gain != 1.0f) {
+            for (float& s : samples)
+                s *= gain;
         }
-    }
-    if (self->appliedCrossfeedPreset != 0 && channels == 2 && !self->appliedMono) {
-        self->crossfeed.processInterleaved(samples, channels);
-    }
-    if (self->appliedMono && channels > 1) {
-        const float invCh = 1.0f / static_cast<float>(channels);
-        for (ma_uint32 f = 0; f < frameCount; ++f) {
-            const std::size_t base = static_cast<std::size_t>(f) * channels;
-            float sum = 0.0f;
-            for (ma_uint32 c = 0; c < channels; ++c)
-                sum += samples[base + c];
-            const float avg = sum * invCh;
-            for (ma_uint32 c = 0; c < channels; ++c)
-                samples[base + c] = avg;
+        if (self->appliedEqEnabled && self->graphicEq.has_value()) {
+            self->graphicEq->processInterleaved(samples);
+        } else if (self->appliedLimiterEnabled && gain > 1.0f) {
+            self->softLimiter.processInPlace(samples);
         }
-    }
-    if (self->appliedBalance != 0.0f && channels == 2) {
-        const float leftGain = (self->appliedBalance > 0.0f) ? (1.0f - self->appliedBalance) : 1.0f;
-        const float rightGain = (self->appliedBalance < 0.0f) ? (1.0f + self->appliedBalance) : 1.0f;
-        for (ma_uint32 f = 0; f < frameCount; ++f) {
-            const std::size_t base = static_cast<std::size_t>(f) * 2;
-            samples[base] *= leftGain;
-            samples[base + 1] *= rightGain;
+        if (std::unique_lock<std::mutex> lk(self->paramEqMutex, std::try_to_lock); lk.owns_lock()) {
+            if (self->paramEqEnabled && self->paramEq.has_value()) {
+                self->paramEq->processInterleaved(samples);
+            }
+        }
+        if (self->appliedCrossfeedPreset != 0 && channels == 2 && !self->appliedMono) {
+            self->crossfeed.processInterleaved(samples, channels);
+        }
+        if (self->appliedMono && channels > 1) {
+            const float invCh = 1.0f / static_cast<float>(channels);
+            for (ma_uint32 f = 0; f < frameCount; ++f) {
+                const std::size_t base = static_cast<std::size_t>(f) * channels;
+                float sum = 0.0f;
+                for (ma_uint32 c = 0; c < channels; ++c)
+                    sum += samples[base + c];
+                const float avg = sum * invCh;
+                for (ma_uint32 c = 0; c < channels; ++c)
+                    samples[base + c] = avg;
+            }
+        }
+        if (self->appliedBalance != 0.0f && channels == 2) {
+            const float leftGain = (self->appliedBalance > 0.0f) ? (1.0f - self->appliedBalance) : 1.0f;
+            const float rightGain = (self->appliedBalance < 0.0f) ? (1.0f + self->appliedBalance) : 1.0f;
+            for (ma_uint32 f = 0; f < frameCount; ++f) {
+                const std::size_t base = static_cast<std::size_t>(f) * 2;
+                samples[base] *= leftGain;
+                samples[base + 1] *= rightGain;
+            }
         }
     }
     if (vol != 1.0f) {
