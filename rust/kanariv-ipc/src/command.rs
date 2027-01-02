@@ -609,6 +609,31 @@ pub enum Command {
         #[serde(default = "default_top_n")]
         top_n: i32,
     },
+    /// Export a track or A-B clip segment offline.
+    AudioExport {
+        track_id: i64,
+        output_path: String,
+        #[serde(default = "default_wav")]
+        format: String,
+        #[serde(default = "default_bitrate")]
+        bitrate_kbps: i32,
+        #[serde(default)]
+        start_ms: i64,
+        #[serde(default)]
+        end_ms: i64,
+        #[serde(default)]
+        fade_in_ms: i32,
+        #[serde(default)]
+        fade_out_ms: i32,
+    },
+}
+
+fn default_wav() -> String {
+    "wav".to_string()
+}
+
+const fn default_bitrate() -> i32 {
+    192
 }
 
 const fn default_top_n() -> i32 {

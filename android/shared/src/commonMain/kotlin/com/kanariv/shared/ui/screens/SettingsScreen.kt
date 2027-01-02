@@ -493,7 +493,7 @@ internal fun BuildInfoCard(
                                 .background(if (daemonRunning) tokens.accent else tokens.textMuted),
                         )
                         Text(
-                            text = "${parsed["version"]?.ifBlank { "v3.2.0" } ?: "v3.2.0"} · " +
+                            text = "${parsed["version"]?.ifBlank { "v3.3.0" } ?: "v3.3.0"} · " +
                                 if (daemonRunning) "Audio engine running" else "Starting audio engine...",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (daemonRunning) tokens.accent else tokens.textMuted,

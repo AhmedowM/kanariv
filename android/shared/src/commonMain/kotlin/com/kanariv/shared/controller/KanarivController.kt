@@ -242,6 +242,19 @@ class KanarivController(
         }
     }
 
+    fun onExportAudioClip(
+        trackId: Long,
+        outputPath: String,
+        format: String = "wav",
+        startMs: Long = 0L,
+        endMs: Long = 0L,
+    ) {
+        scope.launch {
+            val ok = repository.exportAudioClip(trackId, outputPath, format, startMs, endMs, 15, 15)
+            showMessage(if (ok) "Exported clip to ${outputPath.substringAfterLast('/')}" else "Audio export failed")
+        }
+    }
+
     fun setScanningLibrary(scanning: Boolean) {
         uiState = uiState.copy(isScanningLibrary = scanning)
     }

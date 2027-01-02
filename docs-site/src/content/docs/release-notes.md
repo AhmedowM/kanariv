@@ -5,7 +5,13 @@ description: kanariv release history and changelog
 
 # Release Notes
 
-## v3.2.0 (latest)
+## v3.3.0 (latest)
+
+- **Audiophile DSP & Playback Engine:** Lock-free `SilenceDetector` (RMS/dBFS silence skipping with cosine resume splice), Extended DSP Effects Suite (`BassBoost`, Schroeder/Freeverb `Reverb`, Mid/Side `StereoWidener` + Vocal Removal, 8D `AutoPanner`), and `miniaudio` AAudio Exclusive + Bit-Perfect bypass modes.
+- **CUE Sheet Support (Schema `v15`) & Local Enhanced LRC (ELRC):** Parse `.cue` sheets into virtual track ranges (`cue_start_ms`..`cue_end_ms`) and parse local word-by-word `<mm:ss.xx>` Enhanced LRC synced lyrics completely offline.
+- **Offline Audio Converter & A-B Clip Cutter (`AudioExport`):** Export full tracks or `A-B` loop segments with fade-in/out via `kanariv::media::transcodeAudio()` and `AudioExport` IPC.
+
+## v3.2.0
 
 - **Android Home-Screen Widgets (Jetpack Glance):** 3 Material You home-screen widgets (`4×1` Compact, `4×2` Full, `4×2` Synced Lyrics) wired directly to Kanariv's playback engine.
 - **Android Auto (`Media3` `MediaLibraryService`):** Native Android Auto browsing (`Recently Played`, `All Songs`, `Playlists`) and offline FTS5 voice search.

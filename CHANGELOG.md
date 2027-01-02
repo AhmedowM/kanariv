@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.3.0] - 2027-01-02
+
+### Added
+- **Silence Skipping / Trimming (`kanariv::dsp::silence::SilenceDetector`):** Lock-free RMS/dBFS silence detector with configurable threshold (`-45 dBFS`), minimum silence duration, and cosine resume splice.
+- **Extended DSP Effects Suite (`kanariv::dsp::effects`):** Real-time, zero-allocation `BassBoost` (low-shelf + soft harmonic warmth), Schroeder/Freeverb stereo `Reverb`, Mid/Side `StereoWidener` + Vocal Removal/Karaoke mode, and 8D circular `AutoPanner`, wired into `OutputDspSettings`.
+- **CUE Sheet Virtual Tracks (Schema `v15`):** Added `kanariv::media::parseCueFile()` / `parseCueText()` (`FILE`, `TRACK`, `TITLE`, `PERFORMER`, `INDEX 01`) and `tracks.cue_sheet_path`, `cue_start_ms`, `cue_end_ms` columns.
+- **AAudio Exclusive & Bit-Perfect Bypass:** Added `exclusiveMode` (`ma_share_mode_exclusive` with automatic shared-mode fallback and `ma_aaudio_usage_media`), `matchSourceSampleRate`, and `bitPerfectBypass` (bypassing all inline EQ/DSP stages) on `AudioOutputConfig`.
+- **Offline Audio Converter & A-B Clip Cutter (`AudioExport`):** Added `kanariv::media::transcodeAudio()` supporting full-track or `[start_ms, end_ms]` A-B clip export with fade-in/out and built-in lossless PCM16 WAV output, wired through `AudioExport` IPC, Rust `kanariv-ipc`, and `KanarivController`.
+- **Local-Only Enhanced LRC (ELRC) Parser:** Added `kanariv::media::parseLrc()` parsing both classic line-timed `.lrc` and inline `<mm:ss.xx>` word-by-word Enhanced LRC spans completely offline.
+
 ## [v3.2.0] - 2027-01-02
 
 ### Added

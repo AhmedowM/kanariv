@@ -387,6 +387,7 @@ class MockKanarivTransport(
             "LibraryFolderTree" -> """{"type":"FolderTreeResult","parent_path":"","folders":[],"tracks":[]}"""
             "DeviceProfileList", "DeviceProfileSave", "DeviceProfileDelete" -> """{"type":"DeviceProfilesResult","profiles":[]}"""
             "TagsFromFilename", "RenameFromTags" -> """{"type":"PatternBatchResult","dry_run":true,"items":[]}"""
+            "AudioExport" -> """{"type":"Empty"}"""
             "EqImportAutoEq" -> {
                 val text = cmd["text"]?.jsonPrimitive?.contentOrNull ?: ""
                 val bands = mutableListOf<MockParametric>()
@@ -1023,7 +1024,7 @@ class MockKanarivTransport(
             }
             "BuildInfoReq" -> buildJsonObject {
                 put("type", "BuildInfo")
-                put("json", """{"version":"3.2.0","engine":"C++23","dsp":true,"cava":true,"mode":"desktop-mock"}""")
+                put("json", """{"version":"3.3.0","engine":"C++23","dsp":true,"cava":true,"mode":"desktop-mock"}""")
             }.toString()
             else -> """{"type":"Empty"}"""
         }

@@ -871,6 +871,30 @@ class KanarivRepository(val transport: KanarivTransport) {
         }
     }
 
+    suspend fun exportAudioClip(
+        trackId: Long,
+        outputPath: String,
+        format: String = "wav",
+        startMs: Long = 0L,
+        endMs: Long = 0L,
+        fadeInMs: Int = 0,
+        fadeOutMs: Int = 0,
+    ): Boolean {
+        val res = dispatch(
+            buildJsonObject {
+                put("type", "AudioExport")
+                put("track_id", trackId)
+                put("output_path", outputPath)
+                put("format", format)
+                if (startMs > 0L) put("start_ms", startMs)
+                if (endMs > 0L) put("end_ms", endMs)
+                if (fadeInMs > 0) put("fade_in_ms", fadeInMs)
+                if (fadeOutMs > 0) put("fade_out_ms", fadeOutMs)
+            },
+        ) ?: return false
+        return res.str("type") == "Empty"
+    }
+
     private fun parseEqPresetNames(res: JsonObject): List<String> {
         val arr = res.arr("presets") ?: return emptyList()
         return buildList {
